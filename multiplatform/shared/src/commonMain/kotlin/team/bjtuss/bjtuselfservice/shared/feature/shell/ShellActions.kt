@@ -60,26 +60,42 @@ internal class ShellActions(
     fun logout() = session.onLogout()
 
     fun openPhyVlabCaptcha(fromAssignments: Boolean) {
+        openPhyVlabCaptcha(if (fromAssignments) PhyVlabCaptchaOrigin.ASSIGNMENTS else PhyVlabCaptchaOrigin.HOME_SYNC)
+    }
+
+    /** 物理在线页面常驻的「手动完成人机验证」入口：自动失败后用户仍能自己点一次。 */
+    fun requestManualPhyVlabCaptcha() {
+        openPhyVlabCaptcha(PhyVlabCaptchaOrigin.PHYVLAB_PAGE)
+    }
+
+    private fun openPhyVlabCaptcha(origin: PhyVlabCaptchaOrigin) {
         // The native sync sheet can cover the Compose host while this account lookup runs.
-        phyVlabDebug("openPhyVlabCaptcha requested fromAssignments=$fromAssignments alreadyOpen=${view.phyVlabCaptchaAccount.value != null}")
+        phyVlabDebug("openPhyVlabCaptcha requested origin=$origin alreadyOpen=${view.phyVlabCaptchaAccount.value != null}")
         scope.launch(Dispatchers.Main.immediate) {
-            if (view.phyVlabCaptchaAccount.value == null) {
-                val account = session.phyVlabAccountModel?.credentials()
-                phyVlabDebug("openPhyVlabCaptcha credentialsLoaded=${account != null}")
-                if (account != null && view.phyVlabCaptchaAccount.value == null) {
-                    view.phyVlabCaptchaFromAssignments.value = fromAssignments
-                    view.phyVlabCaptchaAccount.value = account
-                    view.homeSyncDialogVisible.value = false
-                    view.aggregateSyncDialogVisible.value = false
-                }
-            }
+            if (view.phyVlabCaptchaAccount.value != null) return@launch
+            val account = session.phyVlabAccountModel?.credentials()
+            phyVlabDebug("openPhyVlabCaptcha credentialsLoaded=${account != null}")
+            if (account == null) return@launch
+            // 自动登录可能还在探测验证码；等它结束再打开面板，避免两个流程并发 submitLogin。
+            session.phyVlabModel.awaitAutoLoginIdle()
+            if (view.phyVlabCaptchaAccount.value != null) return@launch
+            view.phyVlabCaptchaOrigin.value = origin
+            view.phyVlabCaptchaAccount.value = account
+            view.homeSyncDialogVisible.value = false
+            view.aggregateSyncDialogVisible.value = false
         }
     }
+
     fun closePhyVlabCaptcha() {
-        phyVlabDebug("closePhyVlabCaptcha returnToAssignments=${view.phyVlabCaptchaFromAssignments.value}")
+        val origin = view.phyVlabCaptchaOrigin.value
+        phyVlabDebug("closePhyVlabCaptcha origin=$origin")
         view.phyVlabCaptchaAccount.value = null
-        if (view.phyVlabCaptchaFromAssignments.value) view.aggregateSyncDialogVisible.value = true
-        else view.homeSyncDialogVisible.value = true
+        view.phyVlabCaptchaOrigin.value = null
+        when (origin) {
+            PhyVlabCaptchaOrigin.ASSIGNMENTS -> view.aggregateSyncDialogVisible.value = true
+            PhyVlabCaptchaOrigin.HOME_SYNC -> view.homeSyncDialogVisible.value = true
+            PhyVlabCaptchaOrigin.PHYVLAB_PAGE, null -> Unit
+        }
     }
 
     fun refreshPhyVlabAfterLogin() { session.refreshService?.refreshPhyVlabAfterAccountSaved() }

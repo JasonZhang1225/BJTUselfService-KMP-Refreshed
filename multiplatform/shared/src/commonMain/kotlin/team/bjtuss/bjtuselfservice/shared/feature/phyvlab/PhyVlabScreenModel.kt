@@ -84,6 +84,19 @@ data class PhyVlabUiState(
 ) {
     val hasLoaded: Boolean
         get() = failure != null || courses.isNotEmpty() || selectedCourse != null || accountLoginRequired
+
+    /**
+     * “手动完成人机验证”入口是否可用（WaitingManual 稳定态）。
+     *
+     * 不绑死 [captchaRequired]：静默打卡失败也可能表现为 SESSION_EXPIRED / NETWORK，
+     * 那些情况下用户同样需要一条自己点验证码的出路。尚未配置账号时不给这个入口
+     *（此时应当去设置页填写账号，点验证码没有意义）。
+     */
+    val manualCaptchaAvailable: Boolean
+        get() = captchaRequired ||
+            accountRejected ||
+            failure == PhyVlabSyncFailure.SESSION_EXPIRED ||
+            failure == PhyVlabSyncFailure.NETWORK
 }
 
 internal val PhyVlabUiState.loginMessage: String?
@@ -147,6 +160,32 @@ class PhyVlabScreenModel(
 
     internal suspend fun rememberManualSession(username: String) =
         accountWork.inAccount { sessionProtocol.rememberCurrentSession(username) }
+
+    /**
+     * 等正在进行的自动登录结束，再进入手动验证码流程。
+     * 自动与手动共用 [PhyVlabSessionProtocol.loginMutex]，因此不会出现两次并发 `submitLogin`。
+     */
+    internal suspend fun awaitAutoLoginIdle() = accountWork.inAccount {
+        sessionProtocol.loginMutex.withLock { }
+    }
+
+    /**
+     * 手动完成人机验证并登录成功后的统一收尾：保存会话、通知会话变更、清空失败态。
+     * 手动流程会重新取 `logintoken` / `captchaId`，这里只负责与自动路径一致的收尾。
+     */
+    internal suspend fun manualLoginSucceeded(username: String): Boolean = accountWork.inAccount {
+        sessionProtocol.rememberCurrentSession(username)
+        sessionProtocol.markSessionChanged()
+        sessionReady = true
+        mutableState.value = mutableState.value.copy(
+            accountLoginRequired = false,
+            accountRejected = false,
+            captchaRequired = false,
+            failure = null,
+            failureDetail = null,
+        )
+        true
+    }
 
     internal fun sessionChanged() {
         sessionProtocol.markSessionChanged()

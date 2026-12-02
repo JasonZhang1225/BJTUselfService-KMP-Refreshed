@@ -38,6 +38,7 @@ internal fun ShellOverlays(
     val closePhyVlabCaptcha: () -> Unit = ui.actions::closePhyVlabCaptcha
     val refreshPhyVlabAfterLogin: () -> Unit = ui.actions::refreshPhyVlabAfterLogin
     var phyVlabCaptchaAccount by ui.view.phyVlabCaptchaAccount
+    var phyVlabCaptchaOrigin by ui.view.phyVlabCaptchaOrigin
     var citelSyncDialogVisible by ui.view.citelSyncDialogVisible
     var homeSyncDialogVisible by ui.view.homeSyncDialogVisible
     var partialSyncFailureDialogItems by ui.view.partialSyncFailureDialogItems
@@ -112,13 +113,16 @@ internal fun ShellOverlays(
             runInAccount = phyVlabModel::runManualLogin,
             submit = phyVlabModel::submitManualLogin,
             onSuccess = {
-                phyVlabModel.rememberManualSession(account.username)
-                phyVlabModel.sessionChanged()
+                // 与自动路径一致：保存会话、通知会话变更、清空失败态，再由会话刷新协调器提交刷新。
+                val saved = phyVlabModel.manualLoginSucceeded(account.username)
                 refreshPhyVlabAfterLogin()
-                true
+                saved
             },
             onRejected = phyVlabModel::manualCredentialsRejected,
-            onCompleted = { phyVlabCaptchaAccount = null },
+            onCompleted = {
+                phyVlabCaptchaAccount = null
+                phyVlabCaptchaOrigin = null
+            },
             onDismiss = closePhyVlabCaptcha,
         )
     }
