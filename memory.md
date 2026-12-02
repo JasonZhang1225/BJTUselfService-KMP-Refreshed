@@ -1,9 +1,9 @@
 # BJTUselfService 实时工作记忆
 
-> **当前状态（2026-11-21）**
-> - **当前分支**：`fix/android-tls-pem-conscrypt`（从 `origin/main` `b798e136` 切出，已推送并开 PR 到 `main`）。
-> - **源码版本**：`2.0.2-Alpha-fix` / Build 47（热修 PR 分支；已合入 `origin/main` 的最新正式版为 `v2.0.1-KMP` / Build 46，iOS 与桌面数值版本同步为 `2.0.2`）。
-> - **远端活跃分支**：`main`、`feat/mac-swift`（macOS 原生 SwiftUI 探索）。
+> **当前状态（2026-12-02）**
+> - **当前分支**：`main`。2.0.2-fix 发布说明已按线上 Release `v2.0.2-Alpha-fix` 同步：下载链接改指实际发布标签（含线上正文里 iOS GitHub 链接 `v2.0.2-Alphafix` 的错拼），首段说明改为「上次修复引入了新的Bug，本版重新修复」，内嵌 `BundledChangelog` 与 `BundledChangelogTest` 同步重生成。
+> - **源码版本**：`2.0.2-Alpha-fix` / Build 47（热修已合入 `main`，PR #112；线上最新 Release 为 `v2.0.2-Alpha-fix`，其标题为「v2.0.2-fix：修复网络bug」，iOS 与桌面数值版本同步为 `2.0.2`）。
+> - **远端活跃分支**：`main`、`secret`（比 `main` 多一个 `fc516b49` 本地 PhyVlab 验证码改动提交，工作树 `.artifacts/tree/opencode/secret`）、`feat/mac-swift`（macOS 原生 SwiftUI 探索）；验证码相关远端分支 `feat/phyvlab-auto-captcha`、`fix/phyvlab-manual-captcha`、`fix/account-captcha-handoff` 均保留。
 > - **已完成事项归档**：2.0 开发期已合入 `main` 的全部功能（PR #68–#99）及架构拆分、账号生命周期收口、CITEL 批量缓存与远端轮询、物理在线验证码补刷与 2.0.1 文档对齐（PR #102–#111）及 2.0.1 正式版的 TLS 自动补链与未登录检查更新均已移入 `history_full.md`。
 
 ---
