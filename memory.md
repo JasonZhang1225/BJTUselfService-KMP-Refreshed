@@ -1,8 +1,9 @@
 # BJTUselfService 实时工作记忆
 
-> **当前状态（2026-11-21）**
-> - **当前分支**：`fix/android-tls-pem-conscrypt`（从 `origin/main` `b798e136` 切出，已推送并开 PR 到 `main`）。
-> - **源码版本**：`2.0.2-Alpha-fix` / Build 47（热修 PR 分支；已合入 `origin/main` 的最新正式版为 `v2.0.1-KMP` / Build 46，iOS 与桌面数值版本同步为 `2.0.2`）。
+> **当前状态（2026-12-02）**
+> - **当前分支**：`secret`，基于 `origin/secret` 的 `fc516b49`；已同步版本至 `2.0.3-Alpha` / Build 48 并推送到 `origin/secret`。
+> - **源码版本**：`2.0.3-Alpha` / Build 48（Android、iOS 宿主与小组件、macOS、Windows、更新检查器及远程模板版本同步）；`docs/releases/v2.0.3-Alpha.md` 只写「优化：优化物理在线登录流程」。
+> - **本地测试包（2026-12-02）**：`~/Downloads/BJTUSelfService-KMP-2.0.3-Alpha-build48-arm64-v8a.apk`，debug 构建（未走 R8），签名与正式版一致可覆盖安装。
 > - **远端活跃分支**：`main`、`feat/mac-swift`（macOS 原生 SwiftUI 探索）。
 > - **未提交改动（2026-12-02，`main` 工作区）**：物理在线验证码静默打卡与手动兜底，见「进行中」第 0 条。
 > - **已完成事项归档**：2.0 开发期已合入 `main` 的全部功能（PR #68–#99）及架构拆分、账号生命周期收口、CITEL 批量缓存与远端轮询、物理在线验证码补刷与 2.0.1 文档对齐（PR #102–#111）及 2.0.1 正式版的 TLS 自动补链与未登录检查更新均已移入 `history_full.md`。
