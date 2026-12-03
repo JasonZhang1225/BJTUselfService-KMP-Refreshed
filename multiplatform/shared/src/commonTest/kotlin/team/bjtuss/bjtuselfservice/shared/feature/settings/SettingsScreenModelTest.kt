@@ -22,9 +22,15 @@ class SettingsScreenModelTest {
         assertTrue(model.state.value.saveFailed)
     }
 
+    // The fixtures must stay newer than the running build after a version bump.
+    private fun newerReleaseTag(majorOffset: Int): String {
+        val major = AppUpdateChecker.CURRENT_VERSION.substringBefore('.').toInt()
+        return "v${major + majorOffset}.0.0-KMP"
+    }
+
     @Test fun everyManualCheckUsesFreshReleaseEvenAfterHigherTestVersion() = runBlocking {
         var calls = 0
-        val versions = listOf("v2.1.0-EmergencyFix2", "v2.0.2-KMP", "v2.0.0-KMP")
+        val versions = listOf(newerReleaseTag(2), newerReleaseTag(1), "v1.0.0-KMP")
         val model = model(checkLatestRelease = {
             AppUpdateChecker.Result.Success(AppUpdateChecker.Release(versions[calls++], htmlUrl = "https://github.com/release"))
         })
@@ -41,10 +47,11 @@ class SettingsScreenModelTest {
     @Test fun newLoginChecksSourceAgainAfterPreviousSessionSawTestVersion() = runBlocking {
         var calls = 0
         var stored = AppPreferences()
+        val nextTag = newerReleaseTag(1)
         val fetch: suspend () -> AppUpdateChecker.Result = {
             calls++
             AppUpdateChecker.Result.Success(AppUpdateChecker.Release(
-                if (calls == 1) "v2.1.0-EmergencyFix2" else "v2.0.2-KMP", htmlUrl = "https://github.com/release"))
+                if (calls == 1) newerReleaseTag(2) else nextTag, htmlUrl = "https://github.com/release"))
         }
         val firstLogin = model(persistPreferences = { stored = it; true }, checkLatestRelease = fetch)
         firstLogin.checkForUpdate(silentOnMiss = true)
@@ -54,7 +61,7 @@ class SettingsScreenModelTest {
         nextLogin.checkForUpdate(silentOnMiss = true)
         assertEquals(2, calls)
         val result = assertIs<UpdateCheckState.Done>(nextLogin.state.value.updateCheck)
-        assertEquals("v2.0.2-KMP", result.release.tagName)
+        assertEquals(nextTag, result.release.tagName)
         assertTrue(result.hasUpdate)
     }
 
