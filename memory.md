@@ -1,8 +1,8 @@
 # BJTUselfService 实时工作记忆
 
-> **当前状态（2026-12-02）**
-> - **当前分支**：`secret`，基于 `origin/secret` 的 `fc516b49`；已同步版本至 `2.0.3-Alpha` / Build 48 并推送到 `origin/secret`。
-> - **源码版本**：`2.0.3-Alpha` / Build 48（Android、iOS 宿主与小组件、macOS、Windows、更新检查器及远程模板版本同步）；`docs/releases/v2.0.3-Alpha.md` 只写「优化：优化物理在线登录流程」。
+> **当前状态（2026-12-03）**
+> - **当前分支**：`main`，版本号已同步至 `2.0.3-KMP` / Build 48 并直接推送到 `origin/main`。
+> - **源码版本**：`2.0.3-KMP` / Build 48（Android、iOS 宿主与小组件、macOS、Windows、更新检查器及远程模板版本同步）；`docs/releases/v2.0.3-KMP.md` 只写「优化：优化物理在线登录流程」。
 > - **本地测试包（2026-12-02）**：`~/Downloads/BJTUSelfService-KMP-2.0.3-Alpha-build48-arm64-v8a.apk`，debug 构建（未走 R8），签名与正式版一致可覆盖安装。
 > - **远端活跃分支**：`main`、`feat/mac-swift`（macOS 原生 SwiftUI 探索）。
 > - **未提交改动（2026-12-02，`main` 工作区）**：物理在线验证码静默打卡与手动兜底，见「进行中」第 0 条。

@@ -16,7 +16,7 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = 48
-        versionName = "2.0.3-Alpha"
+        versionName = "2.0.3-KMP"
     }
 
     buildFeatures {

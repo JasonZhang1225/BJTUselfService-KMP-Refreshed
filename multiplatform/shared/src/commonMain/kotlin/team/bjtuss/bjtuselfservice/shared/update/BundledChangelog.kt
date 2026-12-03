@@ -8,7 +8,7 @@ internal data class ChangelogRelease(val tag: String, val label: String, val sec
 
 internal object BundledChangelog {
     val entries: List<ChangelogRelease> = listOf(
-        ChangelogRelease("v2.0.3-Alpha", "2.0.3-Alpha", listOf(
+        ChangelogRelease("v2.0.3-KMP", "2.0.3-KMP", listOf(
             ChangelogSection("新增", listOf(
                 ChangelogItem(null, "无。"),
             )),
