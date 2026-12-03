@@ -55,6 +55,15 @@ internal class ShellChrome(
     val assignmentCompletionStore: AssignmentCompletionStore?,
 )
 
+/** 手动验证码面板的打开来源；关闭面板时据此决定是否恢复原来的同步弹层。 */
+internal enum class PhyVlabCaptchaOrigin {
+    HOME_SYNC,
+    ASSIGNMENTS,
+
+    /** 物理在线页面上的「手动完成人机验证」入口：关闭后不恢复任何同步弹层。 */
+    PHYVLAB_PAGE,
+}
+
 /** 页面级交互状态：跨页面导航时保持原生命周期（与上一个版本的壳层状态一致）。 */
 @Stable
 internal class ShellViewState(
@@ -68,7 +77,7 @@ internal class ShellViewState(
     val assignmentSearch: PageSearchState,
 ) {
     val phyVlabCaptchaAccount = mutableStateOf<Credentials?>(null)
-    val phyVlabCaptchaFromAssignments = mutableStateOf(false)
+    val phyVlabCaptchaOrigin = mutableStateOf<PhyVlabCaptchaOrigin?>(null)
     val showCourseCalendarExport = mutableStateOf(false)
     val legacyWarningDismissed = mutableStateOf(session.legacyHttpWarningDismissed)
     val classroomIntroBannerDismissed = mutableStateOf(session.classroomIntroBannerDismissed)

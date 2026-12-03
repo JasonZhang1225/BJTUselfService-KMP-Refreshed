@@ -1,16 +1,25 @@
 # BJTUselfService 实时工作记忆
 
-> **当前状态（2026-11-21）**
-> - **当前分支**：`fix/android-tls-pem-conscrypt`（从 `origin/main` `b798e136` 切出，已推送并开 PR 到 `main`）。
-> - **源码版本**：`2.0.2-Alpha-fix` / Build 47（热修 PR 分支；已合入 `origin/main` 的最新正式版为 `v2.0.1-KMP` / Build 46，iOS 与桌面数值版本同步为 `2.0.2`）。
+> **当前状态（2026-12-02）**
+> - **当前分支**：`secret`，基于 `origin/secret` 的 `fc516b49`；已同步版本至 `2.0.3-Alpha` / Build 48 并推送到 `origin/secret`。
+> - **源码版本**：`2.0.3-Alpha` / Build 48（Android、iOS 宿主与小组件、macOS、Windows、更新检查器及远程模板版本同步）；`docs/releases/v2.0.3-Alpha.md` 只写「优化：优化物理在线登录流程」。
+> - **本地测试包（2026-12-02）**：`~/Downloads/BJTUSelfService-KMP-2.0.3-Alpha-build48-arm64-v8a.apk`，debug 构建（未走 R8），签名与正式版一致可覆盖安装。
 > - **远端活跃分支**：`main`、`feat/mac-swift`（macOS 原生 SwiftUI 探索）。
+> - **未提交改动（2026-12-02，`main` 工作区）**：物理在线验证码静默打卡与手动兜底，见「进行中」第 0 条。
 > - **已完成事项归档**：2.0 开发期已合入 `main` 的全部功能（PR #68–#99）及架构拆分、账号生命周期收口、CITEL 批量缓存与远端轮询、物理在线验证码补刷与 2.0.1 文档对齐（PR #102–#111）及 2.0.1 正式版的 TLS 自动补链与未登录检查更新均已移入 `history_full.md`。
 
 ---
 
 ## 进行中 / 待处理
 
-### 0. Android 旧版 Conscrypt 内置 PEM 解析崩溃热修（`2.0.2-Alpha-fix` / Build 47，待实机验证）
+### 0. 物理在线验证码静默打卡与手动兜底（2026-12-02，未提交）
+
+- 按 `D:\captcha4\docs\AGENT_PROMPT_AUTO_LOGIN.md` 施工：登录页要求点选验证码时，`PhyVlabSessionProtocol` 先用占位四字段 JSON 在**当前会话** `POST /login/captcha_verify.php` 打卡；只有本次响应 `ok === true` 才带“已通过”标记提交一次密码，`ok === false`、非 2xx、网络异常一律回到 `CaptchaRequired`（不算凭证错误，不清已保存会话）。`signInWith` / `verifyConfiguration` 同享该路径；`PhyVlabCaptchaPolicy.SILENT_FIRST` 为开发者总闸。
+- 手动兜底：物理在线页新增常驻「手动完成人机验证」入口（`PhyVlabUiState.manualCaptchaAvailable`，`accountLoginRequired` 与 SESSION_EXPIRED / NETWORK 失败时均可用）；`ShellActions.requestManualPhyVlabCaptcha()` 打开面板前先 `awaitAutoLoginIdle()` 等自动登录释放 `loginMutex`；成功后 `manualLoginSucceeded()` 统一做 `rememberCurrentSession` + `markSessionChanged` + 清失败态。验证码 UI / WebView 路径未删除。
+- 验证：`:shared:desktopTest` 1632 项、5 失败、1 跳过，失败项为 Windows 本机既有的 `DesktopAgentIntegrationTest`（3，符号链接/Unix 脚本权限）与 `MacUninstallCleanerTest`（2，macOS 路径假设），PhyVlab 相关 12 个套件 104 项全绿（新增 12 项）；`:androidApp:assembleDebug`、`:windowsApp:compileKotlinWindows` 用 `C:\Program Files\Java\jdk-21`（本机默认 JDK 26 会让 Android 的 `JdkImageTransform` 失败）BUILD SUCCESSFUL。真实接口取证（未用账号）：`GET /login/index.php` 200 且含验证码控件；同形状占位 JSON `POST /login/captcha_verify.php` 返回 `{"ok":true,"degraded":true,"msg":"验证服务不可达，已放行"}`。
+- 未验证：真机/桌面真实账号完整登录与抓包顺序（用户按文档 §6 验收）；iOS 目标与 macOS 桌面包在 Windows 本机无法构建（交 PR CI）。
+
+### 1. Android 旧版 Conscrypt 内置 PEM 解析崩溃热修（`2.0.2-Alpha-fix` / Build 47，待实机验证）
 
 - **现象与根因**：`v2.0.1-KMP`（Build 46）在小米平板与荣耀设备上可用，但在部分 vivo 设备及华为纯血鸿蒙「卓易通」容器内登录和检查更新（含 GitHub/Gitee）全部失败，提示「无法连接学校登录服务」与「检查更新失败」。反汇编线上 Release APK DEX 确认：`SchoolTlsTrustManager.kt` 中 `GEOTRUST_G2_TLS_CN_2022_CA1_PEM` 使用三引号字符串未 trim，编入常量首字节为 `\n`（`0x0A`）。上游 Conscrypt 在 2025-06-10（commit `acb13a9082`）之前仅按 `buffer[0] == '-'` 区分 PEM 与 DER，导致旧版 Conscrypt 在 `AndroidSchoolTlsTrustManager.default()` 初始化时抛 `ParsingException`，进而拖垮 `OkHttp` 全量 HTTPS 请求。
 - **本分支改动**：
@@ -24,7 +33,7 @@
   - 本地签名测试包：`~/Downloads/BJTUSelfService-KMP-2.0.2-Alpha-fix-build47-arm64-v8a.apk`（SHA-256 `2c7f5ad740cf5ab24a49e6401defd93a7ebd66b3e91f3f7743b5197dbc590cbf`）。
 - **未验证边界**：尚无 vivo 与鸿蒙「卓易通」真机环境，需用户将本地 Build 47 APK 发给反馈同学实机验证登录与 Gitee 更新检查。
 
-### 1. 物理在线登录恢复（2026-11-06 CDP 取证）
+### 2. 物理在线登录恢复（2026-11-06 CDP 取证）
 
 - **问题一（网页独立账号登录新增点选验证码）**：
   - 学校物理在线独立登录页新增阿里云图形点选验证，需先 `POST /login/captcha_verify.php` 通过验证后再提交 Moodle 登录表单。
@@ -42,12 +51,12 @@
 - **尚待验收**：本轮保留 Android 模拟器现有真实登录，未安装会话持久化版本，因此升级后的冷启动复用尚未实测。
 - **本地测试包（2026-11-09，Build 45）**：签名 Release APK 与 ad-hoc 侧载 IPA、Apple Silicon DMG 已复制到 Downloads。APK 签名指纹和正式版 v1.8.6 一致。IPA 的宿主和小组件 App Group 与版本/Build 已校验。DMG 包内 App 签名、macOS SDK 27.0、最低 macOS 12.0 和磁盘映像校验通过。这些是本地下载文件，不是 GitHub Release。
 
-### 2. 物理在线作业详情与老师附件真实页面校验（PR #98/#99 后续）
+### 3. 物理在线作业详情与老师附件真实页面校验（PR #98/#99 后续）
 
 - PR #98/#99 新增了从物理在线作业说明 HTML 中解析老师附件（`pluginfile.php` 链接与内嵌图片）、草稿/最终提交状态判定（`phyVlabAssignmentDetailHasSubmission`）以及单批详情同步最多恢复 1 次会话的保护。
 - 此前受上述登录问题阻塞，老师附件解析仅通过脱敏 fixture 测试验证；待登录恢复后，需用真实学校页面核对 `pluginfile.php` 附件解析、重定向白名单下载与缓存补全。
 
-### 3. 手动验证码在 iOS 上提交后卡住
+### 4. 手动验证码在 iOS 上提交后卡住
 
 - **现象**：iPhone 完成点选、验证码变绿后，弹层停在页面自带的「正在提交验证结果…」，`开始验证/重新加载` 均为禁用态，物理在线进不去；同期 iPad 的旧会话一小时后仍可用。
 - **判断**：旧版截图将范围缩小到网页产出结果后、原生弹层切换到登录状态前。学校登录页没有「其他设备登录 / 踢掉」类文案，平板会话也没被踢；iOS 用每 350 ms 轮询 `window.phyVlabCaptchaProof`，页面已经跑完 `$send` 却始终没被宿主取走。

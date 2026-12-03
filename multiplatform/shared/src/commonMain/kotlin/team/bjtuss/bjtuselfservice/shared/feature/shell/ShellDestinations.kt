@@ -178,6 +178,7 @@ internal fun ShellDestination(
     }
     val assignmentSearch = ui.view.assignmentSearch
     val openPhyVlabCaptcha: (Boolean) -> Unit = ui.actions::openPhyVlabCaptcha
+    val requestManualPhyVlabCaptcha: () -> Unit = ui.actions::requestManualPhyVlabCaptcha
     val refreshPhyVlabAfterLogin: () -> Unit = ui.actions::refreshPhyVlabAfterLogin
     val renderAssignmentMarkdownActions: @Composable (AssignmentSource) -> Unit = { source ->
         val selected = when (source) {
@@ -925,6 +926,7 @@ internal fun ShellDestination(
                 onRefresh = refresh,
                 showDetailSheet = !useNativeSecondaryRoutes,
                 onOpenAccountSettings = openPhyVlabSettings,
+                onEnterManualCaptcha = requestManualPhyVlabCaptcha,
                 onOpenCourse = { url -> onOpenExternalUrl(upgradePhyVlabUrlToHttps(url)) },
                 onOpenActivity = { url -> onOpenExternalUrl(upgradePhyVlabUrlToHttps(url)) },
                 onOpenActivityDetail = { activity ->

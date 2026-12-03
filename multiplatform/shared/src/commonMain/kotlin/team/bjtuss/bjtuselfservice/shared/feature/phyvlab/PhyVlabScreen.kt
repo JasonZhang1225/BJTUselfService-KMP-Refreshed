@@ -102,6 +102,8 @@ fun PhyVlabWorkspace(
     onLogout: () -> Unit = {},
     /** 打开物理在线独立账号设置。 */
     onOpenAccountSettings: () -> Unit = {},
+    /** 手动完成人机验证：自动打卡失败后用户仍能自己点一次验证码。 */
+    onEnterManualCaptcha: () -> Unit = {},
     /** 由应用壳提供会话感知刷新；独立预览/测试时回退到模型刷新。 */
     onRefresh: (() -> Unit)? = null,
     /** 详情失败时只重试详情请求，不重新清空整页选择状态。 */
@@ -170,6 +172,8 @@ fun PhyVlabWorkspace(
         val failureForBanner = state.failure ?: PhyVlabSyncFailure.SESSION_EXPIRED.takeIf {
             state.accountLoginRequired && state.contentSource == PhyVlabContentSource.CACHE
         }
+        // 静默打卡失败可能表现为 SESSION_EXPIRED / NETWORK：这些情况下也保留手动验证码出口。
+        val manualCaptchaEntry = onEnterManualCaptcha.takeIf { state.manualCaptchaAvailable }
         // underlap 时横幅收进列表首项；其余路径保持外层旧布局（作业页同款）。
         if (topClearance <= 0.dp) {
             failureForBanner?.let { failure ->
@@ -178,6 +182,7 @@ fun PhyVlabWorkspace(
                     hasCachedContent = state.contentSource == PhyVlabContentSource.CACHE,
                     cachedAtEpochMillis = state.cachedAtEpochMillis,
                     onRetry = refresh,
+                    onEnterManualCaptcha = manualCaptchaEntry,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
@@ -191,6 +196,7 @@ fun PhyVlabWorkspace(
                     rejected = state.accountRejected,
                     onRetry = refresh,
                     onOpenSettings = onOpenAccountSettings,
+                    onEnterManualCaptcha = onEnterManualCaptcha,
                 )
             }
             return
@@ -233,6 +239,7 @@ fun PhyVlabWorkspace(
                                     hasCachedContent = state.contentSource == PhyVlabContentSource.CACHE,
                                     cachedAtEpochMillis = state.cachedAtEpochMillis,
                                     onRetry = refresh,
+                                    onEnterManualCaptcha = manualCaptchaEntry,
                                 )
                             }
                         }
@@ -918,6 +925,7 @@ private fun PhyVlabFailureBanner(
     hasCachedContent: Boolean,
     cachedAtEpochMillis: Long?,
     onRetry: () -> Unit,
+    onEnterManualCaptcha: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -953,6 +961,9 @@ private fun PhyVlabFailureBanner(
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
+            }
+            if (onEnterManualCaptcha != null) {
+                TextButton(onClick = onEnterManualCaptcha) { Text("手动验证") }
             }
             TextButton(onClick = onRetry) { Text("重试") }
         }
@@ -996,7 +1007,12 @@ private fun PhyVlabEmptyState(onRetry: () -> Unit, onOpenWeb: () -> Unit) {
 }
 
 @Composable
-private fun PhyVlabAccountRequiredState(rejected: Boolean, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
+private fun PhyVlabAccountRequiredState(
+    rejected: Boolean,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onEnterManualCaptcha: () -> Unit,
+) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
@@ -1015,6 +1031,8 @@ private fun PhyVlabAccountRequiredState(rejected: Boolean, onRetry: () -> Unit, 
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Button(onClick = onOpenSettings) { Text(if (rejected) "检查账号" else "设置账号") }
+            // 自动登录失败后仍保留手动出路：入口常驻，不只在 captchaRequired 时出现。
+            TextButton(onClick = onEnterManualCaptcha) { Text("手动完成人机验证") }
             TextButton(onClick = onRetry) { Text("重新同步") }
         }
     }
