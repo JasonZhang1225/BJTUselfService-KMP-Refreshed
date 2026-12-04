@@ -4,6 +4,8 @@
 
 import { LIMITS, PROTOCOL_VERSION, ProtocolError, TEMPLATE_VERSION } from "./protocol.js";
 import { RemoteService, digestEquals, sha256Hex } from "./core.js";
+import { buildDashboard } from "./dashboard.js";
+import { dashboardPage } from "./dashboard-page.js";
 import { mcpReply } from "./mcp.js";
 import { page } from "./page.js";
 
@@ -11,6 +13,14 @@ const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
+};
+
+// 两个页面（设备与连接、数据总览）都不内联数据，也不允许外链脚本或样式。
+const HTML_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
 };
 
 function json(status, body, extraHeaders = {}) {
@@ -107,10 +117,8 @@ export async function handle(request, env, options = {}) {
       if (!userId) throw new ProtocolError(401, "sign_in_required", "请先用 ChatGPT 登录你的私人 Site");
       return json(200, { userId });
     }
-    if (path === "" && method === "GET") return new Response(page, { headers: {
-      "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
-    } });
+    if (path === "" && method === "GET") return new Response(page, { headers: HTML_HEADERS });
+    if (path === "/dashboard" && method === "GET") return new Response(dashboardPage, { headers: HTML_HEADERS });
     if (path.startsWith("/api/v1/owner/") && !["GET", "HEAD"].includes(method)) {
       const origin = request.headers.get("origin");
       if (origin && origin !== url.origin) throw new ProtocolError(403, "origin_denied", "拒绝跨站请求");
@@ -197,6 +205,8 @@ export async function handle(request, env, options = {}) {
       }
       if (path === "/api/v1/owner/pairings" && method === "POST") return json(200, await service.createPairingCode());
       if (path === "/api/v1/owner/snapshot" && method === "GET") return json(200, await service.latestSnapshot());
+      // 数据总览页面：只读快照，按范围分区并标注来源与更新时间（内容口径来自 agent-query.js）。
+      if (path === "/api/v1/owner/dashboard" && method === "GET") return json(200, buildDashboard(await service.latestSnapshot(), service.now()));
       if (path === "/api/v1/owner/tasks" && method === "POST") {
         const { body } = await readBody(request, LIMITS.requestBytes);
         return json(202, await service.createTask(body));
