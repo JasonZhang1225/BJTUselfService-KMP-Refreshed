@@ -6,8 +6,6 @@ class BundledChangelogTest {
     @Test fun versionsRemainDistinctIncludingTestAndDebugBuilds() {
         val entries = BundledChangelog.entries
         assertEquals(entries.size, entries.map { it.tag }.distinct().size)
-        assertEquals("v2.0.2-fix", entries.first().tag)
-        assertEquals("2.0.2-fix", entries.first().label)
         assertTrue(entries.any { it.tag == "v2.0.1-KMP" })
         assertTrue(entries.any { it.tag == "v2.0.0-KMP" })
         assertTrue(entries.any { it.tag == "v1.8.6-KMP" })
@@ -25,8 +23,9 @@ class BundledChangelogTest {
     }
 
     @Test fun boldLeadInBecomesItemTitle() {
-        val latestFix = BundledChangelog.entries.first().sections.last().items.first()
-        assertEquals("修复因学校缺失中间证书导致的无法登录与同步问题，以及2.0.1修复时引入的Bug。", latestFix.title)
-        assertFalse(latestFix.body.startsWith("修复因学校缺失中间证书"))
+        val release = BundledChangelog.entries.single { it.tag == “v2.0.2-fix” }
+        val fix = release.sections.single { it.title == “修复” }.items.first()
+        assertEquals(“修复因学校缺失中间证书导致的无法登录与同步问题，以及2.0.1修复时的Bug。”, fix.title)
+        assertFalse(fix.body.startsWith(“修复因学校缺失中间证书”))
     }
 }

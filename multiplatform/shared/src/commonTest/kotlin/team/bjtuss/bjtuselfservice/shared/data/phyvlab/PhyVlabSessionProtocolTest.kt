@@ -1,6 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared.data.phyvlab
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -55,6 +58,8 @@ class PhyVlabSessionProtocolTest {
         assertEquals("lab-user", post.formFields["username"])
         assertEquals("lab-secret", post.formFields["password"])
         assertEquals("https://phyvlab.bjtu.edu.cn/", transport.requests.last().url)
+        // 登录页本来不需要验证码时，不产生任何 captcha_verify.php 请求。
+        assertTrue(transport.requests.none { it.url == VERIFY })
     }
 
     @Test
@@ -102,12 +107,117 @@ class PhyVlabSessionProtocolTest {
     }
 
     @Test
-    fun configuredAccountWithCaptchaDoesNotSendPasswordInBackground() = runBlocking {
+    fun configuredAccountWithCaptchaProbesSilentlyOnceAndNeverSendsPassword() = runBlocking {
         val transport = ProtocolQueueTransport(page(LOGIN, captchaLoginPage()))
         val protocol = PhyVlabSessionProtocol(transport) { Credentials("lab-user", "lab-secret") }
 
         assertEquals(PhyVlabSessionResult.CaptchaRequired, protocol.establishSession())
-        assertEquals(listOf(SchoolHttpMethod.GET), transport.requests.map { it.method })
+        assertEquals(listOf(LOGIN, VERIFY), transport.requests.map { it.url })
+        assertEquals(1, transport.requests.count { it.url == VERIFY })
+        assertTrue(transport.requests.none { "password" in it.formFields })
+    }
+
+    @Test
+    fun degradedSilentCaptchaPassSubmitsPasswordOnceWithLoginToken() = runBlocking {
+        val transport = ProtocolQueueTransport(
+            page(LOGIN, captchaLoginPage()),
+            page(VERIFY, """{"ok":true,"degraded":true,"msg":"验证服务不可达，已放行"}"""),
+            page(LOGIN, authenticatedHtml()),
+        )
+
+        val result = PhyVlabSessionProtocol(transport) { Credentials("lab-user", "lab-secret") }
+            .establishSession()
+
+        assertIs<PhyVlabSessionResult.Ready>(result)
+        assertEquals(listOf(LOGIN, VERIFY, LOGIN), transport.requests.map { it.url })
+        val probe = transport.requests[1]
+        assertEquals(SchoolHttpMethod.POST, probe.method)
+        assertEquals("application/json", probe.rawBodyContentType)
+        val fields = Json.parseToJsonElement(probe.rawBody!!.decodeToString()) as JsonObject
+        assertEquals(setOf("lot_number", "captcha_output", "pass_token", "gen_time"), fields.keys)
+        assertTrue(fields.values.all { it is JsonPrimitive && it.isString })
+        assertEquals("degraded-probe", (fields["captcha_output"] as JsonPrimitive).content)
+        val loginPost = transport.requests[2]
+        assertEquals("token-fixture", loginPost.formFields["logintoken"])
+        assertEquals("lab-secret", loginPost.formFields["password"])
+    }
+
+    @Test
+    fun silentCaptchaPassWithoutDegradedFieldStillPassesLikeTheLoginPage() = runBlocking {
+        val transport = ProtocolQueueTransport(
+            page(LOGIN, captchaLoginPage()),
+            page(VERIFY, """{"ok":true}"""),
+            page(LOGIN, authenticatedHtml()),
+        )
+
+        val result = PhyVlabSessionProtocol(transport) { Credentials("lab-user", "lab-secret") }
+            .establishSession()
+
+        assertIs<PhyVlabSessionResult.Ready>(result)
+        assertEquals(listOf(LOGIN, VERIFY, LOGIN), transport.requests.map { it.url })
+    }
+
+    @Test
+    fun rejectedSilentCaptchaFallsBackToManualPanelWithoutPasswordPost() = runBlocking {
+        val transport = ProtocolQueueTransport(
+            page(LOGIN, captchaLoginPage()),
+            page(VERIFY, """{"ok":false}"""),
+        )
+
+        val result = PhyVlabSessionProtocol(transport) { Credentials("lab-user", "lab-secret") }
+            .establishSession()
+
+        assertEquals(PhyVlabSessionResult.CaptchaRequired, result)
+        assertEquals(listOf(LOGIN, VERIFY), transport.requests.map { it.url })
+        assertTrue(transport.requests.none { "password" in it.formFields })
+    }
+
+    @Test
+    fun unreachableSilentCaptchaFallsBackToManualPanelInsteadOfCredentialFailure() = runBlocking {
+        val transport = ProtocolQueueTransport(page(LOGIN, captchaLoginPage())).apply {
+            failOnUrl = VERIFY
+        }
+
+        val result = PhyVlabSessionProtocol(transport) { Credentials("lab-user", "lab-secret") }
+            .establishSession()
+
+        assertEquals(PhyVlabSessionResult.CaptchaRequired, result)
+        assertEquals(listOf(LOGIN, VERIFY), transport.requests.map { it.url })
+        assertTrue(transport.requests.none { "password" in it.formFields })
+    }
+
+    @Test
+    fun manualLoginWithoutProofTriesTheSilentPassBeforeAskingTheUser() = runBlocking {
+        val isolated = ProtocolQueueTransport(
+            page(LOGIN, captchaLoginPage()),
+            page(VERIFY, """{"ok":true,"degraded":true}"""),
+            page(LOGIN, authenticatedHtml()),
+        ).apply {
+            cookies = listOf(SchoolSessionCookie("MoodleSession", "session-fixture", domain = "phyvlab.bjtu.edu.cn"))
+        }
+        val target = ProtocolQueueTransport().apply {
+            adoptionProbe = page(COURSES, authenticatedHtml())
+        }
+        val login = PhyVlabSessionProtocol(target).prepareManualLogin(isolated) {}
+
+        assertIs<PhyVlabSessionResult.Ready>(login.complete(Credentials("lab-user", "lab-secret")))
+        assertEquals(listOf(LOGIN, VERIFY, LOGIN), isolated.requests.map { it.url })
+        assertEquals(1, target.adoptionCount)
+    }
+
+    @Test
+    fun manualLoginWithoutProofReturnsCaptchaRequiredWhenTheProbeIsRejected() = runBlocking {
+        val isolated = ProtocolQueueTransport(
+            page(LOGIN, captchaLoginPage()),
+            page(VERIFY, """{"ok":false}"""),
+        )
+        val target = ProtocolQueueTransport()
+        val login = PhyVlabSessionProtocol(target).prepareManualLogin(isolated) {}
+
+        assertEquals(PhyVlabSessionResult.CaptchaRequired, login.complete(Credentials("lab-user", "lab-secret")))
+        assertEquals(listOf(LOGIN, VERIFY), isolated.requests.map { it.url })
+        assertTrue(isolated.requests.none { "password" in it.formFields })
+        assertEquals(0, target.adoptionCount)
     }
 
     @Test
@@ -175,7 +285,8 @@ class PhyVlabSessionProtocolTest {
         assertEquals(PhyVlabSessionResult.CaptchaRequired, protocol.establishSession())
         assertEquals(1, vault.clearCount)
         assertNull(vault.entry)
-        assertTrue(transport.requests.all { it.method == SchoolHttpMethod.GET })
+        // 只在登录页被判为需要验证码时静默打卡，从不提交密码。
+        assertTrue(transport.requests.none { "password" in it.formFields })
     }
 
     @Test
@@ -237,6 +348,26 @@ class PhyVlabSessionProtocolTest {
         assertEquals(PhyVlabRemoteFailure.PARSE, failed.reason)
     }
 
+    @Test
+    fun eachManualAttemptReloadsTheLoginPageForAFreshCaptchaId() = runBlocking {
+        val firstTransport = ProtocolQueueTransport(
+            page(LOGIN, captchaLoginPage().replace(CAPTCHA_ID, "1".repeat(32))),
+        )
+        val secondTransport = ProtocolQueueTransport(
+            page(LOGIN, captchaLoginPage().replace(CAPTCHA_ID, "2".repeat(32))),
+        )
+        val target = ProtocolQueueTransport()
+
+        val first = PhyVlabSessionProtocol(target).prepareManualLogin(firstTransport) {}
+        val second = PhyVlabSessionProtocol(target).prepareManualLogin(secondTransport) {}
+
+        // 手动流程每次都重新取登录页的 logintoken / captchaId，不复用自动路径的旧页面。
+        assertEquals("1".repeat(32), first.captchaId)
+        assertEquals("2".repeat(32), second.captchaId)
+        assertEquals(listOf(LOGIN), firstTransport.requests.map { it.url })
+        assertEquals(listOf(LOGIN), secondTransport.requests.map { it.url })
+    }
+
     private class SessionVault(var entry: Credentials? = null) : CredentialVault {
         var clearCount = 0
         override suspend fun save(credentials: Credentials) { entry = credentials }
@@ -250,7 +381,7 @@ class PhyVlabSessionProtocolTest {
 
     private fun captchaLoginPage() = loginPageHtml()
         .replace("</form>", "<div id='aliyun-captcha-element'></div></form>")
-        .replace("</body>", "<script>initAlicom4({captchaId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'})</script></body>")
+        .replace("</body>", "<script>initAlicom4({captchaId: '$CAPTCHA_ID'})</script></body>")
 
     private fun page(url: String, html: String) = SchoolHttpResponse(200, url, body = html.encodeToByteArray())
 
@@ -284,6 +415,7 @@ class PhyVlabSessionProtocolTest {
         const val LOGIN = "https://phyvlab.bjtu.edu.cn/login/index.php"
         const val VERIFY = "https://phyvlab.bjtu.edu.cn/login/captcha_verify.php"
         const val COURSES = "https://phyvlab.bjtu.edu.cn/my/courses.php"
+        const val CAPTCHA_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
 
     private class ProtocolQueueTransport(vararg responses: SchoolHttpResponse) : SchoolHttpTransport {
@@ -293,6 +425,7 @@ class PhyVlabSessionProtocolTest {
         var adoptionProbe: SchoolHttpResponse? = null
         var adoptionCount = 0
         var clearPhyVlabCalls = 0
+        var failOnUrl: String? = null
 
         override suspend fun sessionCookiesFor(url: String) = cookies
 
@@ -314,6 +447,7 @@ class PhyVlabSessionProtocolTest {
 
         override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse {
             requests += request
+            if (request.url == failOnUrl) error("fixture network failure")
             return queue.removeFirst()
         }
 

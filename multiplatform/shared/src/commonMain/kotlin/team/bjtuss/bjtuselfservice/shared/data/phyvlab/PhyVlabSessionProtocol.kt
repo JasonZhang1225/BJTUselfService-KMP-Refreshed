@@ -19,6 +19,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlin.time.Clock
 import team.bjtuss.bjtuselfservice.shared.network.KtorSchoolHttpTransport
 import team.bjtuss.bjtuselfservice.shared.network.schoolHttpEngineFactory
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
@@ -30,6 +32,7 @@ import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 internal val PHYVLAB_LOGIN_URL = "${SchoolEndpoints.PHYVLAB_ORIGIN}/login/index.php"
 private val PHYVLAB_HOME_URL = "${SchoolEndpoints.PHYVLAB_ORIGIN}/"
 private val PHYVLAB_COURSES_URL = "${SchoolEndpoints.PHYVLAB_ORIGIN}/my/courses.php"
+private val PHYVLAB_CAPTCHA_VERIFY_URL = "${SchoolEndpoints.PHYVLAB_ORIGIN}/login/captcha_verify.php"
 
 private const val PHYVLAB_HOST = "phyvlab.bjtu.edu.cn"
 
@@ -53,11 +56,33 @@ sealed interface PhyVlabSessionResult {
 }
 
 /**
+ * 物理在线人机验证策略。
+ *
+ * [SILENT_FIRST] 是给开发者的一键总闸：置 false 就整体回到“显示图片、用户点选”的人工面板，
+ * 它不替代每次登录按学校响应 `ok` 字段做的运行时判断，也不是用户可见设置。
+ */
+internal object PhyVlabCaptchaPolicy {
+    const val SILENT_FIRST = true
+}
+
+/** 静默打卡的结果；只用于本次自动尝试，不参与 [PhyVlabCaptchaProof] 的类型语义。 */
+internal sealed interface PhyVlabSilentCaptchaOutcome {
+    /** 学校放行；`degraded` 为 null 表示响应里没有该字段（页面 JS 只看 `ok === true`）。 */
+    data class Passed(val degraded: Boolean?) : PhyVlabSilentCaptchaOutcome
+
+    data class Rejected(val detail: String?) : PhyVlabSilentCaptchaOutcome
+
+    /** 非 2xx、非预期形状或网络异常：保守地退回人工面板，不当成凭证错误。 */
+    data class Unavailable(val detail: String?) : PhyVlabSilentCaptchaOutcome
+}
+
+/**
  * 物理在线 Moodle 会话。
  *
  * 学校统一身份认证迁移后，物理在线的 OAuth 回跳暂不可用，当前使用独立账号密码：
  * 已有 MoodleSession 时直接复用；否则取 `/login/index.php` 的 `form#login`（含 logintoken），
- * 旧版无验证码表单可直接提交；有点选验证码时，等待用户完成学校网页登录。
+ * 旧版无验证码表单可直接提交；有点选验证码时先静默打卡一次（学校当前对打卡内容降级放行），
+ * 只有本次响应 `ok === true` 才提交密码，否则退回“用户完成学校网页点选”的人工面板。
  *
  * 安全边界：只访问 phyvlab 的 HTTPS 443，跳转到任何其它主机、HTTP 或未知端口立即停止。
  * 凭据只由调用方从系统安全存储读出后传入，本类不保存、不记录。
@@ -131,13 +156,87 @@ class PhyVlabSessionProtocol(
                     return PhyVlabSessionResult.Failed(PhyVlabRemoteFailure.NETWORK, "saved-session-unconfirmed")
             }
         }
-        return submitLogin(loginPage, account).also {
+        return submitLoginWithSilentCaptcha(loginPage, account).also {
             if (it is PhyVlabSessionResult.Ready) {
                 activeSessionUsername = account.username
                 rememberCurrentSession(account.username)
             }
         }
     }
+
+    /**
+     * 登录页要求验证码时，先静默打卡一次，再决定走哪条路：
+     * 只有这一次响应 `ok === true` 才带着“已通过”标记提交密码（一次登录最多打卡一次、提交一次）；
+     * `ok !== true`、非 2xx 或网络异常都返回 [PhyVlabSessionResult.CaptchaRequired]，由人工面板兜底，
+     * 不记成密码错误，也不清掉已保存的会话。
+     */
+    private suspend fun submitLoginWithSilentCaptcha(
+        loginPage: SchoolHttpResponse,
+        account: Credentials,
+    ): PhyVlabSessionResult {
+        if (!PhyVlabCaptchaPolicy.SILENT_FIRST) return submitLogin(loginPage, account)
+        if (!parseOffMain { phyVlabLoginRequiresCaptcha(loginPage.bodyText()) }) {
+            return submitLogin(loginPage, account)
+        }
+        return when (trySilentCaptchaPass()) {
+            is PhyVlabSilentCaptchaOutcome.Passed -> submitLogin(loginPage, account, captchaVerified = true)
+            is PhyVlabSilentCaptchaOutcome.Rejected,
+            is PhyVlabSilentCaptchaOutcome.Unavailable,
+            -> PhyVlabSessionResult.CaptchaRequired
+        }
+    }
+
+    /**
+     * 用明显是占位的四字段 JSON 在**当前会话**里打卡。
+     *
+     * 学校当前对人机验证结果是降级放行（只要求本会话打过一次卡），是否放行完全由本次响应决定：
+     * 学校恢复真校验后 `ok === false`，这里自然退回人工面板，App 不用发版。
+     * 占位值只用于内部探测，不进入 [PhyVlabCaptchaProof]。
+     */
+    private suspend fun trySilentCaptchaPass(): PhyVlabSilentCaptchaOutcome {
+        val response = try {
+            transport.executeWithoutRedirects(
+                SchoolHttpRequest(
+                    method = SchoolHttpMethod.POST,
+                    url = PHYVLAB_CAPTCHA_VERIFY_URL,
+                    headers = mapOf("Referer" to PHYVLAB_LOGIN_URL, "Origin" to SchoolEndpoints.PHYVLAB_ORIGIN),
+                    rawBody = phyVlabSilentCaptchaBody().encodeToByteArray(),
+                    rawBodyContentType = "application/json",
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            phyVlabDebug("captcha_probe unavailable=exception")
+            return PhyVlabSilentCaptchaOutcome.Unavailable("exception")
+        }
+        val verdict = if (response.statusCode in 200..299) {
+            parseOffMain { parsePhyVlabSilentCaptchaVerdict(response.bodyText()) }
+        } else {
+            null
+        }
+        return when {
+            verdict == null -> {
+                phyVlabDebug("captcha_probe unavailable=status-${response.statusCode}")
+                PhyVlabSilentCaptchaOutcome.Unavailable("status-${response.statusCode}")
+            }
+            verdict.ok -> {
+                phyVlabDebug("captcha_probe ok=true degraded=${verdict.degraded?.toString() ?: "absent"}")
+                PhyVlabSilentCaptchaOutcome.Passed(verdict.degraded)
+            }
+            else -> {
+                phyVlabDebug("captcha_probe ok=false")
+                PhyVlabSilentCaptchaOutcome.Rejected("ok=false")
+            }
+        }
+    }
+
+    private fun phyVlabSilentCaptchaBody(): String = buildJsonObject {
+        put("lot_number", JsonPrimitive("0".repeat(32)))
+        put("captcha_output", JsonPrimitive("degraded-probe"))
+        put("pass_token", JsonPrimitive("0".repeat(64)))
+        put("gen_time", JsonPrimitive(Clock.System.now().epochSeconds.toString()))
+    }.toString()
 
     internal suspend fun rememberCurrentSession(username: String) {
         activeSessionUsername = username
@@ -215,7 +314,7 @@ class PhyVlabSessionProtocol(
             }
             loginPage = loadLoginPage()
         }
-        submitLogin(loginPage, account).also { result ->
+        submitLoginWithSilentCaptcha(loginPage, account).also { result ->
             if (result is PhyVlabSessionResult.Ready) activeSessionUsername = account.username
         }
     } catch (error: PhyVlabRemoteException) {
@@ -251,7 +350,9 @@ class PhyVlabSessionProtocol(
     internal suspend fun verifyConfiguration(account: Credentials): PhyVlabSessionResult {
         val attempt = prepareManualLogin()
         return try {
-            if (attempt.captchaId != null) PhyVlabSessionResult.CaptchaRequired else attempt.complete(account)
+            // 登录页要求验证码时，complete 内部先尝试一次静默打卡（与后台登录同一口径），
+            // 打卡被拒才返回 CaptchaRequired，由设置页弹人工点选面板。
+            attempt.complete(account)
         } finally {
             attempt.close()
         }
@@ -281,25 +382,35 @@ class PhyVlabSessionProtocol(
             return PhyVlabManualLogin(captchaId, close) { account, proof ->
                 try {
                     if (captchaId != null) {
-                        if (proof == null) return@PhyVlabManualLogin PhyVlabSessionResult.CaptchaRejected
-                        val verified = isolated.executeWithoutRedirects(
-                            SchoolHttpRequest(
-                                SchoolHttpMethod.POST,
-                                "${SchoolEndpoints.PHYVLAB_ORIGIN}/login/captcha_verify.php",
-                                headers = mapOf("Referer" to PHYVLAB_LOGIN_URL, "Origin" to SchoolEndpoints.PHYVLAB_ORIGIN),
-                                rawBody = proof.toJson().encodeToByteArray(),
-                                rawBodyContentType = "application/json",
-                            ),
-                        )
-                        val passed = verified.statusCode == 200 && parseOffMain {
-                            runCatching {
-                                val json = Json.parseToJsonElement(verified.bodyText()) as? JsonObject
-                                (json?.get("ok") as? JsonPrimitive)?.let { !it.isString && it.booleanOrNull == true } == true
-                            }.getOrDefault(false)
-                        }
-                        if (!passed) {
-                            return@PhyVlabManualLogin if (verified.statusCode == 200) PhyVlabSessionResult.CaptchaRejected
-                            else PhyVlabSessionResult.Failed(PhyVlabRemoteFailure.NETWORK)
+                        if (proof == null) {
+                            // 设置页“校验账号”没有真实点选结果：与后台登录同一口径，先尝试静默打卡，
+                            // 被拒或不可用时才把控制权交回人工面板。
+                            val silent = PhyVlabCaptchaPolicy.SILENT_FIRST &&
+                                protocol.trySilentCaptchaPass() is PhyVlabSilentCaptchaOutcome.Passed
+                            if (!silent) return@PhyVlabManualLogin PhyVlabSessionResult.CaptchaRequired
+                        } else {
+                            val verified = isolated.executeWithoutRedirects(
+                                SchoolHttpRequest(
+                                    SchoolHttpMethod.POST,
+                                    PHYVLAB_CAPTCHA_VERIFY_URL,
+                                    headers = mapOf(
+                                        "Referer" to PHYVLAB_LOGIN_URL,
+                                        "Origin" to SchoolEndpoints.PHYVLAB_ORIGIN,
+                                    ),
+                                    rawBody = proof.toJson().encodeToByteArray(),
+                                    rawBodyContentType = "application/json",
+                                ),
+                            )
+                            val passed = verified.statusCode == 200 && parseOffMain {
+                                runCatching {
+                                    val json = Json.parseToJsonElement(verified.bodyText()) as? JsonObject
+                                    (json?.get("ok") as? JsonPrimitive)?.let { !it.isString && it.booleanOrNull == true } == true
+                                }.getOrDefault(false)
+                            }
+                            if (!passed) {
+                                return@PhyVlabManualLogin if (verified.statusCode == 200) PhyVlabSessionResult.CaptchaRejected
+                                else PhyVlabSessionResult.Failed(PhyVlabRemoteFailure.NETWORK)
+                            }
                         }
                     }
                     when (val result = protocol.submitLogin(page, account, captchaVerified = captchaId != null)) {
@@ -534,6 +645,25 @@ internal class PhyVlabManualLogin(
         if (!submitted.tryLock()) return PhyVlabSessionResult.CaptchaRejected
         return submit(account, proof)
     }
+}
+
+/**
+ * 学校打卡接口的响应判定。放行口径与登录页 JS 完全一致：只看 `ok === true`；
+ * `degraded` 只用于日志与文案，不作为额外门槛（学校改字段名时不能误判成“需要人工”）。
+ */
+internal data class PhyVlabSilentCaptchaVerdict(
+    val ok: Boolean,
+    val degraded: Boolean?,
+    val message: String?,
+)
+
+internal fun parsePhyVlabSilentCaptchaVerdict(body: String): PhyVlabSilentCaptchaVerdict? {
+    if (body.length > 8192) return null
+    val json = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
+    val ok = (json["ok"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return null
+    val degraded = (json["degraded"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+    val message = (json["msg"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.take(120)
+    return PhyVlabSilentCaptchaVerdict(ok = ok, degraded = degraded, message = message)
 }
 
 internal class PhyVlabCaptchaProof private constructor(private val fields: JsonObject) {

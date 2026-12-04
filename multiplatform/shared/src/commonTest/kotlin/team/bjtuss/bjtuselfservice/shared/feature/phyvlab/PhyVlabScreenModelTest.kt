@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +35,8 @@ import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
+import team.bjtuss.bjtuselfservice.shared.network.SchoolSessionCookie
+import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 
 class PhyVlabScreenModelTest {
     @Test fun finalSubmissionRequiresPreparedFilesAndExplicitConfirmation() = runBlocking {
@@ -463,13 +466,17 @@ class PhyVlabScreenModelTest {
         try {
             assertEquals(PhyVlabAssignmentDetailResult.Failure(PhyVlabSyncFailure.CAPTCHA_REQUIRED), model.fetchDetailForAgent(activity(course, 7)))
             assertEquals(PhyVlabAttachmentResult.Failure(PhyVlabSyncFailure.CAPTCHA_REQUIRED), model.downloadAttachmentForAgent(attachment))
-            assertEquals(listOf(SchoolHttpMethod.GET), transport.methods)
+            // 登录页要求验证码时先静默打卡一次，被拒后再交给人工面板；仍然不发密码。
+            assertEquals(listOf(SchoolHttpMethod.GET, SchoolHttpMethod.POST), transport.methods)
             assertEquals(before, model.state.value)
         } finally {
             model.endAgentDetailBatch()
         }
         assertEquals(PhyVlabAttachmentResult.Failure(PhyVlabSyncFailure.CAPTCHA_REQUIRED), model.downloadAttachmentForAgent(attachment))
-        assertEquals(listOf(SchoolHttpMethod.GET, SchoolHttpMethod.GET), transport.methods)
+        assertEquals(
+            listOf(SchoolHttpMethod.GET, SchoolHttpMethod.POST, SchoolHttpMethod.GET, SchoolHttpMethod.POST),
+            transport.methods,
+        )
     }
 
     @Test
@@ -487,7 +494,192 @@ class PhyVlabScreenModelTest {
 
         assertEquals(PhyVlabAttachmentResult.Failure(PhyVlabSyncFailure.CAPTCHA_REQUIRED), model.downloadAttachmentForAgent(attachment))
         assertEquals(1, downloads)
-        assertEquals(listOf(SchoolHttpMethod.GET, SchoolHttpMethod.GET), transport.methods)
+        assertEquals(
+            listOf(SchoolHttpMethod.GET, SchoolHttpMethod.GET, SchoolHttpMethod.POST),
+            transport.methods,
+        )
+    }
+
+    @Test
+    fun rejectedSilentCaptchaLeavesTheManualEntryAvailable() = runBlocking {
+        val transport = CaptchaLoginTransport(verifyResponse = """{"ok":false}""")
+        val model = PhyVlabScreenModel(
+            FailingRepository,
+            PhyVlabSessionProtocol(transport) { Credentials("test-user", "test-password") },
+        )
+
+        model.refresh()
+
+        assertTrue(model.state.value.accountLoginRequired)
+        assertTrue(model.state.value.captchaRequired)
+        // WaitingManual：自动打卡被拒后，手动入口仍然可用。
+        assertTrue(model.state.value.manualCaptchaAvailable)
+        assertTrue(transport.requests.none { "password" in it.formFields })
+        assertEquals(1, transport.requests.count { it.url == CAPTCHA_VERIFY })
+    }
+
+    @Test
+    fun automaticNetworkFailureStillKeepsTheManualCaptchaEntry() = runBlocking {
+        val model = PhyVlabScreenModel(
+            FailingRepository,
+            PhyVlabSessionProtocol(UnavailableTransport) { Credentials("test-user", "test-password") },
+        )
+
+        model.refresh()
+
+        assertEquals(PhyVlabSyncFailure.NETWORK, model.state.value.failure)
+        assertTrue(model.state.value.manualCaptchaAvailable)
+    }
+
+    @Test
+    fun expiredSessionFailureStillKeepsTheManualCaptchaEntry() = runBlocking {
+        val model = PhyVlabScreenModel(
+            FailingRepository,
+            PhyVlabSessionProtocol(PlainLoginTransport) { Credentials("test-user", "test-password") },
+        )
+
+        model.refresh()
+
+        assertEquals(PhyVlabSyncFailure.SESSION_EXPIRED, model.state.value.failure)
+        assertTrue(model.state.value.accountLoginRequired)
+        assertTrue(model.state.value.manualCaptchaAvailable)
+    }
+
+    @Test
+    fun manualLoginSuccessClearsFailureStateAndRemembersTheSession() = runBlocking {
+        val vault = RecordingSessionVault()
+        val model = PhyVlabScreenModel(
+            FailingRepository,
+            PhyVlabSessionProtocol(SessionCookieTransport(), vault),
+        )
+        model.manualCredentialsRejected()
+        assertTrue(model.state.value.manualCaptchaAvailable)
+
+        assertTrue(model.manualLoginSucceeded("fixture-lab"))
+
+        assertFalse(model.state.value.accountLoginRequired)
+        assertFalse(model.state.value.accountRejected)
+        assertFalse(model.state.value.captchaRequired)
+        assertFalse(model.state.value.manualCaptchaAvailable)
+        assertNull(model.state.value.failure)
+        assertEquals("fixture-lab", vault.entry?.username)
+    }
+
+    @Test
+    fun manualLoginWaitsUntilTheAutomaticAttemptReleasesTheSessionMutex() = runBlocking {
+        val firstEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val methods = mutableListOf<SchoolHttpMethod>()
+        val gated = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
+                methods += request.method
+                firstEntered.complete(Unit)
+                releaseFirst.await()
+                return SchoolHttpResponse(200, CAPTCHA_LOGIN, body = CAPTCHA_LOGIN_HTML.encodeToByteArray())
+            }
+
+            override fun clearSession() = Unit
+        }
+        val model = PhyVlabScreenModel(
+            FailingRepository,
+            PhyVlabSessionProtocol(gated) { Credentials("test-user", "test-password") },
+        )
+        val auto = async { model.refresh() }
+        withTimeout(5_000) { firstEntered.await() }
+
+        val manualEntered = CompletableDeferred<Unit>()
+        val manual = async {
+            model.awaitAutoLoginIdle()
+            manualEntered.complete(Unit)
+        }
+        yield()
+        // 自动流程还握着登录互斥锁：手动入口必须先等它结束，不能并发 submitLogin。
+        assertFalse(manualEntered.isCompleted)
+
+        releaseFirst.complete(Unit)
+        withTimeout(5_000) { auto.await(); manual.await() }
+        assertTrue(manualEntered.isCompleted)
+        // 自动流程只做一次登录页读取与一次静默打卡，没有并发的第二次密码提交。
+        assertEquals(listOf(SchoolHttpMethod.GET, SchoolHttpMethod.POST), methods)
+    }
+
+    private class RecordingSessionVault : CredentialVault {
+        var entry: Credentials? = null
+
+        override suspend fun save(credentials: Credentials) {
+            entry = credentials
+        }
+
+        override suspend fun load(): Credentials? = entry
+
+        override suspend fun clear() {
+            entry = null
+        }
+    }
+
+    private class SessionCookieTransport : SchoolHttpTransport {
+        override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse = SchoolHttpResponse(
+            statusCode = 200,
+            finalUrl = CAPTCHA_LOGIN,
+            body = "<a href=\"/login/logout.php\">退出登录</a>".encodeToByteArray(),
+        )
+
+        override suspend fun sessionCookiesFor(url: String): List<SchoolSessionCookie> =
+            listOf(SchoolSessionCookie("MoodleSession", "session-fixture", domain = "phyvlab.bjtu.edu.cn"))
+
+        override fun clearSession() = Unit
+    }
+
+    private class CaptchaLoginTransport(private val verifyResponse: String) : SchoolHttpTransport {
+        val requests = mutableListOf<SchoolHttpRequest>()
+
+        override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
+            requests += request
+            return if (request.url == CAPTCHA_VERIFY) {
+                SchoolHttpResponse(200, request.url, body = verifyResponse.encodeToByteArray())
+            } else {
+                SchoolHttpResponse(200, CAPTCHA_LOGIN, body = CAPTCHA_LOGIN_HTML.encodeToByteArray())
+            }
+        }
+
+        override fun clearSession() = Unit
+    }
+
+    private object PlainLoginTransport : SchoolHttpTransport {
+        override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse = SchoolHttpResponse(
+            statusCode = 200,
+            finalUrl = CAPTCHA_LOGIN,
+            body = PLAIN_LOGIN_HTML.encodeToByteArray(),
+        )
+
+        override fun clearSession() = Unit
+    }
+
+    private companion object {
+        const val CAPTCHA_LOGIN = "https://phyvlab.bjtu.edu.cn/login/index.php"
+        const val CAPTCHA_VERIFY = "https://phyvlab.bjtu.edu.cn/login/captcha_verify.php"
+        val PLAIN_LOGIN_HTML = """
+            <html><body>
+              <form action="https://phyvlab.bjtu.edu.cn/login/index.php" method="post" id="login">
+                <input id="anchor" type="hidden" name="anchor" value="">
+                <input type="hidden" name="logintoken" value="token-fixture">
+                <input type="text" name="username" id="username">
+                <input type="password" name="password" id="password">
+              </form>
+            </body></html>
+        """.trimIndent()
+        val CAPTCHA_LOGIN_HTML = """
+            <html><body>
+              <form action="https://phyvlab.bjtu.edu.cn/login/index.php" method="post" id="login">
+                <input id="anchor" type="hidden" name="anchor" value="">
+                <input type="hidden" name="logintoken" value="token-fixture">
+                <input type="text" name="username" id="username">
+                <input type="password" name="password" id="password">
+                <div id="aliyun-captcha-element"></div>
+              </form>
+              <script>initAlicom4({captchaId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'})</script>
+            </body></html>
+        """.trimIndent()
     }
 
     private class AgentLoginTransport(private val authenticatedOnce: Boolean = false) : SchoolHttpTransport {
