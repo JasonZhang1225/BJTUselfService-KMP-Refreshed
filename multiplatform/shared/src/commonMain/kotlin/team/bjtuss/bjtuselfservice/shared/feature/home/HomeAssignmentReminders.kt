@@ -22,10 +22,12 @@ internal fun filterHomeAssignmentReminders(
     val discounts = agenda.dueSoonDiscountEvents.filter {
         it.reminderCompletionKey(assignments) !in completedKeys
     }
+    val manual = agenda.dueSoonManual.filter { it.completionKey() !in completedKeys }
     return if (
         homework.size == agenda.dueSoonHomework.size &&
         events.size == agenda.dueSoonEvents.size &&
-        discounts.size == agenda.dueSoonDiscountEvents.size
+        discounts.size == agenda.dueSoonDiscountEvents.size &&
+        manual.size == agenda.dueSoonManual.size
     ) {
         agenda
     } else {
@@ -33,6 +35,7 @@ internal fun filterHomeAssignmentReminders(
             dueSoonHomework = homework,
             dueSoonEvents = events,
             dueSoonDiscountEvents = discounts,
+            dueSoonManual = manual,
         )
     }
 }

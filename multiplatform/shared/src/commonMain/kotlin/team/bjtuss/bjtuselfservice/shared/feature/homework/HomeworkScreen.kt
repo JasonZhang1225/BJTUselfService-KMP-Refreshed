@@ -32,6 +32,10 @@ import team.bjtuss.bjtuselfservice.shared.feature.assignment.ignoredAssignmentsS
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.partitionIgnoredAssignments
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.rememberIgnoredSectionExpanded
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.completionKey
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentActions
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentCard
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentLoadError
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceLoadingState
 
 import androidx.compose.foundation.Canvas
@@ -147,6 +151,11 @@ fun HomeworkWorkspace(
     onOpenDetail: () -> Unit,
     modifier: Modifier,
     search: PageSearchState? = null,
+    /** 未开启聚合时，本机手动作业直接列在课程作业之后。 */
+    manualAssignments: List<ManualAssignment> = emptyList(),
+    manualActions: ManualAssignmentActions? = null,
+    manualLoadFailed: Boolean = false,
+    onRetryManual: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     // 附件下载/上传状态与详情二级页共用同一套实现，见 HomeworkTransferState。
@@ -180,6 +189,9 @@ fun HomeworkWorkspace(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         AssignmentCompletionFeedback()
+        if ((expanded || LocalTopBarClearance.current <= 0.dp) && manualLoadFailed) {
+            ManualAssignmentLoadError(onRetry = onRetryManual)
+        }
         // 宽屏有独立列表/详情两栏，提示留在工作区顶部；紧凑端则放进
         // 同一个 LazyColumn，随作业列表一起滚动，避免红色 banner 固定遮挡正文。
         if ((expanded || state.homework.isEmpty()) && legacyWarningVisible) {
@@ -202,10 +214,10 @@ fun HomeworkWorkspace(
 
         when {
             // 短内容（加载/空）不滚动：留在栏下，老起笔位置（外层已无占位，这里补回）。
-            state.isLoading && state.homework.isEmpty() -> Box(
+            state.isLoading && state.homework.isEmpty() && manualAssignments.isEmpty() -> Box(
                 Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
             ) { HomeworkLoadingState() }
-            state.homework.isEmpty() -> Box(
+            state.homework.isEmpty() && manualAssignments.isEmpty() -> Box(
                 Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
             ) { HomeworkEmptyState(onRefresh) }
             else -> {
@@ -218,7 +230,7 @@ fun HomeworkWorkspace(
                             onOpenFilter = { showFilterSheet = true },
                         )
                     }
-                    if (displayedHomework.isEmpty() && (searchActive || ignoredHomework.isEmpty())) {
+                    if (displayedHomework.isEmpty() && manualAssignments.isEmpty() && (searchActive || ignoredHomework.isEmpty())) {
                         if (searchActive) {
                             PageSearchEmptyState(query, hint = "搜索课程名或作业标题")
                         } else {
@@ -240,6 +252,8 @@ fun HomeworkWorkspace(
                         ) {
                             HomeworkList(
                                 homework = displayedHomework,
+                                manualAssignments = if (searchActive) emptyList() else manualAssignments,
+                                manualActions = manualActions,
                                 ignored = if (searchActive) emptyList() else ignoredHomework,
                                 selectedKey = state.selectedHomeworkKey,
                                 sortOrder = state.sortOrder,
@@ -296,6 +310,10 @@ fun HomeworkWorkspace(
                             onOpenDetail()
                         },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
+                        manualAssignments = if (searchActive) emptyList() else manualAssignments,
+                        manualActions = manualActions,
+                        manualLoadFailed = manualLoadFailed,
+                        onRetryManual = onRetryManual,
                     )
                 }
             }
@@ -851,6 +869,10 @@ private fun CourseFilterRow(title: String, selected: Boolean, onClick: () -> Uni
 private fun HomeworkScrollableContent(
     state: HomeworkUiState,
     displayed: List<Homework>,
+    manualAssignments: List<ManualAssignment>,
+    manualActions: ManualAssignmentActions?,
+    manualLoadFailed: Boolean,
+    onRetryManual: () -> Unit,
     ignored: List<Homework>,
     searchActive: Boolean,
     query: String,
@@ -905,6 +927,9 @@ private fun HomeworkScrollableContent(
                         }
                     }
                 }
+                if (manualLoadFailed && topClearance > 0.dp) {
+                    item(key = "homework-manual-error") { Box(Modifier.animateItem()) { ManualAssignmentLoadError(onRetryManual) } }
+                }
                 if (legacyWarningVisible) {
                     item(key = "homework-legacy-warning") {
                         Box(Modifier.animateItem()) { LegacySmartTransportWarning(onDismiss = onDismissLegacyWarning) }
@@ -913,7 +938,8 @@ private fun HomeworkScrollableContent(
                 item(key = "homework-summary") {
                     Box(Modifier.animateItem()) { HomeworkSummary(state = state, visible = displayed, onOpenFilter = onOpenFilter) }
                 }
-                if (displayed.isEmpty()) {
+                manualItems(manualAssignments, manualActions)
+                if (displayed.isEmpty() && manualAssignments.isEmpty()) {
                     item(key = "homework-empty") {
                         Column(
                             modifier = Modifier
@@ -986,6 +1012,8 @@ internal fun HomeworkCard(
 @Composable
 private fun HomeworkList(
     homework: List<Homework>,
+    manualAssignments: List<ManualAssignment>,
+    manualActions: ManualAssignmentActions?,
     ignored: List<Homework>,
     selectedKey: String?,
     sortOrder: HomeworkSortOrder,
@@ -1013,10 +1041,20 @@ private fun HomeworkList(
                     )
                 }
             }
+            manualItems(manualAssignments, manualActions)
             ignoredAssignmentsSection(ignored, ignoredExpanded, { ignoredExpanded = !ignoredExpanded }, Homework::stableKey) { item ->
                 HomeworkCard(item = item, selected = item.stableKey() == selectedKey, onOpen = onOpen)
             }
         }
+    }
+}
+
+/** 手动作业卡片；两处作业列表共用。 */
+private fun androidx.compose.foundation.lazy.LazyListScope.manualItems(
+    items: List<ManualAssignment>, actions: ManualAssignmentActions?,
+) {
+    items(items, key = { "manual:" + it.id }) { item ->
+        Box(Modifier.animateItem()) { ManualAssignmentCard(item, actions) }
     }
 }
 

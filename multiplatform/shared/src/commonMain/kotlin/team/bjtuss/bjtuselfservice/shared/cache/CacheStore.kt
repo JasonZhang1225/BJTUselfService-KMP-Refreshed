@@ -1,7 +1,12 @@
 package team.bjtuss.bjtuselfservice.shared.cache
 
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
+import app.cash.sqldelight.Query
 import app.cash.sqldelight.db.SqlDriver
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import app.cash.sqldelight.db.QueryResult
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
@@ -325,6 +330,15 @@ class CacheStore(
     /** Default reads omit tombstones. Synchronization can inspect the per-row base revision. */
     fun manualAssignments(accountScope: String): List<ManualAssignment> =
         queries.selectManualAssignments(protectedAccountScope(accountScope), 0L).executeAsList().map { it.manualState().visibleItem }
+
+    /** Subscribe before the initial read so local edits and committed merges cannot be missed. */
+    internal fun manualAssignmentInvalidations(accountScope: String): Flow<Unit> = callbackFlow {
+        val query = queries.selectManualAssignments(protectedAccountScope(accountScope), 0L)
+        val listener = Query.Listener { trySend(Unit) }
+        query.addListener(listener)
+        trySend(Unit)
+        awaitClose { query.removeListener(listener) }
+    }.conflate()
 
     fun manualAssignmentStates(accountScope: String): List<ManualAssignmentState> =
         manualAssignmentStatesInScope(protectedAccountScope(accountScope))

@@ -23,3 +23,12 @@ internal expect fun IosCompactDatePicker(
     onDateSelected: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 )
+
+/** UIKit's compact date/time control, always presenting the school time zone. */
+@Composable
+internal expect fun IosCompactSchoolDateTimePicker(
+    selectedEpoch: Long,
+    enabled: Boolean,
+    onDeadlineSelected: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+)

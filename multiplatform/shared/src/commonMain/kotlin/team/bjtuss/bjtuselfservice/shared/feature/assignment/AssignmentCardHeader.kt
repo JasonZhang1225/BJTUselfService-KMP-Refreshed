@@ -41,13 +41,13 @@ internal fun AssignmentCardHeader(course: String, title: String, submitted: Bool
 internal fun AssignmentSourceBadge(source: AssignmentSource) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val colors = when (source) {
-        AssignmentSource.MANUAL -> return
+        AssignmentSource.MANUAL -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         AssignmentSource.COURSE_PLATFORM -> if (dark) Color(0xFF143B66) to Color(0xFFAFD1FF) else Color(0xFFDFEDFF) to Color(0xFF22548D)
         AssignmentSource.PHYVLAB -> if (dark) Color(0xFF4B285F) to Color(0xFFE8BCFF) else Color(0xFFF0E2F8) to Color(0xFF6B3787)
         AssignmentSource.CITEL -> if (dark) Color(0xFF154A49) to Color(0xFFA1E3DE) else Color(0xFFDDF3EF) to Color(0xFF23645F)
     }
     Surface(shape = RoundedCornerShape(999.dp), color = colors.first, contentColor = colors.second) {
-        Text(source.label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        Text(source.displayLabel, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

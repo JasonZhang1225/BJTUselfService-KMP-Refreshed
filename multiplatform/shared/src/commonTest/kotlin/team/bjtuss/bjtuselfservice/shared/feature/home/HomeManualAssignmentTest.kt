@@ -1,0 +1,71 @@
+package team.bjtuss.bjtuselfservice.shared.feature.home
+
+import kotlin.test.*
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeKind
+import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgenda
+import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
+import team.bjtuss.bjtuselfservice.shared.domain.home.buildHomeAgenda
+import team.bjtuss.bjtuselfservice.shared.domain.home.toHomeChangeRecord
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentForm
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.aggregateAssignments
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.completionKey
+
+class HomeManualAssignmentTest {
+    private val zone = TimeZone.UTC
+    private val now = LocalDateTime(2026, 12, 18, 10, 0)
+    private val seconds = now.toInstant(zone).epochSeconds
+    private var seq = 0
+    private fun item(title: String, dueInHours: Long) =
+        manualItem(title = title, due = seconds + dueInHours * 3600, id = "manual_item_%04d".format(++seq))
+
+    @Test fun manualItemsJoinThe48HourWindowAndSortedByDeadline() {
+        val agenda = buildHomeAgenda(emptyList(), emptyList(), now.date, now, zone, emptyList(), nowInstant = now.toInstant(zone),
+            manualAssignments = listOf(item("过期", -1), item("刚好49小时", 49), item("48小时内", 47), item("即将", 1)))
+        assertEquals(listOf("即将", "48小时内"), agenda.dueSoonManual.map { it.title })
+        // 周日程按日期归入每一天，不受 48 小时窗口限制；00:00 截止归前一天。
+        assertEquals(listOf("过期", "即将", "48小时内", "刚好49小时"),
+            agenda.days.sortedBy { it.date }.flatMap { it.manualDue }.map { it.title })
+        assertEquals(4, agenda.days.sumOf { it.eventCount })
+    }
+
+    @Test fun manualReminderHidesOnceMarkedCompleted() {
+        val manual = item("阅读", 3)
+        val assignments = aggregateAssignments(emptyList(), emptyList(), emptyList(), zone, listOf(manual))
+        val key = assignments.single().completionKey()!!
+        assertEquals("manual:${manual.id}", assignments.single().key)
+        assertEquals("手动添加", assignments.single().source.displayLabel)
+        assertEquals("手动", assignments.single().source.label, "Agent 契约的来源名保持不变")
+        val agenda: HomeAgenda = buildHomeAgenda(emptyList(), emptyList(), now.date, now, zone, emptyList(),
+            manualAssignments = listOf(manual), nowInstant = now.toInstant(zone))
+        assertEquals(1, filterHomeAssignmentReminders(agenda, assignments, emptySet()).dueSoonManual.size)
+        assertEquals(0, filterHomeAssignmentReminders(agenda, assignments, setOf(key)).dueSoonManual.size)
+    }
+
+    @Test fun changeRecordsShowAddEditDeleteAndConflict() {
+        val before = item("阅读", 24)
+        val added = ManualAssignmentChange(null, before).toHomeChangeRecord()
+        assertEquals(HomeChangeDomain.MANUAL_ASSIGNMENT, added.domain)
+        assertEquals(DataChangeKind.ADDED, added.kind)
+        val edited = ManualAssignmentChange(before, before.copy(title = "阅读 -1")).toHomeChangeRecord()
+        assertEquals(DataChangeKind.MODIFIED, edited.kind)
+        assertEquals(listOf("标题"), edited.visibleFields().map { it.label })
+        val removed = ManualAssignmentChange(before, null).toHomeChangeRecord()
+        assertEquals(DataChangeKind.DELETED, removed.kind)
+        val conflict = ManualAssignmentChange(before, before.copy(project = "云端内容"), conflictWithId = before.id).toHomeChangeRecord()
+        assertTrue(conflict.visibleFields().any { it.label == "同步冲突" && it.after == "已保留冲突副本" })
+    }
+
+    @Test fun emptyCourseNamesSortTogetherInAssignmentFilters() {
+        val other = manualItem(title = "其他课程作业", course = -1 to "", due = seconds + 3600)
+        val filtered = filterAggregateAssignments(
+            aggregateAssignments(emptyList(), emptyList(), emptyList(), zone, listOf(other)), AggregateAssignmentFilters(), seconds)
+        assertEquals(listOf(other.title), filtered.map { it.manual?.title })
+        assertTrue(assignmentMatchesSearch(filtered.single(), "手动添加"))
+        assertTrue(assignmentMatchesSearch(filtered.single(), "其他课程作业"))
+    }
+}

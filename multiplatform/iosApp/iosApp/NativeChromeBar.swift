@@ -220,6 +220,7 @@ final class NativeChromeBinding {
                 return "calendar.badge.plus"
             }
             if label.contains("导出") { return "square.and.arrow.up" }
+            if label == "添加作业" { return "plus" }
             return "ellipsis.circle"
         case .status:
             if label.contains("失败") || label.contains("错误") {

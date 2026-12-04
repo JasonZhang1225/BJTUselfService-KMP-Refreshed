@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.feature.presentation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentUiState
 import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelState
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleUiState
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleUiState
@@ -30,13 +31,14 @@ internal class PresentationSources(
     val library: StateFlow<LibraryUiState> = MutableStateFlow(LibraryUiState()),
     val entryLoggingIn: StateFlow<Boolean> = MutableStateFlow(false),
     val recoveryInProgress: StateFlow<Boolean> = MutableStateFlow(false),
+    val manualAssignments: StateFlow<ManualAssignmentUiState> = MutableStateFlow(ManualAssignmentUiState()),
 ) {
     fun snapshot() = PresentationInputs(settings.value, grades.value, courses.value, exams.value, homework.value,
         phyVlab.value, citel.value, physicsLab.value, physicsDemo.value, home.value, library.value,
-        entryLoggingIn.value, recoveryInProgress.value)
+        entryLoggingIn.value, recoveryInProgress.value, manualAssignments.value)
 
     val changes: List<StateFlow<*>> = listOf(settings, grades, courses, exams, homework, phyVlab, citel,
-        physicsLab, physicsDemo, home, library, entryLoggingIn, recoveryInProgress)
+        physicsLab, physicsDemo, home, library, entryLoggingIn, recoveryInProgress, manualAssignments)
 }
 
 internal data class PresentationInputs(
@@ -53,4 +55,5 @@ internal data class PresentationInputs(
     val libraryState: LibraryUiState = LibraryUiState(),
     val entryLoggingIn: Boolean = false,
     val recoveryInProgress: Boolean = false,
+    val manualAssignmentState: ManualAssignmentUiState = ManualAssignmentUiState(),
 )
