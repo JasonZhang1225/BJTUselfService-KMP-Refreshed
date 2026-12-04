@@ -71,4 +71,8 @@ internal actual fun platformColorScheme(
     return if (darkTheme) DarkColors else LightColors
 }
 
-actual fun platformSupportsDynamicColor(): Boolean = true
+actual fun platformSupportsDynamicColor(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+internal actual fun publishPlatformHostBackground(paletteId: String?, increasedContrast: Boolean) {
+    // Android 窗口底色由 Compose Surface 铺满，没有需要同步的预绘制宿主底色。
+}

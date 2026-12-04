@@ -24,7 +24,7 @@ private final class LiquidGlassShellController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(appBackgroundColor)
+        applyHostBackground(view)
         let root = runtimeOwner.mainViewController(
             onAuthenticatedSessionChanged: { [weak self] session in
                 self?.handle(session: session)

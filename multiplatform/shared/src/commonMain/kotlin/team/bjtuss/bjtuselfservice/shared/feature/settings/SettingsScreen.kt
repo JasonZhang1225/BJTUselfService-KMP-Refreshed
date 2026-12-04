@@ -58,6 +58,7 @@ import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.platformSupportsDynamicColor
+import team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.ReleaseNoteBlock
 import team.bjtuss.bjtuselfservice.shared.update.annotatedInlineMarkdown
@@ -267,39 +268,17 @@ fun SettingsWorkspace(
         // 电脑端的开机启动、静默启动与托盘：属于 App 本身的设置，不放在插件页里。
         LocalAppStartupHost.current?.let { StartupSection(it, LocalRemoteAgentController.current) }
 
-        // 动态取色设置仅用于支持此能力的平台。
-        if (platformSupportsDynamicColor()) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("动态取色", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "打开后使用系统壁纸颜色（Material You）；关闭则使用应用默认配色。浅色/深色仍跟随系统。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "动态取色",
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = state.preferences.dynamicColor,
-                            onCheckedChange = model::setDynamicColor,
-                        )
-                    }
-                    if (state.saveFailed) {
-                        Feedback("设置保存失败，请重试。", true, model::dismissFeedback)
-                    }
-                }
-            }
+        // 外观：色卡全部平台可选；「壁纸取色」只在支持的平台（Android 12+）出现。
+        AppearancePaletteCard(
+            paletteId = state.preferences.paletteId,
+            dynamicColorEnabled = state.preferences.dynamicColor,
+            wallpaperColorAvailable = platformSupportsDynamicColor(),
+            increasedContrast = rememberPlatformIncreasedContrast(),
+            onSelectWallpaperColor = model::setWallpaperColor,
+            onSelectPalette = model::setPalette,
+        )
+        if (state.saveFailed) {
+            Feedback("设置保存失败，请重试。", true, model::dismissFeedback)
         }
 
         VersionAndProjectCard(

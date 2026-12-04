@@ -6,7 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = Color(0xFF385885),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFD7E4F8),
@@ -16,7 +16,7 @@ private val LightColors = lightColorScheme(
     background = Color(0xFFF4F5F9),
 )
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = Color(0xFFA9C7F2),
     onPrimary = Color(0xFF0B2F55),
     primaryContainer = Color(0xFF25466E),
@@ -26,7 +26,7 @@ private val DarkColors = darkColorScheme(
     background = Color(0xFF101216),
 )
 
-private val HighContrastLightColors = LightColors.copy(
+internal val HighContrastLightColors = LightColors.copy(
     primary = Color(0xFF163E72),
     onPrimary = Color.White,
     onBackground = Color.Black,
@@ -36,7 +36,7 @@ private val HighContrastLightColors = LightColors.copy(
     outlineVariant = Color(0xFF626A76),
 )
 
-private val HighContrastDarkColors = DarkColors.copy(
+internal val HighContrastDarkColors = DarkColors.copy(
     primary = Color(0xFFC6DCFF),
     onPrimary = Color(0xFF001D3A),
     onBackground = Color.White,
@@ -62,3 +62,7 @@ internal actual fun platformColorScheme(
 }
 
 actual fun platformSupportsDynamicColor(): Boolean = false
+
+internal actual fun publishPlatformHostBackground(paletteId: String?, increasedContrast: Boolean) {
+    // 桌面窗口底色由 Compose Surface 铺满，没有需要同步的预绘制宿主底色。
+}

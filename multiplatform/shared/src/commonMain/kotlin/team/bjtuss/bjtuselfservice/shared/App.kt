@@ -14,6 +14,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.Density
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStoreHandle
 import team.bjtuss.bjtuselfservice.shared.feature.shell.NativeHostState
+import team.bjtuss.bjtuselfservice.shared.feature.theme.resolveColorScheme
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalNativeSheetPresenter
 import team.bjtuss.bjtuselfservice.shared.feature.shell.NativeSheetPresenter
@@ -96,6 +98,7 @@ fun App(
     PlatformAppTheme(
         useDarkTheme = useDarkTheme,
         dynamicColorEnabled = appPreferences.dynamicColor,
+        paletteId = appPreferences.paletteId,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -160,6 +163,7 @@ fun AuthenticatedDestinationApp(
     PlatformAppTheme(
         useDarkTheme = isSystemInDarkTheme(),
         dynamicColorEnabled = settingsState.preferences.dynamicColor,
+        paletteId = settingsState.preferences.paletteId,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -200,6 +204,7 @@ fun AuthenticatedDestinationApp(
 internal fun PlatformAppTheme(
     useDarkTheme: Boolean,
     dynamicColorEnabled: Boolean,
+    paletteId: String? = null,
     content: @Composable (effectiveFontScale: Float) -> Unit,
 ) {
     val systemDensity = LocalDensity.current
@@ -207,11 +212,14 @@ internal fun PlatformAppTheme(
     val increasedContrast = rememberPlatformIncreasedContrast()
     val reduceMotion = rememberPlatformReduceMotion()
     val reduceTransparency = rememberPlatformReduceTransparency()
-    val colorScheme = platformColorScheme(
+    val colorScheme = resolveColorScheme(
+        paletteId = paletteId,
         darkTheme = useDarkTheme,
         dynamicColorEnabled = dynamicColorEnabled,
         increasedContrast = increasedContrast,
     )
+    // iOS 宿主在 Compose 首帧之前先画底色，顶栏玻璃色调也取自它；换色卡后要同步。
+    SideEffect { publishPlatformHostBackground(paletteId, increasedContrast) }
     CompositionLocalProvider(
         LocalDensity provides Density(systemDensity.density, effectiveFontScale),
         LocalReduceMotion provides reduceMotion,

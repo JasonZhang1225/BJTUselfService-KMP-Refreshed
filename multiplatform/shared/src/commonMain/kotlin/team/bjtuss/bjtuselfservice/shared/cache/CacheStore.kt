@@ -27,6 +27,8 @@ data class AppPreferences(
     val updateSource: UpdateSource = UpdateSource.AUTO,
     val updatePostponedUntilMillis: Long = 0L,
     val dynamicColor: Boolean = true,
+    /** 外观：选中的莫奈色卡 id；null = 平台默认配色（Android 上配合 [dynamicColor] 为壁纸取色）。 */
+    val paletteId: String? = null,
     val theme: String = "System",
     val showPhyVlabInBottomNav: Boolean = true,
     val bottomNavigationItems: List<String>? = null,
@@ -484,6 +486,7 @@ class CacheStore(
         updateSource = UpdateSource.fromSetting(setting(SettingKey.UPDATE_SOURCE)),
         updatePostponedUntilMillis = setting(SettingKey.UPDATE_POSTPONED_UNTIL)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
         dynamicColor = booleanSetting(SettingKey.DYNAMIC_COLOR, true),
+        paletteId = setting(SettingKey.PALETTE_ID)?.takeIf(String::isNotBlank),
         theme = setting(SettingKey.THEME)?.takeIf(String::isNotBlank) ?: "System",
         showPhyVlabInBottomNav = booleanSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, true),
         bottomNavigationItems = setting(SettingKey.BOTTOM_NAVIGATION_ITEMS)?.takeUnless { it == "*" }?.split(',')?.filter(String::isNotBlank),
@@ -518,6 +521,7 @@ class CacheStore(
             deleteSetting("highest_known_release")
             putSetting(SettingKey.UPDATE_POSTPONED_UNTIL, preferences.updatePostponedUntilMillis.coerceAtLeast(0L).toString())
             putSetting(SettingKey.DYNAMIC_COLOR, preferences.dynamicColor.toString())
+            putSetting(SettingKey.PALETTE_ID, preferences.paletteId.orEmpty())
             putSetting(SettingKey.THEME, preferences.theme.ifBlank { "System" })
             putSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, preferences.showPhyVlabInBottomNav.toString())
             putSetting(SettingKey.BOTTOM_NAVIGATION_ITEMS, preferences.bottomNavigationItems?.joinToString(",") ?: "*")
@@ -863,6 +867,7 @@ private object SettingKey {
     const val UPDATE_SOURCE = "update_source"
     const val UPDATE_POSTPONED_UNTIL = "update_postponed_until"
     const val DYNAMIC_COLOR = "dynamic_color"
+    const val PALETTE_ID = "palette_id"
     const val THEME = "theme"
     const val BOTTOM_NAVIGATION_ITEMS = "bottom_navigation_items"
     const val REDESIGN_NAVIGATION_MIGRATED = "redesign_navigation_migrated"

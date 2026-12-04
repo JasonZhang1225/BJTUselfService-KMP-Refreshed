@@ -62,7 +62,7 @@ data class SettingsUiState(
 
 /**
  * 设置状态只保存普通偏好；凭据与 Cookie 仍由现有安全退出路径管理。
- * 浅深色始终跟随系统；[AppPreferences.dynamicColor] 仅 Android 设置页暴露开关。
+ * 浅深色始终跟随系统；[AppPreferences.dynamicColor] 只在 Android 生效，设置页已并入「外观」卡片。
  */
 class SettingsScreenModel(
     initialPreferences: AppPreferences,
@@ -169,9 +169,19 @@ class SettingsScreenModel(
         if (!mutableState.value.saveFailed) dismissUpdateCheck()
     }
 
-    /** Android Material You 动态取色；其它平台设置页不展示，即使写入也无视觉效果。 */
+    /** Android Material You 动态取色；设置页已并入「外观」的「壁纸取色」档，保留给底层偏好与测试。 */
     fun setDynamicColor(enabled: Boolean) = updatePreferences {
         copy(dynamicColor = enabled)
+    }
+
+    /** 选中一组色卡；同时关掉壁纸取色，避免两个开关互相矛盾。 */
+    fun setPalette(paletteId: String) = updatePreferences {
+        copy(paletteId = paletteId, dynamicColor = false)
+    }
+
+    /** Android「壁纸取色」：回到平台默认配色并开启动态取色；其它平台设置页不展示这一档。 */
+    fun setWallpaperColor() = updatePreferences {
+        copy(paletteId = null, dynamicColor = true)
     }
 
     suspend fun clearOfflineCache() = accountWork.inAccount { clearOfflineCacheInAccount() }
