@@ -214,6 +214,15 @@ class AppDataGraph(
         accountWork = accountWork,
         refreshScope = accountWork.scope(refreshDispatcher),
     )
+    private val storageMaintenance = team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenanceService(
+        cache = cacheStore,
+        currentAccountScope = accountScope,
+        playbackRecovery = playbackRecovery,
+        playbackTaskManager = { playbackTaskManager },
+        clearCurrentAccountCache = {
+            assignmentCompletionStore.clearWith { cacheStore.clearAccountCache(accountScope) }
+        },
+    )
     val settingsModel = SettingsScreenModel(
         initialPreferences = appPreferences.copy(
             physicsLabEnabled = appPreferences.physicsLabEnabled
@@ -238,6 +247,7 @@ class AppDataGraph(
         checkReleaseFromSource = { source -> AppUpdateChecker.fetchLatest(this.transport, source) },
         accountWork = accountWork,
         initialAutomaticUpdateChecked = initialAutomaticUpdateChecked,
+        storageMaintenance = storageMaintenance,
     )
     val mailboxModel = MailboxScreenModel(
         transport = this.transport,

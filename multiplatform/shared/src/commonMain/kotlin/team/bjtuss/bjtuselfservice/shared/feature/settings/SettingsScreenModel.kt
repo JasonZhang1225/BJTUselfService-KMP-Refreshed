@@ -4,12 +4,21 @@ import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
 import kotlin.time.Clock
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.cleanup.StorageCategory
+import team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenance
+import team.bjtuss.bjtuselfservice.shared.cleanup.StorageScanResult
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 
 sealed interface OfflineCacheActionState {
@@ -32,12 +41,23 @@ sealed interface UpdateCheckState {
     data object Failed : UpdateCheckState
 }
 
+data class StorageMaintenanceState(
+    val visible: Boolean = false,
+    val scanning: Boolean = false,
+    val progress: Float = 0f,
+    val scan: StorageScanResult? = null,
+    val cleaning: Boolean = false,
+    val message: String? = null,
+    val error: Boolean = false,
+)
+
 data class SettingsUiState(
     val preferences: AppPreferences,
     val cacheAction: OfflineCacheActionState = OfflineCacheActionState.Idle,
     val dataWipeAction: OfflineCacheActionState = OfflineCacheActionState.Idle,
     val saveFailed: Boolean = false,
     val updateCheck: UpdateCheckState = UpdateCheckState.Idle,
+    val storage: StorageMaintenanceState = StorageMaintenanceState(),
 )
 
 /**
@@ -55,6 +75,7 @@ class SettingsScreenModel(
     private val checkReleaseFromSource: (suspend (UpdateSource) -> AppUpdateChecker.Result)? = null,
     private val accountWork: AccountWork? = null,
     initialAutomaticUpdateChecked: Boolean = false,
+    private val storageMaintenance: StorageMaintenance? = null,
 ) {
     private val mutableState = MutableStateFlow(SettingsUiState(initialPreferences.copy(
         autoSyncGrades = true, autoSyncHomework = true, autoSyncSchedule = true, autoSyncExams = true,
@@ -62,6 +83,11 @@ class SettingsScreenModel(
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
     private var automaticUpdateChecked = initialAutomaticUpdateChecked
     private var postponedUntilMillis = initialPreferences.updatePostponedUntilMillis
+    private val storageScope = if (storageMaintenance == null) null else
+        accountWork?.scope(Dispatchers.Default) ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var storageScanJob: Job? = null
+    private var storageScanGeneration = 0L
+    val storageMaintenanceAvailable: Boolean get() = storageMaintenance != null
 
     /** 1.8.3 合并弹窗覆盖新版导航、CITEL、作业聚合三项，确认一次即全部记为已读。 */
     /** 1.8.6 合并说明确认后，旧的四个启动弹窗一并视为已读，不会再补弹。 */
@@ -193,6 +219,94 @@ class SettingsScreenModel(
         )
     }
 
+    fun openStorageMaintenance() {
+        val shouldScan = mutableState.value.storage.scan == null
+        mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(visible = true))
+        if (shouldScan) scanStorageMaintenance()
+    }
+
+    fun closeStorageMaintenance() {
+        storageScanGeneration++
+        storageScanJob?.cancel()
+        storageScanJob = null
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(visible = false, scanning = false, progress = 0f),
+        )
+    }
+
+    fun scanStorageMaintenance(clearMessage: Boolean = true) {
+        val maintenance = storageMaintenance ?: return
+        val generation = ++storageScanGeneration
+        storageScanJob?.cancel()
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(
+                scanning = true,
+                progress = 0f,
+                error = false,
+                message = if (clearMessage) null else mutableState.value.storage.message,
+            ),
+        )
+        storageScanJob = storageScope?.launch {
+            try {
+                val result = maintenance.scan { progress ->
+                    if (generation == storageScanGeneration) {
+                        mutableState.value = mutableState.value.copy(
+                            storage = mutableState.value.storage.copy(progress = progress.coerceIn(0f, 1f)),
+                        )
+                    }
+                }
+                if (generation == storageScanGeneration) {
+                    mutableState.value = mutableState.value.copy(
+                        storage = mutableState.value.storage.copy(scanning = false, progress = 1f, scan = result),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                if (generation == storageScanGeneration) {
+                    mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(scanning = false))
+                }
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation == storageScanGeneration) {
+                    mutableState.value = mutableState.value.copy(
+                        storage = mutableState.value.storage.copy(scanning = false, error = true, message = "扫描失败，请稍后重试。"),
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun clearStorageMaintenance(categories: Set<StorageCategory>) = accountWork.inAccount {
+        val maintenance = storageMaintenance ?: return@inAccount
+        if (mutableState.value.storage.cleaning || categories.isEmpty()) return@inAccount
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(cleaning = true, message = null, error = false),
+        )
+        val result = try {
+            maintenance.clear(categories)
+        } catch (cancelled: CancellationException) {
+            mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(cleaning = false))
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val message = when {
+            result == null -> "清理失败，请稍后重试。"
+            result.succeeded -> buildString {
+                append("已清理所选项目。")
+                if (result.skippedLiveTaskCount > 0) append("已跳过 ${result.skippedLiveTaskCount} 个运行中的回放任务。")
+            }
+            else -> "部分项目清理失败，请查看刷新后的列表并重试。"
+        }
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(cleaning = false, message = message, error = result?.succeeded != true),
+        )
+        scanStorageMaintenance(clearMessage = false)
+    }
+
+    fun dismissStorageMessage() {
+        mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(message = null, error = false))
+    }
+
     /**
      * 触发更新检测；进行中不重复发起。结果写入 [SettingsUiState.updateCheck]。
      *
@@ -252,5 +366,20 @@ class SettingsScreenModel(
             preferences = if (saved) updated else mutableState.value.preferences,
             saveFailed = !saved,
         )
+    }
+}
+
+internal fun formatStorageBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble() / 1024.0
+    var unit = 0
+    while (value >= 1024.0 && unit < units.lastIndex) {
+        value /= 1024.0
+        unit++
+    }
+    return if (value >= 100.0) "${value.toInt()} ${units[unit]}" else {
+        val tenths = (value * 10.0).roundToInt()
+        "${tenths / 10}.${tenths % 10} ${units[unit]}"
     }
 }

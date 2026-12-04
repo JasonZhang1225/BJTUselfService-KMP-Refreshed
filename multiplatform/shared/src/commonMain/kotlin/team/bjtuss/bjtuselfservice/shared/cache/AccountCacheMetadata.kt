@@ -13,6 +13,9 @@ package team.bjtuss.bjtuselfservice.shared.cache
 internal fun isRefetchableAccountMetadata(key: String): Boolean =
     key in refetchableAccountMetadataKeys || refetchableAccountMetadataPrefixes.any(key::startsWith)
 
+internal fun isAssignmentDetailCacheMetadata(key: String): Boolean =
+    key.startsWith("agent.assignment_details.")
+
 private val refetchableAccountMetadataKeys = setOf(
     "profile_name",
     "profile_identity",

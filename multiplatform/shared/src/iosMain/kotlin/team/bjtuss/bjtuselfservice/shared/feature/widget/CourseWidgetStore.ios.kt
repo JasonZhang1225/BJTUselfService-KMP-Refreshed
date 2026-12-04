@@ -97,6 +97,12 @@ internal fun courseWidgetGroupsFromProfile(bundlePath: String): List<String> {
 }
 
 @OptIn(ExperimentalForeignApi::class)
+internal fun iosCourseWidgetSnapshotPath(): String? {
+    val container = cachedContainer ?: resolveCourseWidgetContainer()?.also { cachedContainer = it } ?: return null
+    return container.URLByAppendingPathComponent(COURSE_WIDGET_FILE_NAME)?.path
+}
+
+@OptIn(ExperimentalForeignApi::class)
 internal fun clearIosCourseWidgetSnapshot(): Boolean {
     writeCourseWidgetSnapshot(null)
     val container = cachedContainer ?: resolveCourseWidgetContainer() ?: return false
