@@ -32,7 +32,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.assignment.ignoredAssignmentsS
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.partitionIgnoredAssignments
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.rememberIgnoredSectionExpanded
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.completionKey
-import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentActions
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.matchesAssignmentSearch
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentCard
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentLoadError
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
@@ -153,7 +153,8 @@ fun HomeworkWorkspace(
     search: PageSearchState? = null,
     /** 未开启聚合时，本机手动作业直接列在课程作业之后。 */
     manualAssignments: List<ManualAssignment> = emptyList(),
-    manualActions: ManualAssignmentActions? = null,
+    onOpenManualDetail: (ManualAssignment) -> Unit = {},
+    manualDetail: @Composable (ManualAssignment?, Modifier) -> Unit = { _, _ -> },
     manualLoadFailed: Boolean = false,
     onRetryManual: () -> Unit = {},
 ) {
@@ -172,6 +173,15 @@ fun HomeworkWorkspace(
     } else {
         pendingHomework
     }
+
+    val (visibleManual, ignoredManual) = partitionIgnoredAssignments(
+        manualAssignments, completion.completedKeys, { false }, ManualAssignment::completionKey,
+    )
+    val displayedManual = if (searchActive) {
+        val keyword = query.trim()
+        manualAssignments.filter { keyword.isNotEmpty() && it.matchesAssignmentSearch(keyword) }
+    } else visibleManual
+    var selectedManualId by remember { mutableStateOf<String?>(null) }
 
     // 只灌缓存；网络自动同步由 shell 在登录成功后触发。
     LaunchedEffect(model) { model.initialize(refreshFromNetwork = false) }
@@ -230,7 +240,7 @@ fun HomeworkWorkspace(
                             onOpenFilter = { showFilterSheet = true },
                         )
                     }
-                    if (displayedHomework.isEmpty() && manualAssignments.isEmpty() && (searchActive || ignoredHomework.isEmpty())) {
+                    if (displayedHomework.isEmpty() && displayedManual.isEmpty() && (searchActive || (ignoredHomework.isEmpty() && ignoredManual.isEmpty()))) {
                         if (searchActive) {
                             PageSearchEmptyState(query, hint = "搜索课程名或作业标题")
                         } else {
@@ -252,18 +262,24 @@ fun HomeworkWorkspace(
                         ) {
                             HomeworkList(
                                 homework = displayedHomework,
-                                manualAssignments = if (searchActive) emptyList() else manualAssignments,
-                                manualActions = manualActions,
+                                manualAssignments = displayedManual,
+                                ignoredManual = if (searchActive) emptyList() else ignoredManual,
+                                onOpenManual = { selectedManualId = it.id },
+                                selectedManualId = selectedManualId,
                                 ignored = if (searchActive) emptyList() else ignoredHomework,
-                                selectedKey = state.selectedHomeworkKey,
+                                selectedKey = state.selectedHomeworkKey.takeIf { selectedManualId == null },
                                 sortOrder = state.sortOrder,
                                 onOpen = { key ->
+                                    selectedManualId = null
                                     transfer.fileFeedback = null
                                     scope.launch { loadHomeworkDetailsWithRecovery(model, key, onReauthenticate) }
                                 },
                                 modifier = Modifier.weight(0.4f).fillMaxHeight(),
                             )
-                            HomeworkDetailPanel(
+                            val selectedManual = manualAssignments.firstOrNull { it.id == selectedManualId }
+                            if (selectedManualId != null) {
+                                manualDetail(selectedManual, Modifier.weight(0.6f).fillMaxHeight())
+                            } else HomeworkDetailPanel(
                                 homework = state.selectedHomework,
                                 detail = state.detail,
                                 submittedAttachments = state.submittedAttachments,
@@ -310,8 +326,9 @@ fun HomeworkWorkspace(
                             onOpenDetail()
                         },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        manualAssignments = if (searchActive) emptyList() else manualAssignments,
-                        manualActions = manualActions,
+                        manualAssignments = displayedManual,
+                        ignoredManual = ignoredManual,
+                        onOpenManual = onOpenManualDetail,
                         manualLoadFailed = manualLoadFailed,
                         onRetryManual = onRetryManual,
                     )
@@ -329,7 +346,8 @@ fun HomeworkWorkspace(
             HomeworkFilterSheet(
                 state = state,
                 model = model,
-                ignoredCount = ignoredAssignmentCount(state.homework, completion.completedKeys, ::isHomeworkSubmitted) { it.completionKey() },
+                ignoredCount = ignoredManual.size +
+                    ignoredAssignmentCount(state.homework, completion.completedKeys, ::isHomeworkSubmitted) { it.completionKey() },
             )
         }
     }
@@ -870,7 +888,8 @@ private fun HomeworkScrollableContent(
     state: HomeworkUiState,
     displayed: List<Homework>,
     manualAssignments: List<ManualAssignment>,
-    manualActions: ManualAssignmentActions?,
+    ignoredManual: List<ManualAssignment>,
+    onOpenManual: (ManualAssignment) -> Unit,
     manualLoadFailed: Boolean,
     onRetryManual: () -> Unit,
     ignored: List<Homework>,
@@ -906,7 +925,7 @@ private fun HomeworkScrollableContent(
         ) {
             if (searchActive) {
                 // 搜索层：只有结果，没有失败横幅、迁移提示和筛选 banner。
-                if (displayed.isEmpty()) {
+                if (displayed.isEmpty() && manualAssignments.isEmpty()) {
                     item(key = "homework-search-empty") {
                         PageSearchEmptyState(query, hint = "搜索课程名或作业标题", modifier = Modifier.animateItem())
                     }
@@ -938,7 +957,6 @@ private fun HomeworkScrollableContent(
                 item(key = "homework-summary") {
                     Box(Modifier.animateItem()) { HomeworkSummary(state = state, visible = displayed, onOpenFilter = onOpenFilter) }
                 }
-                manualItems(manualAssignments, manualActions)
                 if (displayed.isEmpty() && manualAssignments.isEmpty()) {
                     item(key = "homework-empty") {
                         Column(
@@ -950,12 +968,13 @@ private fun HomeworkScrollableContent(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             val filtered = state.selectedCourses.isNotEmpty() || state.hideExpired || state.hideSubmitted
-                            Text(assignmentEmptyTitle(true, ignored.isNotEmpty(), filtered), style = MaterialTheme.typography.titleMedium)
+                            Text(assignmentEmptyTitle(true, ignored.isNotEmpty() || ignoredManual.isNotEmpty(), filtered), style = MaterialTheme.typography.titleMedium)
                             if (filtered) TextButton(onClick = onOpenFilter) { Text("调整筛选") }
                         }
                     }
                 }
             }
+            manualItems(manualAssignments, onOpenManual, swipeToIgnore = !searchActive)
             // 列表与搜索结果沿用同一 key：打开搜索、输入关键字时匹配的卡片留在原地，其余淡出。
             items(displayed, key = Homework::stableKey) { item ->
                 Box(Modifier.animateItem()) {
@@ -971,9 +990,8 @@ private fun HomeworkScrollableContent(
                 }
             }
             if (!searchActive) {
-                ignoredAssignmentsSection(ignored, ignoredExpanded, { ignoredExpanded = !ignoredExpanded }, Homework::stableKey) { item ->
-                    HomeworkCard(item = item, selected = false, onOpen = onOpen)
-                }
+                homeworkIgnoredAssignments(ignored, ignoredManual, ignoredExpanded, { ignoredExpanded = !ignoredExpanded },
+                    onOpen, onOpenManual)
             }
         }
     }
@@ -1013,7 +1031,9 @@ internal fun HomeworkCard(
 private fun HomeworkList(
     homework: List<Homework>,
     manualAssignments: List<ManualAssignment>,
-    manualActions: ManualAssignmentActions?,
+    ignoredManual: List<ManualAssignment>,
+    onOpenManual: (ManualAssignment) -> Unit,
+    selectedManualId: String?,
     ignored: List<Homework>,
     selectedKey: String?,
     sortOrder: HomeworkSortOrder,
@@ -1041,20 +1061,44 @@ private fun HomeworkList(
                     )
                 }
             }
-            manualItems(manualAssignments, manualActions)
-            ignoredAssignmentsSection(ignored, ignoredExpanded, { ignoredExpanded = !ignoredExpanded }, Homework::stableKey) { item ->
-                HomeworkCard(item = item, selected = item.stableKey() == selectedKey, onOpen = onOpen)
-            }
+            manualItems(manualAssignments, onOpenManual, selectedManualId)
+            homeworkIgnoredAssignments(ignored, ignoredManual, ignoredExpanded, { ignoredExpanded = !ignoredExpanded },
+                onOpen, onOpenManual, selectedKey, selectedManualId)
         }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.homeworkIgnoredAssignments(
+    ignored: List<Homework>,
+    ignoredManual: List<ManualAssignment>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onOpen: (String) -> Unit,
+    onOpenManual: (ManualAssignment) -> Unit,
+    selectedKey: String? = null,
+    selectedManualId: String? = null,
+) {
+    ignoredAssignmentsSection(ignored.size + ignoredManual.size, expanded, onToggle) {
+        items(ignored, key = { "ignored:${it.stableKey()}" }) { item ->
+            Box(Modifier.animateItem()) { HomeworkCard(item, item.stableKey() == selectedKey, onOpen) }
+        }
+        manualItems(ignoredManual, onOpenManual, selectedManualId)
     }
 }
 
 /** 手动作业卡片；两处作业列表共用。 */
 private fun androidx.compose.foundation.lazy.LazyListScope.manualItems(
-    items: List<ManualAssignment>, actions: ManualAssignmentActions?,
+    items: List<ManualAssignment>,
+    onOpen: (ManualAssignment) -> Unit,
+    selectedId: String? = null,
+    swipeToIgnore: Boolean = true,
 ) {
     items(items, key = { "manual:" + it.id }) { item ->
-        Box(Modifier.animateItem()) { ManualAssignmentCard(item, actions) }
+        Box(Modifier.animateItem()) {
+            CompositionLocalProvider(LocalAssignmentSwipeToIgnore provides swipeToIgnore) {
+                ManualAssignmentCard(item, onOpen = { onOpen(item) }, selected = item.id == selectedId)
+            }
+        }
     }
 }
 

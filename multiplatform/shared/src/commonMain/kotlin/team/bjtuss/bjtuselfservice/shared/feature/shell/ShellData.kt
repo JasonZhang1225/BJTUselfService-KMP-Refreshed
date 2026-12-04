@@ -159,6 +159,7 @@ internal fun shellPresentationKey(state: AccountPageState, route: AppRoute?, ove
         AppSection.EXAMS, ExamDetailRoute -> input.examState
         AppSection.HOMEWORK -> listOf(input.homeworkState, input.courseState.courses, input.manualAssignmentState)
         HomeworkDetailRoute -> input.homeworkState
+        ManualAssignmentDetailRoute -> listOf(input.courseState.courses, input.manualAssignmentState)
         AppSection.ASSIGNMENTS -> listOf(input.homeworkState, input.phyVlabState, input.citelState, state.assignments,
             input.courseState.courses, input.manualAssignmentState)
         AppSection.PHYVLAB, PhyVlabDetailRoute, PhyVlabSettingsRoute -> input.phyVlabState

@@ -298,7 +298,7 @@ class CacheStoreTest {
                 migrated.store.claimLegacyAccountData("student-a")
 
                 assertEquals("旧课程", migrated.store.grades("student-a").single().courseName)
-                assertEquals(4L, CacheDatabaseSql.Schema.version)
+                assertEquals(5L, CacheDatabaseSql.Schema.version)
             } finally {
                 migrated.store.close()
             }
@@ -337,7 +337,7 @@ class CacheStoreTest {
                     mapOf("C312009B" to "必修"),
                     migrated.store.programCourseTypes("student-a"),
                 )
-                assertEquals(4L, CacheDatabaseSql.Schema.version)
+                assertEquals(5L, CacheDatabaseSql.Schema.version)
             } finally {
                 migrated.store.close()
             }
@@ -371,6 +371,36 @@ class CacheStoreTest {
             store.clearAccountData("student-a")
             assertTrue(store.manualAssignmentStates("student-a").isEmpty())
             assertEquals(setOf("student-b"), store.accountScopes())
+        }
+    }
+
+    @Test
+    fun versionFourManualRowsAndTombstonesSurviveCompletionMigration() = withTemporaryDirectory { directory ->
+        val legacy = JdbcSqliteDriver("jdbc:sqlite:${File(directory, "bjtuselfservice_cache.db").absolutePath}")
+        createVersionTwoSchema(legacy)
+        CacheDatabaseSql.Schema.migrate(legacy, 2L, 4L).value
+        legacy.execute(null, "PRAGMA user_version = 4", 0).value
+        legacy.execute(null, """INSERT INTO manual_assignment VALUES
+            ('student-a', 'manual_old_01', 101, '虚构课', '标题', '正文', 2000, 1000, 1001, 'manual_rev_01', 0, 'manual_base01', '显示名'),
+            ('student-a', 'manual_old_02', -1, '', '已删', '', 2000, 1000, 1002, 'manual_rev_02', 1, 'manual_base02', NULL)""", 0).value
+        legacy.close()
+        val opened = openDesktopCacheStore(directory, PlaintextCacheValueProtector)
+        assertEquals(CacheOpenState.OPENED, opened.state)
+        opened.store.useCache { store ->
+            val rows = store.manualAssignmentStates("student-a").associateBy { it.item.id }
+            val active = rows.getValue("manual_old_01")
+            assertEquals("显示名", active.visibleItem.title)
+            assertEquals("正文", active.item.project)
+            assertEquals("manual_base01", active.baseRevision)
+            assertEquals("manual_rev_01", active.item.revision)
+            assertTrue(rows.getValue("manual_old_02").item.deleted)
+            assertTrue(rows.values.none { it.item.completed })
+            assertNotNull(store.saveManualAssignment("student-a",
+                active.visibleItem.copy(completed = true, revision = "manual_rev_03"), active.item.revision))
+        }
+        openDesktopCacheStore(directory, PlaintextCacheValueProtector).store.useCache { store ->
+            assertTrue(store.manualAssignments("student-a").single().completed)
+            assertEquals(2, store.manualAssignmentStates("student-a").size)
         }
     }
 

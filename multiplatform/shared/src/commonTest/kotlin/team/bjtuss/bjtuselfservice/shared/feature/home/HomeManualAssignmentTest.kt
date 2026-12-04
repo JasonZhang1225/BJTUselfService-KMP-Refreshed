@@ -46,6 +46,38 @@ class HomeManualAssignmentTest {
         assertEquals(0, filterHomeAssignmentReminders(agenda, assignments, setOf(key)).dueSoonManual.size)
     }
 
+    @Test fun syncedCompletionRemovesReminderButKeepsListSearchAndAgenda() {
+        val manual = item("阅读", 3).copy(completed = true, project = "第一行\n第二行")
+        val assignments = aggregateAssignments(emptyList(), emptyList(), emptyList(), zone, listOf(manual))
+        assertEquals(listOf(manual), filterAggregateAssignments(
+            assignments, AggregateAssignmentFilters(hideSubmitted = true), seconds).map { it.manual })
+        assertEquals(assignments, searchAggregateAssignments(assignments, "第二行", sortOrder = 1))
+        val entry = assignments.single()
+        assertTrue(entry.submitted)
+        assertFalse(entry.schoolSubmitted)
+        val (visible, ignored) = partitionIgnoredAssignments(assignments, setOf(manual.completionKey()),
+            { it.schoolSubmitted }, { it.completionKey() })
+        assertTrue(visible.isEmpty())
+        assertEquals(assignments, ignored)
+        val agenda = buildHomeAgenda(emptyList(), emptyList(), now.date, now, zone, emptyList(),
+            manualAssignments = listOf(manual), nowInstant = now.toInstant(zone))
+        assertTrue(agenda.dueSoonManual.isEmpty())
+        val day = agenda.days.single { it.manualDue.isNotEmpty() }
+        assertEquals(listOf(manual), day.manualDue)
+        assertTrue(team.bjtuss.bjtuselfservice.shared.domain.home.isHomeAgendaDayFullySubmitted(day))
+    }
+
+    @Test fun midnightManualAssignmentUsesSchoolDateEvenInAnotherTimeZone() {
+        val manual = ManualAssignmentForm(title = "跨日", date = "2026-12-18", time = "24:00").build(null, 1)!!
+        val deviceZone = TimeZone.of("Pacific/Auckland")
+        val agenda = buildHomeAgenda(emptyList(), emptyList(), now.date, now, deviceZone, emptyList(),
+            manualAssignments = listOf(manual), nowInstant = now.toInstant(zone))
+        assertEquals(now.date, agenda.days.single { it.manualDue == listOf(manual) }.date)
+        assertEquals(listOf(manual), agenda.dueSoonManual)
+        val changed = ManualAssignmentChange(null, manual).toHomeChangeRecord()
+        assertEquals("2026年12月18日 24:00 · 周五", changed.fields.single { it.label == "截止时间" }.after)
+    }
+
     @Test fun changeRecordsShowAddEditDeleteAndConflict() {
         val before = item("阅读", 24)
         val added = ManualAssignmentChange(null, before).toHomeChangeRecord()

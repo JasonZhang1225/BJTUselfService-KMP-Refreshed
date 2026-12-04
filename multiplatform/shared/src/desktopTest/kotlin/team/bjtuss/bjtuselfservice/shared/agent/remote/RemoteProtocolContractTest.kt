@@ -59,7 +59,7 @@ class RemoteProtocolContractTest {
 
     @Test
     fun manualAssignmentsFixtureRoundTripsAndVersionMismatchRequestsServerUpdate() {
-        val data = remoteJson.parseToJsonElement(fixture("manual-assignments-v1.json")).jsonObject
+        val data = remoteJson.parseToJsonElement(fixture("manual-assignments-v2.json")).jsonObject
         val put = remoteJson.decodeFromJsonElement(RemoteManualAssignmentPut.serializer(), data.getValue("put"))
         val delete = remoteJson.decodeFromJsonElement(RemoteManualAssignmentDelete.serializer(), data.getValue("delete"))
         val payload = data.getValue("list").jsonObject
@@ -71,16 +71,20 @@ class RemoteProtocolContractTest {
         assertEquals(data.getValue("put"), remoteJson.encodeToJsonElement(RemoteManualAssignmentPut.serializer(), put))
         assertEquals(data.getValue("delete"), remoteJson.encodeToJsonElement(RemoteManualAssignmentDelete.serializer(), delete))
         assertEquals(payload, remoteJson.encodeToJsonElement(RemoteManualAssignmentList.serializer(), list))
-        val mismatch = assertIs<RemoteCall.Failure>(decodeRemoteManualAssignments(JsonObject(payload + ("schemaVersion" to JsonPrimitive(2)))))
+        val mismatch = assertIs<RemoteCall.Failure>(decodeRemoteManualAssignments(JsonObject(payload + ("schemaVersion" to JsonPrimitive(1)))))
         assertEquals(RemoteFailureKind.PROTOCOL_MISMATCH, mismatch.kind)
         assertEquals("请更新服务端", mismatch.message)
         val duplicate = JsonObject(payload + ("items" to kotlinx.serialization.json.JsonArray(payload.getValue("items").jsonArray.let { it + it })))
         assertEquals("bad_response", assertIs<RemoteCall.Failure>(decodeRemoteManualAssignments(duplicate)).code)
+        val incomplete = JsonObject(payload + ("items" to kotlinx.serialization.json.JsonArray(
+            payload.getValue("items").jsonArray.map { JsonObject(it.jsonObject - "completed") },
+        )))
+        assertEquals("bad_response", assertIs<RemoteCall.Failure>(decodeRemoteManualAssignments(incomplete)).code)
     }
 
     @Test
     fun manualProjectionMatchesSharedAgentFixtureWithoutChangingSchemaTwoSnapshot() {
-        val input = remoteJson.parseToJsonElement(fixture("manual-assignments-v1.json")).jsonObject.getValue("put")
+        val input = remoteJson.parseToJsonElement(fixture("manual-assignments-v2.json")).jsonObject.getValue("put")
         val item = remoteJson.decodeFromJsonElement(RemoteManualAssignmentPut.serializer(), input).item
         val fixture = agentDatasetFromJson(remoteJson.parseToJsonElement(fixture("agent-query/dataset.json")).jsonObject.getValue("data").jsonObject)
         val expected = fixture.assignments!!.items.single { it.source == "manual" }

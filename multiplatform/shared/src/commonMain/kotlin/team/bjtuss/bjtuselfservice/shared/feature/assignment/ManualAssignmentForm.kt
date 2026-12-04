@@ -1,7 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
 import kotlin.time.Instant
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.plus
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.toInstant
@@ -15,6 +17,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.MANUAL_TITLE_LIMIT
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.newManualAssignmentId
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
+import team.bjtuss.bjtuselfservice.shared.domain.time.deadlineDisplay
 
 internal data class ManualCourseOption(val code: String, val id: Int, val name: String) {
     val key get() = code
@@ -55,13 +58,16 @@ internal data class ManualAssignmentForm(
     val courseError get() = manualTextError(courseName, "课程名", MANUAL_TITLE_LIMIT, required = !otherCourse)
     val projectError get() = manualTextError(project, "内容", MANUAL_CONTENT_LIMIT)
     private val parsedDate get() = date.trim().takeIf(manualDatePattern::matches)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-    private val parsedTime get() = time.trim().takeIf(manualTimePattern::matches)?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+    private val endOfDay get() = time.trim() == "24:00"
+    private val parsedTime get() = if (endOfDay) LocalTime(0, 0) else time.trim()
+        .takeIf(manualTimePattern::matches)?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
     val dateError get() = if (parsedDate == null) "请输入有效日期（年-月-日）" else null
     val timeError get() = if (parsedTime == null) "请输入有效时间（24 小时制）" else null
     val dueEpoch: Long? get() {
         val localDate = parsedDate ?: return null
         val localTime = parsedTime ?: return null
-        return LocalDateTime(localDate, localTime).toInstant(SchoolTimeZone).epochSeconds.takeIf { it in 1..MANUAL_MAX_EPOCH }
+        val dueDate = if (endOfDay) localDate.plus(1, DateTimeUnit.DAY) else localDate
+        return LocalDateTime(dueDate, localTime).toInstant(SchoolTimeZone).epochSeconds.takeIf { it in 1..MANUAL_MAX_EPOCH }
     }
 
     fun selectCourse(option: ManualCourseOption?): ManualAssignmentForm = when {
@@ -72,7 +78,8 @@ internal data class ManualAssignmentForm(
 
     fun withDeadline(epoch: Long): ManualAssignmentForm {
         val dateTime = Instant.fromEpochSeconds(epoch).toLocalDateTime(SchoolTimeZone)
-        return copy(date = dateTime.date.toString(), time = "${dateTime.hour.twoDigits()}:${dateTime.minute.twoDigits()}")
+        val display = deadlineDisplay(dateTime)
+        return copy(date = display.date.toString(), time = display.clock)
     }
 
     fun build(existing: ManualAssignment?, now: Long): ManualAssignment? {
@@ -91,6 +98,7 @@ internal data class ManualAssignmentForm(
             updatedAt = maxOf(now, existing?.updatedAt ?: now),
             revision = newManualAssignmentId(),
             deleted = false,
+            completed = existing?.completed ?: false,
         )
     }
 
@@ -99,8 +107,6 @@ internal data class ManualAssignmentForm(
             .withDeadline(item.dueEpoch)
     }
 }
-
-private fun Int.twoDigits() = toString().padStart(2, '0')
 
 private fun invalidManualText(text: String, max: Int, required: Boolean): Boolean =
     (required && text.isBlank()) || text.length > max || '\u0000' in text

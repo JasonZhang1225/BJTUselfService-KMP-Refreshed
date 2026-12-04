@@ -2,7 +2,8 @@ package team.bjtuss.bjtuselfservice.shared.domain.home
 
 import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeKind
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
-import team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadlineEpoch
+import team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline
+import team.bjtuss.bjtuselfservice.shared.domain.homework.statusLabel
 import team.bjtuss.bjtuselfservice.shared.feature.citel.isCitelAccepted
 
 enum class HomeChangeDomain(val title: String) {
@@ -58,7 +59,9 @@ fun ManualAssignmentChange.toHomeChangeRecord(): HomeChangeRecord {
         HomeChangeField("课程", before?.courseName.orEmpty(), after?.courseName.orEmpty()),
         HomeChangeField("标题", before?.title.orEmpty(), after?.title.orEmpty()),
         HomeChangeField("内容", before?.project.orEmpty(), after?.project.orEmpty()),
-        HomeChangeField("截止时间", before?.dueEpoch?.let(::formatDeadlineEpoch).orEmpty(), after?.dueEpoch?.let(::formatDeadlineEpoch).orEmpty()),
+        HomeChangeField("截止时间", before?.dueEpoch?.let(::formatManualAssignmentDeadline).orEmpty(),
+            after?.dueEpoch?.let(::formatManualAssignmentDeadline).orEmpty()),
+        HomeChangeField("完成状态", before?.statusLabel.orEmpty(), after?.statusLabel.orEmpty()),
     ) + listOfNotNull(conflictWithId?.let { HomeChangeField("同步冲突", "", "已保留冲突副本") })
     return HomeChangeRecord(
         domain = HomeChangeDomain.MANUAL_ASSIGNMENT,

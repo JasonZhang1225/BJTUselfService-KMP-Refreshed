@@ -81,6 +81,7 @@ internal class ShellNavigator(
         ClassroomDetailRoute -> AppSection.CLASSROOMS
         ClassroomOccupancyDetailRoute -> AppSection.CLASSROOM_OCCUPANCY
         HomeworkDetailRoute -> AppSection.HOMEWORK
+        ManualAssignmentDetailRoute -> AppSection.ASSIGNMENTS
         ExamDetailRoute -> AppSection.EXAMS
         PhyVlabDetailRoute -> AppSection.PHYVLAB
         CitelDetailRoute -> AppSection.CITEL

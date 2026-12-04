@@ -437,6 +437,7 @@ class CacheStore(
             protector.unprotect(id), protector.unprotectNumber(course_id).toIntChecked(), protector.unprotect(course_name),
             protector.unprotect(title), protector.unprotect(project), protector.unprotectNumber(due_epoch),
             protector.unprotectNumber(created_at), protector.unprotectNumber(updated_at), protector.unprotect(revision), deleted == 1L,
+            completed = completed == 1L,
         ),
         baseRevision = base_revision?.let(protector::unprotect),
         displayTitle = display_title?.let(protector::unprotect),
@@ -447,7 +448,7 @@ class CacheStore(
             scope, protector.protectStable(id), protector.protectNumber(courseId.toLong()), protector.protect(courseName),
             protector.protect(title), protector.protect(project), protector.protectNumber(dueEpoch), protector.protectNumber(createdAt),
             protector.protectNumber(updatedAt), protector.protect(revision), if (deleted) 1L else 0L,
-            state.baseRevision?.let(protector::protect), state.displayTitle?.let(protector::protect),
+            state.baseRevision?.let(protector::protect), state.displayTitle?.let(protector::protect), if (completed) 1L else 0L,
         )
     }
 

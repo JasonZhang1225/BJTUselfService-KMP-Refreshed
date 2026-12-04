@@ -114,6 +114,7 @@ CREATE TABLE manual_assignment (
     deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
     base_revision TEXT,
     display_title TEXT,
+    completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
     PRIMARY KEY (account_scope, id)
 );
 
@@ -299,8 +300,8 @@ SELECT * FROM manual_assignment WHERE account_scope = ? AND id = ?;
 
 upsertManualAssignment:
 INSERT OR REPLACE INTO manual_assignment(account_scope, id, course_id, course_name, title, project,
-    due_epoch, created_at, updated_at, revision, deleted, base_revision, display_title)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    due_epoch, created_at, updated_at, revision, deleted, base_revision, display_title, completed)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 deleteManualAssignmentsByAccount:
 DELETE FROM manual_assignment WHERE account_scope = ?;

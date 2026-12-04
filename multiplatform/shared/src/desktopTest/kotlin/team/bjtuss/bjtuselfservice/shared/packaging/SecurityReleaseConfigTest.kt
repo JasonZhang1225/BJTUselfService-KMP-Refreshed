@@ -195,9 +195,10 @@ class SecurityReleaseConfigTest {
         assertTrue("0003_attachments.sql" in setup)
         assertTrue("0004_device_polling.sql" in setup)
         assertTrue("0005_manual_assignments.sql" in setup)
+        assertTrue("0006_manual_assignment_completion.sql" in setup)
         val readme = templateDir.resolve("README.md").readText()
         assertTrue("模板版本 $version" in readme)
-        assertTrue("当前最新为 `0005`" in readme)
+        assertTrue("当前最新为 `0006`" in readme)
     }
 
     @Test

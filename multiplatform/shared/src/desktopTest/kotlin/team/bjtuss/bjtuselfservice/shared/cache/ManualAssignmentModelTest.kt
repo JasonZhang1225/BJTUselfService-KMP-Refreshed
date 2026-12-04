@@ -67,6 +67,28 @@ class ManualAssignmentModelTest {
         assertEquals(DataChangeKind.DELETED, feed.records.value.last().kind)
     }
 
+    @Test fun completeEditAndReopenUseRevisionCasAndUpdateTheCache() = runBlocking {
+        assertEquals(ManualAssignmentWrite.Applied, model.save(form, null))
+        val original = store.manualAssignments(account).single()
+        assertFalse(original.completed)
+        assertEquals(ManualAssignmentWrite.Applied, model.setCompleted(original, true))
+        val completed = store.manualAssignments(account).single()
+        assertTrue(completed.completed)
+        assertFalse(completed.deleted)
+        assertEquals(original.id, completed.id)
+        assertNotEquals(original.revision, completed.revision)
+        assertEquals(listOf("完成状态"), feed.records.value.last().visibleFields().map { it.label })
+        assertEquals(ManualAssignmentWrite.Stale, model.delete(original))
+        assertEquals(ManualAssignmentWrite.Applied,
+            model.save(ManualAssignmentForm.from(completed).copy(project = "新正文"), completed))
+        val edited = store.manualAssignments(account).single()
+        assertTrue(edited.completed)
+        assertEquals(ManualAssignmentWrite.Applied, model.setCompleted(edited, false))
+        val reopened = await { model.state.value.items.singleOrNull()?.takeIf { it.revision != edited.revision && !it.completed } }
+        assertEquals("新正文", reopened.project)
+        assertEquals(listOf(reopened), store.manualAssignments(account))
+    }
+
     @Test fun invalidFormAndStorageFailureAreReportedWithoutChanges() = runBlocking {
         assertEquals(ManualAssignmentWrite.Invalid, model.save(form.copy(title = "  "), null))
         assertTrue(feed.records.value.isEmpty())

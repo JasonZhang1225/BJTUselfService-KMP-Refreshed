@@ -5,7 +5,7 @@ import kotlin.uuid.Uuid
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
-import team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadline
+import team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadlineDateTime
 
 private val manualIdPattern = Regex("[A-Za-z0-9_-]{8,64}")
 internal const val MANUAL_MAX_EPOCH = 253402214399L
@@ -26,6 +26,7 @@ data class ManualAssignment(
     val updatedAt: Long,
     val revision: String,
     val deleted: Boolean,
+    val completed: Boolean = false,
 ) {
     init {
         require(manualIdPattern.matches(id) && manualIdPattern.matches(revision))
@@ -39,8 +40,10 @@ data class ManualAssignment(
 
 fun newManualAssignmentId(): String = Uuid.random().toString()
 
+internal val ManualAssignment.statusLabel: String get() = if (completed) "已完成" else "未完成"
+
 internal fun formatManualAssignmentDeadline(epoch: Long): String =
-    formatDeadline(Instant.fromEpochSeconds(epoch).toLocalDateTime(SchoolTimeZone))
+    formatDeadlineDateTime(Instant.fromEpochSeconds(epoch).toLocalDateTime(SchoolTimeZone))
 
 /** 云端基线与冲突显示名只存在本机，不进入独立资源的 wire 格式。 */
 data class ManualAssignmentState(
@@ -76,7 +79,7 @@ internal fun manualAssignmentChange(
     if (conflictWithId == null && visibleBefore != null && visibleAfter != null &&
         visibleBefore.courseId == visibleAfter.courseId && visibleBefore.courseName == visibleAfter.courseName &&
         visibleBefore.title == visibleAfter.title && visibleBefore.project == visibleAfter.project &&
-        visibleBefore.dueEpoch == visibleAfter.dueEpoch) return null
+        visibleBefore.dueEpoch == visibleAfter.dueEpoch && visibleBefore.completed == visibleAfter.completed) return null
     return ManualAssignmentChange(visibleBefore, visibleAfter, conflictWithId)
 }
 

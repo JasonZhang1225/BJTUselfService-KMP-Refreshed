@@ -275,7 +275,7 @@ export function withManualAssignments(dataset, manualItems) {
     const date = midnight ? addDays(localDate, -1) : localDate;
     const time = midnight ? "24:00" : `${t.hour}:${t.minute}`;
     items.push({ id: `manual:${item.id}`, source: "manual", sourceLabel: "手动", course: item.courseName.trim(),
-      title: item.title.trim(), submitted: false, due: { date, time, text: `${date}（${weekdayName(date)}）${time}`, epoch },
+      title: item.title.trim(), submitted: item.completed === true, due: { date, time, text: `${date}（${weekdayName(date)}）${time}`, epoch },
       project: item.project.trim() || null });
   }
   return { ...dataset, assignments: { items, sources } };
@@ -288,6 +288,10 @@ function homeworkStatus(item, now) {
 }
 
 function homeworkStatusLabel(item, status) {
+  if (item.source === "manual") {
+    if (status === "submitted") return "已完成";
+    return status === "overdue" ? "已截止未完成" : "未完成";
+  }
   if (status === "submitted") return "已提交";
   if (status === "overdue") return item.allowLate === true ? "已截止（允许补交）" : "已截止未提交";
   return "未提交";

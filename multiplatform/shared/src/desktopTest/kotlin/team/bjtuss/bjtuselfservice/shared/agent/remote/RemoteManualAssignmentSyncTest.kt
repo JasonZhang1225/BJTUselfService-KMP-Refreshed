@@ -256,8 +256,36 @@ class RemoteManualAssignmentSyncTest {
     }
 
     @Test
+    fun completionRoundTripsAndConcurrentEditPreservesTheCompletedCopy() = runBlocking<Unit> {
+        val original = manual("manual_shared1", "阅读笔记", "rev_base_01")
+        site.items[original.id] = original
+        assertIs<RemoteUploadOutcome.Uploaded>(runner.runUploadCycle(refreshFirst = false, remote = false))
+        val completed = original.copy(completed = true, revision = "rev_done_01")
+        cache.saveManualAssignment(account, completed, original.revision)
+        assertIs<RemoteUploadOutcome.Uploaded>(runner.runUploadCycle(refreshFirst = false, remote = false))
+        assertEquals(completed, site.items.getValue(original.id))
+        assertEquals(completed.revision, cache.manualAssignmentStates(account).single().baseRevision)
+
+        val reopened = completed.copy(completed = false, revision = "rev_open_01")
+        site.items[original.id] = reopened
+        assertIs<RemoteUploadOutcome.Uploaded>(runner.runUploadCycle(refreshFirst = false, remote = false))
+        assertEquals(reopened, cache.manualAssignments(account).single())
+        assertEquals("未完成", records().last().visibleFields().single().after)
+
+        cache.saveManualAssignment(account, reopened.copy(completed = true, revision = "rev_done_02"), reopened.revision)
+        val otherEdit = reopened.copy(project = "另一个设备的正文", revision = "rev_edit_01")
+        site.items[original.id] = otherEdit
+        assertIs<RemoteUploadOutcome.Uploaded>(runner.runUploadCycle(refreshFirst = false, remote = false))
+        assertEquals(otherEdit, site.items.getValue(original.id))
+        assertEquals(1, site.items.values.count { it.completed && it.id != original.id })
+        assertEquals(1, cache.manualAssignments(account).count { it.completed && it.id != original.id })
+        assertIs<RemoteUploadOutcome.Uploaded>(runner.runUploadCycle(refreshFirst = false, remote = false))
+        assertEquals(2, site.items.size)
+    }
+
+    @Test
     fun deviceWriteRequestsShareTheFixtureContract() {
-        val fixture = Json.parseToJsonElement(File("../remote-site-template/fixtures/manual-assignments-v1.json").readText()).jsonObject
+        val fixture = Json.parseToJsonElement(File("../remote-site-template/fixtures/manual-assignments-v2.json").readText()).jsonObject
         fun text(obj: JsonObject, key: String) = obj.getValue(key).jsonPrimitive.content
         val reference = fixture.getValue("put").jsonObject
         val put = remoteJson.encodeToJsonElement(RemoteManualAssignmentPut.serializer(), RemoteManualAssignmentPut(
@@ -270,6 +298,7 @@ class RemoteManualAssignmentSyncTest {
         // 「其他」作业（courseId = -1、空课程名）必须两端无损往返：Site 已接受，Kotlin 模型也必须能解码并原样回写。
         val devicePut = device.getValue("put").jsonObject
         val deviceItem = remoteJson.decodeFromJsonElement(ManualAssignment.serializer(), devicePut.getValue("item"))
+        assertTrue(deviceItem.completed)
         assertEquals(-1, deviceItem.courseId)
         assertEquals("", deviceItem.courseName)
         assertEquals(devicePut, remoteJson.encodeToJsonElement(RemoteManualAssignmentPut.serializer(), RemoteManualAssignmentPut(

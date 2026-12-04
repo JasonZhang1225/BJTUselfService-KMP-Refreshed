@@ -11,8 +11,25 @@ import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelState
 import team.bjtuss.bjtuselfservice.shared.feature.citel.citelDateText
 import team.bjtuss.bjtuselfservice.shared.feature.citel.submissionStatusText
 
+import team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline
+import team.bjtuss.bjtuselfservice.shared.domain.homework.statusLabel
+
 internal fun aggregateAssignmentMarkdown(item: AggregatedAssignment, homework: HomeworkUiState,
     physical: PhyVlabUiState, citel: CitelState): String {
+    item.manual?.let { manual ->
+        return buildString {
+            appendLine("# ${manual.title}")
+            appendLine()
+            appendLine("- 来源：${item.source.displayLabel}")
+            appendLine("- 课程：${manual.courseName.ifBlank { "未指定课程" }}")
+            appendLine("- 截止时间：${formatManualAssignmentDeadline(manual.dueEpoch)}")
+            appendLine("- 完成状态：${manual.statusLabel}")
+            if (manual.project.isNotBlank()) {
+                appendLine()
+                appendLine(manual.project)
+            }
+        }
+    }
     item.homework?.let { task ->
         val selected = homework.selectedHomework?.stableKey() == task.stableKey()
         return homeworkDetailToMarkdown(task, homework.detail.takeIf { selected },

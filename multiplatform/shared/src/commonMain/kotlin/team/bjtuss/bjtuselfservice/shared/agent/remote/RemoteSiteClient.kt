@@ -13,8 +13,10 @@ import io.ktor.http.content.TextContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 
@@ -31,8 +33,25 @@ internal fun decodeRemoteManualAssignments(body: JsonObject): RemoteCall<RemoteM
     if (version("protocolVersion") != REMOTE_PROTOCOL_VERSION || version("schemaVersion") != REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION) {
         return manualAssignmentUpgrade()
     }
-    return runCatching { remoteJson.decodeFromJsonElement(RemoteManualAssignmentList.serializer(), body) }
-        .fold({ RemoteCall.Ok(it) }, { RemoteCall.Failure(RemoteFailureKind.SERVER_ERROR, "bad_response", "Site 返回了无法识别的内容") })
+    return runCatching {
+        val items = body["items"] as JsonArray
+        require(items.all { it is JsonObject && it.hasManualCompletion() })
+        remoteJson.decodeFromJsonElement(RemoteManualAssignmentList.serializer(), body)
+    }.fold({ RemoteCall.Ok(it) }, { invalidManualResponse() })
+}
+
+private fun JsonObject.hasManualCompletion(): Boolean =
+    (this["completed"] as? JsonPrimitive)?.let { !it.isString && it.booleanOrNull != null } == true
+
+private fun invalidManualResponse() =
+    RemoteCall.Failure(RemoteFailureKind.SERVER_ERROR, "bad_response", "Site 返回了无法识别的内容")
+
+private fun RemoteCall<JsonObject>.decodeManualWrite(): RemoteCall<ManualAssignment> = when (this) {
+    is RemoteCall.Failure -> this
+    is RemoteCall.Ok -> runCatching {
+        require(value.hasManualCompletion())
+        remoteJson.decodeFromJsonElement(ManualAssignment.serializer(), value)
+    }.fold({ RemoteCall.Ok(it) }, { invalidManualResponse() })
 }
 
 enum class RemoteFailureKind {
@@ -119,10 +138,10 @@ class KtorRemoteSiteClient(
     }
 
     override suspend fun putManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentPut) =
-        call(HttpMethod.Put, MANUAL_ASSIGNMENTS_PATH, request, RemoteManualAssignmentPut.serializer(), ManualAssignment.serializer(), manualBinding = binding)
+        call(HttpMethod.Put, MANUAL_ASSIGNMENTS_PATH, request, RemoteManualAssignmentPut.serializer(), JsonObject.serializer(), manualBinding = binding).decodeManualWrite()
 
     override suspend fun deleteManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentDelete) =
-        call(HttpMethod.Delete, MANUAL_ASSIGNMENTS_PATH, request, RemoteManualAssignmentDelete.serializer(), ManualAssignment.serializer(), manualBinding = binding)
+        call(HttpMethod.Delete, MANUAL_ASSIGNMENTS_PATH, request, RemoteManualAssignmentDelete.serializer(), JsonObject.serializer(), manualBinding = binding).decodeManualWrite()
 
     override suspend fun listAttachments() =
         call(HttpMethod.Get, "/api/v1/device/attachments", "", String.serializer(), RemoteAttachmentList.serializer(), raw = true)

@@ -251,13 +251,21 @@ internal fun <T> LazyListScope.ignoredAssignmentsSection(
     key: (T) -> Any,
     itemContent: @Composable LazyItemScope.(T) -> Unit,
 ) {
-    if (items.isEmpty()) return
+    ignoredAssignmentsSection(items.size, expanded, onToggle) {
+        items(items, key = { "ignored:${key(it)}" }) { item ->
+            Box(Modifier.animateItem()) { itemContent(item) }
+        }
+    }
+}
+
+internal fun LazyListScope.ignoredAssignmentsSection(
+    count: Int, expanded: Boolean, onToggle: () -> Unit, content: LazyListScope.() -> Unit,
+) {
+    if (count == 0) return
     item(key = "ignored-assignments-header") {
-        Box(Modifier.animateItem()) { IgnoredAssignmentsHeader(items.size, expanded, onToggle) }
+        Box(Modifier.animateItem()) { IgnoredAssignmentsHeader(count, expanded, onToggle) }
     }
-    if (expanded) items(items, key = { "ignored:${key(it)}" }) { item ->
-        Box(Modifier.animateItem()) { itemContent(item) }
-    }
+    if (expanded) content()
 }
 
 @Composable
@@ -327,14 +335,23 @@ internal fun AssignmentIgnoreUndoBar(store: AssignmentCompletionStore?, modifier
 /** 详情页里的显式入口，给不知道长按/左滑的人兜底；学校已提交时不出现。 */
 @Composable
 internal fun AssignmentIgnoreDetailButton(item: AggregatedAssignment, onChanged: (ignored: Boolean) -> Unit) {
+    val key = item.completionKey()?.takeIf { !item.schoolSubmitted } ?: return
+    AssignmentIgnoreDetailButton(key, onChanged = onChanged)
+}
+
+@Composable
+internal fun AssignmentIgnoreDetailButton(
+    key: AssignmentCompletionKey,
+    undoTitle: String? = null,
+    onChanged: (ignored: Boolean) -> Unit = {},
+) {
     val store = LocalAssignmentCompletionStore.current ?: return
-    val key = item.completionKey()?.takeIf { !item.submitted } ?: return
     val state = assignmentCompletionState()
     val ignored = key in state.completedKeys
     TextButton(
         enabled = state.loaded && key !in state.savingKeys,
         onClick = {
-            store.requestSetCompleted(key, !ignored)
+            store.requestSetCompleted(key, !ignored, undoTitle = undoTitle.takeIf { !ignored })
             onChanged(!ignored)
         },
     ) { Text(if (ignored) "取消忽略" else "忽略这项作业") }

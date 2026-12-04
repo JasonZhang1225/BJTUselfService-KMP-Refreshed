@@ -25,7 +25,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 一个 Site 可同时绑定电脑（desktop）和手机/平板（mobile）。电脑定时上传快照并轮询执行即时任务；手机只在 App 里每次刷新后上传快照，不领取任务。
 查询时每个上云范围取“该范围同步时间最新”的设备快照（`remote.dataFrom` 标出来源）；MCP 即时任务要求有近期轮询的电脑，否则返回 `device_not_polling`；没有绑定电脑时返回 `no_device`。手动上传快照不产生轮询记录。
-从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0005`），按序补跑尚未执行的迁移文件（`migrations/` 与 `drizzle/` 对应）；已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
+从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0006`），按序补跑尚未执行的迁移文件（`migrations/` 与 `drizzle/` 对应）；已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
 
 ## 身份分层
 
@@ -100,8 +100,9 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 - 设备请求可带 `X-BJTU-Account-Binding` 与 `X-BJTU-Scopes-Revision` 两个非机密请求头，把请求钉在发出它的绑定与授权代次上：绑定不同返回 `403 binding_mismatch`，范围代次不同返回 `403 scope_denied`。不带时按设备**当前**授权判定；每次读写在同一条 SQL 里复核 `scopes_revision`、`revoked_at` 与 `assignments` 范围，撤销或收窄范围后旧请求不能读写。
 - 列表含墓碑，上限 2,000 条（达到时新增返回 `409 manual_quota_reached`，不截断）。PUT/DELETE 成功返回写入后的条目；陈旧基线返回 `409 revision_conflict`，不覆盖现有数据；重复提交相同修订与内容可重试；删除不存在的 ID 返回 `404 manual_not_found`；禁止用旧 ID 复活墓碑。
 - 字段：`id`、`revision`、`title` 必填；`courseId` 为正整数，或哨兵 `-1` 表示「其他 / 未选课程」，此时 `courseName` 可为空字符串（其余情况仍须非空）；`project` 可为空；长度上限 240/240/500；禁止 `\u0000`。
-- 资源版本不符返回 `426 manual_schema_mismatch`，未执行 D1 迁移 `0005` 返回 `503 manual_storage_unavailable`，旧模板（无该端点）返回 `404`。App 把这三种情况统一提示「请更新服务端」。
-- 示例见 `fixtures/manual-assignments-v1.json`（`put` / `delete` / `list` 与设备用的 `device.put`、`device.delete`、`device.binding`），KMP 与模板共用它做契约测试。手动作业可由 `get_homework` 或 `get_calendar` 查询。
+- 手动作业资源使用 schema 2。PUT 要求布尔字段 `completed`，标记完成与取消完成都需要新 revision。DELETE 延用原有软删除语义。
+- 资源 schema 1 或未执行 D1 迁移 `0006` 时，App 会提示「请更新服务端」。新模板遇到 schema 1 的数据库返回 `426 manual_schema_mismatch`，缺少 `0005` 返回 `503 manual_storage_unavailable`。设备快照格式维持 schema 2。
+- 示例见 `fixtures/manual-assignments-v2.json`（`put` / `delete` / `list` 与设备用的 `device.put`、`device.delete`、`device.binding`），KMP 与模板共用它做契约测试。手动作业可由 `get_homework` 或 `get_calendar` 查询。
 
 App 侧（2.0.4 G6c）：只要配置了 Site 同步（后台定时同步、App 内刷新后同步或手动「立即同步」）并授权了 `assignments`，设备每轮先拉取、在账号事务内合并，再逐条上传本地未同步的新增/修改/删除；无法自动合并的冲突按 G6a 规则保留副本并在首页「更新」提示。一个私人 Site 只绑定一个 MIS 账号。
 

@@ -97,7 +97,7 @@ private fun epochDateTime(epochSeconds: Long): LocalDateTime = epochToLocal(epoc
 private fun formatStartDateTime(dateTime: LocalDateTime): String =
     chineseDateText(dateTime.date, "${dateTime.hour.pad()}:${dateTime.minute.pad()}")
 
-private fun formatDeadlineDateTime(dateTime: LocalDateTime): String =
+internal fun formatDeadlineDateTime(dateTime: LocalDateTime): String =
     deadlineDisplay(dateTime).let { chineseDateText(it.date, it.clock) }
 
 private fun chineseDateText(date: LocalDate, clock: String): String =

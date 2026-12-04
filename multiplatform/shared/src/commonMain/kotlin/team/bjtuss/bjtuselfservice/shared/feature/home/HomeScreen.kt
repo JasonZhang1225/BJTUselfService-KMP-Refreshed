@@ -1174,8 +1174,8 @@ internal fun HomeAgendaCalendarContent(
             buildList {
                 add("课程" to courseAgendaMarkColor())
                 add("作业开始" to startingHomeworkMarkColor())
-                add("待提交作业" to pendingHomeworkMarkColor())
-                add("已提交作业" to submittedHomeworkMarkColor())
+                add("待完成作业" to pendingHomeworkMarkColor())
+                add("已完成作业" to submittedHomeworkMarkColor())
                 if (weekAgenda.days.any { it.physicsLabCourses.isNotEmpty() }) {
                     add("实验" to labAgendaMarkColor())
                 }
@@ -1277,7 +1277,7 @@ private fun dueSoonSummaryItems(
         DueSoonSummaryItem(
             sortKey = item.dueEpoch,
             text = listOf("手动添加", item.courseName.takeIf { it.isNotBlank() }, item.title,
-                team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch) + "（北京时间）")
+                team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch))
                 .filterNotNull().joinToString(" · "),
         )
     }
@@ -1355,9 +1355,8 @@ private fun AgendaDayCell(
     modifier: Modifier,
 ) {
     val semantics = monetSemanticColors()
-    val hasDeadline = day.homeworkDue.isNotEmpty() || day.phyVlabEvents.any {
-        it.kind == PhyVlabEventKind.DEADLINE
-    }
+    val hasDeadline = day.homeworkDue.isNotEmpty() || day.manualDue.isNotEmpty() ||
+        day.phyVlabEvents.any { it.kind == PhyVlabEventKind.DEADLINE }
     val allSubmitted = isHomeAgendaDayFullySubmitted(day)
     val cellColor = when {
         selected -> MaterialTheme.colorScheme.primaryContainer
@@ -1409,10 +1408,10 @@ private fun AgendaDayCell(
             val homeworkMarks = listOfNotNull(
                 marks.startingHomework.takeIf { it > 0 }?.let { AgendaCategoryCount("作业开始", it, startingHomeworkMarkColor()) },
                 marks.pendingHomework.takeIf { it > 0 }?.let {
-                    AgendaCategoryCount("待提交作业", it, pendingHomeworkMarkColor())
+                    AgendaCategoryCount("待完成作业", it, pendingHomeworkMarkColor())
                 },
                 marks.submittedHomework.takeIf { it > 0 }?.let {
-                    AgendaCategoryCount("已提交作业", it, submittedHomeworkMarkColor())
+                    AgendaCategoryCount("已完成作业", it, submittedHomeworkMarkColor())
                 },
             )
             // 固定预留两行；只有一行时整行居中，加载占位也在同一中心。
@@ -1526,10 +1525,11 @@ private fun AgendaDayDetails(
                 type = "手动截止",
                 title = item.title,
                 detail = listOf("手动添加", item.courseName.takeIf { it.isNotBlank() },
-                    team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch) + "（北京时间）")
+                    team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch))
                     .filterNotNull().joinToString(" · "),
                 onClick = onOpenManual,
                 canNavigate = canNavigate,
+                done = item.completed,
             )
         }
         day.exams.forEach { exam ->

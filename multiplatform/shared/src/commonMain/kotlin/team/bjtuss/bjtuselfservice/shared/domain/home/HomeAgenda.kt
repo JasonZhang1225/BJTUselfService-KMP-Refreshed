@@ -73,7 +73,7 @@ fun buildHomeAgenda(
     manualAssignments: List<ManualAssignment> = emptyList(),
 ): HomeAgenda {
     val activeManual = manualAssignments.filterNot { it.deleted }.sortedBy { it.dueEpoch }
-    val manualByDate = activeManual.groupBy { deadlineDate(it.dueEpoch, timeZone) }
+    val manualByDate = activeManual.groupBy { deadlineDate(it.dueEpoch, SchoolTimeZone) }
     val monday = weekStartDate ?: today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
     val days = (0..6).map { offset ->
         val date = monday.plus(offset, DateTimeUnit.DAY)
@@ -102,7 +102,7 @@ fun buildHomeAgenda(
         .sortedWith(compareBy<PhyVlabEvent> { it.dayTimestamp }.thenBy { it.title })
     val dueSoonManual = activeManual.filter {
         val remaining = Instant.fromEpochSeconds(it.dueEpoch) - nowInstant
-        !remaining.isNegative() && remaining.inWholeHours in 0..48
+        !it.completed && !remaining.isNegative() && remaining.inWholeHours in 0..48
     }
     return HomeAgenda(days, dueSoon, dueSoonEvents, dueSoonDiscountEvents, dueSoonManual)
 }
@@ -164,8 +164,8 @@ fun resolveHomeAgendaWeekStart(
  * （课程页完成标记或详情提交信息）；未知时为 false。开始事件和考试不参与判定。
  */
 fun isHomeAgendaDayFullySubmitted(day: HomeAgendaDay): Boolean {
-    if (day.manualDue.isNotEmpty()) return false
-    val hasDeadline = day.homeworkDue.isNotEmpty() ||
+    if (day.manualDue.any { !it.completed }) return false
+    val hasDeadline = day.homeworkDue.isNotEmpty() || day.manualDue.isNotEmpty() ||
         day.phyVlabEvents.any { it.kind == PhyVlabEventKind.DEADLINE }
     if (!hasDeadline) return false
     return day.homeworkDue.all(::isHomeworkSubmitted) &&
@@ -223,7 +223,7 @@ data class AgendaWeekMarks(val courses: Int, val labs: Int, val exams: Int, val 
 
 fun agendaWeekMarks(day: HomeAgendaDay): AgendaWeekMarks {
     val deadlines = day.phyVlabEvents.filter { it.kind == PhyVlabEventKind.DEADLINE }
-    val submitted = day.homeworkDue.count(::isHomeworkSubmitted) + deadlines.count { it.submitted }
+    val submitted = day.homeworkDue.count(::isHomeworkSubmitted) + deadlines.count { it.submitted } + day.manualDue.count { it.completed }
     return AgendaWeekMarks(day.courses.size, day.physicsLabCourses.size, day.exams.size,
         day.homeworkStarting.size + day.phyVlabEvents.count { it.kind == PhyVlabEventKind.START },
         day.homeworkDue.size + deadlines.size + day.manualDue.size - submitted, submitted)

@@ -14,7 +14,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 const val REMOTE_PROTOCOL_VERSION = 1
 /** 2：data 改为 Agent 数据集（与本机 CLI 同一结构）。 */
 const val REMOTE_SNAPSHOT_SCHEMA_VERSION = 2
-const val REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION = 1
+const val REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION = 2
 
 /** 允许上云的数据范围；成绩与邮箱默认不上传。 */
 enum class RemoteScope(val wire: String, val label: String) {

@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ADD_MANUAL_ASSIGNMENT_LABEL
@@ -182,12 +183,16 @@ internal fun ShellDestination(
     val manualAssignmentModel = session.manualAssignmentModel.also { model ->
         // 只读本机缓存，不访问网络；聚合模式也需要课表课程名作为课程选项。
         LaunchedEffect(model, route) {
-            if (model != null && route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK)) {
+            if (model != null && route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, ManualAssignmentDetailRoute)) {
                 courseScheduleModel.initialize(refreshFromNetwork = false)
             }
         }
     }
     val manualActions = rememberManualAssignmentActions(manualAssignmentModel, courseState.courses)
+    val openManualDetail: (String) -> Unit = { id ->
+        manualAssignmentModel?.select(id)
+        navigator.pushOrOpen(ManualAssignmentDetailRoute, MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID)
+    }
     val openPhyVlabCaptcha: (Boolean) -> Unit = ui.actions::openPhyVlabCaptcha
     val requestManualPhyVlabCaptcha: () -> Unit = ui.actions::requestManualPhyVlabCaptcha
     val refreshPhyVlabAfterLogin: () -> Unit = ui.actions::refreshPhyVlabAfterLogin
@@ -477,7 +482,10 @@ internal fun ShellDestination(
                     }
                 }, onOpen = openAssignment@ { item ->
                     val detailRoute = when (item.source) {
-                        AssignmentSource.MANUAL -> return@openAssignment
+                        AssignmentSource.MANUAL -> {
+                            if (!expanded) item.manual?.let { openManualDetail(it.id) }
+                            return@openAssignment
+                        }
                         AssignmentSource.COURSE_PLATFORM -> {
                             item.homework?.let { homework ->
                                 homeworkModel.selectHomework(homework.stableKey())
@@ -502,12 +510,16 @@ internal fun ShellDestination(
                 markdown = { item -> aggregateAssignmentMarkdown(item, homeworkState, phyVlabState, citelState) },
                 search = assignmentSearch,
                 onEnterCaptcha = { openPhyVlabCaptcha(true) },
-                manualActions = manualActions,
                 manualLoadFailed = data.manualAssignmentState.loadFailed,
                 onRetryManual = { manualAssignmentModel?.reload() },
                 detailContent = { item ->
                     when (item.source) {
-                        AssignmentSource.MANUAL -> item.manual?.let { ManualAssignmentCard(it, manualActions) }
+                        AssignmentSource.MANUAL -> item.manual?.let {
+                            ManualAssignmentDetailWorkspace(it, manualAssignmentModel, manualActions, expanded = true) {
+                                AssignmentMarkdownActions(item, fileGateway,
+                                    aggregateAssignmentMarkdown(item, homeworkState, phyVlabState, citelState), showIgnore = false)
+                            }
+                        }
                         AssignmentSource.COURSE_PLATFORM -> HomeworkDetailWorkspace(homeworkModel, fileGateway,
                             reauthenticateSession, Modifier.fillMaxSize())
                         AssignmentSource.PHYVLAB -> PhyVlabDetailWorkspace(phyVlabModel, fileGateway,
@@ -559,7 +571,10 @@ internal fun ShellDestination(
                 modifier = Modifier.fillMaxSize(),
                 search = assignmentSearch,
                 manualAssignments = if (data.settingsState.preferences.aggregateAssignments) emptyList() else data.manualAssignmentState.items,
-                manualActions = manualActions.takeUnless { data.settingsState.preferences.aggregateAssignments },
+                onOpenManualDetail = { openManualDetail(it.id) },
+                manualDetail = { item, paneModifier ->
+                    ManualAssignmentDetailWorkspace(item, manualAssignmentModel, manualActions, paneModifier, expanded = true)
+                },
                 manualLoadFailed = data.manualAssignmentState.loadFailed,
                 onRetryManual = { manualAssignmentModel?.reload() },
             )
@@ -779,6 +794,25 @@ internal fun ShellDestination(
                 model = classroomOccupancyModel,
                 onRefresh = refresh,
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+        ManualAssignmentDetailRoute -> DestinationPage(
+            title = "手动作业详情",
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            val selectedId = manualAssignmentModel?.selectedId?.collectAsState()?.value
+            ManualAssignmentDetailWorkspace(
+                item = data.manualAssignmentState.items.firstOrNull { it.id == selectedId },
+                model = manualAssignmentModel,
+                actions = manualActions,
+                expanded = expanded,
+                loading = data.manualAssignmentState.loading,
+                loadFailed = data.manualAssignmentState.loadFailed,
             )
         }
         HomeworkDetailRoute -> DestinationPage(

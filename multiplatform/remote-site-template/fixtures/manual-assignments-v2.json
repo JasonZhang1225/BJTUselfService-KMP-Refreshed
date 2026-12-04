@@ -1,7 +1,7 @@
 {
   "put": {
     "protocolVersion": 1,
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "baseRevision": null,
     "item": {
       "id": "manual_demo_01",
@@ -13,19 +13,20 @@
       "createdAt": 1792540800,
       "updatedAt": 1792540800,
       "revision": "manual_rev_01",
+      "completed": false,
       "deleted": false
     }
   },
   "delete": {
     "protocolVersion": 1,
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "id": "manual_demo_01",
     "baseRevision": "manual_rev_01",
     "revision": "manual_rev_02"
   },
   "list": {
     "protocolVersion": 1,
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "items": [
       {
         "id": "manual_demo_01",
@@ -37,7 +38,8 @@
         "createdAt": 1792540800,
         "updatedAt": 1792540920,
         "revision": "manual_rev_02",
-        "deleted": true
+        "deleted": true,
+        "completed": false
       }
     ]
   },
@@ -48,7 +50,7 @@
     },
     "put": {
       "protocolVersion": 1,
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "baseRevision": null,
       "item": {
         "id": "manual_other_01",
@@ -60,12 +62,13 @@
         "createdAt": 1792540800,
         "updatedAt": 1792540800,
         "revision": "manual_other_rev_01",
+        "completed": true,
         "deleted": false
       }
     },
     "delete": {
       "protocolVersion": 1,
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "id": "manual_other_01",
       "baseRevision": "manual_other_rev_01",
       "revision": "manual_other_rev_02"

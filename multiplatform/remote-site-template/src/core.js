@@ -94,7 +94,8 @@ function taskView(row) {
 
 function manualItem(row) {
   return { id: row.id, courseId: row.course_id, courseName: row.course_name, title: row.title, project: row.project,
-    dueEpoch: row.due_epoch, createdAt: row.created_at, updatedAt: row.updated_at, revision: row.revision, deleted: row.deleted === 1 };
+    dueEpoch: row.due_epoch, createdAt: row.created_at, updatedAt: row.updated_at, revision: row.revision, deleted: row.deleted === 1,
+    completed: row.completed === 1 };
 }
 
 const manualRevisionConflict = () => new ProtocolError(409, "revision_conflict", "手动作业修订已变化，请重新读取后处理冲突");
@@ -255,9 +256,9 @@ export class RemoteService {
   async manualStorageReady(required = true) {
     const row = await this.q("SELECT value FROM template_meta WHERE key = 'manual_assignment_schema'").first();
     if (row?.value === String(MANUAL_ASSIGNMENT_SCHEMA_VERSION)) return true;
+    if (!required) return false;
     if (row) throw new ProtocolError(426, "manual_schema_mismatch", "手动作业资源版本不一致，请更新服务端");
-    if (required) throw new ProtocolError(503, "manual_storage_unavailable", "请更新服务端并执行手动作业数据库迁移");
-    return false;
+    throw new ProtocolError(503, "manual_storage_unavailable", "请更新服务端并执行手动作业数据库迁移");
   }
 
   async manualItems(includeDeleted) {
@@ -301,14 +302,14 @@ export class RemoteService {
     if ((current?.revision ?? null) !== baseRevision || current?.deleted) throw manualRevisionConflict();
     if (current && current.created_at !== item.createdAt) throw bad("bad_request", "createdAt 不能更改");
 
-    const fields = [item.courseId, item.courseName, item.title, item.project, item.dueEpoch, item.updatedAt, item.revision];
+    const fields = [item.courseId, item.courseName, item.title, item.project, item.dueEpoch, item.updatedAt, item.revision, Number(item.completed)];
     const guard = device ? manualDeviceWriteGuard : "";
     const args = device ? manualDeviceArgs(device) : [];
     const row = current ? await this.q(`UPDATE manual_assignments SET course_id = ?, course_name = ?, title = ?, project = ?,
-      due_epoch = ?, updated_at = ?, revision = ? WHERE id = ? AND revision = ? AND deleted = 0 ${guard} RETURNING *`,
+      due_epoch = ?, updated_at = ?, revision = ?, completed = ? WHERE id = ? AND revision = ? AND deleted = 0 ${guard} RETURNING *`,
       ...fields, item.id, baseRevision, ...args).first() : await this.q(`INSERT OR IGNORE INTO manual_assignments
-      (course_id, course_name, title, project, due_epoch, updated_at, revision, id, created_at, deleted)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0 WHERE (SELECT count(*) FROM manual_assignments) < ? ${guard} RETURNING *`,
+      (course_id, course_name, title, project, due_epoch, updated_at, revision, completed, id, created_at, deleted)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0 WHERE (SELECT count(*) FROM manual_assignments) < ? ${guard} RETURNING *`,
       ...fields, item.id, item.createdAt, LIMITS.manualAssignmentRows, ...args).first();
     if (row) return manualItem(row);
     // Concurrent retry of the same write may have won between the read and CAS. Recheck authorization as well.
@@ -731,7 +732,9 @@ export class RemoteService {
   /** 清除云端数据（含手动作业及墓碑）；设备绑定保留（撤销另行操作）。 */
   async clearData() {
     const deletions = [this.q("DELETE FROM snapshots"), this.q("DELETE FROM tasks"), this.q("DELETE FROM attachments")];
-    if (await this.manualStorageReady(false)) deletions.push(this.q("DELETE FROM manual_assignments"));
+    if (await this.q("SELECT value FROM template_meta WHERE key = 'manual_assignment_schema'").first()) {
+      deletions.push(this.q("DELETE FROM manual_assignments"));
+    }
     await this.db.batch(deletions);
     return { cleared: true };
   }

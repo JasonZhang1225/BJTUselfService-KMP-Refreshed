@@ -267,6 +267,10 @@ const val CLASSROOM_OCCUPANCY_DETAIL_ROUTE_ID = "CLASSROOM_OCCUPANCY_DETAIL"
 internal data object HomeworkDetailRoute : AppRoute
 const val HOMEWORK_DETAIL_ROUTE_ID = "HOMEWORK_DETAIL"
 
+@kotlinx.serialization.Serializable
+internal data object ManualAssignmentDetailRoute : AppRoute
+const val MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID = "MANUAL_ASSIGNMENT_DETAIL"
+
 /** 首页考试安排详情：从首页返回时直接回到首页。 */
 internal data object ExamDetailRoute : AppRoute
 const val EXAM_DETAIL_ROUTE_ID = "EXAM_DETAIL"
@@ -316,6 +320,8 @@ internal fun String.toAppRoute(): AppRoute? =
         ClassroomDetailRoute
     } else if (this == CLASSROOM_OCCUPANCY_DETAIL_ROUTE_ID) {
         ClassroomOccupancyDetailRoute
+    } else if (this == MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID) {
+        ManualAssignmentDetailRoute
     } else if (this == HOMEWORK_DETAIL_ROUTE_ID) {
         HomeworkDetailRoute
     } else if (this == EXAM_DETAIL_ROUTE_ID) {

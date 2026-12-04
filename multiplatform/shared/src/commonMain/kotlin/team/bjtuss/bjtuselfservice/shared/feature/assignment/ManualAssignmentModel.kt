@@ -18,6 +18,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.toHomeChangeRecord
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
 import team.bjtuss.bjtuselfservice.shared.domain.homework.manualAssignmentChange
+import team.bjtuss.bjtuselfservice.shared.domain.homework.newManualAssignmentId
 
 internal data class ManualAssignmentUiState(
     val items: List<ManualAssignment> = emptyList(),
@@ -59,12 +60,27 @@ internal class ManualAssignmentModel(
         }
     }
 
+    private val mutableSelectedId = MutableStateFlow<String?>(null)
+    val selectedId = mutableSelectedId.asStateFlow()
+
+    fun select(id: String) { mutableSelectedId.value = id }
+
     fun reload() { reloadGeneration.value += 1L }
 
     suspend fun save(form: ManualAssignmentForm, existing: ManualAssignment?): ManualAssignmentWrite = perform {
         val item = form.build(existing, now()) ?: return@perform ManualAssignmentWrite.Invalid
         if (existing != null && manualAssignmentChange(existing, item) == null) return@perform ManualAssignmentWrite.Applied
         publish(cache.saveManualAssignment(accountScope, item, expectedRevision = existing?.revision))
+    }
+
+    suspend fun setCompleted(existing: ManualAssignment, completed: Boolean): ManualAssignmentWrite = perform {
+        if (existing.completed == completed) return@perform ManualAssignmentWrite.Applied
+        val updated = existing.copy(
+            completed = completed,
+            revision = newManualAssignmentId(),
+            updatedAt = maxOf(now(), existing.updatedAt),
+        )
+        publish(cache.saveManualAssignment(accountScope, updated, expectedRevision = existing.revision))
     }
 
     suspend fun delete(existing: ManualAssignment): ManualAssignmentWrite = perform {

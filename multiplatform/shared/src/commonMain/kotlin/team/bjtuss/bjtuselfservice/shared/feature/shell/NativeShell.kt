@@ -83,6 +83,7 @@ fun nativeRouteTitle(routeId: String): String {
         ClassroomDetailRoute -> AppSection.CLASSROOMS.title
         ClassroomOccupancyDetailRoute -> AppSection.CLASSROOM_OCCUPANCY.title
         HomeworkDetailRoute -> "作业详情"
+        ManualAssignmentDetailRoute -> "手动作业详情"
         ExamDetailRoute -> "考试详情"
         PhyVlabDetailRoute -> "物理作业详情"
         CitelDetailRoute -> "作业详情"

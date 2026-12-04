@@ -19,7 +19,7 @@ import kotlinx.serialization.json.jsonObject
 class ManualAssignmentMergeTest {
     private val account = "fixture-account"
     private val item = remoteJson.decodeFromJsonElement(RemoteManualAssignmentPut.serializer(),
-        remoteJson.parseToJsonElement(File("../remote-site-template/fixtures/manual-assignments-v1.json").readText())
+        remoteJson.parseToJsonElement(File("../remote-site-template/fixtures/manual-assignments-v2.json").readText())
             .jsonObject.getValue("put")).item
 
     @Test

@@ -224,6 +224,7 @@ fun isNativeDetailRoute(routeId: String): Boolean =
     } || routeId == "CLASSROOM_DETAIL" ||
         routeId == "CLASSROOM_OCCUPANCY_DETAIL" ||
         routeId == "HOMEWORK_DETAIL" ||
+        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID ||
         routeId == "EXAM_DETAIL" ||
         routeId == "MAILBOX_DETAIL" ||
         routeId == "MAILBOX_COMPOSE" ||

@@ -27,8 +27,9 @@
    - `0002_multi_device.sql`：多设备支持（`devices.device_kind` 列）
    - `0003_attachments.sql`：作业附件与分块表（`attachments`、`attachment_chunks`、`attachments_lookup` 索引）
    - `0004_device_polling.sql`：独立记录设备最近轮询时间和轮询周期。
-   - `0005_manual_assignments.sql`：新增独立手动作业资源与墓碑表，不修改设备快照。**未执行时 App 仍能上传 schema 2 快照，但手动作业同步会提示「请更新服务端」，设备 `GET/PUT/DELETE /api/v1/device/manual-assignments` 返回 `503 manual_storage_unavailable`。** 本次模板更新不需要新的迁移，也不需要重新配对。
-   - 例：当前为 `0003` 时补跑 `0004_device_polling.sql` 与 `0005_manual_assignments.sql`。确认 `template_meta.schema_migration` 已更新为 `'0005'`。原有设备、快照、任务和令牌保留。
+   - `0005_manual_assignments.sql`：新增独立手动作业资源与墓碑表。缺少此迁移时手动作业接口返回 `503 manual_storage_unavailable`。
+   - `0006_manual_assignment_completion.sql`：原地添加完成状态，旧行默认为未完成，保留修订、正文与墓碑。手动作业资源升为 schema 2。App 遇到旧 Site 或未执行迁移的 Site 会显示「请更新服务端」，快照上传仍使用原有格式。
+   - 例：当前为 `0003` 时依次补跑 `0004`、`0005`、`0006`。确认 `template_meta.schema_migration` 为 `'0006'`，`manual_assignment_schema` 为 `'2'`。原有设备、快照、任务和令牌保留，无需重新配对。
 4. **验证、部署原 Site 并同步升级同一个 canonical 插件**：按第 3 节运行 `npm test`、`npm run build` 并部署回原 Site；验证 `GET /api/v1/health` 返回 `releaseVersion: "2.0.4-Alpha"`（`templateVersion: "2.0.4"`）。随后按第 4 节打开同一个 canonical `plugin_id`，保留原 App 绑定，增量更新 `plugin/skills/bjtuss-remote/SKILL.md` 与插件版本并核对 `/mcp` 的 13 个工具，不新建第二个插件。
 5. **无需重新配对已绑设备**：增量升级不会失效既有设备令牌与快照；告知用户原有已配对的电脑和手机可继续直接同步，只有新加设备时才需到 Site 重新生成配对信息。
 

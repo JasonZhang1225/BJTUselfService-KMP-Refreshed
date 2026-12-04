@@ -5,7 +5,7 @@ import { createSite, fixture, pairDevice, snapshotFor } from "./helpers.js";
 import { RemoteService } from "../src/core.js";
 import { validateManualAssignmentDelete, validateManualAssignmentPut } from "../src/protocol.js";
 
-const reference = fixture("manual-assignments-v1.json");
+const reference = fixture("manual-assignments-v2.json");
 const ownerPath = "/api/v1/owner/manual-assignments";
 const devicePath = "/api/v1/device/manual-assignments";
 const headers = { "x-bjtu-protocol": "1" };
@@ -114,7 +114,8 @@ test("device manual writes are pinned to the binding and scope generation that q
 test("strict request fields and stale/concurrent revisions produce explicit errors; no overwrite", async t => {
   const site = siteFor(t);
   const { put } = reference;
-  for (const body of [{ ...put, schemaVersion: 2 }, { ...put, item: { ...put.item, dueEpoch: null } },
+  for (const body of [{ ...put, schemaVersion: 1 }, { ...put, item: { ...put.item, completed: "true" } },
+    { ...put, item: { ...put.item, completed: undefined } }, { ...put, item: { ...put.item, dueEpoch: null } },
     { ...put, item: { ...put.item, attachments: [] } }, { ...put, baseRevision: undefined }]) {
     assert.match(code(await site.call("PUT", ownerPath, { ...owner, body })), /^(manual_schema_mismatch|bad_request)$/);
   }
@@ -131,7 +132,7 @@ test("strict request fields and stale/concurrent revisions produce explicit erro
   assert.deepEqual((await site.call("GET", ownerPath, owner)).body.items, [succeeded[0].value]);
 });
 
-test("0005 is additive; missing migration does not break schema 2 upload or legacy queries", async t => {
+test("0005 and 0006 preserve old rows; missing migration keeps existing snapshot APIs working", async t => {
   const site = siteFor(t);
   // Test the partially upgraded deployment path with the real 0005 SQL applied over existing rows.
   site.env.DB.raw.exec("DROP TABLE manual_assignments; DELETE FROM template_meta WHERE key = 'manual_assignment_schema'; UPDATE template_meta SET value = '0004' WHERE key = 'schema_migration'");
@@ -141,10 +142,21 @@ test("0005 is additive; missing migration does not break schema 2 upload or lega
   assert.equal(code(await site.call("GET", devicePath, { token: device.deviceToken, headers })), "manual_storage_unavailable");
   assert.equal((await query(site, "get_homework", { sources: ["manual"] })).error.code, "manual_storage_unavailable");
   site.env.DB.raw.exec(readFileSync(new URL("../migrations/0005_manual_assignments.sql", import.meta.url), "utf8"));
+  site.env.DB.raw.exec(`INSERT INTO manual_assignments VALUES
+    ('manual_old_01', 42, '虚构课程', '旧作业', '多行正文', 1792944000, 1792540800, 1792540801, 'manual_rev_01', 0),
+    ('manual_old_02', -1, '', '旧墓碑', '', 1792944000, 1792540800, 1792540802, 'manual_rev_02', 1)`);
+  assert.equal(code(await site.call("GET", devicePath, { token: device.deviceToken, headers })), "manual_schema_mismatch");
+  assert.equal((await query(site, "get_homework")).error, undefined);
+  assert.equal((await query(site, "get_homework", { sources: ["manual"] })).error.code, "manual_schema_mismatch");
+  site.env.DB.raw.exec(readFileSync(new URL("../migrations/0006_manual_assignment_completion.sql", import.meta.url), "utf8"));
   const old = await site.call("GET", "/api/v1/owner/snapshot", owner);
   assert.equal(old.body.snapshot.schemaVersion, 2);
   assert.equal(old.body.snapshot.sequence, 42);
-  assert.deepEqual((await site.call("GET", devicePath, { token: device.deviceToken, headers })).body.items, []);
+  const rows = (await site.call("GET", devicePath, { token: device.deviceToken, headers })).body.items;
+  assert.deepEqual(rows.map(({ revision, deleted, completed }) => [revision, deleted, completed]), [
+    ["manual_rev_01", false, false], ["manual_rev_02", true, false],
+  ]);
+  assert.equal(rows[0].project, "多行正文");
   const forbidden = snapshotFor(device, { sequence: 43, data: { assignments: { items: [{ source: "manual" }] } } });
   assert.equal(code(await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: forbidden })), "manual_resource_required");
 });
@@ -177,4 +189,29 @@ test("owner homework and calendar see the independent resource without a device 
   assert.equal((await site.call("GET", "/api/v1/owner/snapshot", owner)).body.snapshot, null);
   assert.equal((await site.call("DELETE", "/api/v1/owner/data", owner)).status, 200);
   assert.deepEqual((await site.call("GET", ownerPath, owner)).body.items, []);
+});
+
+test("completion requires a new revision and is reflected in homework and calendar queries", async t => {
+  const site = siteFor(t);
+  const { put } = reference;
+  await site.call("PUT", ownerPath, { ...owner, body: put });
+  site.clock.now = fixture("agent-query/dataset.json").now;
+  const completed = { ...put.item, revision: "manual_done_rev", completed: true };
+  const done = { ...put, baseRevision: put.item.revision, item: completed };
+  assert.deepEqual((await site.call("PUT", ownerPath, { ...owner, body: done })).body, completed);
+  assert.deepEqual((await site.call("PUT", ownerPath, { ...owner, body: done })).body, completed);
+  assert.equal(code(await site.call("PUT", ownerPath, {
+    ...owner, body: { ...done, item: { ...completed, completed: false } },
+  })), "revision_conflict");
+  assert.equal((await query(site, "get_homework", { sources: ["manual"], status: "pending" })).summary.shown, 0);
+  const result = await query(site, "get_homework", { sources: ["manual"], status: "submitted" });
+  assert.equal(result.items[0].statusLabel, "已完成");
+  const agenda = await query(site, "get_calendar", { date: "2026-10-25", kinds: ["assignment_due"] });
+  assert.equal(agenda.days[0].items[0].due, "2026-10-25（周日）24:00");
+  const reopened = { ...completed, revision: "manual_open_rev", completed: false };
+  assert.deepEqual((await site.call("PUT", ownerPath, {
+    ...owner, body: { ...put, baseRevision: completed.revision, item: reopened },
+  })).body, reopened);
+  const pending = await query(site, "get_homework", { sources: ["manual"], status: "pending" });
+  assert.equal(pending.items[0].statusLabel, "未完成");
 });

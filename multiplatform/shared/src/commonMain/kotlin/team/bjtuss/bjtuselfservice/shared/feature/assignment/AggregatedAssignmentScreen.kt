@@ -40,7 +40,6 @@ internal fun AggregatedAssignmentWorkspace(
     detailContent: @Composable (AggregatedAssignment) -> Unit,
     search: PageSearchState? = null,
     onEnterCaptcha: (() -> Unit)? = null,
-    manualActions: ManualAssignmentActions? = null,
     manualLoadFailed: Boolean = false,
     onRetryManual: () -> Unit = {},
 ) {
@@ -51,7 +50,7 @@ internal fun AggregatedAssignmentWorkspace(
     var selectedKey by remember { mutableStateOf<String?>(null) }
     val completion = assignmentCompletionState()
     val (visible, ignored) = partitionIgnoredAssignments(filterAggregateAssignments(assignments, filters, now),
-        completion.completedKeys, { it.submitted }, { it.completionKey() })
+        completion.completedKeys, { it.schoolSubmitted }, { it.completionKey() })
     var ignoredExpanded by rememberIgnoredSectionExpanded()
     // 搜索是独立的一层：结果来自全部作业，不经过筛选；列表顶部的同步横幅和筛选 banner 一并让位。
     val searchActive = search?.active == true
@@ -61,7 +60,7 @@ internal fun AggregatedAssignmentWorkspace(
     LaunchedEffect(Unit) { while (true) { now = Clock.System.now().epochSeconds; delay(30_000) } }
     ResetAssignmentScrollOnFilterChange(list, filters, searchActive, query)
     val dueSoon = visible.count { !it.submitted && it.dueTime?.let { time -> time in now..(now + 48 * 3600) } == true }
-    val subtitle = (if (dueSoon > 0) "未来 48 小时内有 $dueSoon 项未提交" else "未来 48 小时内暂无临近截止项") +
+    val subtitle = (if (dueSoon > 0) "未来 48 小时内有 $dueSoon 项待完成" else "未来 48 小时内暂无临近截止项") +
         if (filters.active) " · 已筛选" else ""
     val top = LocalTopBarClearance.current
     val bottom = LocalBottomBarClearance.current
@@ -111,13 +110,13 @@ internal fun AggregatedAssignmentWorkspace(
             items(if (searchActive) results else visible, key = { it.key }) { item ->
                 Box(Modifier.animateItem()) {
                     CompositionLocalProvider(LocalAssignmentSwipeToIgnore provides !searchActive) {
-                        AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey, manualActions) { open(item) }
+                        AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey) { open(item) }
                     }
                 }
             }
             if (!searchActive) ignoredAssignmentsSection(ignored, ignoredExpanded, { ignoredExpanded = !ignoredExpanded },
                 key = { it.key }) { item ->
-                AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey, manualActions) { open(item) }
+                AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey) { open(item) }
             }
         }
         }
@@ -136,7 +135,7 @@ internal fun AggregatedAssignmentWorkspace(
     } else renderList(modifier.fillMaxSize())
     if (showFilters) AppleSheet(onDismissRequest = { showFilters = false }, title = "作业筛选", fitContentHeight = true) {
         AggregateAssignmentFilterSheet(assignments, sync.map { it.source }, filters,
-            ignoredAssignmentCount(assignments, completion.completedKeys, { it.submitted }, { it.completionKey() })) { next ->
+            ignoredAssignmentCount(assignments, completion.completedKeys, { it.schoolSubmitted }, { it.completionKey() })) { next ->
             store?.save(next)
             filters = next
         }
@@ -149,14 +148,14 @@ internal fun AggregatedAssignmentWorkspace(
 @Composable
 internal fun AggregatedAssignmentCard(
     item: AggregatedAssignment, now: Long, selected: Boolean = false,
-    manualActions: ManualAssignmentActions? = null, onOpen: () -> Unit,
+    onOpen: () -> Unit,
 ) {
     Box(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(17.dp)) else Modifier) {
         when (item.source) {
             AssignmentSource.COURSE_PLATFORM -> item.homework?.let { HomeworkCard(it, false, { onOpen() }, source = item.source) }
             AssignmentSource.PHYVLAB -> item.physical?.let { PhyVlabActivityRow(it, now, onOpen, source = item.source) }
             AssignmentSource.CITEL -> item.citel?.let { CitelTaskCard(it, onOpen, source = item.source) }
-            AssignmentSource.MANUAL -> item.manual?.let { ManualAssignmentCard(it, manualActions) }
+            AssignmentSource.MANUAL -> item.manual?.let { ManualAssignmentCard(it, onOpen) }
         }
     }
 }
@@ -237,7 +236,9 @@ private fun AssignmentDetailPane(item: AggregatedAssignment?, gateway: FileGatew
         if (item == null) Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text("选择一项作业查看要求和附件", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else Column(Modifier.fillMaxSize()) {
-            AssignmentMarkdownActions(item, gateway, markdown.orEmpty(), Modifier.padding(16.dp), showHeading = true)
+            if (item.source != AssignmentSource.MANUAL) {
+                AssignmentMarkdownActions(item, gateway, markdown.orEmpty(), Modifier.padding(16.dp), showHeading = true)
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) { content() }
         }
     }
@@ -247,7 +248,7 @@ private fun AssignmentDetailPane(item: AggregatedAssignment?, gateway: FileGatew
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AssignmentMarkdownActions(item: AggregatedAssignment, gateway: FileGateway,
-    markdown: String, modifier: Modifier = Modifier, showHeading: Boolean = false) {
+    markdown: String, modifier: Modifier = Modifier, showHeading: Boolean = false, showIgnore: Boolean = true) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var feedback by remember(item.key) { mutableStateOf<String?>(null) }
@@ -273,7 +274,7 @@ internal fun AssignmentMarkdownActions(item: AggregatedAssignment, gateway: File
                     } finally { saving = false }
                 }
             }) { Text("保存为 Markdown") }
-            AssignmentIgnoreDetailButton(item) { ignored ->
+            if (showIgnore) AssignmentIgnoreDetailButton(item) { ignored ->
                 feedback = if (ignored) "已忽略，不再计入截止提醒" else "已取消忽略"
             }
         }

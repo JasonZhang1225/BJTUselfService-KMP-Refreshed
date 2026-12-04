@@ -6,7 +6,7 @@ import { validateAgentQuery as validateQuery } from "./query.js";
 export const PROTOCOL_VERSION = 1;
 /** 2：data 为 Agent 数据集（与电脑端 CLI 同一结构，见 src/agent-query.js）。 */
 export const SNAPSHOT_SCHEMA_VERSION = 2;
-export const MANUAL_ASSIGNMENT_SCHEMA_VERSION = 1;
+export const MANUAL_ASSIGNMENT_SCHEMA_VERSION = 2;
 export const TEMPLATE_VERSION = "2.0.4-Alpha";
 
 /** 设备类型：desktop 常驻并领取即时任务；mobile 只在 App 刷新后上传快照。 */
@@ -111,7 +111,8 @@ function manualText(value, field, limit, allowBlank = false) {
 export function validateManualAssignmentPut(body) {
   validateManualEnvelope(body, ["baseRevision", "item"]);
   const item = requireObject(body.item, "item");
-  requireOnlyKeys(item, ["id", "courseId", "courseName", "title", "project", "dueEpoch", "createdAt", "updatedAt", "revision", "deleted"]);
+  requireOnlyKeys(item, ["id", "courseId", "courseName", "title", "project", "dueEpoch", "createdAt", "updatedAt", "revision", "deleted", "completed"]);
+  if (typeof item.completed !== "boolean") throw bad("bad_request", "completed 必须为布尔值");
   const baseRevision = body.baseRevision === null ? null : requireId(body.baseRevision, "baseRevision");
   const revision = requireId(item.revision, "revision");
   if (item.deleted !== false || revision === baseRevision) throw bad("bad_request", "PUT 需要活条目与新的 revision；删除请用 DELETE");
@@ -121,7 +122,7 @@ export function validateManualAssignmentPut(body) {
     id: requireId(item.id, "id"), courseId,
     courseName: manualText(item.courseName, "courseName", 240, true), title: manualText(item.title, "title", 240),
     project: manualText(item.project, "project", 500, true), dueEpoch: requireInt(item.dueEpoch, "dueEpoch", 1, MANUAL_MAX_EPOCH),
-    createdAt, updatedAt: requireInt(item.updatedAt, "updatedAt", createdAt, MANUAL_MAX_EPOCH), revision, deleted: false,
+    createdAt, updatedAt: requireInt(item.updatedAt, "updatedAt", createdAt, MANUAL_MAX_EPOCH), revision, deleted: false, completed: item.completed,
   } };
 }
 

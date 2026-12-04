@@ -3,6 +3,10 @@ package team.bjtuss.bjtuselfservice.shared.feature.assignment
 import kotlin.test.*
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlin.time.Instant
+import team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.homework.MANUAL_OTHER_COURSE_ID
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
@@ -79,7 +83,7 @@ class ManualAssignmentFormTest {
         assertNull(valid.copy(time = "").build(null, 1))
         assertNull(valid.copy(date = "2026-13-01").build(null, 1))
         assertNull(valid.copy(date = "2026-02-30").build(null, 1))
-        assertNull(valid.copy(time = "24:00").build(null, 1))
+        assertNull(valid.copy(time = "24:01").build(null, 1))
         assertNull(valid.copy(time = "9:30").build(null, 1))
         assertNotNull(valid.copy(time = "00:00").build(null, 1))
         assertNotNull(ManualAssignmentForm().withDeadline(due).copy(title = "x").build(null, 1).also {
@@ -118,6 +122,23 @@ class ManualAssignmentFormTest {
         assertNotEquals(existing.revision, edited.revision)
         assertEquals(101, edited.courseId)
         assertEquals("大学语文", edited.courseName)
+    }
+
+    @Test fun endOfDayStoresNextMidnightAcrossYearAndDeviceTimeZone() {
+        val form = valid.copy(date = "2026-12-31", time = "24:00")
+        val item = form.build(null, 1)!!
+        val absolute = Instant.parse("2026-12-31T16:00:00Z")
+        assertEquals(absolute.epochSeconds, item.dueEpoch)
+        val pickedNextDayAtMidnight = form.copy(date = "2027-01-01", time = "00:00").build(null, 1)!!
+        assertEquals(item.dueEpoch, pickedNextDayAtMidnight.dueEpoch)
+        assertEquals("2026年12月31日 24:00 · 周四", formatManualAssignmentDeadline(pickedNextDayAtMidnight.dueEpoch))
+        assertEquals(LocalDateTime(2027, 1, 1, 0, 0), absolute.toLocalDateTime(SchoolTimeZone))
+        assertEquals(LocalDateTime(2026, 12, 31, 8, 0), absolute.toLocalDateTime(TimeZone.of("America/Los_Angeles")))
+        assertEquals("2026年12月31日 24:00 · 周四", formatManualAssignmentDeadline(item.dueEpoch))
+        assertEquals("2026-12-31", ManualAssignmentForm.from(item).date)
+        assertEquals("24:00", ManualAssignmentForm.from(item).time)
+        assertEquals(item.dueEpoch, ManualAssignmentForm.from(item).copy(title = "跨年").build(item, 2)!!.dueEpoch)
+        assertTrue(item.dueEpoch > form.copy(time = "23:59").dueEpoch!!)
     }
 
     @Test fun changingDeadlineMinuteDropsOldSeconds() {

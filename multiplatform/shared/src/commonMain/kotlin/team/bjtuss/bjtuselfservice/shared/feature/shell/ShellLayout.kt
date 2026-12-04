@@ -153,6 +153,15 @@ internal fun ShellLayout(ui: ShellUi) {
                             usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
+                    entry<ManualAssignmentDetailRoute> {
+                        ShellDestination(
+                            ui = ui,
+                            route = ManualAssignmentDetailRoute,
+                            expanded = true,
+                            modifier = Modifier.fillMaxSize(),
+                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
+                        )
+                    }
                     entry<ExamDetailRoute> {
                         ShellDestination(
                             ui = ui,
@@ -413,6 +422,15 @@ internal fun ShellLayout(ui: ShellUi) {
                         ShellDestination(
                             ui = ui,
                             route = HomeworkDetailRoute,
+                            expanded = false,
+                            modifier = Modifier.fillMaxSize(),
+                            usesLegacySmartTransport = false,
+                        )
+                    }
+                    entry<ManualAssignmentDetailRoute> {
+                        ShellDestination(
+                            ui = ui,
+                            route = ManualAssignmentDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
                             usesLegacySmartTransport = false,

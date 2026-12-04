@@ -321,9 +321,13 @@ private fun homeworkStatus(item: AgentAssignment, now: Long): String = when {
 }
 
 private fun homeworkStatusLabel(item: AgentAssignment, status: String): String = when (status) {
-    "submitted" -> "已提交"
-    "overdue" -> if (item.allowLate == true) "已截止（允许补交）" else "已截止未提交"
-    else -> "未提交"
+    "submitted" -> if (item.source == "manual") "已完成" else "已提交"
+    "overdue" -> when {
+        item.source == "manual" -> "已截止未完成"
+        item.allowLate == true -> "已截止（允许补交）"
+        else -> "已截止未提交"
+    }
+    else -> if (item.source == "manual") "未完成" else "未提交"
 }
 
 private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): Body {

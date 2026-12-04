@@ -24,11 +24,14 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 import team.bjtuss.bjtuselfservice.shared.domain.homework.MANUAL_MAX_EPOCH
+import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.domain.time.displayTimeZone
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSDate
 import platform.Foundation.NSLocale
+import platform.Foundation.NSTimeZone
+import platform.Foundation.timeZoneWithName
 import platform.Foundation.NSSelectorFromString
 import platform.UIKit.UIControlEventValueChanged
 import platform.UIKit.UIDatePicker
@@ -138,6 +141,7 @@ private class NativeDatePickerView(
             else UIDatePickerMode.UIDatePickerModeDate
         if (schoolDateAndTime) {
             picker.locale = NSLocale(localeIdentifier = "zh_CN")
+            picker.timeZone = NSTimeZone.timeZoneWithName(SchoolTimeZone.id)
             picker.minimumDate = deadlineToNSDate(60L)
             picker.maximumDate = deadlineToNSDate(MANUAL_MAX_EPOCH)
         }

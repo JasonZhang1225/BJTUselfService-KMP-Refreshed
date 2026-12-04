@@ -34,7 +34,7 @@ fun aggregateAssignments(homework: List<Homework>, physical: List<PhyVlabActivit
     citel.map { AggregatedAssignment(AssignmentSource.CITEL, "citel:${it.courseId}:${it.id}", it.courseId, it.courseName,
         it.dueTime, it.completed, citel = it) } +
     manual.filterNot { it.deleted }.map { AggregatedAssignment(AssignmentSource.MANUAL, "manual:${it.id}", it.courseId,
-        it.courseName, it.dueEpoch, false, manual = it) }
+        it.courseName, it.dueEpoch, it.completed, manual = it) }
 
 @Serializable
 data class AggregateCourseFilter(val allCourses: Boolean = true, val courses: Set<Int> = emptySet()) {
@@ -85,9 +85,12 @@ fun AggregatedAssignment.completionKey(): AssignmentCompletionKey? = when (sourc
     AssignmentSource.MANUAL -> manual?.completionKey()
 }
 
+/** 学校已提交的条目没有本地忽略操作；手动作业的完成与忽略独立。 */
+internal val AggregatedAssignment.schoolSubmitted: Boolean get() = source != AssignmentSource.MANUAL && submitted
+
 /** 已忽略的作业照常参与筛选和排序，之后由列表拆到末尾的“已忽略”分组，见 [partitionIgnoredAssignments]。 */
 fun filterAggregateAssignments(items: List<AggregatedAssignment>, filters: AggregateAssignmentFilters, now: Long): List<AggregatedAssignment> {
-    val visible = items.filter { filters.forSource(it.source).matches(it.courseId) && (!filters.hideSubmitted || !it.submitted) &&
+    val visible = items.filter { filters.forSource(it.source).matches(it.courseId) && (!filters.hideSubmitted || !it.schoolSubmitted) &&
         deadlineInScope(it.dueTime, now, filters.hideExpired, filters.untilEpoch) }
     return sortAggregateAssignments(visible, filters.sortOrder)
 }
@@ -117,12 +120,15 @@ val AssignmentSource.displayLabel: String
 fun assignmentMatchesSearch(item: AggregatedAssignment, query: String): Boolean {
     val keyword = query.trim()
     if (keyword.isEmpty()) return true
-    val title = item.homework?.title ?: item.physical?.title ?: item.citel?.title ?: item.manual?.title.orEmpty()
+    item.manual?.let { return it.matchesAssignmentSearch(keyword) }
+    val title = item.homework?.title ?: item.physical?.title ?: item.citel?.title.orEmpty()
     return item.courseName.contains(keyword, ignoreCase = true) ||
         title.contains(keyword, ignoreCase = true) ||
-        item.manual?.project?.contains(keyword, ignoreCase = true) == true ||
         item.source.displayLabel.contains(keyword, ignoreCase = true)
 }
+
+internal fun ManualAssignment.matchesAssignmentSearch(keyword: String): Boolean =
+    listOf(courseName, title, project, AssignmentSource.MANUAL.displayLabel).any { it.contains(keyword, ignoreCase = true) }
 
 class AggregateAssignmentFilterStore(private val cache: CacheStore, private val account: String) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
