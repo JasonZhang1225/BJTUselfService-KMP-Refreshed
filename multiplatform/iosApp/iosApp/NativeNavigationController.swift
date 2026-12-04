@@ -19,7 +19,7 @@ final class NativeNavigationController: UINavigationController, UINavigationCont
     init(offlineSession: AuthenticatedSession? = nil, runtimeOwner: IosAppRuntimeOwner? = nil) {
         super.init(nibName: nil, bundle: nil)
         delegate = self
-        view.backgroundColor = appBackgroundUIColor
+        applyHostBackground(view)
         setNavigationBarHidden(true, animated: false)
         installInteractivePopGesture(on: self)
         appInactiveObserver = NotificationCenter.default.addObserver(

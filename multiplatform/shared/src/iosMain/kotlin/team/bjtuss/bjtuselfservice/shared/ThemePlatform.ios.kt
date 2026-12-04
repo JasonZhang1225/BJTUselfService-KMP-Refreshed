@@ -5,6 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSchemeFor
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF385885),
@@ -62,3 +63,16 @@ internal actual fun platformColorScheme(
 }
 
 actual fun platformSupportsDynamicColor(): Boolean = false
+
+internal actual fun publishPlatformHostBackground(paletteId: String?, increasedContrast: Boolean) {
+    val light: Color
+    val dark: Color
+    if (increasedContrast) {
+        light = HighContrastLightColors.background
+        dark = HighContrastDarkColors.background
+    } else {
+        light = (monetSchemeFor(paletteId, darkTheme = false) ?: LightColors).background
+        dark = (monetSchemeFor(paletteId, darkTheme = true) ?: DarkColors).background
+    }
+    IosHostBackground.publish(light = light, dark = dark)
+}

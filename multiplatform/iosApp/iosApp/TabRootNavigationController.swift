@@ -81,7 +81,7 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
     /// Compose 根控制器推迟到这里创建，冷启动不必同时付多份组合与 Metal 层的成本。
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = appBackgroundUIColor
+        applyHostBackground(view)
         guard viewControllers.isEmpty else { return }
         navigationBar.clipsToBounds = false
         // Horizontal scroll-underlap uses NativeNavigationBarGlassView or the

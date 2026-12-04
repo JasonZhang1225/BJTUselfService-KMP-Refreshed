@@ -4,9 +4,9 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 
 /**
- * 平台主题色板。
+ * 平台默认色板（不含用户选择的色卡；色卡叠加见 `feature/theme/ThemeResolution.kt`）。
  * Android 在 [dynamicColorEnabled] 且系统支持时用 Material You 动态取色；
- * iOS/macOS 固定品牌色，忽略动态取色开关（设置页也不展示该开关）。
+ * iOS/macOS/Windows 固定品牌色，忽略动态取色开关（设置页也不展示壁纸取色）。
  */
 @Composable
 internal expect fun platformColorScheme(
@@ -15,5 +15,14 @@ internal expect fun platformColorScheme(
     increasedContrast: Boolean,
 ): ColorScheme
 
-/** 当前平台是否提供「动态取色」设置项（仅 Android）。 */
+/** 当前平台是否提供「动态取色」设置项（仅 Android，且需要 Android 12 才有壁纸取色）。 */
 expect fun platformSupportsDynamicColor(): Boolean
+
+/**
+ * 把当前配色下 Compose 宿主在首帧之前应显示的底色同步给平台宿主。
+ *
+ * 只有 iOS 需要：UIKit 在 Compose 首帧之前先画宿主底色，顶栏液态玻璃的色调也取自同一个颜色，
+ * 底色与 [androidx.compose.material3.ColorScheme.background] 不一致会闪白或在深色页面上出现亮带。
+ * Android / 桌面宿主没有这层预绘制底色，实现为空操作。
+ */
+internal expect fun publishPlatformHostBackground(paletteId: String?, increasedContrast: Boolean)

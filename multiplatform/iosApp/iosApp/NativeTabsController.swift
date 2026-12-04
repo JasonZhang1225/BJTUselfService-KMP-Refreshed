@@ -59,7 +59,7 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(appBackgroundColor)
+        applyHostBackground(view)
         nativeTabBar.delegate = self
         nativeTabBar.itemPositioning = .fill
         nativeTabBar.isTranslucent = true
@@ -405,7 +405,7 @@ private final class AdaptiveAppTabBarController: UITabBarController, NativeTabsH
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = appBackgroundUIColor
+        applyHostBackground(view)
         mode = .tabSidebar
         sidebar.preferredPlacement = .automatic
         reloadTabs(session: session)
