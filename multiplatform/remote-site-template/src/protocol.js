@@ -116,9 +116,10 @@ export function validateManualAssignmentPut(body) {
   const revision = requireId(item.revision, "revision");
   if (item.deleted !== false || revision === baseRevision) throw bad("bad_request", "PUT 需要活条目与新的 revision；删除请用 DELETE");
   const createdAt = requireInt(item.createdAt, "createdAt", 1, MANUAL_MAX_EPOCH);
+  const courseId = item.courseId === -1 ? -1 : requireInt(item.courseId, "courseId", 1, 2147483647);
   return { baseRevision, item: {
-    id: requireId(item.id, "id"), courseId: requireInt(item.courseId, "courseId", 1, 2147483647),
-    courseName: manualText(item.courseName, "courseName", 240), title: manualText(item.title, "title", 240),
+    id: requireId(item.id, "id"), courseId,
+    courseName: manualText(item.courseName, "courseName", 240, true), title: manualText(item.title, "title", 240),
     project: manualText(item.project, "project", 500, true), dueEpoch: requireInt(item.dueEpoch, "dueEpoch", 1, MANUAL_MAX_EPOCH),
     createdAt, updatedAt: requireInt(item.updatedAt, "updatedAt", createdAt, MANUAL_MAX_EPOCH), revision, deleted: false,
   } };

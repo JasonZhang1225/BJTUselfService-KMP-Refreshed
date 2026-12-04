@@ -39,6 +39,7 @@ import team.bjtuss.bjtuselfservice.shared.agent.buildAgentDataset
 import team.bjtuss.bjtuselfservice.shared.agent.loadAgentSnapshot
 import team.bjtuss.bjtuselfservice.shared.agent.runAgentQuery
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
+import team.bjtuss.bjtuselfservice.shared.data.home.HomeChangeFeedRepository
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.sync.RefreshOrigin
 import team.bjtuss.bjtuselfservice.shared.sync.RefreshReport
@@ -70,6 +71,8 @@ class AppSessionRemoteExecutor(
     override fun currentAccountWork() = readySession()?.accountWork
 
     override fun currentAccountScope(): String? = readySession()?.profile?.studentId
+
+    override fun manualAssignmentFeed(): HomeChangeFeedRepository? = readySession()?.homeChangeFeed
 
     override suspend fun refreshAll(remote: Boolean): RefreshReport? {
         val coordinator = readySession()?.refreshCoordinator ?: return null
@@ -261,11 +264,11 @@ class RemoteAgentController(
 
     fun close() = runner.stop()
 
-    private fun update(transform: (RemoteAgentConfig) -> RemoteAgentConfig): RemoteAgentConfig {
+    private fun update(transform: (RemoteAgentConfig) -> RemoteAgentConfig): RemoteAgentConfig = runner.changeConfiguration {
         val next = transform(configState.value).normalized()
         store.saveConfig(next)
         configState.value = next
-        return next
+        next
     }
 
     /** 完整配对信息包含地址、一次性码与 Site 授权；敏感材料只存系统安全存储。 */
@@ -347,9 +350,11 @@ class RemoteAgentController(
     internal fun clearCleanupRecords(cache: CacheStore? = null, all: Boolean = false) {
         val target = cache?.let(::RemoteAgentStore) ?: store
         val next = if (all) RemoteAgentConfig() else configState.value.withoutAccountData()
-        target.resetBinding()
-        target.saveConfig(next)
-        configState.value = next
+        runner.changeConfiguration {
+            target.resetBinding()
+            target.saveConfig(next)
+            configState.value = next
+        }
         cachedClient = null
         runner.resetAfterCleanup()
         // Remain idle while unpaired, but keep the application's scheduler available for a later pairing.

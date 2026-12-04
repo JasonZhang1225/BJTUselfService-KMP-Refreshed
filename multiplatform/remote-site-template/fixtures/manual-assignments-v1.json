@@ -40,5 +40,35 @@
         "deleted": true
       }
     ]
+  },
+  "device": {
+    "binding": {
+      "accountBindingId": "bind_exampleAccount01",
+      "scopesRevision": 1
+    },
+    "put": {
+      "protocolVersion": 1,
+      "schemaVersion": 1,
+      "baseRevision": null,
+      "item": {
+        "id": "manual_other_01",
+        "courseId": -1,
+        "courseName": "",
+        "title": "其他：整理笔记",
+        "project": "",
+        "dueEpoch": 1793030400,
+        "createdAt": 1792540800,
+        "updatedAt": 1792540800,
+        "revision": "manual_other_rev_01",
+        "deleted": false
+      }
+    },
+    "delete": {
+      "protocolVersion": 1,
+      "schemaVersion": 1,
+      "id": "manual_other_01",
+      "baseRevision": "manual_other_rev_01",
+      "revision": "manual_other_rev_02"
+    }
   }
 }

@@ -19,6 +19,8 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.HomeworkFilterPreferences
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentUpload
+import kotlinx.serialization.json.Json
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentState
 import team.bjtuss.bjtuselfservice.shared.domain.homework.mergeManualAssignments
 import team.bjtuss.bjtuselfservice.shared.domain.homework.newManualAssignmentId
@@ -373,13 +375,56 @@ class CacheStore(
         }
     }
 
-    fun mergeRemoteManualAssignments(accountScope: String, incoming: List<ManualAssignment>): List<ManualAssignmentChange> = mutate {
+    fun mergeRemoteManualAssignments(accountScope: String, incoming: List<ManualAssignment>, site: String? = null): List<ManualAssignmentChange> = mutate {
         val scope = protectedAccountScope(accountScope)
         queries.transactionWithResult {
+            if (site != null) {
+                val previous = metadata(accountScope, "manual_sync_site_v1")
+                if (previous != null && previous != site) {
+                    // Cloud revisions are comparable only inside the Site that assigned them.
+                    manualAssignmentStatesInScope(scope).filter { it.baseRevision != null }.forEach {
+                        writeManualAssignment(scope, it.copy(baseRevision = null))
+                    }
+                    deleteMetadata(accountScope, "manual_sync_upload_v1")
+                }
+                if (previous != site) putMetadataInAccount(accountScope, "manual_sync_site_v1", site)
+                val sent = metadata(accountScope, "manual_sync_upload_v1")?.let {
+                    Json.decodeFromString<ManualAssignmentUpload>(it)
+                }
+                if (sent != null) {
+                    incoming.firstOrNull(sent::matches)?.let { ackManualAssignment(scope, sent, it) }
+                    deleteMetadata(accountScope, "manual_sync_upload_v1")
+                }
+            }
             val merged = mergeManualAssignments(manualAssignmentStatesInScope(scope), incoming)
             merged.writes.forEach { writeManualAssignment(scope, it) }
             merged.changes
         }
+    }
+
+    internal fun stageManualAssignmentUpload(accountScope: String, sent: ManualAssignmentUpload): Boolean = mutate {
+        queries.transactionWithResult {
+            val current = findManualAssignment(protectedAccountScope(accountScope), sent.item.id)
+            if (current?.item != sent.item || current.baseRevision != sent.baseRevision) return@transactionWithResult false
+            putMetadataInAccount(accountScope, "manual_sync_upload_v1", Json.encodeToString(sent))
+            true
+        }
+    }
+
+    internal fun ackManualAssignmentUpload(accountScope: String, sent: ManualAssignmentUpload, received: ManualAssignment) = mutate {
+        queries.transaction {
+            ackManualAssignment(protectedAccountScope(accountScope), sent, received)
+            deleteMetadata(accountScope, "manual_sync_upload_v1")
+        }
+    }
+
+    private fun ackManualAssignment(scope: String, sent: ManualAssignmentUpload, received: ManualAssignment) {
+        require(sent.matches(received))
+        val current = findManualAssignment(scope, sent.item.id) ?: return
+        if (current.baseRevision != sent.baseRevision) return
+        // A local edit during the request is still dirty, but now builds on the acknowledged revision.
+        val item = if (current.item == sent.item) received else current.item
+        writeManualAssignment(scope, current.copy(item = item, baseRevision = received.revision))
     }
 
     private fun findManualAssignment(scope: String, id: String): ManualAssignmentState? =

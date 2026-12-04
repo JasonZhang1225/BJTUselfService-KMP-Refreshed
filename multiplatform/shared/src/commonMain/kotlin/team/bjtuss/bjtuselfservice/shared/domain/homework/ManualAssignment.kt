@@ -51,6 +51,14 @@ data class ManualAssignmentState(
     val visibleItem: ManualAssignment get() = displayTitle?.let { item.copy(title = it) } ?: item
 }
 
+/** A persisted in-flight mutation, so a lost reply does not turn our own write into a conflict. */
+@Serializable
+internal data class ManualAssignmentUpload(val item: ManualAssignment, val baseRevision: String?) {
+    fun matches(response: ManualAssignment): Boolean =
+        if (item.deleted) response.id == item.id && response.revision == item.revision && response.deleted
+        else response == item
+}
+
 data class ManualAssignmentChange(
     val before: ManualAssignment?,
     val after: ManualAssignment?,
@@ -122,6 +130,8 @@ internal fun mergeManualAssignments(
         when {
             existing == remote -> if (state.baseRevision != remote.revision) write(state, state.copy(baseRevision = remote.revision))
             state.baseRevision == remote.revision && existing.revision != remote.revision -> Unit // 已见版本，保留本地待写入
+            existing.copy(revision = remote.revision, updatedAt = remote.updatedAt) == remote ->
+                write(state, received.copy(displayTitle = state.displayTitle)) // 独立写成相同内容，不需要冲突副本
             existing.revision == state.baseRevision && existing.revision != remote.revision -> {
                 val displayTitle = state.displayTitle.takeIf { !remote.deleted && remote.title == existing.title }
                 write(state, received.copy(displayTitle = displayTitle))
