@@ -3,10 +3,10 @@
 //   - 内容（课程、考试、作业、成绩、邮件）全部由 src/agent-query.js 计算，日期、状态与文案与 App / CLI 同一套口径；
 //   - 这里只负责分区、授权状态（未开启上云 / 已授权未同步 / 无快照）、来源设备与逐源同步时间；
 //   - 不新增任何数据通道：页面只读拥有者接口，不内联敏感数据，也不展示凭据。
-import { AgentQueryError, DATASET_SCHEMA_VERSION, DUE_NOTE, SOURCES_NOTE, SOURCE_LABELS, STALE_AFTER_HOURS, TIME_ZONE,
+import { AgentQueryError, DUE_NOTE, SOURCES_NOTE, SOURCE_LABELS, STALE_AFTER_HOURS, TIME_ZONE,
   ageText, agentQueryError, clockText, parseAgentQuery, runAgentQuery } from "./agent-query.js";
 import { SCOPE_SOURCES } from "./query.js";
-import { TEMPLATE_VERSION } from "./protocol.js";
+import { SNAPSHOT_SCHEMA_VERSION, TEMPLATE_VERSION } from "./protocol.js";
 
 const LABELS = Object.fromEntries(SOURCE_LABELS);
 /** 与 agent-query.js freshnessJson 的 failed 判定一致。 */
@@ -141,7 +141,7 @@ export function buildDashboard(payload, now) {
     lastSeenAt: d.lastSeenAt ?? null, scopes: d.scopes ?? [],
   }));
   const model = {
-    schemaVersion: DATASET_SCHEMA_VERSION,
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     templateVersion: TEMPLATE_VERSION,
     now,
     today: null,
@@ -166,7 +166,7 @@ export function buildDashboard(payload, now) {
     parts: (snapshot.parts ?? []).map((p) => ({ deviceId: p.deviceId, deviceName: p.deviceName,
       snapshotId: p.snapshotId, sequence: p.sequence, generatedAt: p.generatedAt, uploadedAt: p.uploadedAt, receivedAt: p.receivedAt })),
   };
-  if (snapshot.schemaVersion !== DATASET_SCHEMA_VERSION) {
+  if (snapshot.schemaVersion !== SNAPSHOT_SCHEMA_VERSION) {
     model.sections = placeholder("schema_mismatch", SCHEMA_MESSAGE);
     return model;
   }

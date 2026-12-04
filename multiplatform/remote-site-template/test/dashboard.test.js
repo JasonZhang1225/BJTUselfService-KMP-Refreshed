@@ -13,6 +13,7 @@ const ALL_SCOPES = ["schedule", "exams", "assignments", "grades", "mail"];
 /** 用 agent-query 的契约数据集做一份含成绩与邮箱的快照（全部为虚构数据）。 */
 function fullSnapshot(device) {
   const dataset = fixture("agent-query/dataset.json");
+  for (const key of ["items", "sources"]) dataset.data.assignments[key] = dataset.data.assignments[key].filter(row => row.source !== "manual");
   return { ...snapshotFor(device), scopes: ALL_SCOPES, sources: dataset.sources, data: dataset.data };
 }
 

@@ -147,6 +147,7 @@ internal fun AggregatedAssignmentCard(item: AggregatedAssignment, now: Long, sel
             AssignmentSource.COURSE_PLATFORM -> item.homework?.let { HomeworkCard(it, false, { onOpen() }, source = item.source) }
             AssignmentSource.PHYVLAB -> item.physical?.let { PhyVlabActivityRow(it, now, onOpen, source = item.source) }
             AssignmentSource.CITEL -> item.citel?.let { CitelTaskCard(it, onOpen, source = item.source) }
+            AssignmentSource.MANUAL -> Unit
         }
     }
 }

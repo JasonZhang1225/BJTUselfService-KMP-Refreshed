@@ -1,0 +1,44 @@
+{
+  "put": {
+    "protocolVersion": 1,
+    "schemaVersion": 1,
+    "baseRevision": null,
+    "item": {
+      "id": "manual_demo_01",
+      "courseId": 42,
+      "courseName": "虚构课程",
+      "title": "阅读笔记",
+      "project": "小组项目",
+      "dueEpoch": 1792944000,
+      "createdAt": 1792540800,
+      "updatedAt": 1792540800,
+      "revision": "manual_rev_01",
+      "deleted": false
+    }
+  },
+  "delete": {
+    "protocolVersion": 1,
+    "schemaVersion": 1,
+    "id": "manual_demo_01",
+    "baseRevision": "manual_rev_01",
+    "revision": "manual_rev_02"
+  },
+  "list": {
+    "protocolVersion": 1,
+    "schemaVersion": 1,
+    "items": [
+      {
+        "id": "manual_demo_01",
+        "courseId": 42,
+        "courseName": "虚构课程",
+        "title": "阅读笔记",
+        "project": "小组项目",
+        "dueEpoch": 1792944000,
+        "createdAt": 1792540800,
+        "updatedAt": 1792540920,
+        "revision": "manual_rev_02",
+        "deleted": true
+      }
+    ]
+  }
+}

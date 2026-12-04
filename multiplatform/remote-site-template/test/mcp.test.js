@@ -23,7 +23,7 @@ test("MCP 发现、工具及普通查询十次均不入队", async () => {
     assert.equal(read.value.origin, "cloud_snapshot");
     assert.equal(read.value.command, "homework");
     assert.equal(read.value.items.length, 4);
-    assert.deepEqual(read.value.summary.bySource.map(s => s.source), ["course_platform", "phyvlab", "citel"]);
+    assert.deepEqual(read.value.summary.bySource.map(s => s.source), ["course_platform", "phyvlab", "citel", "manual"]);
     assert.equal(read.value.remote.device.name.length > 0, true);
   }
   const calendar = await call(site, "get_calendar", { date: "2026-10-25" });

@@ -48,7 +48,7 @@ val AGENT_QUERY_PARAMS: Map<String, Set<String>> = mapOf(
 val AGENT_RANGES = listOf("today", "tomorrow", "this_week", "next_week", "next_7_days")
 val AGENT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open")
 val AGENT_DEFAULT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount")
-val AGENT_ASSIGNMENT_SOURCES = listOf("course_platform", "phyvlab", "citel")
+val AGENT_ASSIGNMENT_SOURCES = listOf("course_platform", "phyvlab", "citel", "manual")
 val AGENT_HOMEWORK_STATUSES = listOf("pending", "unsubmitted", "overdue", "submitted", "all")
 val AGENT_EXAM_STATUSES = listOf("upcoming", "all")
 const val AGENT_MAX_RANGE_DAYS = 120
@@ -69,7 +69,7 @@ private val COMMAND_SOURCES = mapOf(
 )
 
 const val AGENT_DUE_NOTE = "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。"
-const val AGENT_SOURCES_NOTE = "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。"
+const val AGENT_SOURCES_NOTE = "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。"
 
 class AgentQueryException(val code: String, message: String) : IllegalArgumentException(message)
 
@@ -396,6 +396,7 @@ private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): B
             item.totalCount?.let { put("totalCount", it) }
             item.enrollment?.let { put("enrollment", it) }
             item.matchedBooking?.let { put("matchedBooking", it) }
+            item.project?.let { put("project", it) }
             if (query.detail) {
                 item.content?.let { put("content", it) }
                 item.url?.let { put("url", it) }

@@ -6,6 +6,7 @@ import { validateAgentQuery as validateQuery } from "./query.js";
 export const PROTOCOL_VERSION = 1;
 /** 2：data 为 Agent 数据集（与电脑端 CLI 同一结构，见 src/agent-query.js）。 */
 export const SNAPSHOT_SCHEMA_VERSION = 2;
+export const MANUAL_ASSIGNMENT_SCHEMA_VERSION = 1;
 export const TEMPLATE_VERSION = "2.0.4-Alpha";
 
 /** 设备类型：desktop 常驻并领取即时任务；mobile 只在 App 刷新后上传快照。 */
@@ -37,6 +38,7 @@ export const LIMITS = Object.freeze({
   attachmentQuotaBytes: 64 * 1024 * 1024,
   resultBytes: 256 * 1024,
   requestBytes: 16 * 1024,
+  manualAssignmentRows: 2000, // Full-list protocol: includes tombstones, never silently truncates.
   pairingTtlSeconds: 10 * 60,
   pairingMaxAttempts: 5,
   taskQueueTtlSeconds: 5 * 60,
@@ -84,6 +86,53 @@ export function requireProtocol(version) {
   }
 }
 
+const MANUAL_MAX_EPOCH = 253402214399;
+
+function requireOnlyKeys(body, keys) {
+  if (Object.keys(body).some(key => !keys.includes(key))) throw bad("bad_request", "手动作业请求含未知字段");
+}
+
+function validateManualEnvelope(body, keys) {
+  requireObject(body, "body");
+  requireProtocol(body.protocolVersion);
+  if (body.schemaVersion !== MANUAL_ASSIGNMENT_SCHEMA_VERSION) {
+    throw new ProtocolError(426, "manual_schema_mismatch", "手动作业资源版本不一致，请更新服务端");
+  }
+  requireOnlyKeys(body, ["protocolVersion", "schemaVersion", ...keys]);
+}
+
+function manualText(value, field, limit, allowBlank = false) {
+  if (typeof value !== "string" || value.length > limit || value.includes("\u0000") || (!allowBlank && !value.trim())) {
+    throw bad("bad_request", `${field} 格式无效`);
+  }
+  return value;
+}
+
+export function validateManualAssignmentPut(body) {
+  validateManualEnvelope(body, ["baseRevision", "item"]);
+  const item = requireObject(body.item, "item");
+  requireOnlyKeys(item, ["id", "courseId", "courseName", "title", "project", "dueEpoch", "createdAt", "updatedAt", "revision", "deleted"]);
+  const baseRevision = body.baseRevision === null ? null : requireId(body.baseRevision, "baseRevision");
+  const revision = requireId(item.revision, "revision");
+  if (item.deleted !== false || revision === baseRevision) throw bad("bad_request", "PUT 需要活条目与新的 revision；删除请用 DELETE");
+  const createdAt = requireInt(item.createdAt, "createdAt", 1, MANUAL_MAX_EPOCH);
+  return { baseRevision, item: {
+    id: requireId(item.id, "id"), courseId: requireInt(item.courseId, "courseId", 1, 2147483647),
+    courseName: manualText(item.courseName, "courseName", 240), title: manualText(item.title, "title", 240),
+    project: manualText(item.project, "project", 500, true), dueEpoch: requireInt(item.dueEpoch, "dueEpoch", 1, MANUAL_MAX_EPOCH),
+    createdAt, updatedAt: requireInt(item.updatedAt, "updatedAt", createdAt, MANUAL_MAX_EPOCH), revision, deleted: false,
+  } };
+}
+
+export function validateManualAssignmentDelete(body) {
+  validateManualEnvelope(body, ["id", "baseRevision", "revision"]);
+  const id = requireId(body.id, "id");
+  const baseRevision = requireId(body.baseRevision, "baseRevision");
+  const revision = requireId(body.revision, "revision");
+  if (revision === baseRevision) throw bad("bad_request", "删除需要新的 revision");
+  return { id, baseRevision, revision };
+}
+
 export function validateScopes(scopes) {
   if (!Array.isArray(scopes) || scopes.length > SCOPES.length) throw bad("bad_request", "scopes 无效");
   const unique = [...new Set(scopes)];
@@ -124,6 +173,10 @@ export function validateSnapshot(body, device) {
   const data = requireObject(body.data, "data");
   for (const key of Object.keys(data)) {
     if (!scopes.includes(key)) throw bad("scope_violation", `data.${key} 不在已授权范围内`);
+  }
+  const manualEntry = (item) => item?.source === "manual" || (typeof item?.id === "string" && item.id.startsWith("manual:"));
+  if ([data.assignments?.items, data.assignments?.sources].some(rows => Array.isArray(rows) && rows.some(manualEntry))) {
+    throw bad("manual_resource_required", "手动作业不属于快照，请使用独立资源");
   }
   // 快照只能携带当前授权；不能充当权限变更请求，更不能恢复已撤销范围。
   if (body.scopesRevision != null) requireInt(body.scopesRevision, "scopesRevision", 1);

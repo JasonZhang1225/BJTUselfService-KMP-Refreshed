@@ -1,9 +1,9 @@
 // Agent 查询引擎（JavaScript 版）。与 KMP 端 shared/.../agent/AgentQuery.kt 逐条对应：
 // 同样的参数、同样的返回结构、同样的文案。电脑上传的快照 data 就是 Agent 数据集（AgentDataset.kt），
-// 所有日期换算都已在电脑端做完，这里只做筛选、计算状态和组装返回。
+// 快照日期由设备预先换算；独立手动作业资源仅存 Unix 秒，由这里按相同规则投影。
 // 改任何参数、字段或文案都必须同时改两边，并更新 fixtures/agent-query/ 的契约样例（两端测试都读它）。
 
-export const DATASET_SCHEMA_VERSION = 2;
+export const DATASET_SCHEMA_VERSION = 3;
 export const COMMANDS = Object.freeze(["status", "calendar", "homework", "exams", "grades", "mail"]);
 export const QUERY_PARAMS = Object.freeze({
   status: [],
@@ -16,7 +16,7 @@ export const QUERY_PARAMS = Object.freeze({
 export const RANGES = Object.freeze(["today", "tomorrow", "this_week", "next_week", "next_7_days"]);
 export const CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open"]);
 export const DEFAULT_CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount"]);
-export const ASSIGNMENT_SOURCES = Object.freeze(["course_platform", "phyvlab", "citel"]);
+export const ASSIGNMENT_SOURCES = Object.freeze(["course_platform", "phyvlab", "citel", "manual"]);
 export const HOMEWORK_STATUSES = Object.freeze(["pending", "unsubmitted", "overdue", "submitted", "all"]);
 export const EXAM_STATUSES = Object.freeze(["upcoming", "all"]);
 export const MAX_RANGE_DAYS = 120;
@@ -37,7 +37,7 @@ const COMMAND_SOURCES = Object.freeze({
 });
 
 export const DUE_NOTE = "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。";
-export const SOURCES_NOTE = "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。";
+export const SOURCES_NOTE = "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。";
 
 export class AgentQueryError extends Error {
   constructor(code, message) {
@@ -255,6 +255,32 @@ function freshnessJson(sources, command, now) {
 
 // region homework
 
+const manualDeadlineFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+/** Merge only data from the owner resource; a snapshot may not supply a manual assignment. */
+export function withManualAssignments(dataset, manualItems) {
+  const previous = dataset.assignments;
+  const isManual = item => item?.source === "manual" || (typeof item?.id === "string" && item.id.startsWith("manual:"));
+  const items = (previous?.items ?? []).filter(item => !isManual(item));
+  const sources = (previous?.sources ?? []).filter(source => !isManual(source));
+  sources.push({ source: "manual", label: "手动", enabled: true });
+  for (const item of manualItems) {
+    if (item.deleted) continue;
+    const epoch = item.dueEpoch;
+    const t = Object.fromEntries(manualDeadlineFormatter.formatToParts(new Date(epoch * 1000)).map(({ type, value }) => [type, value]));
+    const localDate = `${t.year}-${t.month}-${t.day}`;
+    const midnight = t.hour === "00" && t.minute === "00" && t.second === "00";
+    const date = midnight ? addDays(localDate, -1) : localDate;
+    const time = midnight ? "24:00" : `${t.hour}:${t.minute}`;
+    items.push({ id: `manual:${item.id}`, source: "manual", sourceLabel: "手动", course: item.courseName.trim(),
+      title: item.title.trim(), submitted: false, due: { date, time, text: `${date}（${weekdayName(date)}）${time}`, epoch },
+      project: item.project.trim() || null });
+  }
+  return { ...dataset, assignments: { items, sources } };
+}
+
 function homeworkStatus(item, now) {
   if (item.submitted) return "submitted";
   if (item.due && item.due.epoch <= now) return "overdue";
@@ -308,7 +334,7 @@ function homeworkBody(dataset, query, now) {
       out.due = "无截止时间";
     }
     if (item.open) out.open = item.open.text;
-    for (const key of ["type", "judgeStatus", "score"]) if (item[key] != null) out[key] = item[key];
+    for (const key of ["type", "judgeStatus", "score", "project"]) if (item[key] != null) out[key] = item[key];
     if (item.discountFrom) out.discountFrom = item.discountFrom.text;
     for (const key of ["discount", "allowLate", "submittedCount", "totalCount", "enrollment", "matchedBooking"]) if (item[key] != null) out[key] = item[key];
     if (query.detail) {

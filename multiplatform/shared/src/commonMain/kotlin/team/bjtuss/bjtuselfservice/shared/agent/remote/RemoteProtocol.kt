@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.agent.remote
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 
 /**
  * 私人 Site 远程协议（v1）的 DTO，与 `multiplatform/remote-site-template/src/protocol.js` 一一对应。
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 const val REMOTE_PROTOCOL_VERSION = 1
 /** 2：data 改为 Agent 数据集（与本机 CLI 同一结构）。 */
 const val REMOTE_SNAPSHOT_SCHEMA_VERSION = 2
+const val REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION = 1
 
 /** 允许上云的数据范围；成绩与邮箱默认不上传。 */
 enum class RemoteScope(val wire: String, val label: String) {
@@ -55,6 +57,8 @@ object RemoteErrorCode {
     const val BINDING_MISMATCH = "binding_mismatch"
     const val UNSUPPORTED_OPERATION = "unsupported_operation"
     const val SCOPE_DENIED = "scope_denied"
+    const val MANUAL_SCHEMA_MISMATCH = "manual_schema_mismatch"
+    const val MANUAL_STORAGE_UNAVAILABLE = "manual_storage_unavailable"
 }
 
 @Serializable
@@ -118,6 +122,33 @@ data class RemoteSnapshot(
     val data: JsonObject,
     /** 权限变更的单调版本；旧上传不能覆盖较新的范围。 */
     val scopesRevision: Long = 1,
+)
+
+@Serializable
+data class RemoteManualAssignmentList(
+    val protocolVersion: Int,
+    val schemaVersion: Int,
+    val items: List<ManualAssignment>,
+) {
+    init { require(items.map { it.id }.toSet().size == items.size) }
+}
+
+/** Owner-only request shape; paired devices only use the GET endpoint in G6a. */
+@Serializable
+data class RemoteManualAssignmentPut(
+    val protocolVersion: Int = REMOTE_PROTOCOL_VERSION,
+    val schemaVersion: Int = REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION,
+    val baseRevision: String?,
+    val item: ManualAssignment,
+)
+
+@Serializable
+data class RemoteManualAssignmentDelete(
+    val protocolVersion: Int = REMOTE_PROTOCOL_VERSION,
+    val schemaVersion: Int = REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION,
+    val id: String,
+    val baseRevision: String,
+    val revision: String,
 )
 
 @Serializable

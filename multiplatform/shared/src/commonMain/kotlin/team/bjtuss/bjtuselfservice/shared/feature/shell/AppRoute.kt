@@ -389,6 +389,7 @@ internal fun HomeChangeDomain.toAppSection(): AppSection = when (this) {
     HomeChangeDomain.COURSES -> AppSection.SCHEDULE
     HomeChangeDomain.EXAMS -> AppSection.EXAMS
     HomeChangeDomain.HOMEWORK -> AppSection.HOMEWORK
+    HomeChangeDomain.MANUAL_ASSIGNMENT -> AppSection.ASSIGNMENTS
     HomeChangeDomain.PHYVLAB -> AppSection.PHYVLAB
     HomeChangeDomain.CITEL -> AppSection.CITEL
     HomeChangeDomain.PHYSICS_LAB -> AppSection.PHYSICS_LAB

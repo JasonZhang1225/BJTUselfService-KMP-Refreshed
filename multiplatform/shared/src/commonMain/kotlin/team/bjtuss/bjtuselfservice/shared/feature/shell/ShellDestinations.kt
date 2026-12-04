@@ -185,6 +185,7 @@ internal fun ShellDestination(
             AssignmentSource.COURSE_PLATFORM -> aggregateAssignments(listOfNotNull(homeworkState.selectedHomework), emptyList(), emptyList())
             AssignmentSource.PHYVLAB -> aggregateAssignments(emptyList(), listOfNotNull(phyVlabState.selectedActivity), emptyList())
             AssignmentSource.CITEL -> aggregateAssignments(emptyList(), emptyList(), listOfNotNull(citelState.selectedTask))
+            AssignmentSource.MANUAL -> emptyList()
         }.singleOrNull()
         selected?.let { item ->
             // 紧凑端详情可能由原生容器另起组合，壳层的 CompositionLocal 不一定传得过去，这里显式提供。
@@ -459,8 +460,9 @@ internal fun ShellDestination(
                         model.setEnabled(true)
                         SyncTiming.measure("feature.citel") { model.refreshForAppEntry(0) }
                     }
-                }, onOpen = { item ->
+                }, onOpen = openAssignment@ { item ->
                     val detailRoute = when (item.source) {
+                        AssignmentSource.MANUAL -> return@openAssignment
                         AssignmentSource.COURSE_PLATFORM -> {
                             item.homework?.let { homework ->
                                 homeworkModel.selectHomework(homework.stableKey())
@@ -487,6 +489,7 @@ internal fun ShellDestination(
                 onEnterCaptcha = { openPhyVlabCaptcha(true) },
                 detailContent = { item ->
                     when (item.source) {
+                        AssignmentSource.MANUAL -> Unit
                         AssignmentSource.COURSE_PLATFORM -> HomeworkDetailWorkspace(homeworkModel, fileGateway,
                             reauthenticateSession, Modifier.fillMaxSize())
                         AssignmentSource.PHYVLAB -> PhyVlabDetailWorkspace(phyVlabModel, fileGateway,

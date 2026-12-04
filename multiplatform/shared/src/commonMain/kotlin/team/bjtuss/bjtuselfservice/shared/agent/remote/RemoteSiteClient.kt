@@ -13,6 +13,24 @@ import io.ktor.http.content.TextContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+
+private const val MANUAL_ASSIGNMENTS_PATH = "/api/v1/device/manual-assignments"
+
+private fun manualAssignmentUpgrade(code: String? = null) = RemoteCall.Failure(
+    RemoteFailureKind.PROTOCOL_MISMATCH, code ?: RemoteErrorCode.MANUAL_SCHEMA_MISMATCH, "请更新服务端",
+)
+
+internal fun decodeRemoteManualAssignments(body: JsonObject): RemoteCall<RemoteManualAssignmentList> {
+    fun version(key: String): Int? = (body[key] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+    if (version("protocolVersion") != REMOTE_PROTOCOL_VERSION || version("schemaVersion") != REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION) {
+        return manualAssignmentUpgrade()
+    }
+    return runCatching { remoteJson.decodeFromJsonElement(RemoteManualAssignmentList.serializer(), body) }
+        .fold({ RemoteCall.Ok(it) }, { RemoteCall.Failure(RemoteFailureKind.SERVER_ERROR, "bad_response", "Site 返回了无法识别的内容") })
+}
 
 enum class RemoteFailureKind {
     /** 401：设备令牌无效或已撤销，需要重新配对。 */
@@ -49,6 +67,7 @@ interface RemoteSiteClient {
     /** 旧模板没有这个接口：返回失败，调用方改传全量。 */
     suspend fun patchSnapshot(patch: RemoteSnapshotPatch): RemoteCall<RemoteSnapshotAck> =
         RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
+    suspend fun getManualAssignments(): RemoteCall<RemoteManualAssignmentList> = manualAssignmentUpgrade("unsupported")
     suspend fun listAttachments(): RemoteCall<RemoteAttachmentList> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
     suspend fun putAttachment(meta: RemoteAttachmentMeta): RemoteCall<Unit> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
     suspend fun putAttachmentChunk(key: String, index: Int, bytes: ByteArray): RemoteCall<Unit> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
@@ -83,6 +102,16 @@ class KtorRemoteSiteClient(
 
     override suspend fun patchSnapshot(patch: RemoteSnapshotPatch) =
         call(HttpMethod.Patch, "/api/v1/device/snapshot", patch, RemoteSnapshotPatch.serializer(), RemoteSnapshotAck.serializer())
+
+    override suspend fun getManualAssignments(): RemoteCall<RemoteManualAssignmentList> = when (
+        val result = call(HttpMethod.Get, MANUAL_ASSIGNMENTS_PATH, "", String.serializer(), JsonObject.serializer(), raw = true)
+    ) {
+        is RemoteCall.Failure -> if (result.kind == RemoteFailureKind.PROTOCOL_MISMATCH ||
+            result.code in setOf(RemoteErrorCode.MANUAL_STORAGE_UNAVAILABLE, RemoteErrorCode.MANUAL_SCHEMA_MISMATCH)) {
+            manualAssignmentUpgrade(result.code)
+        } else result
+        is RemoteCall.Ok -> decodeRemoteManualAssignments(result.value)
+    }
 
     override suspend fun listAttachments() =
         call(HttpMethod.Get, "/api/v1/device/attachments", "", String.serializer(), RemoteAttachmentList.serializer(), raw = true)
@@ -159,6 +188,9 @@ class KtorRemoteSiteClient(
             if (status in listOf(401, 403) && error == null) {
                 return RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, "platform_auth_required",
                     "本站连接授权无效，请登录 Site 重新生成并复制完整配对信息。")
+            }
+            if (path == MANUAL_ASSIGNMENTS_PATH && status in listOf(404, 405)) {
+                return manualAssignmentUpgrade(error?.code ?: "unsupported")
             }
             val kind = when (status) {
                 401 -> RemoteFailureKind.UNAUTHORIZED

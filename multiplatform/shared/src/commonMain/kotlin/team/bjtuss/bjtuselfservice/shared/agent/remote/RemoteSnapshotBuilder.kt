@@ -40,7 +40,8 @@ fun buildRemoteSnapshotContent(
 ): RemoteSnapshotContent {
     val sources = remoteSourceStates(scopes, lastStates, fetchedAt)
     val (from, to) = remoteScheduleWindow(now)
-    val dataset = buildAgentDataset(snapshot, remoteDatasetParts(scopes), from, to, now, gradesAllowed = true)
+    // 手动作业走独立资源，旧模板也能接收这个 schema 2 快照与后续增量。
+    val dataset = buildAgentDataset(snapshot, remoteDatasetParts(scopes), from, to, now, includeManual = false)
     return RemoteSnapshotContent(sources, dataset.toJson())
 }
 

@@ -5,6 +5,7 @@ import {
   DEFAULT_SCOPES, LIMITS, requireAttachmentKey, validateAttachmentMeta, MAX_ACTIVE_DEVICES, PROTOCOL_VERSION, ProtocolError, SCOPES, TEMPLATE_VERSION,
   bad, requireId, requireInt, requireObject, requireProtocol,
   validatePairRequest, validateScopes, validateSnapshot, validateTaskRequest, validateTaskResult,
+  MANUAL_ASSIGNMENT_SCHEMA_VERSION, validateManualAssignmentPut, validateManualAssignmentDelete,
 } from "./protocol.js";
 import { SCOPE_SOURCES, commandAllowed, permittedSources } from "./query.js";
 
@@ -90,6 +91,13 @@ function taskView(row) {
     resultCleared: row.result_cleared_at != null,
   };
 }
+
+function manualItem(row) {
+  return { id: row.id, courseId: row.course_id, courseName: row.course_name, title: row.title, project: row.project,
+    dueEpoch: row.due_epoch, createdAt: row.created_at, updatedAt: row.updated_at, revision: row.revision, deleted: row.deleted === 1 };
+}
+
+const manualRevisionConflict = () => new ProtocolError(409, "revision_conflict", "手动作业修订已变化，请重新读取后处理冲突");
 
 export class RemoteService {
   /**
@@ -230,6 +238,85 @@ export class RemoteService {
     if (!merged) throw new ProtocolError(409, "base_mismatch", "差异无法应用到当前快照，请上传全量");
     const text = JSON.stringify(merged);
     return this.putSnapshot(device, merged, new TextEncoder().encode(text).length);
+  }
+
+  // ---------- 手动作业：独立于快照，只有 owner 可以写 ----------
+
+  async manualStorageReady(required = true) {
+    const row = await this.q("SELECT value FROM template_meta WHERE key = 'manual_assignment_schema'").first();
+    if (row?.value === String(MANUAL_ASSIGNMENT_SCHEMA_VERSION)) return true;
+    if (row) throw new ProtocolError(426, "manual_schema_mismatch", "手动作业资源版本不一致，请更新服务端");
+    if (required) throw new ProtocolError(503, "manual_storage_unavailable", "请更新服务端并执行手动作业数据库迁移");
+    return false;
+  }
+
+  async manualItems(includeDeleted) {
+    const sql = `SELECT * FROM manual_assignments ${includeDeleted ? "" : "WHERE deleted = 0"} ORDER BY id`;
+    return ((await this.q(sql).all()).results ?? []).map(manualItem);
+  }
+
+  async listManualAssignments(device = null) {
+    if (device && !parseJson(device.scopes_json, []).includes("assignments")) {
+      throw new ProtocolError(403, "scope_denied", "设备未获得作业范围授权");
+    }
+    await this.manualStorageReady();
+    let items;
+    if (device) {
+      // Check the authorization generation in the same read as the data (including an empty list).
+      const { results } = await this.q(`SELECT m.* FROM devices d LEFT JOIN manual_assignments m ON 1 = 1
+        WHERE d.device_id = ? AND d.revoked_at IS NULL AND d.scopes_revision = ? ORDER BY m.id`,
+        device.device_id, device.scopes_revision).all();
+      if (!results?.length) throw new ProtocolError(403, "scope_denied", "设备授权已变更，请重试");
+      items = results.filter(row => row.id != null).map(manualItem);
+    } else {
+      items = await this.manualItems(true);
+    }
+    return { protocolVersion: PROTOCOL_VERSION, schemaVersion: MANUAL_ASSIGNMENT_SCHEMA_VERSION, items };
+  }
+
+  async putManualAssignment(body) {
+    const { baseRevision, item } = validateManualAssignmentPut(body);
+    await this.manualStorageReady();
+    const current = await this.q("SELECT * FROM manual_assignments WHERE id = ?", item.id).first();
+    if (current?.revision === item.revision) {
+      if (Object.entries(manualItem(current)).every(([key, value]) => item[key] === value)) return manualItem(current);
+      throw manualRevisionConflict();
+    }
+    if ((current?.revision ?? null) !== baseRevision || current?.deleted) throw manualRevisionConflict();
+    if (current && current.created_at !== item.createdAt) throw bad("bad_request", "createdAt 不能更改");
+
+    const fields = [item.courseId, item.courseName, item.title, item.project, item.dueEpoch, item.updatedAt, item.revision];
+    const row = current ? await this.q(`UPDATE manual_assignments SET course_id = ?, course_name = ?, title = ?, project = ?,
+      due_epoch = ?, updated_at = ?, revision = ? WHERE id = ? AND revision = ? AND deleted = 0 RETURNING *`,
+      ...fields, item.id, baseRevision).first() : await this.q(`INSERT OR IGNORE INTO manual_assignments
+      (course_id, course_name, title, project, due_epoch, updated_at, revision, id, created_at, deleted)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0 WHERE (SELECT count(*) FROM manual_assignments) < ? RETURNING *`,
+      ...fields, item.id, item.createdAt, LIMITS.manualAssignmentRows).first();
+    if (row) return manualItem(row);
+    // Concurrent retry of the same write may have won between the read and CAS.
+    const latest = await this.q("SELECT * FROM manual_assignments WHERE id = ?", item.id).first();
+    if (latest && Object.entries(manualItem(latest)).every(([key, value]) => item[key] === value)) return manualItem(latest);
+    if (!current && !latest) throw new ProtocolError(409, "manual_quota_reached", "手动作业达到存储上限（含已删除记录）");
+    throw manualRevisionConflict();
+  }
+
+  async deleteManualAssignment(body) {
+    const { id, baseRevision, revision } = validateManualAssignmentDelete(body);
+    await this.manualStorageReady();
+    const row = await this.q(`UPDATE manual_assignments SET deleted = 1, revision = ?, updated_at = MAX(updated_at, ?)
+      WHERE id = ? AND revision = ? AND deleted = 0 RETURNING *`, revision, this.now(), id, baseRevision).first();
+    if (row) return manualItem(row);
+    const latest = await this.q("SELECT * FROM manual_assignments WHERE id = ?", id).first();
+    if (latest?.revision === revision && latest.deleted === 1) return manualItem(latest);
+    if (!latest) throw new ProtocolError(404, "manual_not_found", "手动作业不存在");
+    throw manualRevisionConflict();
+  }
+
+  /** Only Agent reads overlay the manual resource; the owner snapshot remains byte-shape compatible. */
+  async latestQuerySnapshot(command, requireManual = false) {
+    const result = await this.latestSnapshot();
+    if (!["homework", "calendar"].includes(command) || !await this.manualStorageReady(requireManual)) return result;
+    return { ...result, manualAssignments: await this.manualItems(false) };
   }
 
   // ---------- 附件：每台设备各管各的，不看其他设备 ----------
@@ -620,9 +707,11 @@ export class RemoteService {
     return { deviceId, revoked: true };
   }
 
-  /** 清除云端数据：快照、任务与附件全部删除；设备绑定保留（撤销另行操作）。 */
+  /** 清除云端数据（含手动作业及墓碑）；设备绑定保留（撤销另行操作）。 */
   async clearData() {
-    await this.db.batch([this.q("DELETE FROM snapshots"), this.q("DELETE FROM tasks"), this.q("DELETE FROM attachments")]);
+    const deletions = [this.q("DELETE FROM snapshots"), this.q("DELETE FROM tasks"), this.q("DELETE FROM attachments")];
+    if (await this.manualStorageReady(false)) deletions.push(this.q("DELETE FROM manual_assignments"));
+    await this.db.batch(deletions);
     return { cleared: true };
   }
 
