@@ -1,16 +1,28 @@
 # BJTUselfService 实时工作记忆
 
 > **当前状态（2026-12-03）**
-> - **当前分支**：`main`，版本号已同步至 `2.0.3-KMP` / Build 48 并直接推送到 `origin/main`。
-> - **源码版本**：`2.0.3-KMP` / Build 48（Android、iOS 宿主与小组件、macOS、Windows、更新检查器及远程模板版本同步）；`docs/releases/v2.0.3-KMP.md` 只写「优化：优化物理在线登录流程」。
+> - **当前分支**：`main` 与 `origin/main` 一致（`ff9bec38`，`2.0.3-KMP` / Build 48）；2.0.4 开发在工作树 `.artifacts/tree/pi/2.0.4-alpha` 的分支 `feat/2.0.4-alpha` 上进行。
+> - **源码版本（`feat/2.0.4-alpha`，本地已提交、未推送）**：`2.0.4-Alpha` / Build 49（提交 `ce536e5e`），Android、iOS 宿主与小组件、macOS、Windows、更新检查器及远程模板版本同步；`docs/releases/` 未新增条目（Alpha 阶段不出发布说明）。
+> - **2.0.4 轮次规划**：`docs/plans/2.0.4-alpha-plan.md`（总规划）+ `2.0.4-g1…g6-*.md`（各组细化）。分组 G1 实验 UI、G2 空间扫描清理、G3 莫奈取色盘、G4 回放手机播放器、G5 Cloud 端复刻、G6 手动作业（三小轮）；波次 Wave 1 = G1 + G5 + G4 调研，Wave 2 = G2 + G4 实现，Wave 3 = G3 + G6a，Wave 4 = G6b + G6c，Wave 5 集成。
+> - **`main` 已发布版本**：`2.0.3-KMP` / Build 48（`docs/releases/v2.0.3-KMP.md` 只写「优化：优化物理在线登录流程」）。
 > - **本地测试包（2026-12-02）**：`~/Downloads/BJTUSelfService-KMP-2.0.3-Alpha-build48-arm64-v8a.apk`，debug 构建（未走 R8），签名与正式版一致可覆盖安装。
 > - **远端活跃分支**：`main`、`feat/mac-swift`（macOS 原生 SwiftUI 探索）。
-> - **未提交改动（2026-12-02，`main` 工作区）**：物理在线验证码静默打卡与手动兜底，见「进行中」第 0 条。
+> - **`main` 工作区**：当前干净；此前记录的物理在线验证码静默打卡未提交改动已不在工作区（去向待确认，见「进行中」第 0 条）。
 > - **已完成事项归档**：2.0 开发期已合入 `main` 的全部功能（PR #68–#99）及架构拆分、账号生命周期收口、CITEL 批量缓存与远端轮询、物理在线验证码补刷与 2.0.1 文档对齐（PR #102–#111）及 2.0.1 正式版的 TLS 自动补链与未登录检查更新均已移入 `history_full.md`。
 
 ---
 
 ## 进行中 / 待处理
+
+### 2.0.4-Alpha 开发启动与轮次规划（2026-12-03）
+
+- 分支与工作树：从 `origin/main`（`ff9bec38`）建 `feat/2.0.4-alpha`，工作树在 `.artifacts/tree/pi/2.0.4-alpha`；已复制未跟踪的 `local.properties`。
+- 版本号 `2.0.4-Alpha` / Build 49 已提交到 `feat/2.0.4-alpha`（`ce536e5e`，14 个文件：Android / 桌面 / Windows / 两个 iOS plist / `AppUpdateChecker` + 测试 / `MobileRemoteAgentTest` / 模板 6 个文件）。**未 push、未开 PR**。
+- 验证：`remote-site-template` `npm test` 86/86；`:shared:desktopTest --tests "*AppUpdateCheckerTest*" --tests "*SecurityReleaseConfigTest*" --tests "*MobileRemoteAgentTest*"` 21 项 0 失败；`plutil -lint` 两个 plist 通过。未跑全量 `desktopTest`、Android/iOS/macOS 构建（本机只有 JDK 25/11，无 21）。
+- 规划文档：`docs/plans/2.0.4-alpha-plan.md`（总规划）与 `docs/plans/2.0.4-g1…g6-*.md`（各组）。用户已拍板：回放手机端做 B站式体验、电脑端继续浏览器播放、优先复刻项目现有播放器；配色 Android 必做（壁纸取色 + 莫奈色卡）、其他平台能加就加；手动作业要截止时间/编辑删除/首页提醒/冲突副本 `-1` `-2`/旧版可不兼容/失败提示「请更新服务端」/本轮不做附件；Cloud 端由 GPT Sites 认证、成绩邮箱按授权范围显示；空间扫描显示「其他账号」、不含导出文件；多分支 PR → `feat/2.0.4-alpha` → 一次性合入 `main`；本轮保持 Alpha。
+- 分组结论：可并行的是文件面不重叠的组；G6 必须拆 G6a 协议与存储（先评审）/ G6b 本地 UI / G6c 云同步；G3 与 G6a 共享 `CacheStore.kt`，按分区约定（外观字段 vs 手动作业表）合并。
+- Wave 1（已启动）：G1 实验 UI（codex，本地外观验证，不开模拟器）、G5 Cloud 复刻（pi，本地浏览器验证）、G4 回放播放器调研（codex，只读 + 文档）。各自工作树在 `.artifacts/tree/pi/2.0.4-g1-experiment-ui`、`…-g5-cloud-replica`、`…-g4-research`。
+- 剩余待确认：G4 手势清单（调研后确认）、G3 色卡数量与命名、G6「项目」字段含义、发版形态（当前保持 Alpha）。
 
 ### 0. 物理在线验证码静默打卡与手动兜底（2026-12-02，未提交）
 
