@@ -13,15 +13,36 @@ import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
  * iOS WKWebView、Safari 与 Chrome/Edge 使用此页；Android 使用独立的系统 MediaPlayer。
  */
 fun buildPlaybackPlayerHtml(detail: PlaybackDetail, streams: List<PlaybackStream> = detail.defaultStreams): String {
+    return renderPlaybackPlayerHtml(detail, streams, null)
+}
+
+internal fun buildInAppPlaybackPlayerHtml(
+    detail: PlaybackDetail,
+    streams: List<PlaybackStream>,
+    session: PlaybackPlayerSession,
+): String = renderPlaybackPlayerHtml(detail, streams, session)
+
+private fun renderPlaybackPlayerHtml(
+    detail: PlaybackDetail,
+    streams: List<PlaybackStream>,
+    session: PlaybackPlayerSession?,
+): String {
     val safeStreams = streams.filter { isSchoolPlaybackStreamUrl(it.hlsUrl) }.take(2)
     val title = detail.lesson.title.ifBlank { "课程回放" }
     val sources = safeStreams.joinToString(",", prefix = "[", postfix = "]") { stream ->
         "{\"label\":${jsString(stream.kind.label)},\"url\":${jsString(stream.hlsUrl)}}"
     }
-    return PLAYER_TEMPLATE
-        .replace("__TITLE_HTML__", htmlEscape(title))
-        .replace("__SUBTITLE_HTML__", htmlEscape(listOf(detail.lesson.timeRange, detail.lesson.classroom).filter(String::isNotBlank).joinToString(" · ")))
-        .replace("__SOURCES__", sources)
+    val fields = mapOf(
+        "TITLE_HTML" to htmlEscape(title),
+        "SUBTITLE_HTML" to htmlEscape(listOf(detail.lesson.timeRange, detail.lesson.classroom).filter(String::isNotBlank).joinToString(" · ")),
+        "SOURCES" to sources,
+        "STEP" to (PlaybackTuning.seekStep / 1000.0).toString(),
+        "MOBILE" to if (session?.enhanced == true) playbackMobileScript(session) else "",
+        "MOBILE_STYLE" to if (session?.enhanced == true) playbackMobileStyle else "",
+        "KEYBOARD" to if (session == null) playbackDesktopKeys else playbackLegacyKeys,
+        "HOST_MODE" to (session?.enhanced == true).toString(),
+    )
+    return Regex("__([A-Z_]+)__").replace(PLAYER_TEMPLATE) { fields.getValue(it.groupValues[1]) }
 }
 
 private fun htmlEscape(value: String): String = buildString {
@@ -143,6 +164,7 @@ private val PLAYER_TEMPLATE = """
   #play { min-width: 64px; background: #0a84ff; color: #fff; font-weight: 600; }
   #time { font-variant-numeric: tabular-nums; color: #d1d1d6; font-size: 13px; }
   #status { color: #ff9f0a; font-size: 13px; }
+  __MOBILE_STYLE__
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -172,11 +194,15 @@ private val PLAYER_TEMPLATE = """
 <script>
 (function () {
   var sources = __SOURCES__;
+  var mobile = __HOST_MODE__, step = __STEP__;
+  var resetInteraction = function () {};
+  var resetBrightness = function () {};
   var stage = document.getElementById('stage');
   var status = document.getElementById('status');
   var player = document.getElementById('player'), fullscreenBtn = document.getElementById('fullscreen');
   function fullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement; }
   function syncFullscreen() {
+    resetInteraction(); resetBrightness();
     var active = !!fullscreenElement();
     player.classList.toggle('fullscreen', active);
     fullscreenBtn.textContent = active ? '退出全屏' : '全屏';
@@ -185,6 +211,7 @@ private val PLAYER_TEMPLATE = """
     applyLayout();
   }
   fullscreenBtn.onclick = function () {
+    resetInteraction();
     try {
       var result;
       if (fullscreenElement()) {
@@ -227,17 +254,28 @@ private val PLAYER_TEMPLATE = """
     else { each(function (v) { v.pause(); }); }
   }
   playBtn.onclick = function () { setPlaying(master().paused); };
-  function syncButton() { var paused = master().paused; playBtn.textContent = paused ? '播放' : '暂停'; playBtn.setAttribute('aria-label', paused ? '播放' : '暂停'); }
+  var playingRequested = function () { return !master().paused; };
+  function syncButton() { var paused = !playingRequested(); playBtn.textContent = paused ? '播放' : '暂停'; playBtn.setAttribute('aria-label', paused ? '播放' : '暂停'); }
   master().addEventListener('play', syncButton); master().addEventListener('pause', syncButton);
   master().addEventListener('ended', function () { setPlaying(false); });
   var dragging = false;
+  var sliderCommit = function (t) { seekTo(t); };
+  var seekTo = function (t) { each(function (v) { v.currentTime = t; }); };
+  function showTime(t, d) {
+    time.textContent = fmt(t) + ' / ' + fmt(d);
+    seek.setAttribute('aria-valuetext', time.textContent);
+  }
   seek.addEventListener('input', function () { dragging = true; var d = master().duration;
-    if (isFinite(d)) time.textContent = fmt(d * seek.value / 1000) + ' / ' + fmt(d); });
+    if (isFinite(d)) showTime(d * seek.value / 1000, d); });
   seek.addEventListener('change', function () { dragging = false; var d = master().duration;
-    if (isFinite(d)) { var t = d * seek.value / 1000; each(function (v) { v.currentTime = t; }); } });
-  function jump(delta) { var t = Math.max(0, master().currentTime + delta); each(function (v) { v.currentTime = t; }); }
-  document.getElementById('back').onclick = function () { jump(-15); };
-  document.getElementById('fwd').onclick = function () { jump(15); };
+    if (isFinite(d)) sliderCommit(d * seek.value / 1000); });
+  var jumpAnchor = function () { return master().currentTime; };
+  function jump(delta) {
+    var m = master();
+    seekTo(Math.max(0, Math.min(isFinite(m.duration) ? m.duration : Infinity, jumpAnchor() + delta)));
+  }
+  document.getElementById('back').onclick = function () { jump(-step); };
+  document.getElementById('fwd').onclick = function () { jump(step); };
   rate.onchange = function () { each(function (v) { v.playbackRate = parseFloat(rate.value); }); };
   sources.forEach(function (s, i) { var o = document.createElement('option'); o.value = i; o.textContent = s.label; audio.appendChild(o); });
   audio.onchange = function () { audioIndex = parseInt(audio.value, 10);
@@ -253,21 +291,17 @@ private val PLAYER_TEMPLATE = """
     stage.className = (v === 'all' && window.innerHeight > window.innerWidth * 1.1) ? 'stack' : '';
   }
   layout.onchange = applyLayout; window.addEventListener('resize', applyLayout); applyLayout();
-  setInterval(function () {
+  __MOBILE__
+  if (!mobile) setInterval(function () {
     var m = master(), d = m.duration;
-    if (!dragging) { time.textContent = fmt(m.currentTime) + ' / ' + fmt(d); if (isFinite(d) && d > 0) seek.value = Math.round(m.currentTime / d * 1000); }
+    if (!dragging) { showTime(m.currentTime, d); if (isFinite(d) && d > 0) seek.value = Math.round(m.currentTime / d * 1000); }
     for (var i = 1; i < videos.length; i++) {
       var f = videos[i].video;
-      if (Math.abs(f.currentTime - m.currentTime) > 0.3 && f.readyState > 0) f.currentTime = m.currentTime;
+      if (!m.seeking && !f.seeking && Math.abs(f.currentTime - m.currentTime) > 0.3 && f.readyState > 0) f.currentTime = m.currentTime;
       if (m.paused !== f.paused) { if (m.paused) f.pause(); else { var p = f.play(); if (p && p.catch) p.catch(function () {}); } }
     }
   }, 500);
-  document.addEventListener('keydown', function (e) {
-    if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
-    if (e.key === ' ') { e.preventDefault(); setPlaying(master().paused); }
-    else if (e.key === 'ArrowLeft') jump(-15); else if (e.key === 'ArrowRight') jump(15);
-    else if (e.key.toLowerCase() === 'f') fullscreenBtn.click();
-  });
+  __KEYBOARD__
 })();
 </script>
 </body>

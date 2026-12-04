@@ -36,6 +36,7 @@ private val refetchableAccountMetadataKeys = setOf(
 )
 
 private val refetchableAccountMetadataPrefixes = listOf(
+    team.bjtuss.bjtuselfservice.shared.feature.courseware.PLAYBACK_RESUME_METADATA_PREFIX,
     "synced_at_v1.",
     "refresh_synced_at_v1.",
     "citel.problem.",

@@ -290,6 +290,7 @@ class AppDataGraph(
         repository = coursewareRepository,
         taskManager = playbackTaskManager,
         scope = playbackScope,
+        positions = team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackPositionStore(this.cacheStore, accountScope),
         reauthenticate = sessionRecovery::attempt,
         accountWork = accountWork,
     )

@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.feature.courseware
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -551,17 +553,59 @@ private fun PlaybackStreamChooser(
         }
     }
 
-    val current = playing
-    if (current != null && playbackPlaysInApp) {
-        val html = remember(current) { buildPlaybackPlayerHtml(detail, current) }
-        PlaybackPlayerView(
-            html = html,
-            baseUrl = originOf(current.first().hlsUrl),
-            streams = current,
-            // 竖屏手机两路上下排，需要更高的区域；横屏/平板会自动改成并排。
-            modifier = Modifier.fillMaxWidth().height(if (current.size > 1) 560.dp else 360.dp),
-        )
-        OutlinedButton(onClick = { playing = null }, modifier = Modifier.fillMaxWidth()) { Text("停止播放") }
+    if (playbackPlaysInApp) {
+        val options = model.positions
+        val enhancedKey = "playback.enhanced.${currentPlatform().family.name.lowercase()}"
+        val gestureKey = "playback.gestures"
+        val boostKey = "playback.boost"
+        var enhanced by remember(model) { mutableStateOf(options?.setting(enhancedKey) != "false") }
+        var gestures by remember(model) { mutableStateOf(options?.setting(gestureKey) != "false") }
+        var boost by remember(model) {
+            mutableStateOf(
+                options?.setting(boostKey)?.toFloatOrNull()?.takeIf { it in PlaybackTuning.boostRates }
+                    ?: PlaybackTuning.defaultBoost,
+            )
+        }
+        PlaybackOption("播放手势", gestures, enabled = enhanced) {
+            gestures = it
+            options?.saveSetting(gestureKey, it.toString())
+        }
+        PlaybackOption("使用增强播放器", enhanced) {
+            enhanced = it
+            options?.saveSetting(enhancedKey, it.toString())
+        }
+        if (enhanced && gestures) {
+            team.bjtuss.bjtuselfservice.shared.feature.assignment.AppleSegmentedControl(
+                options = PlaybackTuning.boostRates.map { "长按 ${playbackRateLabel(it)}" },
+                selectedIndex = PlaybackTuning.boostRates.indexOf(boost),
+                onSelect = {
+                    boost = PlaybackTuning.boostRates[it]
+                    options?.saveSetting(boostKey, boost.toString())
+                },
+            )
+        }
+        val current = playing
+        if (current != null) {
+            val lessonKey = detail.lesson.stableKey
+            key(lessonKey, current, enhanced) {
+                val initialPosition = remember { options?.load(lessonKey) ?: 0 }
+                val session = PlaybackPlayerSession(gestures, enhanced, boost, initialPosition) { millis ->
+                    // Retired graphs reject writes, including delayed media callbacks during cleanup.
+                    runCatching { options?.save(lessonKey, millis) }
+                }
+                val html = remember {
+                    buildInAppPlaybackPlayerHtml(detail, current, session)
+                }
+                PlaybackPlayerView(
+                    html = html,
+                    baseUrl = originOf(current.first().hlsUrl),
+                    streams = current,
+                    modifier = Modifier.fillMaxWidth().height(if (current.size > 1) 560.dp else 360.dp),
+                    session = session,
+                )
+            }
+            OutlinedButton(onClick = { playing = null }, modifier = Modifier.fillMaxWidth()) { Text("停止播放") }
+        }
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -763,6 +807,19 @@ private fun originOf(url: String): String {
 private fun PlaybackNotice(text: String) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
         Text(text, modifier = Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun PlaybackOption(label: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
