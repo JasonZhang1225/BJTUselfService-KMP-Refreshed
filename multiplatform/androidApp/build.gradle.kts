@@ -15,8 +15,8 @@ android {
         applicationId = "team.bjtuss.bjtuselfservice.kmp"
         minSdk = 28
         targetSdk = 35
-        versionCode = 48
-        versionName = "2.0.3-KMP"
+        versionCode = 49
+        versionName = "2.0.4-Alpha"
     }
 
     buildFeatures {
