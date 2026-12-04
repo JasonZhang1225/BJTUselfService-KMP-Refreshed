@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSemanticColors
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -995,9 +996,8 @@ private fun legendEntries(): List<Pair<OccupancyKind, String>> = listOf(
  */
 @Composable
 private fun occupancyCellColors(kind: OccupancyKind): Pair<Color, Color> = when (kind) {
-    // 空闲：固定软绿底 + 深绿字，亮/暗主题都比灰阶好认。
-    OccupancyKind.FREE ->
-        Color(0xFFD8F5E2) to Color(0xFF0D6B35)
+    // 空闲：语义绿（对比度按当前表面现场求解），亮/暗主题都比灰阶好认。
+    OccupancyKind.FREE -> monetSemanticColors().submitted.let { it.container to it.onContainer }
     OccupancyKind.SCHEDULED ->
         MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
     OccupancyKind.RESCHEDULED ->

@@ -65,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticTone
+import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSemanticColors
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -416,30 +418,22 @@ private data class PhyVlabStatusPalette(
 private fun phyVlabActivityStatusPalette(
     state: PhyVlabActivityDeadlineState,
 ): PhyVlabStatusPalette {
-    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // 状态色统一走语义色：对比度按当前表面现场求解，换色卡 / 纯黑都不会撞色。
+    val semantics = monetSemanticColors()
     return when (state) {
-        PhyVlabActivityDeadlineState.SUBMITTED -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF174D2A) else Color(0xFFD9F2DF),
-            content = if (darkTheme) Color(0xFF9BE7AA) else Color(0xFF1C6B35),
-        )
-        PhyVlabActivityDeadlineState.LATE_SUBMITTED -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF690005) else Color(0xFFFFDAD6),
-            content = if (darkTheme) Color(0xFFFFB4AB) else Color(0xFF8C1D18),
-        )
-        PhyVlabActivityDeadlineState.DUE_SOON -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF5B4500) else Color(0xFFFFEFC2),
-            content = if (darkTheme) Color(0xFFFFD66B) else Color(0xFF7A4F00),
-        )
-        PhyVlabActivityDeadlineState.OVERDUE -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF690005) else Color(0xFFFFDAD6),
-            content = if (darkTheme) Color(0xFFFFB4AB) else Color(0xFF8C1D18),
-        )
+        PhyVlabActivityDeadlineState.SUBMITTED -> semantics.submitted.toStatusPalette()
+        PhyVlabActivityDeadlineState.LATE_SUBMITTED -> semantics.deadline.toStatusPalette()
+        PhyVlabActivityDeadlineState.DUE_SOON -> semantics.starting.toStatusPalette()
+        PhyVlabActivityDeadlineState.OVERDUE -> semantics.deadline.toStatusPalette()
         PhyVlabActivityDeadlineState.UNKNOWN -> PhyVlabStatusPalette(
             container = MaterialTheme.colorScheme.surfaceVariant,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
+
+private fun SemanticTone.toStatusPalette(): PhyVlabStatusPalette =
+    PhyVlabStatusPalette(container = container, content = onContainer)
 
 private fun phyVlabActivityStatusLabel(state: PhyVlabActivityDeadlineState): String = when (state) {
     PhyVlabActivityDeadlineState.SUBMITTED -> "已完成"

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageCategory
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenance
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageScanResult
@@ -183,6 +184,12 @@ class SettingsScreenModel(
     fun setWallpaperColor() = updatePreferences {
         copy(paletteId = null, dynamicColor = true)
     }
+
+    /** 主题模式：跟随系统 / 浅色 / 深色。 */
+    fun setThemeMode(mode: ThemeMode) = updatePreferences { copy(theme = mode.setting) }
+
+    /** 纯黑（OLED）：只影响深色。 */
+    fun setPureBlack(enabled: Boolean) = updatePreferences { copy(pureBlack = enabled) }
 
     suspend fun clearOfflineCache() = accountWork.inAccount { clearOfflineCacheInAccount() }
 

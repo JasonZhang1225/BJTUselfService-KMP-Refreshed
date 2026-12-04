@@ -79,6 +79,7 @@ fun nativeRouteTitle(routeId: String): String {
         PhyVlabSettingsRoute -> "物理在线账号设置"
         // 原生二级页只出现在手机/平板上。
         AiAssistantSettingsRoute -> "ChatGPT 插件"
+        AppearanceRoute -> "外观"
         ClassroomDetailRoute -> AppSection.CLASSROOMS.title
         ClassroomOccupancyDetailRoute -> AppSection.CLASSROOM_OCCUPANCY.title
         HomeworkDetailRoute -> "作业详情"

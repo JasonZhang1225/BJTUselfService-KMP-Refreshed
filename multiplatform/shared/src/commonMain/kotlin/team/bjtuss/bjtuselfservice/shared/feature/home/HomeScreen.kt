@@ -120,6 +120,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.academicWeek
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgenda
 import team.bjtuss.bjtuselfservice.shared.domain.home.agendaWeekMarks
+import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSemanticColors
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgendaDay
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
@@ -1322,37 +1323,28 @@ private fun DueSoonHomeworkSummary(
     }
 }
 
-/** 当天截止项全部已提交时使用固定浅绿底。 */
-private val homeworkDayContainerColor = Color(0xFFDFF1DE)
-
+/** 日程标记色：全部来自语义色（对比度按当前表面现场求解），不再写死十六进制。 */
 @Composable
-private fun courseAgendaMarkColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF589DE0) else Color(0xFF286EB8)
+private fun courseAgendaMarkColor(): Color = monetSemanticColors().course.mark
 
 /** 紫色实验标记与课程蓝、作业红绿和考试橙保持清楚区分。 */
 @Composable
-private fun labAgendaMarkColor(): Color =
-    team.bjtuss.bjtuselfservice.shared.presentation.course.courseCategoryColors(
-        team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory.LAB,
-    ).onContainer
+private fun labAgendaMarkColor(): Color = monetSemanticColors().lab.mark
 
 @Composable
-private fun examAgendaMarkColor(): Color =
-    team.bjtuss.bjtuselfservice.shared.presentation.course.courseCategoryColors(
-        team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory.EXAM,
-    ).onContainer
+private fun examAgendaMarkColor(): Color = monetSemanticColors().exam.mark
 
 /** 待提交作业用红色，与已提交的深绿区分。 */
 @Composable
-private fun pendingHomeworkMarkColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFE56B72) else Color(0xFFC53946)
+private fun pendingHomeworkMarkColor(): Color = monetSemanticColors().deadline.mark
 
 @Composable
-private fun submittedHomeworkMarkColor(): Color = Color(0xFF16723B)
+private fun submittedHomeworkMarkColor(): Color = monetSemanticColors().submitted.mark
 
 @Composable
-private fun startingHomeworkMarkColor(): Color = Color(0xFFD5A000)
+private fun startingHomeworkMarkColor(): Color = monetSemanticColors().starting.mark
 
+/** 日程格：选中 / 今天用主题容器，其余一律中性容器；有截止或全部已提交时把分隔线换成语义色条。 */
 @Composable
 private fun AgendaDayCell(
     day: HomeAgendaDay,
@@ -1362,21 +1354,26 @@ private fun AgendaDayCell(
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
+    val semantics = monetSemanticColors()
     val hasDeadline = day.homeworkDue.isNotEmpty() || day.phyVlabEvents.any {
         it.kind == PhyVlabEventKind.DEADLINE
     }
     val allSubmitted = isHomeAgendaDayFullySubmitted(day)
     val cellColor = when {
-        allSubmitted -> homeworkDayContainerColor
-        hasDeadline -> MaterialTheme.colorScheme.errorContainer
         selected -> MaterialTheme.colorScheme.primaryContainer
         isToday -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val cellContentColor = when {
-        allSubmitted -> Color(0xFF244B30)
-        hasDeadline -> MaterialTheme.colorScheme.onErrorContainer
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        isToday -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurface
+    }
+    // 截止 / 全部已提交只靠色条表达：整格铺红色曾造成首页大片红块，也会把格内的小圆点淹掉。
+    val accentColor = when {
+        allSubmitted -> semantics.submitted.mark
+        hasDeadline -> semantics.deadline.mark
+        else -> null
     }
     Surface(
         onClick = onClick,
@@ -1394,8 +1391,8 @@ private fun AgendaDayCell(
             Text(day.date.day.toString(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
             HorizontalDivider(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
-                color = cellContentColor.copy(alpha = 0.18f),
-                thickness = 0.5.dp,
+                color = accentColor ?: cellContentColor.copy(alpha = 0.18f),
+                thickness = if (accentColor != null) 2.dp else 0.5.dp,
             )
             val marks = agendaWeekMarks(day)
             val eventMarks = listOfNotNull(
@@ -1944,20 +1941,20 @@ private fun ChangeFieldDiffRow(field: team.bjtuss.bjtuselfservice.shared.domain.
         DataChangeKind.MODIFIED -> changed
         DataChangeKind.ADDED, DataChangeKind.DELETED -> true
     }
-    // 已提交、AC、截止延后这类利好变更用绿色，和作业卡片“已提交”胶囊同一组色值。
+    // 已提交、AC、截止延后这类利好变更用语义绿，和作业卡片“已提交”胶囊同一组色值。
     val favorable = pair && field.isFavorableChange()
-    val dark = scheme.background.luminance() < 0.5f
+    val semantics = monetSemanticColors()
     val background = when {
         kind == DataChangeKind.ADDED -> scheme.primaryContainer
         kind == DataChangeKind.DELETED -> scheme.errorContainer
-        favorable -> if (dark) Color(0xFF174D2A) else Color(0xFFD9F2DF)
+        favorable -> semantics.submitted.container
         emphasize -> scheme.tertiaryContainer
         else -> Color.Transparent
     }
     val valueColor = when {
         kind == DataChangeKind.ADDED -> scheme.onPrimaryContainer
         kind == DataChangeKind.DELETED -> scheme.onErrorContainer
-        favorable -> if (dark) Color(0xFF9BE7AA) else Color(0xFF1C6B35)
+        favorable -> semantics.submitted.onContainer
         emphasize -> scheme.onTertiaryContainer
         else -> scheme.onSurface
     }

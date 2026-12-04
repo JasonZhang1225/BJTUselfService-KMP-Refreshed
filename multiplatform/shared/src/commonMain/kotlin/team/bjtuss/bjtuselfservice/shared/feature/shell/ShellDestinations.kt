@@ -847,6 +847,9 @@ internal fun ShellDestination(
                 onCitelSettings = {
                     navigator.pushOrOpen(CitelSettingsRoute, CITEL_SETTINGS_ROUTE_ID)
                 },
+                onOpenAppearance = {
+                    navigator.pushOrOpen(AppearanceRoute, APPEARANCE_ROUTE_ID)
+                },
             )
         }
         AppSection.MAILBOX -> DestinationPage(
@@ -998,6 +1001,22 @@ internal fun ShellDestination(
                     }) else null,
                 )
             }
+        }
+        AppearanceRoute -> DestinationPage(
+            title = nativeRouteTitle(APPEARANCE_ROUTE_ID),
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            team.bjtuss.bjtuselfservice.shared.feature.settings.AppearanceScreen(
+                model = settingsModel,
+                wallpaperColorAvailable = team.bjtuss.bjtuselfservice.shared.platformSupportsDynamicColor(),
+                increasedContrast = team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast(),
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         CitelBatchCacheRoute -> DestinationPage(
             title = nativeRouteTitle(CITEL_BATCH_CACHE_ROUTE_ID),

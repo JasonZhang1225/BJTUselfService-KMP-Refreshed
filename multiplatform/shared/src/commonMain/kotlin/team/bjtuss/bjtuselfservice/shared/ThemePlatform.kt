@@ -7,6 +7,9 @@ import androidx.compose.runtime.Composable
  * 平台默认色板（不含用户选择的色卡；色卡叠加见 `feature/theme/ThemeResolution.kt`）。
  * Android 在 [dynamicColorEnabled] 且系统支持时用 Material You 动态取色；
  * iOS/macOS/Windows 固定品牌色，忽略动态取色开关（设置页也不展示壁纸取色）。
+ *
+ * 默认品牌色与 `MonetPalettes` 的第一组色卡「交大蓝」是同一份生成结果，
+ * 所以「不选色卡」与「选中交大蓝」在视觉上完全一致。
  */
 @Composable
 internal expect fun platformColorScheme(
@@ -25,4 +28,8 @@ expect fun platformSupportsDynamicColor(): Boolean
  * 底色与 [androidx.compose.material3.ColorScheme.background] 不一致会闪白或在深色页面上出现亮带。
  * Android / 桌面宿主没有这层预绘制底色，实现为空操作。
  */
-internal expect fun publishPlatformHostBackground(paletteId: String?, increasedContrast: Boolean)
+internal expect fun publishPlatformHostBackground(
+    paletteId: String?,
+    increasedContrast: Boolean,
+    pureBlack: Boolean = false,
+)

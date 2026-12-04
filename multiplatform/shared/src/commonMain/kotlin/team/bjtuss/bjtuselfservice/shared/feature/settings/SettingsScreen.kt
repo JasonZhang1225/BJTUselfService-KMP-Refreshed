@@ -179,6 +179,7 @@ fun SettingsWorkspace(
     phyVlabConfigured: Boolean = false,
     onPhyVlabSettings: () -> Unit = {},
     onAgentPluginEnabled: (Boolean) -> Unit = model::setAgentPluginEnabled,
+    onOpenAppearance: () -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -250,6 +251,16 @@ fun SettingsWorkspace(
     ) {
         SettingCard("账户", accountName.ifBlank { "未登录" })
 
+        // 外观：色卡全部平台可选；「壁纸取色」只在支持的平台（Android 12+）出现。
+        AppearanceEntryCard(
+            paletteId = state.preferences.paletteId,
+            dynamicColorEnabled = state.preferences.dynamicColor,
+            wallpaperColorAvailable = platformSupportsDynamicColor(),
+            theme = state.preferences.theme,
+            pureBlack = state.preferences.pureBlack,
+            onClick = onOpenAppearance,
+        )
+
         AssignmentAggregationCard(state.preferences.aggregateAssignments, model::setAggregateAssignments)
         StaggeredClassTimeCard(state.preferences.staggeredSecondSlot, model::setStaggeredSecondSlot)
         FeatureSwitchesCard(state.preferences.isPhyVlabEnabled, state.preferences.isPhysicsLabEnabled,
@@ -268,15 +279,6 @@ fun SettingsWorkspace(
         // 电脑端的开机启动、静默启动与托盘：属于 App 本身的设置，不放在插件页里。
         LocalAppStartupHost.current?.let { StartupSection(it, LocalRemoteAgentController.current) }
 
-        // 外观：色卡全部平台可选；「壁纸取色」只在支持的平台（Android 12+）出现。
-        AppearancePaletteCard(
-            paletteId = state.preferences.paletteId,
-            dynamicColorEnabled = state.preferences.dynamicColor,
-            wallpaperColorAvailable = platformSupportsDynamicColor(),
-            increasedContrast = rememberPlatformIncreasedContrast(),
-            onSelectWallpaperColor = model::setWallpaperColor,
-            onSelectPalette = model::setPalette,
-        )
         if (state.saveFailed) {
             Feedback("设置保存失败，请重试。", true, model::dismissFeedback)
         }

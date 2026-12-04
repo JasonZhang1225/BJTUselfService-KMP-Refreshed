@@ -49,16 +49,34 @@ class ThemeResolutionDesktopTest {
         assertEquals(roles(LightColors), roles(resolve("no-such-palette", darkTheme = false, increasedContrast = false)))
     }
 
+    @Test fun pureBlackOnlyAffectsDarkAndKeepsTheDefaultPalette() {
+        // 不选色卡时平台默认就是交大蓝，纯黑要作用在它上面。
+        assertEquals(roles(MonetPalettes.brand.black), roles(resolve(null, darkTheme = true, increasedContrast = false, pureBlack = true)))
+        // 浅色下纯黑不生效。
+        assertEquals(roles(LightColors), roles(resolve(null, darkTheme = false, increasedContrast = false, pureBlack = true)))
+        // 选中色卡时纯黑作用在所选色卡上。
+        assertEquals(
+            roles(MonetPalettes.byId("waterlily")!!.black),
+            roles(resolve("waterlily", darkTheme = true, increasedContrast = false, pureBlack = true)),
+        )
+        // 增强对比度始终压过纯黑。
+        assertEquals(
+            roles(HighContrastDarkColors),
+            roles(resolve("waterlily", darkTheme = true, increasedContrast = true, pureBlack = true)),
+        )
+    }
+
     @Test fun desktopHostBackgroundPublishIsANoOp() {
         // 桌面窗口底色由 Compose Surface 铺满；只要求不抛异常。
         publishPlatformHostBackground("waterlily", increasedContrast = false)
-        publishPlatformHostBackground(null, increasedContrast = true)
+        publishPlatformHostBackground(null, increasedContrast = true, pureBlack = true)
     }
 
     private fun resolve(
         paletteId: String?,
         darkTheme: Boolean,
         increasedContrast: Boolean,
+        pureBlack: Boolean = false,
     ): ColorScheme {
         lateinit var scheme: ColorScheme
         val scene = ImageComposeScene(
@@ -72,6 +90,7 @@ class ThemeResolutionDesktopTest {
                 darkTheme = darkTheme,
                 dynamicColorEnabled = false,
                 increasedContrast = increasedContrast,
+                pureBlack = pureBlack,
             )
         }
         try {

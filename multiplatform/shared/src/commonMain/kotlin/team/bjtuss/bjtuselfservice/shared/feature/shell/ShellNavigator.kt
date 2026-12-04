@@ -93,6 +93,7 @@ internal class ShellNavigator(
         PhysicsDemoSettingsRoute -> AppSection.SETTINGS
         PhyVlabSettingsRoute -> AppSection.SETTINGS
         AiAssistantSettingsRoute -> AppSection.MORE
+        AppearanceRoute -> AppSection.SETTINGS
         is AppSection -> route
     }
 

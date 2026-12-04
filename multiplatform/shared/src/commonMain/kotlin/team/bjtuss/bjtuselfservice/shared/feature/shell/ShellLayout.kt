@@ -224,6 +224,10 @@ internal fun ShellLayout(ui: ShellUi) {
                         ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
                             usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
                     }
+                    entry<AppearanceRoute> {
+                        ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize(),
+                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                    }
                     entry<PhysicsDemoSettingsRoute> {
                         ShellDestination(ui, route = PhysicsDemoSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
                             usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
@@ -483,6 +487,10 @@ internal fun ShellLayout(ui: ShellUi) {
                     }
                     entry<AiAssistantSettingsRoute> {
                         ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
+                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                    }
+                    entry<AppearanceRoute> {
+                        ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize(),
                             usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
                     }
                     entry<PhysicsDemoSettingsRoute> {

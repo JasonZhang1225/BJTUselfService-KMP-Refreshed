@@ -304,6 +304,10 @@ const val PHYVLAB_SETTINGS_ROUTE_ID = "PHYVLAB_SETTINGS"
 internal data object AiAssistantSettingsRoute : AppRoute
 const val AI_ASSISTANT_SETTINGS_ROUTE_ID = "AI_ASSISTANT_SETTINGS"
 
+/** 外观与配色：从设置页最上方进入，带全屏预览。 */
+internal data object AppearanceRoute : AppRoute
+const val APPEARANCE_ROUTE_ID = "APPEARANCE"
+
 /** Google predictive-back full-screen surface 的 SystemUI 插值。 */
 internal val androidPredictiveEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
@@ -340,6 +344,8 @@ internal fun String.toAppRoute(): AppRoute? =
         AiAssistantSettingsRoute
     } else if (this == PHYVLAB_SETTINGS_ROUTE_ID) {
         PhyVlabSettingsRoute
+    } else if (this == APPEARANCE_ROUTE_ID) {
+        AppearanceRoute
     } else {
         AppSection.entries.firstOrNull { it.name == this }
     }

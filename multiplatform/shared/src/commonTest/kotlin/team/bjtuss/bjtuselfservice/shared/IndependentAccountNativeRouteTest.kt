@@ -43,4 +43,12 @@ class IndependentAccountNativeRouteTest {
         assertFalse(usesNativeSecondaryRoutes(true, WindowClass.Expanded, false))
         assertTrue(usesNativeSecondaryRoutes(true, WindowClass.Expanded, true))
     }
+
+    @Test
+    fun appearancePageCanOpenInAnAndroidActivity() {
+        assertEquals(AppearanceRoute, APPEARANCE_ROUTE_ID.toAppRoute())
+        assertTrue(isNativeDetailRoute(APPEARANCE_ROUTE_ID), "Android 拒绝了外观页")
+        assertEquals("外观", nativeRouteTitle(APPEARANCE_ROUTE_ID))
+        assertFalse(isNativeTabRoute(APPEARANCE_ROUTE_ID))
+    }
 }

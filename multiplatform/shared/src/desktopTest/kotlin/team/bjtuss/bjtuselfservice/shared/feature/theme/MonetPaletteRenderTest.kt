@@ -17,8 +17,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -29,24 +29,26 @@ import java.io.File
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
-import team.bjtuss.bjtuselfservice.shared.HighContrastDarkColors
-import team.bjtuss.bjtuselfservice.shared.HighContrastLightColors
-import team.bjtuss.bjtuselfservice.shared.feature.settings.AppearancePaletteCard
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.settings.AppearanceScreen
+import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsScreenModel
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * 合成图检查（不含任何个人信息）：每组色卡的浅色/深色色板，以及设置页「外观」卡片在
- * 浅色、深色、增强对比和文字放大下的样子。输出到忽略目录 `.artifacts/g3-monet-palette/`。
+ * 合成图检查（不含任何个人信息）：每组色卡的浅色 / 深色 / 纯黑色板，以及外观页在几种状态下的样子。
+ * 输出到忽略目录 `.artifacts/wave5-appearance/`。
  */
 class MonetPaletteRenderTest {
     @Test fun rendersEveryPaletteSheet() {
         SwingUtilities.invokeAndWait {
             MonetPalettes.all.forEach { palette ->
-                val bytes = render(width = 1200, height = 1700, fontScale = 1f) {
+                val bytes = render(width = 1200, height = 2200, fontScale = 1f) {
                     Column(Modifier.fillMaxSize()) {
                         SchemeSheet(palette.light, "${palette.name}（${palette.id}）浅色", Modifier.weight(1f))
                         SchemeSheet(palette.dark, "${palette.name}（${palette.id}）深色", Modifier.weight(1f))
+                        SchemeSheet(palette.black, "${palette.name}（${palette.id}）纯黑", Modifier.weight(1f))
                     }
                 }
                 write("palette-${palette.id}.png", bytes)
@@ -54,41 +56,41 @@ class MonetPaletteRenderTest {
         }
     }
 
-    @Test fun rendersAppearanceCardVariants() {
+    @Test fun rendersAppearanceScreenVariants() {
         SwingUtilities.invokeAndWait {
             data class Variant(
                 val name: String,
-                val scheme: ColorScheme,
-                val paletteId: String?,
-                val dynamicColor: Boolean,
+                val preferences: AppPreferences,
                 val wallpaper: Boolean,
-                val increasedContrast: Boolean,
                 val fontScale: Float,
             )
             val variants = listOf(
-                Variant("card-light-wallpaper", MonetPalettes.all.first().light, null, true, true, false, 1f),
-                Variant("card-light-palette", MonetPalettes.byId("waterlily")!!.light, "waterlily", false, true, false, 1f),
-                Variant("card-dark-palette", MonetPalettes.byId("sunrise")!!.dark, "sunrise", false, true, false, 1f),
-                Variant("card-dark-no-wallpaper", MonetPalettes.byId("gare")!!.dark, "gare", false, false, false, 1f),
-                Variant("card-light-high-contrast", HighContrastLightColors, "parliament", false, true, true, 1f),
-                Variant("card-dark-high-contrast", HighContrastDarkColors, "parliament", false, true, true, 1f),
-                Variant("card-light-large-text", MonetPalettes.byId("haystack")!!.light, "haystack", false, true, false, 1.5f),
+                Variant("page-light-brand", AppPreferences(paletteId = "bjtublue", theme = "Light"), false, 1f),
+                Variant("page-light-rose", AppPreferences(paletteId = "sangiorgio", theme = "Light"), false, 1f),
+                Variant("page-dark-waterlily", AppPreferences(paletteId = "waterlily", theme = "Dark"), false, 1f),
+                Variant(
+                    "page-black-iris",
+                    AppPreferences(paletteId = "iris", theme = "Dark", pureBlack = true),
+                    false,
+                    1f,
+                ),
+                Variant("page-light-large-text", AppPreferences(paletteId = "sunrise", theme = "Light"), false, 1.5f),
+                Variant(
+                    "page-wallpaper",
+                    AppPreferences(paletteId = null, dynamicColor = true, theme = "Light"),
+                    true,
+                    1f,
+                ),
             )
             variants.forEach { variant ->
-                val bytes = render(width = 900, height = 1500, fontScale = variant.fontScale) {
-                    MaterialTheme(colorScheme = variant.scheme) {
-                        Box(
-                            Modifier.fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background)
-                                .padding(16.dp),
-                        ) {
-                            AppearancePaletteCard(
-                                paletteId = variant.paletteId,
-                                dynamicColorEnabled = variant.dynamicColor,
+                val bytes = render(width = 780, height = 1500, fontScale = variant.fontScale) {
+                    MaterialTheme(colorScheme = MonetPalettes.brand.light) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                            AppearanceScreen(
+                                model = model(variant.preferences),
                                 wallpaperColorAvailable = variant.wallpaper,
-                                increasedContrast = variant.increasedContrast,
-                                onSelectWallpaperColor = {},
-                                onSelectPalette = {},
+                                increasedContrast = false,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
@@ -97,6 +99,14 @@ class MonetPaletteRenderTest {
             }
         }
     }
+
+    private fun model(preferences: AppPreferences) = SettingsScreenModel(
+        initialPreferences = preferences,
+        persistPreferences = { true },
+        clearAccountCache = { true },
+        wipeAllLocalData = { true },
+        checkLatestRelease = { AppUpdateChecker.Result.Unavailable },
+    )
 
     private fun render(
         width: Int,
@@ -119,7 +129,7 @@ class MonetPaletteRenderTest {
     }
 
     private fun write(name: String, bytes: ByteArray) {
-        val output = File("../../.artifacts/g3-monet-palette/$name")
+        val output = File("../../.artifacts/wave5-appearance/$name")
         output.parentFile.mkdirs()
         output.writeBytes(bytes)
         assertTrue(bytes.size > 1000, "$name 渲染结果为空")

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Density
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStoreHandle
 import team.bjtuss.bjtuselfservice.shared.feature.shell.NativeHostState
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.feature.theme.resolveColorScheme
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalNativeSheetPresenter
@@ -87,8 +88,8 @@ fun App(
     var appPreferences by remember(cacheStore) {
         mutableStateOf(runCatching(cacheStore::prepareRedesignPreferences).getOrDefault(AppPreferences(bottomNavigationItems = emptyList())))
     }
-    // 浅深色始终跟随系统；Android 可按 preferences.dynamicColor 启用 Material You 动态取色。
-    val useDarkTheme = isSystemInDarkTheme()
+    // 主题模式（跟随系统 / 浅色 / 深色）与纯黑都来自偏好；Android 可按 preferences.dynamicColor 启用 Material You 动态取色。
+    val useDarkTheme = ThemeMode.fromSetting(appPreferences.theme).isDark(isSystemInDarkTheme())
     val onPreferencesChanged: (AppPreferences) -> Boolean = { updated ->
         runCatching { cacheStore.savePreferences(updated) }.isSuccess.also { saved ->
             if (saved) appPreferences = updated
@@ -99,6 +100,7 @@ fun App(
         useDarkTheme = useDarkTheme,
         dynamicColorEnabled = appPreferences.dynamicColor,
         paletteId = appPreferences.paletteId,
+        pureBlack = appPreferences.pureBlack,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -161,9 +163,10 @@ fun AuthenticatedDestinationApp(
     // 跟设置页开关同一 StateFlow，切换动态取色时原生二级页也会立刻换色。
     val settingsState by session.settingsModel.state.collectAsState()
     PlatformAppTheme(
-        useDarkTheme = isSystemInDarkTheme(),
+        useDarkTheme = ThemeMode.fromSetting(settingsState.preferences.theme).isDark(isSystemInDarkTheme()),
         dynamicColorEnabled = settingsState.preferences.dynamicColor,
         paletteId = settingsState.preferences.paletteId,
+        pureBlack = settingsState.preferences.pureBlack,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -205,6 +208,7 @@ internal fun PlatformAppTheme(
     useDarkTheme: Boolean,
     dynamicColorEnabled: Boolean,
     paletteId: String? = null,
+    pureBlack: Boolean = false,
     content: @Composable (effectiveFontScale: Float) -> Unit,
 ) {
     val systemDensity = LocalDensity.current
@@ -217,9 +221,10 @@ internal fun PlatformAppTheme(
         darkTheme = useDarkTheme,
         dynamicColorEnabled = dynamicColorEnabled,
         increasedContrast = increasedContrast,
+        pureBlack = pureBlack,
     )
     // iOS 宿主在 Compose 首帧之前先画底色，顶栏玻璃色调也取自它；换色卡后要同步。
-    SideEffect { publishPlatformHostBackground(paletteId, increasedContrast) }
+    SideEffect { publishPlatformHostBackground(paletteId, increasedContrast, pureBlack) }
     CompositionLocalProvider(
         LocalDensity provides Density(systemDensity.density, effectiveFontScale),
         LocalReduceMotion provides reduceMotion,

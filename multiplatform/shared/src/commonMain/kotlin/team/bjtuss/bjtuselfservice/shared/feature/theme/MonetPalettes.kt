@@ -6,538 +6,259 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * 一组莫奈色系。每组都给出完整的手写 light / dark [ColorScheme]：
- * 错误色、成功色与课程类别色都不参与（沿用 Material 默认与 `CourseCategoryPalette`），
- * 语义色不会因为换色卡而改变。
+ * 一组莫奈色系。色值不再手写：每组只给一个**种子色 + 风格**，完整配色由 [MonetColorScience] 的
+ * HCT 引擎按 Material 3 的角色明度表生成，浅色 / 深色 / 纯黑三套都从同一份色调表派生。
  *
- * 色值由固定明度（Material 3 角色表）+ 固定色相/彩度离线生成后写死，运行时不引入任何新依赖。
+ * 风格决定表现力：主色与容器的彩度、次色与三色的色相偏移，以及**表面彩度**。
+ * 表面彩度一律压到 3–4 以下（参考 FlClash 的 `_surfaceChroma`）：红 / 粉 / 绿主题下
+ * 中性色一旦带彩度，整页就会变成大片粉红或深绿底块，正是上一版实机反馈的问题。
  */
+enum class MonetStyle(
+    val primaryChroma: Double,
+    val secondaryChroma: Double,
+    val secondaryHueShift: Double,
+    val tertiaryChroma: Double,
+    val tertiaryHueShift: Double,
+    val neutralChroma: Double,
+    val neutralVariantChroma: Double,
+) {
+    /** 柔和：低彩度主色，适合雾、霜、雪这类题材。 */
+    SOFT(28.0, 12.0, 0.0, 18.0, 60.0, 3.0, 6.0),
+
+    /** 标准 Material You 色调。 */
+    TONAL(36.0, 16.0, 0.0, 24.0, 60.0, 4.0, 8.0),
+
+    /** 浓郁：默认风格，比标准更饱和，三色更贴近主色。 */
+    RICH(48.0, 22.0, 0.0, 32.0, 45.0, 4.0, 8.0),
+
+    /** 鲜明：主色接近色域上限，只用于需要强烈性格的题材。 */
+    VIVID(64.0, 28.0, 0.0, 40.0, 30.0, 4.0, 8.0),
+
+    /** 近中性：几乎不带彩度的灰调。 */
+    NEUTRAL(16.0, 8.0, 0.0, 12.0, 60.0, 2.0, 3.0),
+}
+
+/** 容器彩度上限：高饱和绿 / 红在 tone 90 会变成刺眼的大色块（FlClash `_primaryContainerChroma`）。 */
+private const val CONTAINER_CHROMA_CAP = 48.0
+
+/** 语义状态容器彩度上限（FlClash `_statusContainerChroma`）。 */
+internal const val STATUS_CONTAINER_CHROMA_CAP = 16.0
+
+/** 一条色调表：固定色相与彩度，按明度取色。生成后只读，浅色 / 深色 / 纯黑共用。 */
+internal class MonetTones(
+    val primary: ToneTable,
+    val primaryContainer: ToneTable,
+    val secondary: ToneTable,
+    val secondaryContainer: ToneTable,
+    val tertiary: ToneTable,
+    val tertiaryContainer: ToneTable,
+    val neutral: ToneTable,
+    val neutralVariant: ToneTable,
+    val error: ToneTable,
+)
+
+/** 角色明度表用到的全部明度；一次性算好，之后只读。 */
+private val SCHEME_TONES = listOf(
+    0, 4, 6, 8, 10, 11, 12, 16, 17, 18, 20, 22, 24, 30, 40, 50, 60, 80, 87, 90, 92, 94, 95, 96, 98, 100,
+)
+
+/** 纯黑模式下容器层整体下移的明度（等于深色 surface 的明度），保留卡片层级而不是全部压平。 */
+private const val PURE_BLACK_SHIFT = 6
+
 data class MonetPalette(
     val id: String,
     val name: String,
-    val light: ColorScheme,
-    val dark: ColorScheme,
+    /** 种子色（0xAARRGGBB）；只决定色相，彩度与明度由 [style] 和角色表决定。 */
+    val seed: Long,
+    val style: MonetStyle,
 ) {
-    fun scheme(darkTheme: Boolean): ColorScheme = if (darkTheme) dark else light
+    internal val tones: MonetTones by lazy {
+        val hct = hctFromArgb(seed.toInt())
+        val hue = hct.hue
+        val secondaryHue = sanitizeDegrees(hue + style.secondaryHueShift)
+        val tertiaryHue = sanitizeDegrees(hue + style.tertiaryHueShift)
+        MonetTones(
+            primary = TonalPalette(hue, style.primaryChroma).let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            primaryContainer = TonalPalette(hue, minOf(style.primaryChroma, CONTAINER_CHROMA_CAP))
+                .let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            secondary = TonalPalette(secondaryHue, style.secondaryChroma).let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            secondaryContainer = TonalPalette(secondaryHue, minOf(style.secondaryChroma, CONTAINER_CHROMA_CAP))
+                .let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            tertiary = TonalPalette(tertiaryHue, style.tertiaryChroma).let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            tertiaryContainer = TonalPalette(tertiaryHue, minOf(style.tertiaryChroma, CONTAINER_CHROMA_CAP))
+                .let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            neutral = TonalPalette(hue, style.neutralChroma).let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            neutralVariant = TonalPalette(hue, style.neutralVariantChroma).let { ToneTable(it.snapshot(SCHEME_TONES)) },
+            // 错误色不随主题变化：始终是 Material 的红色调，语义不会因为换色卡而漂移。
+            error = TonalPalette(ERROR_HUE, ERROR_CHROMA).let { ToneTable(it.snapshot(SCHEME_TONES)) },
+        )
+    }
+
+    val light: ColorScheme by lazy { buildScheme(dark = false, pureBlack = false) }
+    val dark: ColorScheme by lazy { buildScheme(dark = true, pureBlack = false) }
+    val black: ColorScheme by lazy { buildScheme(dark = true, pureBlack = true) }
+
+    fun scheme(darkTheme: Boolean, pureBlack: Boolean = false): ColorScheme = when {
+        !darkTheme -> light
+        pureBlack -> black
+        else -> dark
+    }
+
+    /** 色卡按钮与列表预览用到的三个代表色，浅色 / 深色各一套。 */
+    internal fun swatch(darkTheme: Boolean): MonetSwatch {
+        val scheme = scheme(darkTheme)
+        return MonetSwatch(
+            primary = scheme.primary,
+            primaryContainer = scheme.primaryContainer,
+            tertiaryContainer = scheme.tertiaryContainer,
+        )
+    }
+
+    private fun buildScheme(dark: Boolean, pureBlack: Boolean): ColorScheme {
+        val t = tones
+        val primary = t.primary.color(if (dark) 80 else 40)
+        val scheme = if (dark) {
+            darkColorScheme(
+                primary = primary,
+                onPrimary = t.primary.color(20),
+                primaryContainer = t.primaryContainer.color(30),
+                onPrimaryContainer = t.primaryContainer.color(90),
+                inversePrimary = t.primary.color(40),
+                secondary = t.secondary.color(80),
+                onSecondary = t.secondary.color(20),
+                secondaryContainer = t.secondaryContainer.color(30),
+                onSecondaryContainer = t.secondaryContainer.color(90),
+                tertiary = t.tertiary.color(80),
+                onTertiary = t.tertiary.color(20),
+                tertiaryContainer = t.tertiaryContainer.color(30),
+                onTertiaryContainer = t.tertiaryContainer.color(90),
+                background = t.neutral.color(6),
+                onBackground = t.neutral.color(90),
+                surface = t.neutral.color(6),
+                onSurface = t.neutral.color(90),
+                surfaceVariant = t.neutralVariant.color(30),
+                onSurfaceVariant = t.neutralVariant.color(80),
+                outline = t.neutralVariant.color(60),
+                outlineVariant = t.neutralVariant.color(30),
+                inverseSurface = t.neutral.color(90),
+                inverseOnSurface = t.neutral.color(20),
+                surfaceTint = primary,
+                surfaceBright = t.neutral.color(24),
+                surfaceDim = t.neutral.color(6),
+                surfaceContainerLowest = t.neutral.color(4),
+                surfaceContainerLow = t.neutral.color(10),
+                surfaceContainer = t.neutral.color(12),
+                surfaceContainerHigh = t.neutral.color(17),
+                surfaceContainerHighest = t.neutral.color(22),
+                error = t.error.color(80),
+                onError = t.error.color(20),
+                errorContainer = t.error.color(30),
+                onErrorContainer = t.error.color(90),
+                scrim = t.neutral.color(0),
+            )
+        } else {
+            lightColorScheme(
+                primary = primary,
+                onPrimary = t.primary.color(100),
+                primaryContainer = t.primaryContainer.color(90),
+                onPrimaryContainer = t.primaryContainer.color(10),
+                inversePrimary = t.primary.color(80),
+                secondary = t.secondary.color(40),
+                onSecondary = t.secondary.color(100),
+                secondaryContainer = t.secondaryContainer.color(90),
+                onSecondaryContainer = t.secondaryContainer.color(10),
+                tertiary = t.tertiary.color(40),
+                onTertiary = t.tertiary.color(100),
+                tertiaryContainer = t.tertiaryContainer.color(90),
+                onTertiaryContainer = t.tertiaryContainer.color(10),
+                background = t.neutral.color(98),
+                onBackground = t.neutral.color(10),
+                surface = t.neutral.color(98),
+                onSurface = t.neutral.color(10),
+                surfaceVariant = t.neutralVariant.color(90),
+                onSurfaceVariant = t.neutralVariant.color(30),
+                outline = t.neutralVariant.color(50),
+                outlineVariant = t.neutralVariant.color(80),
+                inverseSurface = t.neutral.color(20),
+                inverseOnSurface = t.neutral.color(95),
+                surfaceTint = primary,
+                surfaceBright = t.neutral.color(98),
+                surfaceDim = t.neutral.color(87),
+                surfaceContainerLowest = t.neutral.color(100),
+                surfaceContainerLow = t.neutral.color(96),
+                surfaceContainer = t.neutral.color(94),
+                surfaceContainerHigh = t.neutral.color(92),
+                surfaceContainerHighest = t.neutral.color(90),
+                error = t.error.color(40),
+                onError = t.error.color(100),
+                errorContainer = t.error.color(90),
+                onErrorContainer = t.error.color(30),
+                scrim = t.neutral.color(0),
+            )
+        }
+        if (!pureBlack) return scheme
+        // 纯黑（OLED）：只把页面底色压成纯黑，容器层整体下移 surface 的明度，
+        // 保留卡片 / 区块 / 嵌套槽之间的层级差，而不是把所有表面都压成一片黑。
+        return scheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceDim = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = t.neutral.color(10 - PURE_BLACK_SHIFT),
+            surfaceContainer = t.neutral.color(12 - PURE_BLACK_SHIFT),
+            surfaceContainerHigh = t.neutral.color(17 - PURE_BLACK_SHIFT),
+            surfaceContainerHighest = t.neutral.color(22 - PURE_BLACK_SHIFT),
+            surfaceBright = t.neutral.color(24 - PURE_BLACK_SHIFT),
+        )
+    }
 }
 
-/** 可选色卡。`null` / 未知 id 表示使用平台默认配色（Android 可为系统壁纸取色）。 */
+/** 色卡按钮上的三色预览。 */
+internal data class MonetSwatch(
+    val primary: Color,
+    val primaryContainer: Color,
+    val tertiaryContainer: Color,
+)
+
+internal const val ERROR_HUE = 25.0
+internal const val ERROR_CHROMA = 84.0
+
+/**
+ * 可选色卡。`null` / 未知 id 表示使用平台默认配色（Android 可为系统壁纸取色）。
+ *
+ * 15 组种子沿用莫奈画作意象；原有 8 个 id 全部保留，老用户保存的配色不会失效。
+ * 交大蓝从原来的 `0xFF385885`（偏紫、且与平台默认完全相同）换成真正的校徽蓝，
+ * 平台默认配色也改成同一份，所以「不选色卡」与「选中交大蓝」仍然等价。
+ */
 object MonetPalettes {
-    /** 与各端平台默认配色完全一致的交大蓝；Android 上选中它等于关闭壁纸取色。 */
+    /** 与各端平台默认配色一致的交大蓝；Android 上选中它等于关闭壁纸取色。 */
     const val BRAND_ID = "bjtublue"
 
     val all: List<MonetPalette> = listOf(
-        MonetPalette(BRAND_ID, "交大蓝", BrandLightColors, BrandDarkColors),
-        MonetPalette("waterlily", "睡莲", LightWaterlily, DarkWaterlily),
-        MonetPalette("sunrise", "日出·印象", LightSunrise, DarkSunrise),
-        MonetPalette("haystack", "干草堆", LightHaystack, DarkHaystack),
-        MonetPalette("japanesebridge", "日本桥", LightJapaneseBridge, DarkJapaneseBridge),
-        MonetPalette("gare", "圣拉扎尔", LightGare, DarkGare),
-        MonetPalette("parliament", "议会大厦", LightParliament, DarkParliament),
-        MonetPalette("magpie", "喜鹊", LightMagpie, DarkMagpie),
+        MonetPalette(BRAND_ID, "交大蓝", 0xFF0068B7, MonetStyle.RICH),
+        MonetPalette("gare", "圣拉扎尔", 0xFF546E7A, MonetStyle.NEUTRAL),
+        MonetPalette("magpie", "喜鹊", 0xFF1382A8, MonetStyle.SOFT),
+        MonetPalette("cliff", "埃特勒塔", 0xFF00838F, MonetStyle.RICH),
+        MonetPalette("lagoon", "威尼斯礁湖", 0xFF00897B, MonetStyle.RICH),
+        MonetPalette("waterlily", "睡莲", 0xFF1A7A58, MonetStyle.RICH),
+        MonetPalette("japanesebridge", "日本桥", 0xFF2E7D32, MonetStyle.RICH),
+        MonetPalette("giverny", "吉维尼草甸", 0xFF5D8722, MonetStyle.RICH),
+        MonetPalette("haystack", "干草堆", 0xFFB5850B, MonetStyle.RICH),
+        MonetPalette("sunflower", "向阳金", 0xFFD47400, MonetStyle.VIVID),
+        MonetPalette("sunrise", "日出·印象", 0xFFC7522A, MonetStyle.RICH),
+        // 取色参考 macOS Chrome 下载页那种粉 / 玫瑰色；名字仍按莫奈画作取（圣乔治马焦雷岛的黄昏）。
+        MonetPalette("sangiorgio", "圣乔治马焦雷", 0xFFD64B80, MonetStyle.VIVID),
+        MonetPalette("camellia", "山茶粉紫", 0xFFAD4089, MonetStyle.VIVID),
+        MonetPalette("parliament", "议会大厦", 0xFF7B4CA0, MonetStyle.RICH),
+        MonetPalette("iris", "鸢尾花", 0xFF4B5BBF, MonetStyle.RICH),
     )
+
+    /** 平台默认配色：与第一组色卡完全相同。 */
+    val brand: MonetPalette get() = all.first()
 
     fun byId(id: String?): MonetPalette? = if (id == null) null else all.firstOrNull { it.id == id }
 }
 
 /** 用户选中的色卡对应的配色；null 或未知 id 返回 null，由调用方回落到平台默认。 */
-internal fun monetSchemeFor(paletteId: String?, darkTheme: Boolean): ColorScheme? =
-    MonetPalettes.byId(paletteId)?.scheme(darkTheme)
-
-
-// 与各端 ThemePlatform.*.kt 的默认配色逐值一致：选中「交大蓝」与不选色卡在视觉上没有任何差别。
-private val BrandLightColors = lightColorScheme(
-    primary = Color(0xFF385885),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD7E4F8),
-    onPrimaryContainer = Color(0xFF122A48),
-    surface = Color(0xFFF9F9FC),
-    surfaceVariant = Color(0xFFE8EAF0),
-    background = Color(0xFFF4F5F9),
-)
-
-private val BrandDarkColors = darkColorScheme(
-    primary = Color(0xFFA9C7F2),
-    onPrimary = Color(0xFF0B2F55),
-    primaryContainer = Color(0xFF25466E),
-    onPrimaryContainer = Color(0xFFD7E4F8),
-    surface = Color(0xFF17191D),
-    surfaceVariant = Color(0xFF2A2D33),
-    background = Color(0xFF101216),
-)
-
-private val LightWaterlily = lightColorScheme(
-    primary = Color(0xFF1A6B52),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF95F5D1),
-    onPrimaryContainer = Color(0xFF032017),
-    inversePrimary = Color(0xFF78D8B5),
-    secondary = Color(0xFF436558),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFC5EBDB),
-    onSecondaryContainer = Color(0xFF0D1F18),
-    tertiary = Color(0xFF2C6578),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFC1E9F8),
-    onTertiaryContainer = Color(0xFF081E26),
-    background = Color(0xFFF2FCF7),
-    onBackground = Color(0xFF161D1A),
-    surface = Color(0xFFF2FCF7),
-    onSurface = Color(0xFF161D1A),
-    surfaceVariant = Color(0xFFD1E8DE),
-    onSurfaceVariant = Color(0xFF374B43),
-    surfaceTint = Color(0xFF1A6B52),
-    inverseSurface = Color(0xFF2A322F),
-    inverseOnSurface = Color(0xFFE9F3EF),
-    outline = Color(0xFF677C73),
-    outlineVariant = Color(0xFFB5CCC2),
-    surfaceBright = Color(0xFFF2FCF7),
-    surfaceDim = Color(0xFFD2DCD8),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFECF6F1),
-    surfaceContainer = Color(0xFFE6F0EC),
-    surfaceContainerHigh = Color(0xFFE1EAE6),
-    surfaceContainerHighest = Color(0xFFDBE5E0),
-)
-
-private val DarkWaterlily = darkColorScheme(
-    primary = Color(0xFF78D8B5),
-    onPrimary = Color(0xFF093729),
-    primaryContainer = Color(0xFF11503D),
-    onPrimaryContainer = Color(0xFF95F5D1),
-    inversePrimary = Color(0xFF1A6B52),
-    secondary = Color(0xFFA9CFBF),
-    onSecondary = Color(0xFF1B352C),
-    secondaryContainer = Color(0xFF2C4D41),
-    onSecondaryContainer = Color(0xFFC5EBDB),
-    tertiary = Color(0xFF8ED0E8),
-    onTertiary = Color(0xFF13343F),
-    tertiaryContainer = Color(0xFF204C5B),
-    onTertiaryContainer = Color(0xFFC1E9F8),
-    background = Color(0xFF0E1512),
-    onBackground = Color(0xFFDBE5E0),
-    surface = Color(0xFF0E1512),
-    onSurface = Color(0xFFDBE5E0),
-    surfaceVariant = Color(0xFF374B43),
-    onSurfaceVariant = Color(0xFFB5CCC2),
-    surfaceTint = Color(0xFF78D8B5),
-    inverseSurface = Color(0xFFDBE5E0),
-    inverseOnSurface = Color(0xFF2A322F),
-    outline = Color(0xFF80958C),
-    outlineVariant = Color(0xFF374B43),
-    surfaceBright = Color(0xFF333B38),
-    surfaceDim = Color(0xFF0E1512),
-    surfaceContainerLowest = Color(0xFF09100D),
-    surfaceContainerLow = Color(0xFF161D1A),
-    surfaceContainer = Color(0xFF1A211E),
-    surfaceContainerHigh = Color(0xFF242C28),
-    surfaceContainerHighest = Color(0xFF2F3633),
-)
-
-private val LightSunrise = lightColorScheme(
-    primary = Color(0xFF9F4217),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFCDCCF),
-    onPrimaryContainer = Color(0xFF351002),
-    inversePrimary = Color(0xFFFAB79E),
-    secondary = Color(0xFF795649),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFF4DED6),
-    onSecondaryContainer = Color(0xFF2D150C),
-    tertiary = Color(0xFF864C67),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFF8DBE6),
-    onTertiaryContainer = Color(0xFF360B21),
-    background = Color(0xFFFCF9F7),
-    onBackground = Color(0xFF221A17),
-    surface = Color(0xFFFCF9F7),
-    onSurface = Color(0xFF221A17),
-    surfaceVariant = Color(0xFFF4DED6),
-    onSurfaceVariant = Color(0xFF56423B),
-    surfaceTint = Color(0xFF9F4217),
-    inverseSurface = Color(0xFF372F2B),
-    inverseOnSurface = Color(0xFFF7EFEC),
-    outline = Color(0xFF88726A),
-    outlineVariant = Color(0xFFD9C2B8),
-    surfaceBright = Color(0xFFFCF9F7),
-    surfaceDim = Color(0xFFE3D8D3),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF9F2F0),
-    surfaceContainer = Color(0xFFF6ECE8),
-    surfaceContainerHigh = Color(0xFFF1E6E1),
-    surfaceContainerHighest = Color(0xFFECE0DC),
-)
-
-private val DarkSunrise = darkColorScheme(
-    primary = Color(0xFFFAB79E),
-    onPrimary = Color(0xFF562007),
-    primaryContainer = Color(0xFF79300E),
-    onPrimaryContainer = Color(0xFFFCDCCF),
-    inversePrimary = Color(0xFF9F4217),
-    secondary = Color(0xFFE5BEAF),
-    onSecondary = Color(0xFF47291D),
-    secondaryContainer = Color(0xFF5F3F32),
-    onSecondaryContainer = Color(0xFFF4DED6),
-    tertiary = Color(0xFFF2B6CF),
-    onTertiary = Color(0xFF521E38),
-    tertiaryContainer = Color(0xFF6C354E),
-    onTertiaryContainer = Color(0xFFF8DBE6),
-    background = Color(0xFF19120F),
-    onBackground = Color(0xFFECE0DC),
-    surface = Color(0xFF19120F),
-    onSurface = Color(0xFFECE0DC),
-    surfaceVariant = Color(0xFF56423B),
-    onSurfaceVariant = Color(0xFFD9C2B8),
-    surfaceTint = Color(0xFFFAB79E),
-    inverseSurface = Color(0xFFECE0DC),
-    inverseOnSurface = Color(0xFF372F2B),
-    outline = Color(0xFFA28C83),
-    outlineVariant = Color(0xFF56423B),
-    surfaceBright = Color(0xFF403734),
-    surfaceDim = Color(0xFF19120F),
-    surfaceContainerLowest = Color(0xFF140C0A),
-    surfaceContainerLow = Color(0xFF221A17),
-    surfaceContainer = Color(0xFF261E1B),
-    surfaceContainerHigh = Color(0xFF312825),
-    surfaceContainerHighest = Color(0xFF3C3330),
-)
-
-private val LightHaystack = lightColorScheme(
-    primary = Color(0xFF785916),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFCDFAA),
-    onPrimaryContainer = Color(0xFF261A02),
-    inversePrimary = Color(0xFFEEC066),
-    secondary = Color(0xFF6B5C41),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFF2E0C2),
-    onSecondaryContainer = Color(0xFF221A0C),
-    tertiary = Color(0xFF506531),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFD2EBB2),
-    onTertiaryContainer = Color(0xFF151E07),
-    background = Color(0xFFFCF9F4),
-    onBackground = Color(0xFF1F1B14),
-    surface = Color(0xFFFCF9F4),
-    onSurface = Color(0xFF1F1B14),
-    surfaceVariant = Color(0xFFEDE1CD),
-    onSurfaceVariant = Color(0xFF4F4635),
-    surfaceTint = Color(0xFF785916),
-    inverseSurface = Color(0xFF343029),
-    inverseOnSurface = Color(0xFFF6F0E7),
-    outline = Color(0xFF807663),
-    outlineVariant = Color(0xFFD0C5B1),
-    surfaceBright = Color(0xFFFCF9F4),
-    surfaceDim = Color(0xFFDFD9D0),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF8F3E9),
-    surfaceContainer = Color(0xFFF3EDE4),
-    surfaceContainerHigh = Color(0xFFEDE8DE),
-    surfaceContainerHighest = Color(0xFFE7E2D8),
-)
-
-private val DarkHaystack = darkColorScheme(
-    primary = Color(0xFFEEC066),
-    onPrimary = Color(0xFF3F2D07),
-    primaryContainer = Color(0xFF5B430E),
-    onPrimaryContainer = Color(0xFFFCDFAA),
-    inversePrimary = Color(0xFF785916),
-    secondary = Color(0xFFD5C4A6),
-    onSecondary = Color(0xFF3A2F19),
-    secondaryContainer = Color(0xFF53452A),
-    onSecondaryContainer = Color(0xFFF2E0C2),
-    tertiary = Color(0xFFB6CF96),
-    onTertiary = Color(0xFF273511),
-    tertiaryContainer = Color(0xFF3A4D1C),
-    onTertiaryContainer = Color(0xFFD2EBB2),
-    background = Color(0xFF17130C),
-    onBackground = Color(0xFFE7E2D8),
-    surface = Color(0xFF17130C),
-    onSurface = Color(0xFFE7E2D8),
-    surfaceVariant = Color(0xFF4F4635),
-    onSurfaceVariant = Color(0xFFD0C5B1),
-    surfaceTint = Color(0xFFEEC066),
-    inverseSurface = Color(0xFFE7E2D8),
-    inverseOnSurface = Color(0xFF343029),
-    outline = Color(0xFF9A8F7D),
-    outlineVariant = Color(0xFF4F4635),
-    surfaceBright = Color(0xFF3D3931),
-    surfaceDim = Color(0xFF17130C),
-    surfaceContainerLowest = Color(0xFF110E07),
-    surfaceContainerLow = Color(0xFF1F1B14),
-    surfaceContainer = Color(0xFF231F18),
-    surfaceContainerHigh = Color(0xFF2D2922),
-    surfaceContainerHighest = Color(0xFF38342D),
-)
-
-private val LightJapaneseBridge = lightColorScheme(
-    primary = Color(0xFF2A6B33),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFAFF3B3),
-    onPrimaryContainer = Color(0xFF032107),
-    inversePrimary = Color(0xFF94D698),
-    secondary = Color(0xFF4D644E),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFCFE9CF),
-    onSecondaryContainer = Color(0xFF0D1F0F),
-    tertiary = Color(0xFF2D676A),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFA3EFF4),
-    onTertiaryContainer = Color(0xFF081F20),
-    background = Color(0xFFF4FBF4),
-    onBackground = Color(0xFF181D18),
-    surface = Color(0xFFF4FBF4),
-    onSurface = Color(0xFF181D18),
-    surfaceVariant = Color(0xFFD6E7D7),
-    onSurfaceVariant = Color(0xFF3D4A3D),
-    surfaceTint = Color(0xFF2A6B33),
-    inverseSurface = Color(0xFF2C322C),
-    inverseOnSurface = Color(0xFFEBF3EC),
-    outline = Color(0xFF6C7B6C),
-    outlineVariant = Color(0xFFBBCBBB),
-    surfaceBright = Color(0xFFF4FBF4),
-    surfaceDim = Color(0xFFD5DCD5),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFEEF5EE),
-    surfaceContainer = Color(0xFFE9F0E9),
-    surfaceContainerHigh = Color(0xFFE3EAE3),
-    surfaceContainerHighest = Color(0xFFDDE4DD),
-)
-
-private val DarkJapaneseBridge = darkColorScheme(
-    primary = Color(0xFF94D698),
-    onPrimary = Color(0xFF083911),
-    primaryContainer = Color(0xFF11521D),
-    onPrimaryContainer = Color(0xFFAFF3B3),
-    inversePrimary = Color(0xFF2A6B33),
-    secondary = Color(0xFFB3CDB4),
-    onSecondary = Color(0xFF203521),
-    secondaryContainer = Color(0xFF364C37),
-    onSecondaryContainer = Color(0xFFCFE9CF),
-    tertiary = Color(0xFF87D3D8),
-    onTertiary = Color(0xFF143537),
-    tertiaryContainer = Color(0xFF204D50),
-    onTertiaryContainer = Color(0xFFA3EFF4),
-    background = Color(0xFF101510),
-    onBackground = Color(0xFFDDE4DD),
-    surface = Color(0xFF101510),
-    onSurface = Color(0xFFDDE4DD),
-    surfaceVariant = Color(0xFF3D4A3D),
-    onSurfaceVariant = Color(0xFFBBCBBB),
-    surfaceTint = Color(0xFF94D698),
-    inverseSurface = Color(0xFFDDE4DD),
-    inverseOnSurface = Color(0xFF2C322C),
-    outline = Color(0xFF859586),
-    outlineVariant = Color(0xFF3D4A3D),
-    surfaceBright = Color(0xFF353B35),
-    surfaceDim = Color(0xFF101510),
-    surfaceContainerLowest = Color(0xFF0B0F0B),
-    surfaceContainerLow = Color(0xFF181D18),
-    surfaceContainer = Color(0xFF1C211C),
-    surfaceContainerHigh = Color(0xFF262B26),
-    surfaceContainerHighest = Color(0xFF313631),
-)
-
-private val LightGare = lightColorScheme(
-    primary = Color(0xFF25609D),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD0E5FC),
-    onPrimaryContainer = Color(0xFF031C37),
-    inversePrimary = Color(0xFFA0CAF9),
-    secondary = Color(0xFF4C6077),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFD6E4F4),
-    onSecondaryContainer = Color(0xFF0C1C2E),
-    tertiary = Color(0xFF6D5484),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFEADEF8),
-    onTertiaryContainer = Color(0xFF28103A),
-    background = Color(0xFFF7F9FC),
-    onBackground = Color(0xFF181C21),
-    surface = Color(0xFFF7F9FC),
-    onSurface = Color(0xFF181C21),
-    surfaceVariant = Color(0xFFD6E4F4),
-    onSurfaceVariant = Color(0xFF3C4856),
-    surfaceTint = Color(0xFF25609D),
-    inverseSurface = Color(0xFF2C3136),
-    inverseOnSurface = Color(0xFFECF1F7),
-    outline = Color(0xFF6B7887),
-    outlineVariant = Color(0xFFBAC8D8),
-    surfaceBright = Color(0xFFF7F9FC),
-    surfaceDim = Color(0xFFD4DBE2),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF0F4F9),
-    surfaceContainer = Color(0xFFE8EEF6),
-    surfaceContainerHigh = Color(0xFFE2E9F0),
-    surfaceContainerHighest = Color(0xFFDDE3EA),
-)
-
-private val DarkGare = darkColorScheme(
-    primary = Color(0xFFA0CAF9),
-    onPrimary = Color(0xFF083159),
-    primaryContainer = Color(0xFF0F487E),
-    onPrimaryContainer = Color(0xFFD0E5FC),
-    inversePrimary = Color(0xFF25609D),
-    secondary = Color(0xFFB2C9E3),
-    onSecondary = Color(0xFF1F3246),
-    secondaryContainer = Color(0xFF35485E),
-    onSecondaryContainer = Color(0xFFD6E4F4),
-    tertiary = Color(0xFFD6BCF1),
-    onTertiary = Color(0xFF3D2652),
-    tertiaryContainer = Color(0xFF543C6B),
-    onTertiaryContainer = Color(0xFFEADEF8),
-    background = Color(0xFF0F1419),
-    onBackground = Color(0xFFDDE3EA),
-    surface = Color(0xFF0F1419),
-    onSurface = Color(0xFFDDE3EA),
-    surfaceVariant = Color(0xFF3C4856),
-    onSurfaceVariant = Color(0xFFBAC8D8),
-    surfaceTint = Color(0xFFA0CAF9),
-    inverseSurface = Color(0xFFDDE3EA),
-    inverseOnSurface = Color(0xFF2C3136),
-    outline = Color(0xFF8592A2),
-    outlineVariant = Color(0xFF3C4856),
-    surfaceBright = Color(0xFF353A3F),
-    surfaceDim = Color(0xFF0F1419),
-    surfaceContainerLowest = Color(0xFF0A0F13),
-    surfaceContainerLow = Color(0xFF181C21),
-    surfaceContainer = Color(0xFF1B2025),
-    surfaceContainerHigh = Color(0xFF262A30),
-    surfaceContainerHighest = Color(0xFF30353B),
-)
-
-private val LightParliament = lightColorScheme(
-    primary = Color(0xFF675395),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE5DFFC),
-    onPrimaryContainer = Color(0xFF250C49),
-    inversePrimary = Color(0xFFCDBEF9),
-    secondary = Color(0xFF615A76),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE4E0F4),
-    onSecondaryContainer = Color(0xFF1E182F),
-    tertiary = Color(0xFF854D63),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFF8DBE5),
-    onTertiaryContainer = Color(0xFF370B1F),
-    background = Color(0xFFF9F9FC),
-    onBackground = Color(0xFF1C1B21),
-    surface = Color(0xFFF9F9FC),
-    onSurface = Color(0xFF1C1B21),
-    surfaceVariant = Color(0xFFE4E0F4),
-    onSurfaceVariant = Color(0xFF484455),
-    surfaceTint = Color(0xFF675395),
-    inverseSurface = Color(0xFF312F36),
-    inverseOnSurface = Color(0xFFF1F0F7),
-    outline = Color(0xFF797587),
-    outlineVariant = Color(0xFFC8C4D8),
-    surfaceBright = Color(0xFFF9F9FC),
-    surfaceDim = Color(0xFFDBD9E2),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF4F3F9),
-    surfaceContainer = Color(0xFFEFEDF6),
-    surfaceContainerHigh = Color(0xFFE9E7F0),
-    surfaceContainerHighest = Color(0xFFE3E1EA),
-)
-
-private val DarkParliament = darkColorScheme(
-    primary = Color(0xFFCDBEF9),
-    onPrimary = Color(0xFF392461),
-    primaryContainer = Color(0xFF4F3B7B),
-    onPrimaryContainer = Color(0xFFE5DFFC),
-    inversePrimary = Color(0xFF675395),
-    secondary = Color(0xFFCAC2E2),
-    onSecondary = Color(0xFF332D46),
-    secondaryContainer = Color(0xFF4A435E),
-    onSecondaryContainer = Color(0xFFE4E0F4),
-    tertiary = Color(0xFFF2B6CB),
-    onTertiary = Color(0xFF511F34),
-    tertiaryContainer = Color(0xFF6B364B),
-    onTertiaryContainer = Color(0xFFF8DBE5),
-    background = Color(0xFF141318),
-    onBackground = Color(0xFFE3E1EA),
-    surface = Color(0xFF141318),
-    onSurface = Color(0xFFE3E1EA),
-    surfaceVariant = Color(0xFF484455),
-    onSurfaceVariant = Color(0xFFC8C4D8),
-    surfaceTint = Color(0xFFCDBEF9),
-    inverseSurface = Color(0xFFE3E1EA),
-    inverseOnSurface = Color(0xFF312F36),
-    outline = Color(0xFF928EA1),
-    outlineVariant = Color(0xFF484455),
-    surfaceBright = Color(0xFF3A383F),
-    surfaceDim = Color(0xFF141318),
-    surfaceContainerLowest = Color(0xFF0F0D13),
-    surfaceContainerLow = Color(0xFF1C1B21),
-    surfaceContainer = Color(0xFF201F25),
-    surfaceContainerHigh = Color(0xFF2B2930),
-    surfaceContainerHighest = Color(0xFF35343B),
-)
-
-private val LightMagpie = lightColorScheme(
-    primary = Color(0xFF38637A),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFC3E8FC),
-    onPrimaryContainer = Color(0xFF031E2B),
-    inversePrimary = Color(0xFF9FCDE6),
-    secondary = Color(0xFF4D616C),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFCFE6F3),
-    onSecondaryContainer = Color(0xFF0D1D26),
-    tertiary = Color(0xFF5D5B7D),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFE1E0F8),
-    onTertiaryContainer = Color(0xFF1B1835),
-    background = Color(0xFFF6FAFC),
-    onBackground = Color(0xFF171C1F),
-    surface = Color(0xFFF6FAFC),
-    onSurface = Color(0xFF171C1F),
-    surfaceVariant = Color(0xFFD4E5EE),
-    onSurfaceVariant = Color(0xFF3B4950),
-    surfaceTint = Color(0xFF38637A),
-    inverseSurface = Color(0xFF2B3134),
-    inverseOnSurface = Color(0xFFEAF2F6),
-    outline = Color(0xFF6A7982),
-    outlineVariant = Color(0xFFB9C9D2),
-    surfaceBright = Color(0xFFF6FAFC),
-    surfaceDim = Color(0xFFD4DBDF),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFEEF5F9),
-    surfaceContainer = Color(0xFFE7EFF3),
-    surfaceContainerHigh = Color(0xFFE2E9EE),
-    surfaceContainerHighest = Color(0xFFDCE4E8),
-)
-
-private val DarkMagpie = darkColorScheme(
-    primary = Color(0xFF9FCDE6),
-    onPrimary = Color(0xFF083447),
-    primaryContainer = Color(0xFF1F4B61),
-    onPrimaryContainer = Color(0xFFC3E8FC),
-    inversePrimary = Color(0xFF38637A),
-    secondary = Color(0xFFB3CAD6),
-    onSecondary = Color(0xFF20333D),
-    secondaryContainer = Color(0xFF364954),
-    onSecondaryContainer = Color(0xFFCFE6F3),
-    tertiary = Color(0xFFC4C3EA),
-    onTertiary = Color(0xFF302D4C),
-    tertiaryContainer = Color(0xFF464364),
-    onTertiaryContainer = Color(0xFFE1E0F8),
-    background = Color(0xFF0F1417),
-    onBackground = Color(0xFFDCE4E8),
-    surface = Color(0xFF0F1417),
-    onSurface = Color(0xFFDCE4E8),
-    surfaceVariant = Color(0xFF3B4950),
-    onSurfaceVariant = Color(0xFFB9C9D2),
-    surfaceTint = Color(0xFF9FCDE6),
-    inverseSurface = Color(0xFFDCE4E8),
-    inverseOnSurface = Color(0xFF2B3134),
-    outline = Color(0xFF84939C),
-    outlineVariant = Color(0xFF3B4950),
-    surfaceBright = Color(0xFF343A3D),
-    surfaceDim = Color(0xFF0F1417),
-    surfaceContainerLowest = Color(0xFF0A0F12),
-    surfaceContainerLow = Color(0xFF171C1F),
-    surfaceContainer = Color(0xFF1B2023),
-    surfaceContainerHigh = Color(0xFF252B2E),
-    surfaceContainerHighest = Color(0xFF303639),
-)
+internal fun monetSchemeFor(paletteId: String?, darkTheme: Boolean, pureBlack: Boolean = false): ColorScheme? =
+    MonetPalettes.byId(paletteId)?.scheme(darkTheme, pureBlack)
