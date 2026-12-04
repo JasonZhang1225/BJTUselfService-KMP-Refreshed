@@ -1,9 +1,10 @@
 # BJTUselfService 实时工作记忆
 
-> **当前状态（2026-12-05）**
-> - **开发分支**：当前工作树 `.artifacts/tree/codex/2.0.4-wave7`，分支 `feat/2.0.4-wave7`，基线 `3c18f8c3`，版本 **2.0.4-Alpha / Build 49**，Wave 7 改动待提交。集成分支为 `feat/2.0.4-alpha`，2.0.4 尚未合入 `main` 或发布。
+> - **当前状态（2026-12-05）**
+> - **开发分支**：当前工作树 `.artifacts/tree/codex/2.0.4-wave7`，分支 `feat/2.0.4-wave7`，已提交并推送 `c9784f68`；集成分支为 `feat/2.0.4-alpha`，2.0.4 尚未合入 `main` 或发布。
 > - **本轮范围**：Wave 7 手动作业与时间选择器已实现，和 Wave 5 外观与配色（`3c18f8c3`）一起待实机验收。Wave 6 课程回放和空间扫描暂缓。
-> - **Wave 7 本地验证**：`./gradlew :shared:desktopTest` **1724 项、0 失败、1 跳过**，含 Compose 无窗口的作业表单、选择器与详情回归。Android `:androidApp:assembleDebug`、macOS `:desktopApp:compileKotlin`、Windows `:windowsApp:compileKotlinWindows`、iOS `:shared:compileKotlinIosArm64` 与 `:shared:compileKotlinIosSimulatorArm64` 均通过。arm64 签名 iOS 模拟器目标 `xcodebuild` 与 `codesign --verify` 通过。Site `npm test` **107/107**，`npm run build` 通过。未启动模拟器、真机或桌面实例，真实 Site 与多设备同步待验收。
+> - **Wave 7 本地验证**：`./gradlew :shared:desktopTest` **1724 项、0 失败、1 跳过**（独立重跑确认），含 Compose 无窗口的作业表单、选择器与详情回归。Android `:androidApp:assembleDebug`、macOS `:desktopApp:compileKotlin`、Windows `:windowsApp:compileKotlinWindows`、iOS `:shared:compileKotlinIosArm64` 与 `:shared:compileKotlinIosSimulatorArm64` 均通过。arm64 签名 iOS 模拟器目标 `xcodebuild` 与 `codesign --verify` 通过。Site `npm test` **107/107**，`npm run build` 通过。未启动模拟器、真机或桌面实例，真实 Site 与多设备同步待验收。
+> - **Wave 7 打包**：已触发 `KMP package`，run [47383252976](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/47383252976)，构建提交 `c9784f68`；只出测试包，不建 Release。
 > - **测试包**：`KMP package`（`workflow_dispatch`，不建 Release）run `47359850300`：macOS DMG、Android arm64 APK、Windows MSI 已成功，iOS sideload IPA 打包中；用户自行下载验收，**macOS 已实测**。
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
@@ -31,7 +32,8 @@
 
 ## 接下来
 
-1. 实机验收 Wave 5 与 Wave 7，重点检查 iOS 顶栏玻璃、桌面编辑菜单焦点、日期与时间选择、详情和无障碍。
+1. 等待 `KMP package` run `47383252976` 完成并下载四端测试包。
+2. 实机验收 Wave 5 与 Wave 7，重点检查 iOS 顶栏玻璃、桌面编辑菜单焦点、日期与时间选择、详情和无障碍。
 2. 在真实 Site 增量执行 `0006` 后验证两台设备的完成、取消完成、并发编辑与墓碑。
 3. 验收本次 KMP package 测试包（macOS 已实测；Android / Windows / iOS 待用户验收）。
 4. Wave 6 课程回放暂不做；空间扫描不在本轮。
