@@ -57,7 +57,7 @@ fun ManualAssignmentChange.toHomeChangeRecord(): HomeChangeRecord {
     val fields = listOf(
         HomeChangeField("课程", before?.courseName.orEmpty(), after?.courseName.orEmpty()),
         HomeChangeField("标题", before?.title.orEmpty(), after?.title.orEmpty()),
-        HomeChangeField("项目", before?.project.orEmpty(), after?.project.orEmpty()),
+        HomeChangeField("内容", before?.project.orEmpty(), after?.project.orEmpty()),
         HomeChangeField("截止时间", before?.dueEpoch?.let(::formatDeadlineEpoch).orEmpty(), after?.dueEpoch?.let(::formatDeadlineEpoch).orEmpty()),
     ) + listOfNotNull(conflictWithId?.let { HomeChangeField("同步冲突", "", "已保留冲突副本") })
     return HomeChangeRecord(

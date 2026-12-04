@@ -23,10 +23,12 @@ import kotlinx.datetime.LocalTime
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
+import team.bjtuss.bjtuselfservice.shared.domain.homework.MANUAL_MAX_EPOCH
 import team.bjtuss.bjtuselfservice.shared.domain.time.displayTimeZone
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSDate
+import platform.Foundation.NSLocale
 import platform.Foundation.NSSelectorFromString
 import platform.UIKit.UIControlEventValueChanged
 import platform.UIKit.UIDatePicker
@@ -53,7 +55,7 @@ internal actual fun IosNativeDatePicker(
         factory = {
             NativeDatePickerView(
                 compact = false,
-                onDateSelected = { date -> latestOnDateSelected.value(date) },
+                onDateSelected = { date -> latestOnDateSelected.value(localDateFromDate(date)) },
                 onSizeChanged = { _, height -> pickerHeight = height.toFloat().dp },
             )
         },
@@ -78,7 +80,7 @@ internal actual fun IosCompactDatePicker(
         factory = {
             NativeDatePickerView(
                 compact = true,
-                onDateSelected = { date -> latestOnDateSelected.value(date) },
+                onDateSelected = { date -> latestOnDateSelected.value(localDateFromDate(date)) },
                 onSizeChanged = { width, height -> pickerSize = DpSize(width.toFloat().dp, height.toFloat().dp) },
             )
         },
@@ -90,11 +92,37 @@ internal actual fun IosCompactDatePicker(
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalForeignApi::class)
+@Composable
+internal actual fun IosCompactSchoolDateTimePicker(
+    selectedEpoch: Long,
+    enabled: Boolean,
+    onDeadlineSelected: (Long) -> Unit,
+    modifier: Modifier,
+) {
+    val latestOnSelected = rememberUpdatedState(onDeadlineSelected)
+    var pickerSize by remember { mutableStateOf(DpSize(240.dp, 34.dp)) }
+    UIKitView(
+        modifier = modifier.size(pickerSize),
+        factory = {
+            NativeDatePickerView(
+                compact = true,
+                onDateSelected = { date -> latestOnSelected.value((epochSeconds(date) / 60) * 60) },
+                onSizeChanged = { width, height -> pickerSize = DpSize(width.toFloat().dp, height.toFloat().dp) },
+                schoolDateAndTime = true,
+            )
+        },
+        update = { it.updateDeadline(selectedEpoch, enabled) },
+        onRelease = NativeDatePickerView::dispose,
+    )
+}
+
 @OptIn(ExperimentalForeignApi::class)
 private class NativeDatePickerView(
     private val compact: Boolean,
-    private val onDateSelected: (LocalDate) -> Unit,
+    private val onDateSelected: (NSDate) -> Unit,
     private val onSizeChanged: (width: Double, height: Double) -> Unit,
+    schoolDateAndTime: Boolean = false,
 ) : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
     private var reportedWidth = 0.0
     private var reportedHeight = 0.0
@@ -102,11 +130,17 @@ private class NativeDatePickerView(
     private val target = DatePickerTarget { pickerDate ->
         // 紧凑按钮的文字宽度随日期变化，重新量一次，否则系统会退回更短的数字格式。
         if (compact) setNeedsLayout()
-        onDateSelected(localDateFromDate(pickerDate))
+        onDateSelected(pickerDate)
     }
 
     init {
-        picker.datePickerMode = UIDatePickerMode.UIDatePickerModeDate
+        picker.datePickerMode = if (schoolDateAndTime) UIDatePickerMode.UIDatePickerModeDateAndTime
+            else UIDatePickerMode.UIDatePickerModeDate
+        if (schoolDateAndTime) {
+            picker.locale = NSLocale(localeIdentifier = "zh_CN")
+            picker.minimumDate = deadlineToNSDate(60L)
+            picker.maximumDate = deadlineToNSDate(MANUAL_MAX_EPOCH)
+        }
         picker.preferredDatePickerStyle =
             if (compact) UIDatePickerStyle.UIDatePickerStyleCompact else UIDatePickerStyle.UIDatePickerStyleInline
         picker.addTarget(
@@ -152,8 +186,14 @@ private class NativeDatePickerView(
         picker.minimumDate = target
     }
 
-    fun updateDate(date: LocalDate) {
-        val targetDate = dateToNSDate(date)
+    fun updateDate(date: LocalDate) = setPickerDate(dateToNSDate(date))
+
+    fun updateDeadline(epoch: Long, enabled: Boolean) {
+        picker.enabled = enabled
+        setPickerDate(deadlineToNSDate(epoch))
+    }
+
+    private fun setPickerDate(targetDate: NSDate) {
         if (
             kotlin.math.abs(
                 picker.date.timeIntervalSinceReferenceDate - targetDate.timeIntervalSinceReferenceDate,
@@ -172,16 +212,22 @@ private class NativeDatePickerView(
         )
     }
 
-    // 系统日期控件按手机时区显示日期，换算也按手机时区；取当天中午，避开夏令时切换的那一小时。
-    private fun dateToNSDate(date: LocalDate): NSDate = NSDate(
-        timeIntervalSinceReferenceDate =
-            LocalDateTime(date, LocalTime(12, 0)).toInstant(displayTimeZone()).epochSeconds.toDouble() - UNIX_REFERENCE_SECONDS,
-    )
-
-    private fun localDateFromDate(date: NSDate): LocalDate =
-        Instant.fromEpochMilliseconds(((date.timeIntervalSinceReferenceDate + UNIX_REFERENCE_SECONDS) * 1000).toLong())
-            .toLocalDateTime(displayTimeZone()).date
 }
+
+// 系统日期控件按手机时区显示日期，换算也按手机时区；取当天中午，避开夏令时切换的那一小时。
+private fun dateToNSDate(date: LocalDate): NSDate = NSDate(
+    timeIntervalSinceReferenceDate =
+        LocalDateTime(date, LocalTime(12, 0)).toInstant(displayTimeZone()).epochSeconds.toDouble() - UNIX_REFERENCE_SECONDS,
+)
+
+private fun deadlineToNSDate(epoch: Long): NSDate = NSDate(
+    timeIntervalSinceReferenceDate = epoch.toDouble() - UNIX_REFERENCE_SECONDS,
+)
+
+private fun epochSeconds(date: NSDate): Long = (date.timeIntervalSinceReferenceDate + UNIX_REFERENCE_SECONDS).toLong()
+
+private fun localDateFromDate(date: NSDate): LocalDate =
+    Instant.fromEpochSeconds(epochSeconds(date)).toLocalDateTime(displayTimeZone()).date
 
 @OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 private class DatePickerTarget(

@@ -8,6 +8,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignmen
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSource
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSourceSync
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.aggregateAssignments
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelState
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleUiState
 import team.bjtuss.bjtuselfservice.shared.feature.course.scheduleEventCourses
@@ -66,17 +67,19 @@ internal fun composeHomeScheduleEvents(
     if (physicsDemoState.enabled) physicsDemoState.bookings else emptyList(),
 )
 
-/** 三来源作业聚合。按学校北京时间换算截止时刻，与日期筛选保持一致。 */
+/** 学校作业与本机手动作业聚合。截止时刻按学校时区换算。 */
 internal fun composeAggregatedAssignments(
     homeworkState: HomeworkUiState,
     phyVlabActivities: List<PhyVlabActivity>,
     citelState: CitelState,
     phyVlabEnabled: Boolean,
     citelEnabled: Boolean,
+    manualAssignments: List<ManualAssignment> = emptyList(),
 ): List<AggregatedAssignment> = aggregateAssignments(
     homeworkState.homework,
     if (phyVlabEnabled) phyVlabActivities else emptyList(),
     if (citelEnabled) citelState.tasks else emptyList(),
+    manual = manualAssignments,
 )
 
 /** 聚合作业页每个来源的同步胶囊状态。 */

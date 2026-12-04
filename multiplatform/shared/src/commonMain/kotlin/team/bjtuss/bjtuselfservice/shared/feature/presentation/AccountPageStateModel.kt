@@ -99,9 +99,10 @@ internal class PresentationComposer {
             if (citelEnabled) citelAgendaEvents(citelState.tasks) else emptyList()
         val nextAssignmentKey = listOf(homeworkState.homework,
             if (phyVlabEnabled) phyVlabState.allActivities else emptyList(),
-            if (citelEnabled) citelState.tasks else emptyList())
+            if (citelEnabled) citelState.tasks else emptyList(), input.manualAssignmentState.items)
         val assignments = if (before != null && assignmentKey == nextAssignmentKey) before.assignments.items else
-            composeAggregatedAssignments(homeworkState, phyVlabState.allActivities, citelState, phyVlabEnabled, citelEnabled)
+            composeAggregatedAssignments(homeworkState, phyVlabState.allActivities, citelState, phyVlabEnabled, citelEnabled,
+                input.manualAssignmentState.items)
         val assignmentSync = retain(composeAssignmentSync(homeworkState, phyVlabState, citelState, phyVlabEnabled, citelEnabled), before?.assignments?.sync)
         val isLoggingIn = input.entryLoggingIn
         val sessionRecoveryInProgress = input.recoveryInProgress

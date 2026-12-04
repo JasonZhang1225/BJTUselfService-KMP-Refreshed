@@ -17,6 +17,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignment
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSourceSync
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentUiState
 import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelState
 import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomUiState
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyUiState
@@ -66,6 +67,7 @@ internal data class ShellData(
     val homeScheduleEvents: List<Course>,
     val citelEvents: List<PhyVlabEvent>,
     val aggregatedAssignments: List<AggregatedAssignment>,
+    val manualAssignmentState: ManualAssignmentUiState,
     val assignmentSync: List<AssignmentSourceSync>,
     val homeSyncItems: List<HomeSyncItem>,
     val homeSyncFailureItems: List<String>,
@@ -129,6 +131,7 @@ internal fun rememberShellData(
         homeScheduleEvents = presentation.schedule.homeEvents,
         citelEvents = presentation.schedule.citelEvents,
         aggregatedAssignments = presentation.assignments.items,
+        manualAssignmentState = input.manualAssignmentState,
         assignmentSync = presentation.assignments.sync,
         homeSyncItems = presentation.home.syncItems,
         homeSyncFailureItems = presentation.home.failureItems,
@@ -154,8 +157,10 @@ internal fun shellPresentationKey(state: AccountPageState, route: AppRoute?, ove
         AppSection.SCHEDULE -> listOf(state.schedule.course, input.gradeState.courseTypesByCode,
             input.examState, input.physicsLabState, input.physicsDemoState)
         AppSection.EXAMS, ExamDetailRoute -> input.examState
-        AppSection.HOMEWORK, HomeworkDetailRoute -> input.homeworkState
-        AppSection.ASSIGNMENTS -> listOf(input.homeworkState, input.phyVlabState, input.citelState, state.assignments)
+        AppSection.HOMEWORK -> listOf(input.homeworkState, input.courseState.courses, input.manualAssignmentState)
+        HomeworkDetailRoute -> input.homeworkState
+        AppSection.ASSIGNMENTS -> listOf(input.homeworkState, input.phyVlabState, input.citelState, state.assignments,
+            input.courseState.courses, input.manualAssignmentState)
         AppSection.PHYVLAB, PhyVlabDetailRoute, PhyVlabSettingsRoute -> input.phyVlabState
         AppSection.CITEL, CitelDetailRoute, CitelSettingsRoute, CitelBatchCacheRoute, AiAssistantSettingsRoute -> input.citelState
         AppSection.PHYSICS_LAB, PhysicsLabSettingsRoute -> input.physicsLabState

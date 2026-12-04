@@ -87,6 +87,7 @@ class AuthenticatedSession(
     val assignmentCompletionStore: team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore? = null,
     val accountWork: team.bjtuss.bjtuselfservice.shared.runtime.AccountWork? = null,
 ) {
+    internal var manualAssignmentModel: team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel? = null
     internal val entryLoginState = MutableStateFlow(entryLoggingIn)
     internal val pageStateModel: team.bjtuss.bjtuselfservice.shared.feature.presentation.AccountPageStateModel? by lazy {
         accountWork?.let { createPageStateModel(it.scope(kotlinx.coroutines.Dispatchers.Default)) }
@@ -103,6 +104,7 @@ class AuthenticatedSession(
                 physicsDemo = physicsDemoModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoState()),
                 entryLoggingIn = entryLoginState,
                 recoveryInProgress = refreshCoordinator?.recoveryInProgress ?: MutableStateFlow(false),
+                manualAssignments = manualAssignmentModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentUiState()),
             ), scope, accountWork,
         )
 

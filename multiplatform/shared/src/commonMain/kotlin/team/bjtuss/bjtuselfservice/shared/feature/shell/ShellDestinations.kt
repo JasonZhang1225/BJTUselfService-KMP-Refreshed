@@ -10,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ADD_MANUAL_ASSIGNMENT_LABEL
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -177,6 +179,15 @@ internal fun ShellDestination(
         classroomIntroBannerDismissed = true
     }
     val assignmentSearch = ui.view.assignmentSearch
+    val manualAssignmentModel = session.manualAssignmentModel.also { model ->
+        // 只读本机缓存，不访问网络；聚合模式也需要课表课程名作为课程选项。
+        LaunchedEffect(model, route) {
+            if (model != null && route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK)) {
+                courseScheduleModel.initialize(refreshFromNetwork = false)
+            }
+        }
+    }
+    val manualActions = rememberManualAssignmentActions(manualAssignmentModel, courseState.courses)
     val openPhyVlabCaptcha: (Boolean) -> Unit = ui.actions::openPhyVlabCaptcha
     val requestManualPhyVlabCaptcha: () -> Unit = ui.actions::requestManualPhyVlabCaptcha
     val refreshPhyVlabAfterLogin: () -> Unit = ui.actions::refreshPhyVlabAfterLogin
@@ -271,6 +282,8 @@ internal fun ShellDestination(
                     exams = examState.exams,
                     phyVlabEvents = homeAgendaEvents,
                     reminderAssignments = aggregatedAssignments,
+                    manualAssignments = data.manualAssignmentState.items,
+                    onOpenManual = { navigateToSection(if (data.settingsState.preferences.aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.HOMEWORK) },
                     currentWeek = courseState.currentWeek,
                     academicWeeks = courseState.homeAcademicWeeks,
                     // 周数只在被校历确认后显示：确认前统一「日程加载中」，
@@ -451,6 +464,8 @@ internal fun ShellDestination(
             search = assignmentSearch, searchPrompt = "搜索课程、作业或来源",
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier, scrollUnderTopBar = true,
+            topBarActionLabel = ADD_MANUAL_ASSIGNMENT_LABEL.takeIf { manualActions != null },
+            onTopBarActionClick = { manualActions?.add() },
         ) {
             AggregatedAssignmentWorkspace(aggregatedAssignments, assignmentSync, session.aggregateFilterStore,
                 onInitialize = {
@@ -487,9 +502,12 @@ internal fun ShellDestination(
                 markdown = { item -> aggregateAssignmentMarkdown(item, homeworkState, phyVlabState, citelState) },
                 search = assignmentSearch,
                 onEnterCaptcha = { openPhyVlabCaptcha(true) },
+                manualActions = manualActions,
+                manualLoadFailed = data.manualAssignmentState.loadFailed,
+                onRetryManual = { manualAssignmentModel?.reload() },
                 detailContent = { item ->
                     when (item.source) {
-                        AssignmentSource.MANUAL -> Unit
+                        AssignmentSource.MANUAL -> item.manual?.let { ManualAssignmentCard(it, manualActions) }
                         AssignmentSource.COURSE_PLATFORM -> HomeworkDetailWorkspace(homeworkModel, fileGateway,
                             reauthenticateSession, Modifier.fillMaxSize())
                         AssignmentSource.PHYVLAB -> PhyVlabDetailWorkspace(phyVlabModel, fileGateway,
@@ -517,6 +535,8 @@ internal fun ShellDestination(
                 homeworkState.source == HomeworkContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            topBarActionLabel = ADD_MANUAL_ASSIGNMENT_LABEL.takeIf { manualActions != null },
+            onTopBarActionClick = { manualActions?.add() },
         ) {
             HomeworkWorkspace(
                 state = homeworkState,
@@ -538,6 +558,10 @@ internal fun ShellDestination(
                 },
                 modifier = Modifier.fillMaxSize(),
                 search = assignmentSearch,
+                manualAssignments = if (data.settingsState.preferences.aggregateAssignments) emptyList() else data.manualAssignmentState.items,
+                manualActions = manualActions.takeUnless { data.settingsState.preferences.aggregateAssignments },
+                manualLoadFailed = data.manualAssignmentState.loadFailed,
+                onRetryManual = { manualAssignmentModel?.reload() },
             )
         }
         AppSection.COURSEWARE -> DestinationPage(

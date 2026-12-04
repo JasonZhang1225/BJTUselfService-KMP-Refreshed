@@ -1,11 +1,17 @@
 package team.bjtuss.bjtuselfservice.shared.domain.homework
 
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
+import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
+import team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadline
 
 private val manualIdPattern = Regex("[A-Za-z0-9_-]{8,64}")
-private const val MAX_EPOCH = 253402214399L
+internal const val MANUAL_MAX_EPOCH = 253402214399L
 internal const val MANUAL_TITLE_LIMIT = 240
+internal const val MANUAL_CONTENT_LIMIT = 500
+internal const val MANUAL_OTHER_COURSE_ID = -1
 
 /** 按课程记录的本地自建作业；时间均为 Unix 秒。修订是身份，不参与大小比较。 */
 @Serializable
@@ -23,14 +29,18 @@ data class ManualAssignment(
 ) {
     init {
         require(manualIdPattern.matches(id) && manualIdPattern.matches(revision))
-        require(courseId > 0 && courseName.isNotBlank() && courseName.length <= MANUAL_TITLE_LIMIT)
-        require(title.isNotBlank() && title.length <= MANUAL_TITLE_LIMIT && project.length <= 500)
+        require(courseId == MANUAL_OTHER_COURSE_ID || (courseId > 0 && courseName.isNotBlank()))
+        require(courseName.length <= MANUAL_TITLE_LIMIT)
+        require(title.isNotBlank() && title.length <= MANUAL_TITLE_LIMIT && project.length <= MANUAL_CONTENT_LIMIT)
         require(listOf(courseName, title, project).none { '\u0000' in it })
-        require(dueEpoch in 1..MAX_EPOCH && createdAt in 1..MAX_EPOCH && updatedAt in createdAt..MAX_EPOCH)
+        require(dueEpoch in 1..MANUAL_MAX_EPOCH && createdAt in 1..MANUAL_MAX_EPOCH && updatedAt in createdAt..MANUAL_MAX_EPOCH)
     }
 }
 
 fun newManualAssignmentId(): String = Uuid.random().toString()
+
+internal fun formatManualAssignmentDeadline(epoch: Long): String =
+    formatDeadline(Instant.fromEpochSeconds(epoch).toLocalDateTime(SchoolTimeZone))
 
 /** 云端基线与冲突显示名只存在本机，不进入独立资源的 wire 格式。 */
 data class ManualAssignmentState(

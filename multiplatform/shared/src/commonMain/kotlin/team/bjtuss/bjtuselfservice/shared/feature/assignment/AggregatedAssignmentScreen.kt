@@ -40,6 +40,9 @@ internal fun AggregatedAssignmentWorkspace(
     detailContent: @Composable (AggregatedAssignment) -> Unit,
     search: PageSearchState? = null,
     onEnterCaptcha: (() -> Unit)? = null,
+    manualActions: ManualAssignmentActions? = null,
+    manualLoadFailed: Boolean = false,
+    onRetryManual: () -> Unit = {},
 ) {
     var filters by remember(store) { mutableStateOf(store?.load() ?: AggregateAssignmentFilters()) }
     var showFilters by remember { mutableStateOf(false) }
@@ -68,6 +71,9 @@ internal fun AggregatedAssignmentWorkspace(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp + top, bottom = 24.dp + overlayClearance + bottom),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (completion.failure != null) item("completion-error") { AssignmentCompletionFeedback() }
+            if (manualLoadFailed) item("manual-load-error") {
+                Box(Modifier.animateItem()) { ManualAssignmentLoadError(onRetryManual) }
+            }
             if (searchActive) {
                 if (results.isEmpty()) item("search-empty") {
                     PageSearchEmptyState(query, hint = "搜索课程名、作业标题或来源", modifier = Modifier.animateItem())
@@ -78,7 +84,7 @@ internal fun AggregatedAssignmentWorkspace(
                         Box(Modifier.animateItem()) {
                             val enterCaptcha = onEnterCaptcha.takeIf { status.requiresCaptcha }
                             AppErrorBanner(
-                                title = "${status.source.label} · ${status.status}",
+                                title = "${status.source.displayLabel} · ${status.status}",
                                 message = status.message ?: "请检查网络或登录状态后重试。",
                                 onRetry = enterCaptcha ?: { onRefreshSource(status.source) },
                                 retryLabel = if (enterCaptcha == null) "重试" else "输入验证码",
@@ -105,13 +111,13 @@ internal fun AggregatedAssignmentWorkspace(
             items(if (searchActive) results else visible, key = { it.key }) { item ->
                 Box(Modifier.animateItem()) {
                     CompositionLocalProvider(LocalAssignmentSwipeToIgnore provides !searchActive) {
-                        AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey) { open(item) }
+                        AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey, manualActions) { open(item) }
                     }
                 }
             }
             if (!searchActive) ignoredAssignmentsSection(ignored, ignoredExpanded, { ignoredExpanded = !ignoredExpanded },
                 key = { it.key }) { item ->
-                AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey) { open(item) }
+                AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey, manualActions) { open(item) }
             }
         }
         }
@@ -141,13 +147,16 @@ internal fun AggregatedAssignmentWorkspace(
 }
 
 @Composable
-internal fun AggregatedAssignmentCard(item: AggregatedAssignment, now: Long, selected: Boolean = false, onOpen: () -> Unit) {
+internal fun AggregatedAssignmentCard(
+    item: AggregatedAssignment, now: Long, selected: Boolean = false,
+    manualActions: ManualAssignmentActions? = null, onOpen: () -> Unit,
+) {
     Box(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(17.dp)) else Modifier) {
         when (item.source) {
             AssignmentSource.COURSE_PLATFORM -> item.homework?.let { HomeworkCard(it, false, { onOpen() }, source = item.source) }
             AssignmentSource.PHYVLAB -> item.physical?.let { PhyVlabActivityRow(it, now, onOpen, source = item.source) }
             AssignmentSource.CITEL -> item.citel?.let { CitelTaskCard(it, onOpen, source = item.source) }
-            AssignmentSource.MANUAL -> Unit
+            AssignmentSource.MANUAL -> item.manual?.let { ManualAssignmentCard(it, manualActions) }
         }
     }
 }
@@ -167,7 +176,7 @@ internal fun AggregateAssignmentFilterSheet(assignments: List<AggregatedAssignme
             val options = courses.map { it.courseId }.toSet()
             val selected = filters.forSource(source)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${source.label}课程", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("${source.displayLabel}课程", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected.allCourses || (options.isNotEmpty() && selected.courses.containsAll(options)),
                         { onChange(filters.withSource(source, selected.toggleAll(options))) }, label = { Text("全部") })
@@ -253,7 +262,7 @@ internal fun AssignmentMarkdownActions(item: AggregatedAssignment, gateway: File
                     saving = true
                     feedback = null
                     try {
-                        val title = item.homework?.title ?: item.physical?.title ?: item.citel?.title.orEmpty()
+                        val title = item.homework?.title ?: item.physical?.title ?: item.citel?.title ?: item.manual?.title.orEmpty()
                         val result = gateway.saveFile(FileContent(safeExportFileName("${item.courseName}-$title.md"),
                             "text/markdown", markdown.encodeToByteArray()))
                         feedback = when (result) {

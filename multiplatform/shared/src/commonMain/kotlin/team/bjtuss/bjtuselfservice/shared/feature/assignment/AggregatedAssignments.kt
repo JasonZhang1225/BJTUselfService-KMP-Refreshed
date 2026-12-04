@@ -109,7 +109,11 @@ fun searchAggregateAssignments(items: List<AggregatedAssignment>, query: String,
     return sortAggregateAssignments(items.filter { assignmentMatchesSearch(it, keyword) }, sortOrder)
 }
 
-/** 聚合列表搜索：课程名、作业标题或来源名（课程平台 / 物理在线 / CITEL）。 */
+/** 页面上显示的来源名；Agent 数据集与 Site 契约仍用 [AssignmentSource.label]。 */
+val AssignmentSource.displayLabel: String
+    get() = if (this == AssignmentSource.MANUAL) "手动添加" else label
+
+/** 聚合列表搜索：课程名、作业标题或来源名（课程平台 / 物理在线 / CITEL / 手动添加）。 */
 fun assignmentMatchesSearch(item: AggregatedAssignment, query: String): Boolean {
     val keyword = query.trim()
     if (keyword.isEmpty()) return true
@@ -117,7 +121,7 @@ fun assignmentMatchesSearch(item: AggregatedAssignment, query: String): Boolean 
     return item.courseName.contains(keyword, ignoreCase = true) ||
         title.contains(keyword, ignoreCase = true) ||
         item.manual?.project?.contains(keyword, ignoreCase = true) == true ||
-        item.source.label.contains(keyword, ignoreCase = true)
+        item.source.displayLabel.contains(keyword, ignoreCase = true)
 }
 
 class AggregateAssignmentFilterStore(private val cache: CacheStore, private val account: String) {

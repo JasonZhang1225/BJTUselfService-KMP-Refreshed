@@ -177,6 +177,9 @@ fun HomeWorkspace(
     /** 未经作业页筛选的来源数据，仅用于把截止提醒关联到本地完成标记。 */
     reminderAssignments: List<team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignment> = emptyList(),
     nowInstant: Instant = now.toInstant(timeZone),
+    /** 本机手动作业，进入 48 小时截止提醒与周日程；点按进入作业页。 */
+    manualAssignments: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment> = emptyList(),
+    onOpenManual: () -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     val pageListState = rememberLazyListState()
@@ -229,12 +232,14 @@ fun HomeWorkspace(
     val agendaNow = remember(now.date, now.hour, now.minute) {
         LocalDateTime(now.date, LocalTime(now.hour, now.minute))
     }
-    val reminderAgenda = remember(homework, exams, phyVlabEvents, agendaNow, timeZone, nowInstant) {
-        buildHomeAgenda(homework, exams, agendaNow.date, agendaNow, timeZone, phyVlabEvents, nowInstant = nowInstant)
+    val activeManual = remember(manualAssignments) { manualAssignments.filterNot { it.deleted } }
+    val reminderAgenda = remember(homework, exams, phyVlabEvents, agendaNow, timeZone, nowInstant, activeManual) {
+        buildHomeAgenda(homework, exams, agendaNow.date, agendaNow, timeZone, phyVlabEvents, nowInstant = nowInstant,
+            manualAssignments = activeManual)
     }
     val reminders = rememberHomeAssignmentReminders(reminderAgenda, reminderAssignments)
     val dueSoonItems = remember(reminders, timeZone) {
-        dueSoonSummaryItems(reminders.dueSoonHomework, reminders.dueSoonEvents, timeZone)
+        dueSoonSummaryItems(reminders.dueSoonHomework, reminders.dueSoonEvents, timeZone, reminders.dueSoonManual)
     }
     val discountSoonItems = remember(reminders, timeZone) {
         dueSoonSummaryItems(emptyList(), reminders.dueSoonDiscountEvents, timeZone)
@@ -310,6 +315,8 @@ fun HomeWorkspace(
                         onOpenHomeworkDetail = onOpenHomeworkDetail,
                         onOpenExams = onOpenExams,
                         onOpenPhyVlab = onOpenPhyVlab,
+                        manualAssignments = activeManual,
+                        onOpenManual = onOpenManual,
                     )
                 }
                 item(key = "home-status-cards") {
@@ -341,6 +348,8 @@ fun HomeWorkspace(
                         onOpenHomeworkDetail = onOpenHomeworkDetail,
                         onOpenExams = onOpenExams,
                         onOpenPhyVlab = onOpenPhyVlab,
+                        manualAssignments = activeManual,
+                        onOpenManual = onOpenManual,
                     )
                 }
                 item(key = "home-mail-card") {
@@ -529,6 +538,8 @@ private fun HomeAgendaSection(
     onOpenHomeworkDetail: (Homework) -> Unit,
     onOpenExams: (ExamSchedule) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
+    manualAssignments: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment>,
+    onOpenManual: () -> Unit,
 ) {
     val homeSchedule = LocalHomeSchedule.current
     val today = now.date
@@ -603,6 +614,8 @@ private fun HomeAgendaSection(
             homework = homework,
             exams = exams,
             phyVlabEvents = phyVlabEvents,
+            manualAssignments = manualAssignments,
+            onOpenManual = onOpenManual,
             weekSlot = pendingSlot,
             selectedDate = selectedDateFor(pendingSlot),
             now = now,
@@ -722,6 +735,7 @@ private fun HomeAgendaSection(
                         homework,
                         exams,
                         phyVlabEvents,
+                        manualAssignments,
                         today,
                         now,
                         nowInstant,
@@ -738,6 +752,7 @@ private fun HomeAgendaSection(
                             timeZone = timeZone,
                             phyVlabEvents = phyVlabEvents,
                             weekStartDate = weekStartDate,
+                            manualAssignments = manualAssignments,
                         ).withCourses(homeSchedule, timeZone)
                     }
                     HomeAgendaCalendarContent(
@@ -878,6 +893,7 @@ private fun HomeAgendaSection(
                             onOpenHomework = onOpenHomeworkDetail,
                             onOpenExams = onOpenExams,
                             onOpenPhyVlab = onOpenPhyVlab,
+                            onOpenManual = onOpenManual,
                             canNavigate = {
                                 !dayTransition.isRunning &&
                                     dayTransition.currentState == dayTransition.targetState &&
@@ -903,6 +919,8 @@ private fun HomeAgendaSection(
             homework = homework,
             exams = exams,
             phyVlabEvents = phyVlabEvents,
+            manualAssignments = manualAssignments,
+            onOpenManual = onOpenManual,
             weekSlot = selectedSlot,
             selectedDate = selectedDateFor(selectedSlot),
             now = now,
@@ -939,6 +957,8 @@ private fun HomeAgendaWeekCard(
     homework: List<Homework>,
     exams: List<ExamSchedule>,
     phyVlabEvents: List<PhyVlabEvent>,
+    manualAssignments: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment>,
+    onOpenManual: () -> Unit,
     weekSlot: AcademicWeekSlot,
     selectedDate: LocalDate,
     now: LocalDateTime,
@@ -967,7 +987,7 @@ private fun HomeAgendaWeekCard(
     val homeSchedule = LocalHomeSchedule.current
     val today = now.date
     val weekStartDate = weekSlot.startDate
-    val weekAgenda = remember(homework, exams, phyVlabEvents, today, now, nowInstant, timeZone, weekStartDate, homeSchedule) {
+    val weekAgenda = remember(homework, exams, phyVlabEvents, manualAssignments, today, now, nowInstant, timeZone, weekStartDate, homeSchedule) {
         buildHomeAgenda(
             homework = homework,
             exams = exams,
@@ -977,6 +997,7 @@ private fun HomeAgendaWeekCard(
             timeZone = timeZone,
             phyVlabEvents = phyVlabEvents,
             weekStartDate = weekStartDate,
+            manualAssignments = manualAssignments,
         ).withCourses(homeSchedule, timeZone)
     }
     val selectedDay = weekAgenda.days.firstOrNull { it.date == selectedDate } ?: weekAgenda.days.first()
@@ -1003,6 +1024,7 @@ private fun HomeAgendaWeekCard(
                 selectedDate = selectedDay.date,
                 onSelectDate = onSelectDate,
                 modifier = Modifier.fillMaxWidth(),
+                onOpenManual = onOpenManual,
             )
             val dayTransition = updateTransition(selectedDay.date, label = "home-agenda-day")
             dayTransition.AnimatedContent(
@@ -1048,6 +1070,7 @@ private fun HomeAgendaWeekCard(
                 val day = weekAgenda.days.firstOrNull { it.date == date } ?: selectedDay
                 AgendaSelectedDayContent(
                     day, onOpenHomework, onOpenExams, onOpenPhyVlab,
+                    onOpenManual = onOpenManual,
                     timeZone = timeZone,
                     canNavigate = {
                         !dayTransition.isRunning &&
@@ -1077,6 +1100,7 @@ internal fun HomeAgendaCalendarContent(
     selectedDate: LocalDate,
     onSelectDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenManual: () -> Unit = {},
 ) {
     Column(
         modifier = modifier,
@@ -1173,6 +1197,7 @@ private fun AgendaSelectedDayContent(
     onOpenHomework: (Homework) -> Unit,
     onOpenExams: (ExamSchedule) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
+    onOpenManual: () -> Unit,
     canNavigate: () -> Boolean,
     timeZone: TimeZone,
 ) {
@@ -1182,7 +1207,7 @@ private fun AgendaSelectedDayContent(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        AgendaDayDetails(day, onOpenHomework, onOpenExams, onOpenPhyVlab, canNavigate, timeZone)
+        AgendaDayDetails(day, onOpenHomework, onOpenExams, onOpenPhyVlab, onOpenManual, canNavigate, timeZone)
     }
 }
 
@@ -1245,7 +1270,16 @@ private fun dueSoonSummaryItems(
     homework: List<Homework>,
     events: List<PhyVlabEvent>,
     timeZone: TimeZone,
+    manual: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment> = emptyList(),
 ): List<DueSoonSummaryItem> {
+    val manualItems = manual.map { item ->
+        DueSoonSummaryItem(
+            sortKey = item.dueEpoch,
+            text = listOf("手动添加", item.courseName.takeIf { it.isNotBlank() }, item.title,
+                team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch) + "（北京时间）")
+                .filterNotNull().joinToString(" · "),
+        )
+    }
     val homeworkItems = homework.map { item ->
         DueSoonSummaryItem(
             sortKey = parseSchoolLocalDateTime(item.endTime)?.schoolEpochSeconds() ?: Long.MAX_VALUE,
@@ -1255,7 +1289,7 @@ private fun dueSoonSummaryItems(
     val eventItems = events.map { event ->
         DueSoonSummaryItem(event.dayTimestamp, "${event.title} · ${formatPhyVlabAgendaDate(event)}")
     }
-    return (homeworkItems + eventItems).sortedBy(DueSoonSummaryItem::sortKey)
+    return (homeworkItems + eventItems + manualItems).sortedBy(DueSoonSummaryItem::sortKey)
 }
 
 @Composable
@@ -1466,6 +1500,7 @@ private fun AgendaDayDetails(
     onOpenHomework: (Homework) -> Unit,
     onOpenExams: (ExamSchedule) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
+    onOpenManual: () -> Unit,
     canNavigate: () -> Boolean,
     timeZone: TimeZone,
 ) {
@@ -1487,6 +1522,17 @@ private fun AgendaDayDetails(
                 onClick = { onOpenHomework(item) },
                 canNavigate = canNavigate,
                 done = isHomeworkSubmitted(item),
+            )
+        }
+        day.manualDue.forEach { item ->
+            AgendaEventRow(
+                type = "手动截止",
+                title = item.title,
+                detail = listOf("手动添加", item.courseName.takeIf { it.isNotBlank() },
+                    team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch) + "（北京时间）")
+                    .filterNotNull().joinToString(" · "),
+                onClick = onOpenManual,
+                canNavigate = canNavigate,
             )
         }
         day.exams.forEach { exam ->
@@ -1795,7 +1841,8 @@ private fun openHomeChangeRecord(
             phyVlabEvents.firstOrNull { it.title == record.title }?.let(onOpenPhyVlab)
         HomeChangeDomain.COURSES ->
             courses.firstOrNull { it.courseName == record.title }?.let(onOpenCourse)
-        HomeChangeDomain.GRADES, HomeChangeDomain.MANUAL_ASSIGNMENT -> Unit
+        HomeChangeDomain.GRADES -> Unit
+        HomeChangeDomain.MANUAL_ASSIGNMENT -> onOpenChangeDomain(record.domain)
         HomeChangeDomain.CITEL, HomeChangeDomain.PHYSICS_LAB, HomeChangeDomain.PHYSICS_DEMO -> onOpenChangeDomain(record.domain)
     }
 }
