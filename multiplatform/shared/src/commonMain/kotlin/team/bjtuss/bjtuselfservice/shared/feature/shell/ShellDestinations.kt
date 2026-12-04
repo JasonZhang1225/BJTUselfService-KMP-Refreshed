@@ -1019,7 +1019,9 @@ internal fun ShellDestination(
             }
         }
         PhysicsDemoRoute -> DestinationPage(
-            title = "演示实验查询", expanded = expanded, refreshable = false,
+            title = "演示实验查询", expanded = expanded,
+            refreshable = physicsDemoState.enabled && physicsDemoState.configured,
+            refreshAction = { session.physicsDemoModel?.let { demoModel -> scope.launch { demoModel.refresh() } } },
             isRefreshing = physicsDemoState.refreshing, showBack = true,
             modifier = modifier, scrollUnderTopBar = true,
         ) {

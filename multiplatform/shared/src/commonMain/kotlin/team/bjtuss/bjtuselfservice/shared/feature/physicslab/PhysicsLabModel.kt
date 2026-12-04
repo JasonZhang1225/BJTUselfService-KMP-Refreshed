@@ -17,6 +17,10 @@ import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeRecorder
 import team.bjtuss.bjtuselfservice.shared.domain.change.recordSafely
+import team.bjtuss.bjtuselfservice.shared.sync.RefreshSource
+import team.bjtuss.bjtuselfservice.shared.sync.cachedSourceSyncTime
+import team.bjtuss.bjtuselfservice.shared.sync.recordSyncTime
+import kotlin.time.Clock
 
 data class PhysicsLabState(
     val enabled: Boolean = false,
@@ -28,6 +32,7 @@ data class PhysicsLabState(
     val failed: Boolean = false,
     val synced: Boolean = false,
     val configured: Boolean = false,
+    val syncedAtEpochSeconds: Long? = null,
 )
 
 class PhysicsLabModel(
@@ -69,7 +74,8 @@ class PhysicsLabModel(
         val labs = applyWeekOverrides(runCatching { json.decodeFromString<List<PhysicsLab>>(cache.metadata(scope, "physicslab.results").orEmpty()) }.getOrDefault(emptyList()))
         val username = credentials?.username ?: cache.metadata(scope, "physicslab.username")?.takeIf { it.isNotBlank() } ?: scope
         mutableState.value = PhysicsLabState(enabled && credentials?.isValid == true, username, labs, fromCache = labs.isNotEmpty(),
-            configured = credentials?.isValid == true)
+            configured = credentials?.isValid == true,
+            syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_LAB))
         initialized = true
     }
     /** Separate lab credentials must be configured before activation. */
@@ -104,6 +110,7 @@ class PhysicsLabModel(
                     cache.putMetadata(scope, "physicslab.changeBaselinePending", "true")
                     cache.putMetadata(scope, "physicslab.results", "[]")
                     cache.putMetadata(scope, "physicslab.twoWeekOverrides", "{}")
+                    cache.putMetadata(scope, "refresh_synced_at_v1.${RefreshSource.PHYSICS_LAB.wire}", "")
                     twoWeekOverrides = emptyMap()
                 }
                 cache.putMetadata(scope, "physicslab.enabled", enabled.toString())
@@ -168,8 +175,10 @@ class PhysicsLabModel(
             val labs = applyWeekOverrides(withTimeout(25_000) { remote.fetch(credentials) })
             val before = mutableState.value.labs
             cache.putMetadata(scope, "physicslab.results", json.encodeToString(labs))
+            recordSyncTime(cache, scope, RefreshSource.PHYSICS_LAB, Clock.System.now().epochSeconds)
             if (resetChangeBaseline) cache.putMetadata(scope, "physicslab.changeBaselinePending", "false")
-            mutableState.value = mutableState.value.copy(labs = labs, username = credentials.username, fromCache = false, failed = false, synced = true, message = "已同步 ${labs.size} 个实验。")
+            mutableState.value = mutableState.value.copy(labs = labs, username = credentials.username, fromCache = false, failed = false, synced = true,
+                syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_LAB), message = "已同步 ${labs.size} 个实验。")
             changeRecorder.recordSafely(if (resetChangeBaseline) labs else before, labs)
             resetChangeBaseline = false
         } catch (e: TimeoutCancellationException) {
