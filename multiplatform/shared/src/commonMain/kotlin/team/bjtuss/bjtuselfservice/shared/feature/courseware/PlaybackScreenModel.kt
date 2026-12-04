@@ -50,6 +50,7 @@ class PlaybackScreenModel(
     private val scope: CoroutineScope,
     private val reauthenticate: (suspend () -> Boolean)? = null,
     private val accountWork: AccountWork? = null,
+    internal val positions: PlaybackPositionStore? = null,
 ) {
     private val mutableState = accountWork.accountState(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = mutableState.asStateFlow()

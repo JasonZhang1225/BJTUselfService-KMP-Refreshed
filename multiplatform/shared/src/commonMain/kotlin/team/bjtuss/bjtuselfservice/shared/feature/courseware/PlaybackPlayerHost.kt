@@ -19,7 +19,7 @@ expect val playbackRecordingDownloadAvailable: Boolean
  * 页面只允许 `media-src https:`，不跟随任何链接。
  */
 @Composable
-expect fun PlaybackPlayerView(html: String, baseUrl: String, modifier: Modifier = Modifier, streams: List<PlaybackStream> = emptyList())
+expect fun PlaybackPlayerView(html: String, baseUrl: String, modifier: Modifier = Modifier, streams: List<PlaybackStream> = emptyList(), session: PlaybackPlayerSession = PlaybackPlayerSession())
 
 /** 把播放页写进应用临时目录并用系统浏览器打开；不支持的平台返回 false。 */
 expect fun openPlaybackInSystemBrowser(html: String): Boolean
