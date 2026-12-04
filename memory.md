@@ -25,7 +25,10 @@
 - G1 集成时补了两个小修：状态区区分「同步于 / 缓存于」，时间格式改用 `SchoolTimeZone`。G1 未验证边界：iOS 玻璃顶栏、动态字体、加载/空状态、Android 与 macOS 窄宽窗口均未目视。
 - G5 未验证边界：未在真实 GPT Sites owner-private 环境部署、未用真实账号数据、仅 Chromium 预览看过（Safari/Firefox、文字放大、读屏未逐一验证）；本地服务已停，遗留一个失效预览标签页。
 - Wave 2（已完成）：G4 实现（codex gpt-6.2-sol high，已提交到 `feat/2.0.4-g4-playback-player` `d56bacda`；全量 `desktopTest` 1637 项 0 失败 1 跳过；新增 Android 权限 `MODIFY_AUDIO_SETTINGS`）与 G2 空间扫描清理（pi step-5 xhigh，已提交到 `feat/2.0.4-g2-storage-scan` `7312ab28`；全量 `desktopTest` 1640 项 0 失败 1 跳过）。两者均未在模拟器/真机/真实学校流目视验证。
-- 集成注意：G2 与 G4 都改了 `cache/AccountCacheMetadata.kt` 与 `sync/AppDataGraph.kt`，合并到 `feat/2.0.4-alpha` 时需手动合并；G2 另改了 `CacheStore.kt`（新增 `storageSnapshot` 与 `clearAssignmentDetailCache`）。
+- 集成（已完成）：G1 / G2 / G4 / G5 / 调研文档已合入 `feat/2.0.4-alpha`（头 `568ddabd`），`AccountCacheMetadata.kt` 与 `AppDataGraph.kt` 两侧改动自动合并；集成后仅跑编译与测试（`desktopTest` 1646 项 0 失败 1 跳过、四端编译、`assembleDebug`、模板 `npm test` 97/97、`sync-bundled-changelog.py --check`），未做功能/目视验证。
+- Wave 3（进行中）：G3 莫奈取色盘（pi minimax-m4 xhigh，**已完成并提交**到 `feat/2.0.4-g3-monet-palette` `abb4cf92`；全量 `desktopTest` 1665 项 0 失败 1 跳过）。**iOS 宿主 8 个 Swift 文件的改动未在本机编译验证**（单独 `swiftc -typecheck` 因缺 `BJTUShared` 模块无法进行），需签名模拟器构建或 PR CI 验证。另修正了既有假开关：`platformSupportsDynamicColor()` 现在要求 Android 12+。
+- Wave 3：G6a 手动作业协议与存储（codex gpt-6.2-sol high）首轮启动失败（workspace routing discovery timed out），已在同一子线程重跑并正在实现（先写 `docs/plans/2.0.4-g6a-design.md`）。
+- 集成注意：G3 与 G6a 共享 `cache/CacheStore.kt`（G3 只加外观字段 `paletteId`，G6a 加手动作业表读写）。
 - G4 已拍板范围：扩展现有播放器（不引入 Media3 / AVPlayer）；首批含横滑预览跳转、长按 2×/3×、双击暂停、按钮全屏、进度条时间预览、全屏上下滑亮度/音量、跨次续播、「播放手势」开关与回退开关；桌面浏览器播放页长按方向右键快进（短按仍 ±15 秒）；不做画中画与锁屏后台音频；手势参数集中在 `PlaybackTuning`。
 - 剩余待确认：G3 色卡数量与命名、G6「项目」字段含义、发版形态（当前保持 Alpha）。
 
