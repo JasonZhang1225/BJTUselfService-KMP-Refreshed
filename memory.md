@@ -24,7 +24,9 @@
 - Wave 1：G1 实验 UI（codex gpt-6-luna xhigh，**已完成**，已提交到 `feat/2.0.4-g1-experiment-ui` `5264decf`；全量 `desktopTest` 1633 项 0 失败 1 跳过；未开模拟器/真机目视）、G5 Cloud 复刻（pi minimax-m4 xhigh，**已完成**，已提交到 `feat/2.0.4-g5-cloud-replica` `da54f4b6`；`npm test` 97/97）、G4 回放播放器调研（codex gpt-6.2-sol high，已完成，文档已提交到 `docs/2.0.4-g4-player-research` `5301b71f`）。
 - G1 集成时补了两个小修：状态区区分「同步于 / 缓存于」，时间格式改用 `SchoolTimeZone`。G1 未验证边界：iOS 玻璃顶栏、动态字体、加载/空状态、Android 与 macOS 窄宽窗口均未目视。
 - G5 未验证边界：未在真实 GPT Sites owner-private 环境部署、未用真实账号数据、仅 Chromium 预览看过（Safari/Firefox、文字放大、读屏未逐一验证）；本地服务已停，遗留一个失效预览标签页。
-- Wave 2（进行中）：G4 实现（codex gpt-6.2-sol high，工作树 `.artifacts/tree/pi/2.0.4-g4-player`）与 G2 空间扫描清理（pi step-5 xhigh，工作树 `.artifacts/tree/pi/2.0.4-g2-storage-scan`）。G4 已拍板范围：扩展现有播放器（不引入 Media3 / AVPlayer）；首批含横滑预览跳转、长按 2×/3×、双击暂停、按钮全屏、进度条时间预览、全屏上下滑亮度/音量、跨次续播、「播放手势」开关与回退开关；桌面浏览器播放页长按方向右键快进（短按仍 ±15 秒）；不做画中画与锁屏后台音频；手势参数集中可调。
+- Wave 2（已完成）：G4 实现（codex gpt-6.2-sol high，已提交到 `feat/2.0.4-g4-playback-player` `d56bacda`；全量 `desktopTest` 1637 项 0 失败 1 跳过；新增 Android 权限 `MODIFY_AUDIO_SETTINGS`）与 G2 空间扫描清理（pi step-5 xhigh，已提交到 `feat/2.0.4-g2-storage-scan` `7312ab28`；全量 `desktopTest` 1640 项 0 失败 1 跳过）。两者均未在模拟器/真机/真实学校流目视验证。
+- 集成注意：G2 与 G4 都改了 `cache/AccountCacheMetadata.kt` 与 `sync/AppDataGraph.kt`，合并到 `feat/2.0.4-alpha` 时需手动合并；G2 另改了 `CacheStore.kt`（新增 `storageSnapshot` 与 `clearAssignmentDetailCache`）。
+- G4 已拍板范围：扩展现有播放器（不引入 Media3 / AVPlayer）；首批含横滑预览跳转、长按 2×/3×、双击暂停、按钮全屏、进度条时间预览、全屏上下滑亮度/音量、跨次续播、「播放手势」开关与回退开关；桌面浏览器播放页长按方向右键快进（短按仍 ±15 秒）；不做画中画与锁屏后台音频；手势参数集中在 `PlaybackTuning`。
 - 剩余待确认：G3 色卡数量与命名、G6「项目」字段含义、发版形态（当前保持 Alpha）。
 
 ### 0. 物理在线验证码静默打卡与手动兜底（2026-12-02，未提交）
