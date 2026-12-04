@@ -34,7 +34,7 @@
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "command": "homework",
   "origin": "local_cache | cloud_snapshot | live_local | live_latest",
   "generatedAt": "2026-10-21（周三）22:30",
@@ -56,9 +56,9 @@
 
 ### 作业（`homework`）
 
-一次返回课程平台、物理在线、CITEL 全部来源，默认不按提交状态筛选（`status: all`）。`summary` 给出 `total/pending/overdue/submitted/shown/hiddenUnbooked` 与 `bySource`（每个来源的 `enabled` 与各状态数量）。
+一次返回课程平台、物理在线、CITEL 和手动作业（`sources: ["manual"]` 可只查手动作业），默认不按提交状态筛选（`status: all`）。`summary` 给出 `total/pending/overdue/submitted/shown/hiddenUnbooked` 与 `bySource`（每个来源的 `enabled` 与各状态数量）。
 
-每项：`id`（`course_platform:…`/`phyvlab:…`/`citel:…`）、`source`、`sourceLabel`、`course`、`title`、`status`（`pending` 未交未截止、`overdue` 已截止未交、`submitted`；查询参数 `status` 默认 `all`，全部列出）、`statusLabel`、`due`、`dueDate`、`remaining`（仅 pending），以及按来源出现的 `open`、`type`、`judgeStatus`、`score`、`discountFrom`、`discount`、`allowLate`、`submittedCount`、`totalCount`、`enrollment`、`matchedBooking`；`detail=true` 时附 `content`、`url` 及可选 `attachments`（元素含 `id`、`name`，可选 `sizeBytes`；未获取详情或无附件时不返回）。
+每项：`id`（`course_platform:…`/`phyvlab:…`/`citel:…`/`manual:…`）、`source`、`sourceLabel`、`course`、`title`、`status`（`pending` 未交未截止、`overdue` 已截止未交、`submitted`；查询参数 `status` 默认 `all`，全部列出）、`statusLabel`、`due`、`dueDate`、`remaining`（仅 pending），以及按来源出现的 `open`、`type`、`judgeStatus`、`score`、`discountFrom`、`discount`、`allowLate`、`submittedCount`、`totalCount`、`enrollment`、`matchedBooking`，手动作业的 `project` 非空时返回，不适用详情/附件工具；`detail=true` 时附 `content`、`url` 及可选 `attachments`（元素含 `id`、`name`，可选 `sizeBytes`；未获取详情或无附件时不返回）。
 
 ### 作业详情和附件的验证码反馈
 
@@ -75,6 +75,6 @@
 
 ## 远程快照
 
-快照 `schemaVersion: 2`，`data` 就是数据集 JSON，键为已授权的上云范围：`schedule`（课表、物理/演示实验，覆盖前 7 天到后 56 天）、`exams`、`assignments`、`grades`、`mail`（收件箱最近最多 99 封摘要）。
+快照 `schemaVersion: 2`，`data` 不含手动作业；Site 查询时另外读取 owner 资源。快照键为已授权的上云范围：`schedule`（课表、物理/演示实验，覆盖前 7 天到后 56 天）、`exams`、`assignments`、`grades`、`mail`（收件箱最近最多 99 封摘要）。
 超出课表覆盖范围的日期，`get_calendar` 会在 `notes` 说明，需要时用 `request_live_query`。
 旧版（schema 1）快照会被 Site 拒绝（`schema_mismatch`），电脑端和 Site 模板需要一起升级到模板 0.3.0。

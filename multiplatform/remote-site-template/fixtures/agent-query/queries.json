@@ -38,6 +38,11 @@
     }
   },
   {
+    "name": "只看手动作业与项目",
+    "command": "homework",
+    "args": { "sources": ["manual"], "date": "2026-10-25" }
+  },
+  {
     "name": "按课程筛作业",
     "command": "homework",
     "args": {

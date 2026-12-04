@@ -5,12 +5,18 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.db.QueryResult
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
+import team.bjtuss.bjtuselfservice.shared.cache.db.Manual_assignment
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
 import team.bjtuss.bjtuselfservice.shared.domain.grade.GradeSelectionRecord
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.HomeworkFilterPreferences
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentState
+import team.bjtuss.bjtuselfservice.shared.domain.homework.mergeManualAssignments
+import team.bjtuss.bjtuselfservice.shared.domain.homework.newManualAssignmentId
 import team.bjtuss.bjtuselfservice.shared.domain.homework.decodeHomeworkFilterCourses
 import team.bjtuss.bjtuselfservice.shared.domain.homework.decodeHomeworkSortOrder
 import team.bjtuss.bjtuselfservice.shared.domain.homework.encodeHomeworkFilterCourses
@@ -316,6 +322,74 @@ class CacheStore(
         }
     }
 
+    /** Default reads omit tombstones. Synchronization can inspect the per-row base revision. */
+    fun manualAssignments(accountScope: String): List<ManualAssignment> =
+        queries.selectManualAssignments(protectedAccountScope(accountScope), 0L).executeAsList().map { it.manualState().visibleItem }
+
+    fun manualAssignmentStates(accountScope: String): List<ManualAssignmentState> =
+        manualAssignmentStatesInScope(protectedAccountScope(accountScope))
+
+    private fun manualAssignmentStatesInScope(scope: String): List<ManualAssignmentState> =
+        queries.selectManualAssignments(scope, 1L).executeAsList().map { it.manualState() }
+
+    /** null expectedRevision means insert only. null result means the row changed or was deleted. */
+    fun saveManualAssignment(accountScope: String, item: ManualAssignment, expectedRevision: String?): ManualAssignmentChange? = mutate {
+        require(!item.deleted && item.revision != expectedRevision)
+        val scope = protectedAccountScope(accountScope)
+        queries.transactionWithResult {
+            val current = findManualAssignment(scope, item.id)
+            if (current?.item?.revision != expectedRevision || current?.item?.deleted == true) return@transactionWithResult null
+            require(current == null || item.createdAt == current.item.createdAt)
+            val displayTitle = current?.displayTitle?.takeIf { it == item.title }
+            val canonicalItem = if (displayTitle != null) item.copy(title = current.item.title) else item
+            writeManualAssignment(scope, ManualAssignmentState(canonicalItem, current?.baseRevision, displayTitle))
+            ManualAssignmentChange(current?.visibleItem, item)
+        }
+    }
+
+    fun deleteManualAssignment(accountScope: String, id: String, expectedRevision: String, now: Long): ManualAssignmentChange? = mutate {
+        val scope = protectedAccountScope(accountScope)
+        queries.transactionWithResult {
+            val current = findManualAssignment(scope, id) ?: return@transactionWithResult null
+            val item = current.item
+            if (item.deleted || item.revision != expectedRevision) return@transactionWithResult null
+            val deleted = item.copy(deleted = true, revision = newManualAssignmentId(), updatedAt = maxOf(now, item.updatedAt))
+            writeManualAssignment(scope, current.copy(item = deleted, displayTitle = null))
+            ManualAssignmentChange(current.visibleItem, null)
+        }
+    }
+
+    fun mergeRemoteManualAssignments(accountScope: String, incoming: List<ManualAssignment>): List<ManualAssignmentChange> = mutate {
+        val scope = protectedAccountScope(accountScope)
+        queries.transactionWithResult {
+            val merged = mergeManualAssignments(manualAssignmentStatesInScope(scope), incoming)
+            merged.writes.forEach { writeManualAssignment(scope, it) }
+            merged.changes
+        }
+    }
+
+    private fun findManualAssignment(scope: String, id: String): ManualAssignmentState? =
+        queries.selectManualAssignment(scope, protector.protectStable(id)).executeAsOneOrNull()?.manualState()
+
+    private fun Manual_assignment.manualState() = ManualAssignmentState(
+        item = ManualAssignment(
+            protector.unprotect(id), protector.unprotectNumber(course_id).toIntChecked(), protector.unprotect(course_name),
+            protector.unprotect(title), protector.unprotect(project), protector.unprotectNumber(due_epoch),
+            protector.unprotectNumber(created_at), protector.unprotectNumber(updated_at), protector.unprotect(revision), deleted == 1L,
+        ),
+        baseRevision = base_revision?.let(protector::unprotect),
+        displayTitle = display_title?.let(protector::unprotect),
+    )
+
+    private fun writeManualAssignment(scope: String, state: ManualAssignmentState) = with(state.item) {
+        queries.upsertManualAssignment(
+            scope, protector.protectStable(id), protector.protectNumber(courseId.toLong()), protector.protect(courseName),
+            protector.protect(title), protector.protect(project), protector.protectNumber(dueEpoch), protector.protectNumber(createdAt),
+            protector.protectNumber(updatedAt), protector.protect(revision), if (deleted) 1L else 0L,
+            state.baseRevision?.let(protector::protect), state.displayTitle?.let(protector::protect),
+        )
+    }
+
     fun gradeSelections(accountScope: String): List<GradeSelectionRecord> =
         queries.selectGradeSelectionsByAccount(
             account_scope = protectedAccountScope(accountScope),
@@ -576,6 +650,7 @@ class CacheStore(
     fun clearAccountData(accountScope: String) = mutate {
         val scope = protectedAccountScope(accountScope)
         queries.transaction {
+            queries.deleteManualAssignmentsByAccount(scope)
             queries.deleteGradesByAccount(scope)
             queries.deleteCoursesByAccount(scope)
             queries.deleteExamsByAccount(scope)
@@ -638,6 +713,8 @@ class CacheStore(
             "course_name", "course_teacher", "course_year", "semester", "last_known_score", "last_known_credits", "occurrence",
         ), false)
         sumTable("program_course_type_cache", listOf("course_id", "course_type"), true)
+        sumTable("manual_assignment", listOf("id", "course_id", "course_name", "title", "project", "due_epoch",
+            "created_at", "updated_at", "revision", "deleted", "base_revision", "display_title"), false)
 
         var remoteBytes = 0L
         var remoteEntries = 0
@@ -717,6 +794,7 @@ class CacheStore(
             queries.deleteAllCourses()
             queries.deleteAllExams()
             queries.deleteAllHomework()
+            queries.deleteAllManualAssignments()
             queries.deleteAllGradeSelections()
             queries.deleteAllProgramCourseTypes()
             queries.deleteAllMetadata()

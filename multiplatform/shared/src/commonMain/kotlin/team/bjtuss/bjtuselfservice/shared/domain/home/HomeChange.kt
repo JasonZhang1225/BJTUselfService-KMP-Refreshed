@@ -1,6 +1,8 @@
 package team.bjtuss.bjtuselfservice.shared.domain.home
 
 import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeKind
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
+import team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadlineEpoch
 import team.bjtuss.bjtuselfservice.shared.feature.citel.isCitelAccepted
 
 enum class HomeChangeDomain(val title: String) {
@@ -12,6 +14,7 @@ enum class HomeChangeDomain(val title: String) {
     CITEL("CITEL"),
     PHYSICS_LAB("物理实验"),
     PHYSICS_DEMO("演示实验"),
+    MANUAL_ASSIGNMENT("手动作业"),
 }
 
 data class HomeChangeField(
@@ -50,6 +53,27 @@ data class HomeChangeRecord(
     }
 }
 
+fun ManualAssignmentChange.toHomeChangeRecord(): HomeChangeRecord {
+    val fields = listOf(
+        HomeChangeField("课程", before?.courseName.orEmpty(), after?.courseName.orEmpty()),
+        HomeChangeField("标题", before?.title.orEmpty(), after?.title.orEmpty()),
+        HomeChangeField("项目", before?.project.orEmpty(), after?.project.orEmpty()),
+        HomeChangeField("截止时间", before?.dueEpoch?.let(::formatDeadlineEpoch).orEmpty(), after?.dueEpoch?.let(::formatDeadlineEpoch).orEmpty()),
+    ) + listOfNotNull(conflictWithId?.let { HomeChangeField("同步冲突", "", "已保留冲突副本") })
+    return HomeChangeRecord(
+        domain = HomeChangeDomain.MANUAL_ASSIGNMENT,
+        kind = when {
+            before == null -> DataChangeKind.ADDED
+            after == null -> DataChangeKind.DELETED
+            else -> DataChangeKind.MODIFIED
+        },
+        title = (after ?: requireNotNull(before)).title,
+        beforeDetail = fields.map { it.before }.filter { it.isNotBlank() }.joinToString(" · "),
+        afterDetail = fields.map { it.after }.filter { it.isNotBlank() }.joinToString(" · "),
+        fields = fields,
+    )
+}
+
 internal fun reconstructLegacyFields(
     domain: HomeChangeDomain,
     beforeDetail: String,
@@ -75,7 +99,8 @@ private fun legacyFieldLabels(domain: HomeChangeDomain): List<String> = when (do
     HomeChangeDomain.EXAMS -> listOf("类型", "时间地点", "状态")
     HomeChangeDomain.GRADES -> listOf("成绩", "学分", "学期")
     HomeChangeDomain.PHYVLAB -> listOf("课程", "截止时间", "状态")
-    HomeChangeDomain.CITEL, HomeChangeDomain.PHYSICS_LAB, HomeChangeDomain.PHYSICS_DEMO -> listOf("详情")
+    HomeChangeDomain.CITEL, HomeChangeDomain.PHYSICS_LAB, HomeChangeDomain.PHYSICS_DEMO,
+    HomeChangeDomain.MANUAL_ASSIGNMENT -> listOf("详情")
 }
 
 private fun splitLegacyDetail(domain: HomeChangeDomain, detail: String): List<String>? {

@@ -19,6 +19,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabActivity
 import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelTask
 
@@ -32,6 +33,7 @@ data class AssignmentCompletionKey(
     val courseId: Int,
     val assignmentId: Int,
     val programming: Boolean = false,
+    val manualId: String? = null,
 )
 
 fun Homework.completionKey() = AssignmentCompletionKey(AssignmentSource.COURSE_PLATFORM, courseId, upId)
@@ -39,6 +41,8 @@ fun Homework.completionKey() = AssignmentCompletionKey(AssignmentSource.COURSE_P
 fun PhyVlabActivity.completionKey() = AssignmentCompletionKey(AssignmentSource.PHYVLAB, courseId, id)
 
 fun CitelTask.completionKey() = AssignmentCompletionKey(AssignmentSource.CITEL, courseId, id, programming)
+
+fun ManualAssignment.completionKey() = AssignmentCompletionKey(AssignmentSource.MANUAL, 0, 0, manualId = id)
 
 enum class AssignmentCompletionFailure { LOAD, SAVE }
 

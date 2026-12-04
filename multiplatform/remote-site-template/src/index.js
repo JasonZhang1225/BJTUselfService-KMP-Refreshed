@@ -2,7 +2,7 @@
 // 平台访问控制（owner-private、机器访问凭据 OAI-Sites-Authorization 等）在应用代码之前生效；
 // 这里只做应用层的设备令牌与拥有者鉴权，二者都不能替代平台门槛。见 README“待验证事实”。
 
-import { LIMITS, PROTOCOL_VERSION, ProtocolError, TEMPLATE_VERSION } from "./protocol.js";
+import { LIMITS, PROTOCOL_VERSION, ProtocolError, requireProtocol, TEMPLATE_VERSION } from "./protocol.js";
 import { RemoteService, digestEquals, sha256Hex } from "./core.js";
 import { buildDashboard } from "./dashboard.js";
 import { dashboardPage } from "./dashboard-page.js";
@@ -145,6 +145,10 @@ export async function handle(request, env, options = {}) {
     }
     if (path.startsWith("/api/v1/device/")) {
       const device = await service.authenticateDevice(request.headers.get("authorization"), request.headers.get("x-bjtu-protocol"));
+      if (path === "/api/v1/device/manual-assignments" && method === "GET") {
+        requireProtocol(Number(request.headers.get("x-bjtu-protocol")));
+        return json(200, await service.listManualAssignments(device));
+      }
       if (path === "/api/v1/device/snapshot" && method === "PUT") {
         const { body, size } = await readBody(request, LIMITS.snapshotBytes);
         return json(200, await service.putSnapshot(device, body, size));
@@ -205,6 +209,13 @@ export async function handle(request, env, options = {}) {
       }
       if (path === "/api/v1/owner/pairings" && method === "POST") return json(200, await service.createPairingCode());
       if (path === "/api/v1/owner/snapshot" && method === "GET") return json(200, await service.latestSnapshot());
+      if (path === "/api/v1/owner/manual-assignments") {
+        if (method === "GET") return json(200, await service.listManualAssignments());
+        if (method === "PUT" || method === "DELETE") {
+          const { body } = await readBody(request, LIMITS.requestBytes);
+          return json(200, method === "PUT" ? await service.putManualAssignment(body) : await service.deleteManualAssignment(body));
+        }
+      }
       // 数据总览页面：只读快照，按范围分区并标注来源与更新时间（内容口径来自 agent-query.js）。
       if (path === "/api/v1/owner/dashboard" && method === "GET") return json(200, buildDashboard(await service.latestSnapshot(), service.now()));
       if (path === "/api/v1/owner/tasks" && method === "POST") {

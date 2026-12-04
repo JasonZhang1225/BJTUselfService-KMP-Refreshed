@@ -1795,7 +1795,7 @@ private fun openHomeChangeRecord(
             phyVlabEvents.firstOrNull { it.title == record.title }?.let(onOpenPhyVlab)
         HomeChangeDomain.COURSES ->
             courses.firstOrNull { it.courseName == record.title }?.let(onOpenCourse)
-        HomeChangeDomain.GRADES -> Unit
+        HomeChangeDomain.GRADES, HomeChangeDomain.MANUAL_ASSIGNMENT -> Unit
         HomeChangeDomain.CITEL, HomeChangeDomain.PHYSICS_LAB, HomeChangeDomain.PHYSICS_DEMO -> onOpenChangeDomain(record.domain)
     }
 }

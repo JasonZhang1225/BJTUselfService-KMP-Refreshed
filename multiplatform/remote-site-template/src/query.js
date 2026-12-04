@@ -1,5 +1,5 @@
-import { ProtocolError } from "./protocol.js";
-import { AgentQueryError, COMMANDS, agentQueryError, parseAgentQuery, runAgentQuery } from "./agent-query.js";
+import { ProtocolError, SNAPSHOT_SCHEMA_VERSION } from "./protocol.js";
+import { AgentQueryError, COMMANDS, agentQueryError, parseAgentQuery, runAgentQuery, withManualAssignments } from "./agent-query.js";
 
 export const SCOPE_SOURCES = Object.freeze({
   schedule: ["courses", "physicsLab", "physicsDemo"], exams: ["exams"],
@@ -41,12 +41,18 @@ const clock = (epoch) => {
 
 /**
  * 用云端快照执行查询（get_homework 等工具）：数据与本机 CLI 同一结构，查询引擎同构。
- * payload 来自 service.latestSnapshot()（已按设备当前授权过滤）；now 为 Unix 秒。
+ * payload 是已按设备当前授权过滤的快照，可附加 owner 私有作业；now 为 Unix 秒。
  */
 export function querySnapshot(payload, command, args, now) {
   const query = validateAgentQuery(command, args);
   const scopes = payload.device?.scopes ?? [];
-  if (!commandAllowed(command, scopes)) throw new ProtocolError(403, "scope_denied", "这类数据没有授权上云；请在电脑端“允许上云的数据”里开启");
+  // Owner 原生数据独立于设备授权；它不能扩大任何快照范围的授权。
+  const manual = payload.manualAssignments;
+  const manualRequested = command === "homework" && query.sources?.includes("manual");
+  const manualRelevant = (command === "homework" && (query.sources == null || manualRequested)) ||
+    (command === "calendar" && (query.kinds == null || query.kinds.includes("assignment_due")));
+  const manualAllowed = Array.isArray(manual) && manualRelevant && (manual.length > 0 || manualRequested);
+  if (!manualAllowed && !commandAllowed(command, scopes)) throw new ProtocolError(403, "scope_denied", "这类数据没有授权上云；请在电脑端“允许上云的数据”里开启");
   const remote = {
     device: payload.device ? { name: payload.device.deviceName, lastSeen: clock(payload.device.lastSeenAt) } : null,
     taskPollingAvailable: payload.devices?.some(d => d.polling?.state === "active") ?? false,
@@ -55,13 +61,15 @@ export function querySnapshot(payload, command, args, now) {
     // 每类数据来自哪台设备（电脑或手机，谁的同步更新就用谁的）。
     dataFrom: payload.snapshot?.origins ?? {},
   };
-  if (!payload.snapshot) {
+  if (!payload.snapshot && !manualAllowed) {
     return { ...agentQueryError(null, command, now, "cloud_snapshot", "no_snapshot", "还没有设备上传过快照：请确认电脑或手机上的交大自由行已登录并开启 ChatGPT 插件同步。"), remote };
   }
-  if (payload.snapshot.schemaVersion !== 2) {
+  if (payload.snapshot && payload.snapshot.schemaVersion !== SNAPSHOT_SCHEMA_VERSION) {
     return { ...agentQueryError(null, command, now, "cloud_snapshot", "schema_mismatch", "电脑端版本与 Site 模板不一致，请更新电脑上的交大自由行。"), remote };
   }
-  const sources = Object.fromEntries(Object.entries(payload.snapshot.sources ?? {})
+  const sources = Object.fromEntries(Object.entries(payload.snapshot?.sources ?? {})
     .map(([name, s]) => [name, { fetchedAt: s.fetchedAt ?? null, status: s.status ?? null, reason: s.reason ?? null }]));
-  return { ...runAgentQuery(payload.snapshot.data ?? {}, sources, query, now, "cloud_snapshot"), remote };
+  const data = payload.snapshot?.data ?? {};
+  const dataset = Array.isArray(manual) && (manualAllowed || scopes.includes("assignments")) ? withManualAssignments(data, manual) : data;
+  return { ...runAgentQuery(dataset, sources, query, now, "cloud_snapshot"), remote };
 }

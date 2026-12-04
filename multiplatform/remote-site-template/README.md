@@ -25,7 +25,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 一个 Site 可同时绑定电脑（desktop）和手机/平板（mobile）。电脑定时上传快照并轮询执行即时任务；手机只在 App 里每次刷新后上传快照，不领取任务。
 查询时每个上云范围取“该范围同步时间最新”的设备快照（`remote.dataFrom` 标出来源）；MCP 即时任务要求有近期轮询的电脑，否则返回 `device_not_polling`；没有绑定电脑时返回 `no_device`。手动上传快照不产生轮询记录。
-从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0004`），按序补跑尚未执行的迁移文件（`migrations/` 与 `drizzle/` 对应）；已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
+从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0005`），按序补跑尚未执行的迁移文件（`migrations/` 与 `drizzle/` 对应）；已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
 
 ## 身份分层
 
@@ -87,6 +87,8 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 否则 `scope_violation` 拒收；即时查询也不能绕过（未授权成绩时 `query` 含 `grades` 返回 `scope_denied`）。
 
 快照字段：`schemaVersion/deviceId/accountBindingId/snapshotId/sequence/generatedAt/uploadedAt/scopes/sources/data`。
+
+手动作业独立于 schema 2 快照。owner 可通过 `/api/v1/owner/manual-assignments` GET/PUT/DELETE；设备只能在已授权 `assignments` 时 GET `/api/v1/device/manual-assignments`。响应列表含墓碑，两处 GET 都为 `{protocolVersion:1,schemaVersion:1,items:[...]}`，示例见 `fixtures/manual-assignments-v1.json`。PUT/DELETE 成功返回写入后的条目，陈旧修订返回 `revision_conflict`。手动作业不会进入设备快照，可由 `get_homework` 或 `get_calendar` 查询；设备上传、后台同步与界面由后续功能接入。
 `sources.*.fetchedAt` 是各来源真实同步时间，失败来源保留旧时间，不能用上传时间冒充。
 
 `scopesRevision` 是权限范围的单调版本（配对时从 1 开始）。`PUT device/scopes` 显式更新权限，

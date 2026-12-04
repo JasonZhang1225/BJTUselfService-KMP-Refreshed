@@ -184,6 +184,7 @@ internal class AccountRefresher(
 
     private suspend fun refreshAssignmentSourceInAccount(source: AssignmentSource) {
         when (source) {
+            AssignmentSource.MANUAL -> Unit // No school endpoint; Site sync is wired separately.
             AssignmentSource.COURSE_PLATFORM -> refreshCoursePlatformAssignments()
             AssignmentSource.PHYVLAB -> if (session.settingsModel.state.value.preferences.isPhyVlabEnabled) {
                 session.phyVlabModel?.refresh()

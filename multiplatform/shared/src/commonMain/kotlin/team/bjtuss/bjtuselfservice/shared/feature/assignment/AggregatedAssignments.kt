@@ -13,23 +13,28 @@ import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelTask
 import team.bjtuss.bjtuselfservice.shared.feature.citel.completed
 
 @Serializable
-enum class AssignmentSource(val label: String) { COURSE_PLATFORM("课程平台"), PHYVLAB("物理在线"), CITEL("CITEL") }
+enum class AssignmentSource(val label: String) { COURSE_PLATFORM("课程平台"), PHYVLAB("物理在线"), CITEL("CITEL"), MANUAL("手动") }
 
 data class AggregatedAssignment(
     val source: AssignmentSource, val key: String, val courseId: Int, val courseName: String,
     val dueTime: Long?, val submitted: Boolean,
     val homework: Homework? = null, val physical: PhyVlabActivity? = null, val citel: CitelTask? = null,
+    val manual: ManualAssignment? = null,
 )
 
 fun aggregateAssignments(homework: List<Homework>, physical: List<PhyVlabActivity>, citel: List<CitelTask>,
     // 课程平台的截止时间是北京时间文本；按手机时区换算会让截止时刻和日期筛选错开（手机不在东八区时）。
-    timeZone: TimeZone = SchoolTimeZone): List<AggregatedAssignment> =
+    timeZone: TimeZone = SchoolTimeZone,
+    manual: List<ManualAssignment> = emptyList(),
+): List<AggregatedAssignment> =
     homework.map { AggregatedAssignment(AssignmentSource.COURSE_PLATFORM, "course:${it.stableKey()}", it.courseId, it.courseName,
         parseSchoolLocalDateTime(it.endTime)?.toInstant(timeZone)?.epochSeconds, isHomeworkSubmitted(it), homework = it) } +
     physical.map { AggregatedAssignment(AssignmentSource.PHYVLAB, "phy:${it.courseId}:${it.id}", it.courseId, it.courseName,
         it.dueTimestamp, it.completed, physical = it) } +
     citel.map { AggregatedAssignment(AssignmentSource.CITEL, "citel:${it.courseId}:${it.id}", it.courseId, it.courseName,
-        it.dueTime, it.completed, citel = it) }
+        it.dueTime, it.completed, citel = it) } +
+    manual.filterNot { it.deleted }.map { AggregatedAssignment(AssignmentSource.MANUAL, "manual:${it.id}", it.courseId,
+        it.courseName, it.dueEpoch, false, manual = it) }
 
 @Serializable
 data class AggregateCourseFilter(val allCourses: Boolean = true, val courses: Set<Int> = emptySet()) {
@@ -77,6 +82,7 @@ fun AggregatedAssignment.completionKey(): AssignmentCompletionKey? = when (sourc
     AssignmentSource.COURSE_PLATFORM -> homework?.completionKey()
     AssignmentSource.PHYVLAB -> physical?.completionKey()
     AssignmentSource.CITEL -> citel?.completionKey()
+    AssignmentSource.MANUAL -> manual?.completionKey()
 }
 
 /** 已忽略的作业照常参与筛选和排序，之后由列表拆到末尾的“已忽略”分组，见 [partitionIgnoredAssignments]。 */
@@ -107,9 +113,10 @@ fun searchAggregateAssignments(items: List<AggregatedAssignment>, query: String,
 fun assignmentMatchesSearch(item: AggregatedAssignment, query: String): Boolean {
     val keyword = query.trim()
     if (keyword.isEmpty()) return true
-    val title = item.homework?.title ?: item.physical?.title ?: item.citel?.title.orEmpty()
+    val title = item.homework?.title ?: item.physical?.title ?: item.citel?.title ?: item.manual?.title.orEmpty()
     return item.courseName.contains(keyword, ignoreCase = true) ||
         title.contains(keyword, ignoreCase = true) ||
+        item.manual?.project?.contains(keyword, ignoreCase = true) == true ||
         item.source.label.contains(keyword, ignoreCase = true)
 }
 

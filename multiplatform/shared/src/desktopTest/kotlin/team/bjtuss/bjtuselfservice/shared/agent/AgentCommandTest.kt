@@ -26,6 +26,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.mailbox.MailSummary
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabActivity
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabCourse
@@ -85,7 +86,7 @@ class AgentCommandTest {
         val pending = parse(run("homework", "--status", "pending", "--json")).getValue("items").jsonArray.map { it.jsonObject.str("title") }
         assertFalse("零点截止的作业" in pending)
         val summary = result.getValue("summary").jsonObject
-        assertEquals(listOf("course_platform", "phyvlab", "citel"),
+        assertEquals(listOf("course_platform", "phyvlab", "citel", "manual"),
             summary.getValue("bySource").jsonArray.map { it.jsonObject.str("source") })
         assertEquals("1", summary.str("hiddenUnbooked"))
         assertEquals(items.size.toString(), summary.str("shown"))
@@ -101,6 +102,21 @@ class AgentCommandTest {
         val all = parse(run("homework", "--include-unbooked", "--json")).getValue("items").jsonArray
             .map { it.jsonObject.str("title") }
         assertTrue(all.any { "光栅光谱仪" in it })
+    }
+
+    @Test
+    fun manualOnlyReadsProjectAndDeadlineFromAccountCache() {
+        val result = parse(run("homework", "--sources", "manual", "--json", prepare = { store ->
+            val item = ManualAssignment("manual_demo_01", 71, "虚构课程", "实验准备", "小组项目",
+                epoch("2026-11-12T16:00:00Z"), now.epochSeconds, now.epochSeconds, "manual_rev_01", false)
+            store.saveManualAssignment(student, item, null)
+            store.saveManualAssignment("other-account", item.copy(title = "其他账号"), null)
+        }))
+        val item = result.getValue("items").jsonArray.single().jsonObject
+        assertEquals("manual:manual_demo_01", item.str("id"))
+        assertEquals("小组项目", item.str("project"))
+        assertEquals("2026-11-12（周四）24:00", item.str("due"))
+        assertFalse("attachments" in item)
     }
 
     @Test

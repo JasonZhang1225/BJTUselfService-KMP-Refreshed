@@ -100,6 +100,23 @@ CREATE TABLE app_setting (
     value TEXT NOT NULL
 );
 
+CREATE TABLE manual_assignment (
+    account_scope TEXT NOT NULL,
+    id TEXT NOT NULL,
+    course_id INTEGER NOT NULL,
+    course_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    project TEXT NOT NULL,
+    due_epoch INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    revision TEXT NOT NULL,
+    deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+    base_revision TEXT,
+    display_title TEXT,
+    PRIMARY KEY (account_scope, id)
+);
+
 countAllRows:
 SELECT
     (SELECT count(*) FROM grade_cache) +
@@ -109,7 +126,8 @@ SELECT
     (SELECT count(*) FROM grade_selection_cache) +
     (SELECT count(*) FROM program_course_type_cache) +
     (SELECT count(*) FROM cache_metadata) +
-    (SELECT count(*) FROM app_setting);
+    (SELECT count(*) FROM app_setting) +
+    (SELECT count(*) FROM manual_assignment);
 
 selectGradesByAccount:
 SELECT id, course_name, course_teacher, course_score, course_credits, course_year, semester, detail
@@ -271,4 +289,21 @@ selectAllAccountScopes:
 SELECT account_scope FROM grade_cache UNION SELECT account_scope FROM course_cache
 UNION SELECT account_scope FROM exam_cache UNION SELECT account_scope FROM homework_cache
 UNION SELECT account_scope FROM grade_selection_cache UNION SELECT account_scope FROM program_course_type_cache
-UNION SELECT account_scope FROM cache_metadata;
+UNION SELECT account_scope FROM cache_metadata UNION SELECT account_scope FROM manual_assignment;
+
+selectManualAssignments:
+SELECT * FROM manual_assignment WHERE account_scope = ? AND (deleted = 0 OR :includeDeleted = 1);
+
+selectManualAssignment:
+SELECT * FROM manual_assignment WHERE account_scope = ? AND id = ?;
+
+upsertManualAssignment:
+INSERT OR REPLACE INTO manual_assignment(account_scope, id, course_id, course_name, title, project,
+    due_epoch, created_at, updated_at, revision, deleted, base_revision, display_title)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteManualAssignmentsByAccount:
+DELETE FROM manual_assignment WHERE account_scope = ?;
+
+deleteAllManualAssignments:
+DELETE FROM manual_assignment;

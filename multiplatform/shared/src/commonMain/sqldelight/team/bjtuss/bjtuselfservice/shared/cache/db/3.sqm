@@ -1,0 +1,16 @@
+CREATE TABLE manual_assignment (
+    account_scope TEXT NOT NULL,
+    id TEXT NOT NULL,
+    course_id INTEGER NOT NULL,
+    course_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    project TEXT NOT NULL,
+    due_epoch INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    revision TEXT NOT NULL,
+    deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+    base_revision TEXT,
+    display_title TEXT,
+    PRIMARY KEY (account_scope, id)
+);
