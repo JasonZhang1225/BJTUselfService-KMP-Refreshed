@@ -46,20 +46,69 @@ test("shared contract: owner writes idempotently and paired device reads the tom
   assert.equal((await query(site, "get_homework", { sources: ["manual"] })).summary.shown, 0);
 });
 
-test("manual endpoint does not grant write privilege to device tokens or read to out-of-scope devices", async t => {
+test("manual endpoint keeps owner writes private, devices need the assignments scope, and revoked devices stay out", async t => {
   const site = siteFor(t);
   const device = await pairDevice(site);
   const unscoped = await pairDevice(site, { deviceName: "虚构的另一台设备", scopes: ["schedule"] });
   const token = device.deviceToken;
   assert.equal((await site.call("GET", ownerPath)).status, 401);
   assert.equal((await site.call("PUT", ownerPath, { token, body: reference.put })).status, 401);
-  assert.equal((await site.call("PUT", devicePath, { token, headers, body: reference.put })).status, 404);
   assert.equal((await site.call("GET", devicePath, owner)).status, 401);
-  assert.equal(code(await site.call("GET", devicePath, { token: unscoped.deviceToken, headers })), "scope_denied");
+  for (const method of ["GET", "PUT", "DELETE"]) {
+    assert.equal(code(await site.call(method, devicePath, { token: unscoped.deviceToken, headers, body: method === "GET" ? undefined : reference.device.put })), "scope_denied");
+  }
   assert.equal(code(await site.call("GET", devicePath, { token, headers: { "x-bjtu-protocol": "2" } })), "protocol_mismatch");
   assert.equal(code(await site.call("DELETE", ownerPath, { ...owner, body: reference.delete, headers: { origin: "https://other.example" } })), "origin_denied");
   await site.call("POST", `/api/v1/owner/devices/${device.deviceId}/revoke`, owner);
-  assert.equal((await site.call("GET", devicePath, { token, headers })).status, 401);
+  for (const method of ["GET", "PUT", "DELETE"]) {
+    assert.equal((await site.call(method, devicePath, { token, headers, body: method === "GET" ? undefined : reference.device.put })).status, 401);
+  }
+});
+
+test("paired devices write through revision CAS with the assignments scope; owners accept the same body", async t => {
+  const site = siteFor(t);
+  const device = await pairDevice(site);
+  const token = device.deviceToken;
+  const admission = { ...headers, "x-bjtu-account-binding": device.accountBindingId, "x-bjtu-scopes-revision": String(device.scopesRevision) };
+  const put = reference.device.put;
+  const remove = reference.device.delete;
+  assert.equal(device.accountBindingId, reference.device.binding.accountBindingId);
+  assert.deepEqual((await site.call("PUT", devicePath, { token, headers: admission, body: reference.put })).body, reference.put.item);
+  assert.deepEqual(await site.call("PUT", devicePath, { token, headers: admission, body: put }), { status: 200, body: put.item });
+  assert.deepEqual(await site.call("PUT", devicePath, { token, headers: admission, body: put }), { status: 200, body: put.item }, "相同修订与内容可重试");
+  assert.equal(code(await site.call("PUT", devicePath, { token, headers, body: { ...put, item: { ...put.item, title: "冲突", revision: "manual_other_rev_03" } } })), "revision_conflict");
+  const edited = { ...put.item, title: "其他：整理笔记（改）", updatedAt: put.item.updatedAt + 60, revision: "manual_other_rev_04" };
+  assert.deepEqual(await site.call("PUT", ownerPath, { ...owner, body: { ...put, baseRevision: put.item.revision, item: edited } }), { status: 200, body: edited });
+  assert.equal(code(await site.call("DELETE", devicePath, { token, headers: admission, body: remove })), "revision_conflict");
+  const deletion = { ...remove, baseRevision: edited.revision, revision: "manual_other_rev_05" };
+  site.clock.now = edited.updatedAt + 120;
+  const tombstone = { ...edited, deleted: true, revision: deletion.revision, updatedAt: edited.updatedAt + 120 };
+  assert.deepEqual(await site.call("DELETE", devicePath, { token, headers: admission, body: deletion }), { status: 200, body: tombstone });
+  assert.deepEqual(await site.call("DELETE", devicePath, { token, headers: admission, body: deletion }), { status: 200, body: tombstone });
+  assert.equal(code(await site.call("DELETE", devicePath, { token, headers: admission, body: { ...deletion, id: "manual_missing01" } })), "manual_not_found");
+  assert.equal(code(await site.call("PUT", devicePath, { token, headers: admission, body: { ...put, baseRevision: tombstone.revision } })), "revision_conflict");
+  const listed = await site.call("GET", devicePath, { token, headers: admission });
+  assert.deepEqual(listed.body.items.map(({ id, title, courseId, courseName, deleted }) => ({ id, title, courseId, courseName, deleted })), [
+    { id: "manual_demo_01", title: "阅读笔记", courseId: 42, courseName: "虚构课程", deleted: false },
+    { id: "manual_other_01", title: "其他：整理笔记（改）", courseId: -1, courseName: "", deleted: true },
+  ]);
+  assert.deepEqual((await site.call("GET", ownerPath, owner)).body, listed.body);
+  const homework = await query(site, "get_homework", { sources: ["manual"] });
+  assert.equal(homework.summary.shown, 1);
+});
+
+test("device manual writes are pinned to the binding and scope generation that queued them", async t => {
+  const site = siteFor(t);
+  const device = await pairDevice(site);
+  const token = device.deviceToken;
+  const { put } = reference.device;
+  assert.equal(code(await site.call("PUT", devicePath, { token, headers: { ...headers, "x-bjtu-account-binding": "bind_replaced01" }, body: put })), "binding_mismatch");
+  assert.equal(code(await site.call("PUT", devicePath, { token, headers: { ...headers, "x-bjtu-scopes-revision": "9" }, body: put })), "scope_denied");
+  assert.equal(code(await site.call("GET", devicePath, { token, headers: { ...headers, "x-bjtu-account-binding": "bind_replaced01" } })), "binding_mismatch");
+  assert.equal((await site.call("PUT", "/api/v1/device/scopes", { token, body: { scopes: ["schedule", "exams"], scopesRevision: device.scopesRevision + 1 } })).status, 200);
+  // Without the pin the write is judged against the current authorization, which no longer includes assignments.
+  assert.equal(code(await site.call("PUT", devicePath, { token, headers, body: put })), "scope_denied");
+  assert.equal(code(await site.call("GET", devicePath, { token, headers: { ...headers, "x-bjtu-scopes-revision": String(device.scopesRevision + 1) } })), "scope_denied");
 });
 
 test("strict request fields and stale/concurrent revisions produce explicit errors; no overwrite", async t => {

@@ -88,7 +88,23 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 快照字段：`schemaVersion/deviceId/accountBindingId/snapshotId/sequence/generatedAt/uploadedAt/scopes/sources/data`。
 
-手动作业独立于 schema 2 快照。owner 可通过 `/api/v1/owner/manual-assignments` GET/PUT/DELETE；设备只能在已授权 `assignments` 时 GET `/api/v1/device/manual-assignments`。响应列表含墓碑，两处 GET 都为 `{protocolVersion:1,schemaVersion:1,items:[...]}`，示例见 `fixtures/manual-assignments-v1.json`。PUT/DELETE 成功返回写入后的条目，陈旧修订返回 `revision_conflict`。手动作业不会进入设备快照，可由 `get_homework` 或 `get_calendar` 查询；设备上传、后台同步与界面由后续功能接入。
+手动作业独立于 schema 2 快照，快照与增量绝不携带手动作业。owner 与已配对设备共用同一份资源和同一套修订 CAS：
+
+| 方法 | 接口 | 谁可以调用 | 行为 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/owner/manual-assignments` | owner | 完整资源，含墓碑 |
+| PUT / DELETE | `/api/v1/owner/manual-assignments` | owner | 单条创建/编辑、软删除 |
+| GET | `/api/v1/device/manual-assignments` | 设备令牌 + `assignments` 范围 | 与 owner GET 相同的完整资源，含墓碑 |
+| PUT / DELETE | `/api/v1/device/manual-assignments` | 设备令牌 + `assignments` 范围 | 与 owner 写入相同的请求体、上限与错误码；没有独立写令牌 |
+
+- 设备请求可带 `X-BJTU-Account-Binding` 与 `X-BJTU-Scopes-Revision` 两个非机密请求头，把请求钉在发出它的绑定与授权代次上：绑定不同返回 `403 binding_mismatch`，范围代次不同返回 `403 scope_denied`。不带时按设备**当前**授权判定；每次读写在同一条 SQL 里复核 `scopes_revision`、`revoked_at` 与 `assignments` 范围，撤销或收窄范围后旧请求不能读写。
+- 列表含墓碑，上限 2,000 条（达到时新增返回 `409 manual_quota_reached`，不截断）。PUT/DELETE 成功返回写入后的条目；陈旧基线返回 `409 revision_conflict`，不覆盖现有数据；重复提交相同修订与内容可重试；删除不存在的 ID 返回 `404 manual_not_found`；禁止用旧 ID 复活墓碑。
+- 字段：`id`、`revision`、`title` 必填；`courseId` 为正整数，或哨兵 `-1` 表示「其他 / 未选课程」，此时 `courseName` 可为空字符串（其余情况仍须非空）；`project` 可为空；长度上限 240/240/500；禁止 `\u0000`。
+- 资源版本不符返回 `426 manual_schema_mismatch`，未执行 D1 迁移 `0005` 返回 `503 manual_storage_unavailable`，旧模板（无该端点）返回 `404`。App 把这三种情况统一提示「请更新服务端」。
+- 示例见 `fixtures/manual-assignments-v1.json`（`put` / `delete` / `list` 与设备用的 `device.put`、`device.delete`、`device.binding`），KMP 与模板共用它做契约测试。手动作业可由 `get_homework` 或 `get_calendar` 查询。
+
+App 侧（2.0.4 G6c）：只要配置了 Site 同步（后台定时同步、App 内刷新后同步或手动「立即同步」）并授权了 `assignments`，设备每轮先拉取、在账号事务内合并，再逐条上传本地未同步的新增/修改/删除；无法自动合并的冲突按 G6a 规则保留副本并在首页「更新」提示。一个私人 Site 只绑定一个 MIS 账号。
+
 `sources.*.fetchedAt` 是各来源真实同步时间，失败来源保留旧时间，不能用上传时间冒充。
 
 `scopesRevision` 是权限范围的单调版本（配对时从 1 开始）。`PUT device/scopes` 显式更新权限，

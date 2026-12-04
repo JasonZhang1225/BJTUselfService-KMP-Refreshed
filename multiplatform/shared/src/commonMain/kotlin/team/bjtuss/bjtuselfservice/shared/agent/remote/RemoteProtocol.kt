@@ -59,6 +59,8 @@ object RemoteErrorCode {
     const val SCOPE_DENIED = "scope_denied"
     const val MANUAL_SCHEMA_MISMATCH = "manual_schema_mismatch"
     const val MANUAL_STORAGE_UNAVAILABLE = "manual_storage_unavailable"
+    const val REVISION_CONFLICT = "revision_conflict"
+    const val MANUAL_NOT_FOUND = "manual_not_found"
 }
 
 @Serializable
@@ -130,10 +132,13 @@ data class RemoteManualAssignmentList(
     val schemaVersion: Int,
     val items: List<ManualAssignment>,
 ) {
-    init { require(items.map { it.id }.toSet().size == items.size) }
+    init { require(items.size <= 2_000 && items.map { it.id }.toSet().size == items.size) }
 }
 
-/** Owner-only request shape; paired devices only use the GET endpoint in G6a. */
+/** Non-secret request admission headers, distinct from the resource's row revision. */
+data class RemoteManualBinding(val accountBindingId: String, val scopesRevision: Long)
+
+/** Owner and scoped devices use the same resource envelope. */
 @Serializable
 data class RemoteManualAssignmentPut(
     val protocolVersion: Int = REMOTE_PROTOCOL_VERSION,

@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.agent.remote
 
+import team.bjtuss.bjtuselfservice.shared.runtime.AccountMutationLock
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountCommit
 import kotlin.math.min
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import team.bjtuss.bjtuselfservice.shared.agent.AGENT_PHYVLAB_CAPTCHA_REQUIRED
 import team.bjtuss.bjtuselfservice.shared.agent.AgentDetailException
+import team.bjtuss.bjtuselfservice.shared.data.home.HomeChangeFeedRepository
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.sync.RefreshReport
 import team.bjtuss.bjtuselfservice.shared.sync.RefreshStatus
@@ -64,6 +66,9 @@ interface RemoteRefreshExecutor {
 
     /** 当前登录账号；未登录返回 null。 */
     fun currentAccountScope(): String?
+
+    /** The active session's feed; the same instance that the home screen observes. */
+    fun manualAssignmentFeed(): HomeChangeFeedRepository? = null
 
     /** 执行一次全量刷新；未登录或会话未就绪返回 null。来源记为 scheduled/remote。 */
     suspend fun refreshAll(remote: Boolean): RefreshReport?
@@ -117,7 +122,41 @@ class RemoteAgentRunner(
     val status: StateFlow<RemoteAgentStatus> = statusState.asStateFlow()
 
     private val uploadMutex = Mutex()
+    private val bindingLock = AccountMutationLock()
+    private var bindingGeneration = 0L
     private val resultMutex = Mutex()
+
+    /**
+     * Runs a configuration change, then bumps the binding generation.
+     *
+     * The block must NOT run under [bindingLock]: its cache writes take the account lock, while
+     * [admitBinding] takes the account lock *before* [bindingLock]. Holding both in the opposite order
+     * deadlocks — a settings toggle on the UI thread could freeze against an in-flight upload cycle.
+     * Admission stays atomic because every block persists through the cache (account lock) before it
+     * publishes [configFlow], so no admission can interleave with a configuration change.
+     */
+    internal fun <T> changeConfiguration(block: () -> T): T {
+        val previous = configFlow.value
+        try {
+            return block()
+        } finally {
+            bindingLock.withLock { if (!configFlow.value.hasSameBinding(previous)) bindingGeneration++ }
+        }
+    }
+
+    private fun RemoteAgentConfig.hasSameBinding(other: RemoteAgentConfig): Boolean =
+        runnable == other.runnable && siteUrl == other.siteUrl && deviceId == other.deviceId &&
+            accountBindingId == other.accountBindingId && accountScope == other.accountScope &&
+            scopesRevision == other.scopesRevision && scopes == other.scopes
+
+    private suspend fun admitBinding(expected: RemoteAgentConfig, generation: Long, block: () -> Unit = {}): Boolean = accountCommit {
+        bindingLock.withLock {
+            if (generation != bindingGeneration || !expected.hasSameBinding(configFlow.value) ||
+                executor.currentAccountScope() != expected.accountScope) return@withLock false
+            block()
+            true
+        }
+    }
     /** 同一请求的新旧租约共用尚在执行的结果，不能各自访问学校。 */
     private val inFlightTasks = mutableMapOf<String, CompletableDeferred<RemoteStoredResult>>()
     /** 上传、轮询和错误记录并发改同一份持久状态：只能在锁内“读—改—写”各自的字段，不能整份覆盖。 */
@@ -233,8 +272,14 @@ class RemoteAgentRunner(
                 is RemoteUploadOutcome.Uploaded -> { failures = 0; nextAttempt = null }
                 is RemoteUploadOutcome.Skipped -> { nextAttempt = clock() + 30 }
                 is RemoteUploadOutcome.Failed -> {
-                    failures += 1
-                    nextAttempt = clock() + retryDelaySeconds(outcome.failure, failures, base = 30, max = config.uploadIntervalSeconds.toLong())
+                    if (outcome.failure.isManualUpgrade()) {
+                        // Legacy Sites still accept schema 2 snapshots; don't repeatedly refresh school data just to probe them.
+                        failures = 0
+                        nextAttempt = clock() + config.uploadIntervalSeconds
+                    } else {
+                        failures += 1
+                        nextAttempt = clock() + retryDelaySeconds(outcome.failure, failures, base = 30, max = config.uploadIntervalSeconds.toLong())
+                    }
                 }
             }
         }
@@ -284,23 +329,25 @@ class RemoteAgentRunner(
      */
     suspend fun runUploadCycle(refreshFirst: Boolean, remote: Boolean, report: RefreshReport? = null): RemoteUploadOutcome {
         val work = executor.currentAccountWork()
+        val (config, generation) = bindingLock.withLock { configFlow.value to bindingGeneration }
         return try {
-            work.inAccount { runUploadCycleInAccount(refreshFirst = refreshFirst, remote = remote, report = report) }
+            work.inAccount { runUploadCycleInAccount(config, generation, refreshFirst, remote, report) }
         } catch (cancelled: CancellationException) {
             if (work != null && !work.isActive && kotlin.coroutines.coroutineContext.isActive) RemoteUploadOutcome.Skipped("account_changed")
             else throw cancelled
         }
     }
 
-    private suspend fun runUploadCycleInAccount(refreshFirst: Boolean, remote: Boolean, report: RefreshReport? = null): RemoteUploadOutcome =
-        uploadMutex.withLock {
-            val config = configFlow.value
+    private suspend fun runUploadCycleInAccount(
+        config: RemoteAgentConfig, generation: Long, refreshFirst: Boolean, remote: Boolean, report: RefreshReport?,
+    ): RemoteUploadOutcome = uploadMutex.withLock {
             if (!config.runnable) return@withLock RemoteUploadOutcome.Skipped("disabled")
             val account = executor.currentAccountScope() ?: return@withLock RemoteUploadOutcome.Skipped("not_signed_in")
             if (account != config.accountScope) {
                 refreshPhase()
                 return@withLock RemoteUploadOutcome.Skipped("account_mismatch")
             }
+            if (!admitBinding(config, generation)) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
             val api = client() ?: return@withLock RemoteUploadOutcome.Skipped("not_paired")
             val now = clock()
             var lastStates = updateState { it.copy(lastUploadAttemptAt = now) }.lastSourceStates
@@ -356,17 +403,19 @@ class RemoteAgentRunner(
                 }
                 is RemoteCall.Ok -> Unit
             }
-            if (!bindingStillCurrent(config)) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
+            if (!admitBinding(config, generation)) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
             val outgoing = snapshot.copy(uploadedAt = clock())
-            when (val result = uploadSnapshot(api, outgoing)) {
+            val result = uploadSnapshot(api, outgoing)
+            if (!admitBinding(config, generation)) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
+            when (result) {
                 is RemoteCall.Ok -> {
-                    accountCommit { store.savePending(null) }
-                    accountCommit { store.saveBaseline(outgoing) }
+                    if (!admitBinding(config, generation) {
+                        store.savePending(null)
+                        store.saveBaseline(outgoing)
+                    }) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
                     val uploadedAt = clock()
-                    updateState { it.copy(lastUploadAt = uploadedAt, lastError = null) }
-                    statusState.update { it.copy(lastUploadAt = uploadedAt, lastError = null, lastSequence = snapshot.sequence) }
-                    syncAttachments(api, config.scopeSet)
-                    RemoteUploadOutcome.Uploaded(snapshot.sequence, result.value.duplicate)
+                    updateState { it.copy(lastUploadAt = uploadedAt) }
+                    statusState.update { it.copy(lastUploadAt = uploadedAt, lastSequence = snapshot.sequence) }
                 }
                 is RemoteCall.Failure -> {
                     // 旧快照永远传不上去：丢弃，下一轮生成新的。
@@ -375,9 +424,31 @@ class RemoteAgentRunner(
                         accountCommit { store.saveBaseline(null) }
                     }
                     handleTerminal(result)
-                    RemoteUploadOutcome.Failed(result)
+                    if (result.kind == RemoteFailureKind.UNAUTHORIZED || result.kind == RemoteFailureKind.PROTOCOL_MISMATCH) {
+                        return@withLock RemoteUploadOutcome.Failed(result)
+                    }
                 }
             }
+            val feed = executor.manualAssignmentFeed()?.takeIf { RemoteScope.ASSIGNMENTS in config.scopeSet }
+            val site = requireNotNull(config.siteUrl)
+            var matchesAccount = false
+            if (feed != null && !admitBinding(config, generation) {
+                matchesAccount = store.siteAccountMatches(site, account)
+                if (matchesAccount) store.pinSiteAccount(site, account)
+            }) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
+            val manual = if (feed == null) RemoteCall.Ok(Unit) else if (!matchesAccount) {
+                RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, RemoteErrorCode.BINDING_MISMATCH, "此 Site 已绑定其他学校账号")
+            } else syncRemoteManualAssignments(api, config, store.cache, feed) { block -> admitBinding(config, generation, block) }
+            if (manual == null || !admitBinding(config, generation)) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
+            if (manual is RemoteCall.Failure) {
+                // Missing manual endpoints/migration must not stop the original snapshot/instant-query protocol.
+                if (manual.isManualUpgrade()) recordError(describe(manual)) else handleTerminal(manual)
+            }
+            if (result is RemoteCall.Failure) return@withLock RemoteUploadOutcome.Failed(result)
+            check(result is RemoteCall.Ok)
+            if (manual !is RemoteCall.Failure) recordError(null)
+            if (manual !is RemoteCall.Failure || manual.kind != RemoteFailureKind.UNAUTHORIZED) syncAttachments(api, config.scopeSet)
+            if (manual is RemoteCall.Failure) RemoteUploadOutcome.Failed(manual) else RemoteUploadOutcome.Uploaded(snapshot.sequence, result.value.duplicate)
         }
 
     /**
@@ -617,7 +688,19 @@ class RemoteAgentRunner(
     private suspend fun currentCoroutineIsActive(): Boolean = kotlin.coroutines.coroutineContext.isActive
 
     companion object {
-        fun describe(failure: RemoteCall.Failure): String = when (failure.kind) {
+        private fun RemoteCall.Failure.isManualUpgrade(): Boolean = code in setOf(
+            MANUAL_ASSIGNMENT_UNSUPPORTED, RemoteErrorCode.MANUAL_STORAGE_UNAVAILABLE, RemoteErrorCode.MANUAL_SCHEMA_MISMATCH,
+        )
+
+        fun describe(failure: RemoteCall.Failure): String = when {
+            failure.isManualUpgrade() -> "手动作业同步需要更新服务端：请更新服务端并执行手动作业数据库迁移。"
+            failure.code == "manual_quota_reached" || failure.code == "manual_local_storage" -> failure.message ?: "无法同步手动作业。"
+            failure.code == RemoteErrorCode.REVISION_CONFLICT || failure.code == RemoteErrorCode.MANUAL_NOT_FOUND ->
+                "手动作业在 Site 上已变更，请重试同步。"
+            else -> describeGeneral(failure)
+        }
+
+        private fun describeGeneral(failure: RemoteCall.Failure): String = when (failure.kind) {
             RemoteFailureKind.UNAUTHORIZED -> "Site 拒绝了本机（设备已撤销或令牌失效），请重新配对。"
             RemoteFailureKind.FORBIDDEN -> "Site 拒绝访问（${failure.code ?: "forbidden"}）。若是私人 Site 的平台访问限制，请检查平台访问凭据。"
             RemoteFailureKind.PROTOCOL_MISMATCH -> "电脑端与 Site 模板的协议版本不一致，请更新到同一版本。"

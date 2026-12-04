@@ -16,8 +16,11 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 
 private const val MANUAL_ASSIGNMENTS_PATH = "/api/v1/device/manual-assignments"
+
+internal const val MANUAL_ASSIGNMENT_UNSUPPORTED = "manual_endpoint_unsupported"
 
 private fun manualAssignmentUpgrade(code: String? = null) = RemoteCall.Failure(
     RemoteFailureKind.PROTOCOL_MISMATCH, code ?: RemoteErrorCode.MANUAL_SCHEMA_MISMATCH, "请更新服务端",
@@ -67,7 +70,12 @@ interface RemoteSiteClient {
     /** 旧模板没有这个接口：返回失败，调用方改传全量。 */
     suspend fun patchSnapshot(patch: RemoteSnapshotPatch): RemoteCall<RemoteSnapshotAck> =
         RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
-    suspend fun getManualAssignments(): RemoteCall<RemoteManualAssignmentList> = manualAssignmentUpgrade("unsupported")
+    suspend fun getManualAssignments(binding: RemoteManualBinding? = null): RemoteCall<RemoteManualAssignmentList> =
+        manualAssignmentUpgrade(MANUAL_ASSIGNMENT_UNSUPPORTED)
+    suspend fun putManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentPut): RemoteCall<ManualAssignment> =
+        manualAssignmentUpgrade(MANUAL_ASSIGNMENT_UNSUPPORTED)
+    suspend fun deleteManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentDelete): RemoteCall<ManualAssignment> =
+        manualAssignmentUpgrade(MANUAL_ASSIGNMENT_UNSUPPORTED)
     suspend fun listAttachments(): RemoteCall<RemoteAttachmentList> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
     suspend fun putAttachment(meta: RemoteAttachmentMeta): RemoteCall<Unit> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
     suspend fun putAttachmentChunk(key: String, index: Int, bytes: ByteArray): RemoteCall<Unit> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
@@ -103,15 +111,18 @@ class KtorRemoteSiteClient(
     override suspend fun patchSnapshot(patch: RemoteSnapshotPatch) =
         call(HttpMethod.Patch, "/api/v1/device/snapshot", patch, RemoteSnapshotPatch.serializer(), RemoteSnapshotAck.serializer())
 
-    override suspend fun getManualAssignments(): RemoteCall<RemoteManualAssignmentList> = when (
-        val result = call(HttpMethod.Get, MANUAL_ASSIGNMENTS_PATH, "", String.serializer(), JsonObject.serializer(), raw = true)
+    override suspend fun getManualAssignments(binding: RemoteManualBinding?): RemoteCall<RemoteManualAssignmentList> = when (
+        val result = call(HttpMethod.Get, MANUAL_ASSIGNMENTS_PATH, "", String.serializer(), JsonObject.serializer(), raw = true, manualBinding = binding)
     ) {
-        is RemoteCall.Failure -> if (result.kind == RemoteFailureKind.PROTOCOL_MISMATCH ||
-            result.code in setOf(RemoteErrorCode.MANUAL_STORAGE_UNAVAILABLE, RemoteErrorCode.MANUAL_SCHEMA_MISMATCH)) {
-            manualAssignmentUpgrade(result.code)
-        } else result
+        is RemoteCall.Failure -> result
         is RemoteCall.Ok -> decodeRemoteManualAssignments(result.value)
     }
+
+    override suspend fun putManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentPut) =
+        call(HttpMethod.Put, MANUAL_ASSIGNMENTS_PATH, request, RemoteManualAssignmentPut.serializer(), ManualAssignment.serializer(), manualBinding = binding)
+
+    override suspend fun deleteManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentDelete) =
+        call(HttpMethod.Delete, MANUAL_ASSIGNMENTS_PATH, request, RemoteManualAssignmentDelete.serializer(), ManualAssignment.serializer(), manualBinding = binding)
 
     override suspend fun listAttachments() =
         call(HttpMethod.Get, "/api/v1/device/attachments", "", String.serializer(), RemoteAttachmentList.serializer(), raw = true)
@@ -163,6 +174,7 @@ class KtorRemoteSiteClient(
         device: Boolean = true,
         raw: Boolean = false,
         binary: ByteArray? = null,
+        manualBinding: RemoteManualBinding? = null,
     ): RemoteCall<R> {
         val token = if (device) deviceToken() ?: return RemoteCall.Failure(RemoteFailureKind.UNAUTHORIZED, "no_token", "尚未配对") else null
         val access = platformAccess()
@@ -172,9 +184,15 @@ class KtorRemoteSiteClient(
                 header("X-BJTU-Protocol", REMOTE_PROTOCOL_VERSION.toString())
                 if (token != null) header("Authorization", "Bearer $token")
                 if (access != null) header("OAI-Sites-Authorization", remotePlatformAuthorization(access))
+                if (manualBinding != null) {
+                    header("X-BJTU-Account-Binding", manualBinding.accountBindingId)
+                    header("X-BJTU-Scopes-Revision", manualBinding.scopesRevision.toString())
+                }
                 val text = if (raw) body as String else remoteJson.encodeToString(bodySerializer, body)
                 if (binary != null) setBody(ByteArrayContent(binary, ContentType.Application.OctetStream))
-                else if (method != HttpMethod.Get && method != HttpMethod.Delete) setBody(TextContent(text, ContentType.Application.Json))
+                else if (method != HttpMethod.Get && (method != HttpMethod.Delete || path == MANUAL_ASSIGNMENTS_PATH)) {
+                    setBody(TextContent(text, ContentType.Application.Json))
+                }
             }
             val status = response.status.value
             val text = response.bodyAsText()
@@ -189,8 +207,13 @@ class KtorRemoteSiteClient(
                 return RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, "platform_auth_required",
                     "本站连接授权无效，请登录 Site 重新生成并复制完整配对信息。")
             }
-            if (path == MANUAL_ASSIGNMENTS_PATH && status in listOf(404, 405)) {
-                return manualAssignmentUpgrade(error?.code ?: "unsupported")
+            if (path == MANUAL_ASSIGNMENTS_PATH) {
+                if (status == 405 || (status == 404 && error?.code != RemoteErrorCode.MANUAL_NOT_FOUND)) {
+                    return manualAssignmentUpgrade(MANUAL_ASSIGNMENT_UNSUPPORTED)
+                }
+                if (status == 426 || error?.code in setOf(RemoteErrorCode.MANUAL_SCHEMA_MISMATCH, RemoteErrorCode.MANUAL_STORAGE_UNAVAILABLE)) {
+                    return manualAssignmentUpgrade(error?.code?.takeUnless { it == RemoteErrorCode.PROTOCOL_MISMATCH })
+                }
             }
             val kind = when (status) {
                 401 -> RemoteFailureKind.UNAUTHORIZED

@@ -117,7 +117,7 @@ data class RemoteStoredResult(
 )
 
 /** 设置与状态都存在本机加密缓存里（与业务缓存同一密钥），退出“清除全部离线数据”时一并删除。 */
-class RemoteAgentStore(private val cache: CacheStore) {
+class RemoteAgentStore(internal val cache: CacheStore) {
     private fun read(key: String): String? = runCatching { cache.metadata(REMOTE_METADATA_SCOPE, key) }.getOrNull()?.takeIf(String::isNotBlank)
     private fun write(key: String, value: String) {
         cache.putMetadata(REMOTE_METADATA_SCOPE, key, value)
@@ -128,6 +128,11 @@ class RemoteAgentStore(private val cache: CacheStore) {
         ?.normalized() ?: RemoteAgentConfig()
 
     fun saveConfig(config: RemoteAgentConfig) = write(CONFIG_KEY, remoteJson.encodeToString(RemoteAgentConfig.serializer(), config.normalized()))
+
+    // A local pin survives unpairing. The Site itself is owner-private and has one shared resource, not one namespace per MIS account.
+    internal fun siteAccountMatches(site: String, account: String): Boolean = read("manual_site_account_v1:$site").let { it == null || it == account }
+
+    internal fun pinSiteAccount(site: String, account: String) = write("manual_site_account_v1:$site", account)
 
     fun loadState(): RemoteAgentPersistedState = read(STATE_KEY)
         ?.let { runCatching { remoteJson.decodeFromString(RemoteAgentPersistedState.serializer(), it) }.getOrNull() }

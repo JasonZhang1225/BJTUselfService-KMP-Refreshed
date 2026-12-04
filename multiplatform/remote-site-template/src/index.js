@@ -145,9 +145,20 @@ export async function handle(request, env, options = {}) {
     }
     if (path.startsWith("/api/v1/device/")) {
       const device = await service.authenticateDevice(request.headers.get("authorization"), request.headers.get("x-bjtu-protocol"));
-      if (path === "/api/v1/device/manual-assignments" && method === "GET") {
+      if (path === "/api/v1/device/manual-assignments" && ["GET", "PUT", "DELETE"].includes(method)) {
         requireProtocol(Number(request.headers.get("x-bjtu-protocol")));
-        return json(200, await service.listManualAssignments(device));
+        // New clients pin the request to the configuration that queued it, even if credentials were replaced in flight.
+        const binding = request.headers.get("x-bjtu-account-binding");
+        if (binding !== null && binding !== device.account_binding_id) {
+          throw new ProtocolError(403, "binding_mismatch", "设备绑定已变更，请重试");
+        }
+        const revision = request.headers.get("x-bjtu-scopes-revision");
+        if (revision !== null && revision !== String(device.scopes_revision)) {
+          throw new ProtocolError(403, "scope_denied", "设备授权已变更，请重试");
+        }
+        if (method === "GET") return json(200, await service.listManualAssignments(device));
+        const { body } = await readBody(request, LIMITS.requestBytes);
+        return json(200, method === "PUT" ? await service.putManualAssignment(body, device) : await service.deleteManualAssignment(body, device));
       }
       if (path === "/api/v1/device/snapshot" && method === "PUT") {
         const { body, size } = await readBody(request, LIMITS.snapshotBytes);

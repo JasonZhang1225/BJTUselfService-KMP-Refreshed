@@ -98,6 +98,16 @@ function manualItem(row) {
 }
 
 const manualRevisionConflict = () => new ProtocolError(409, "revision_conflict", "手动作业修订已变化，请重新读取后处理冲突");
+const manualDeviceFilter = `d.device_id = ? AND d.account_binding_id = ? AND d.scopes_revision = ? AND d.revoked_at IS NULL
+  AND EXISTS (SELECT 1 FROM json_each(d.scopes_json) WHERE value = 'assignments')`;
+const manualDeviceWriteGuard = `AND EXISTS (SELECT 1 FROM devices d WHERE ${manualDeviceFilter})`;
+const manualDeviceArgs = device => [device.device_id, device.account_binding_id, device.scopes_revision];
+
+function requireManualScope(device) {
+  if (device && !parseJson(device.scopes_json, []).includes("assignments")) {
+    throw new ProtocolError(403, "scope_denied", "设备未获得作业范围授权");
+  }
+}
 
 export class RemoteService {
   /**
@@ -240,7 +250,7 @@ export class RemoteService {
     return this.putSnapshot(device, merged, new TextEncoder().encode(text).length);
   }
 
-  // ---------- 手动作业：独立于快照，只有 owner 可以写 ----------
+  // ---------- 手动作业：独立于快照，owner 与获授权的设备共用修订 CAS ----------
 
   async manualStorageReady(required = true) {
     const row = await this.q("SELECT value FROM template_meta WHERE key = 'manual_assignment_schema'").first();
@@ -255,29 +265,35 @@ export class RemoteService {
     return ((await this.q(sql).all()).results ?? []).map(manualItem);
   }
 
+  async manualDeviceRows(device, id = null) {
+    // A LEFT JOIN distinguishes an empty resource from a revoked/outdated authorization.
+    const join = id === null ? '1 = 1' : 'm.id = ?';
+    const { results } = await this.q(`SELECT m.* FROM devices d LEFT JOIN manual_assignments m ON ${join}
+      WHERE ${manualDeviceFilter} ORDER BY m.id`, ...(id === null ? [] : [id]), ...manualDeviceArgs(device)).all();
+    if (!results?.length) {
+      const live = await this.q("SELECT device_id FROM devices WHERE device_id = ? AND revoked_at IS NULL", device.device_id).first();
+      if (!live) throw new ProtocolError(401, "unauthorized", "设备令牌无效或已撤销，请重新配对");
+      throw new ProtocolError(403, "scope_denied", "设备授权已变更，请重试");
+    }
+    return results.filter(row => row.id != null);
+  }
+
   async listManualAssignments(device = null) {
-    if (device && !parseJson(device.scopes_json, []).includes("assignments")) {
-      throw new ProtocolError(403, "scope_denied", "设备未获得作业范围授权");
-    }
+    requireManualScope(device);
     await this.manualStorageReady();
-    let items;
-    if (device) {
-      // Check the authorization generation in the same read as the data (including an empty list).
-      const { results } = await this.q(`SELECT m.* FROM devices d LEFT JOIN manual_assignments m ON 1 = 1
-        WHERE d.device_id = ? AND d.revoked_at IS NULL AND d.scopes_revision = ? ORDER BY m.id`,
-        device.device_id, device.scopes_revision).all();
-      if (!results?.length) throw new ProtocolError(403, "scope_denied", "设备授权已变更，请重试");
-      items = results.filter(row => row.id != null).map(manualItem);
-    } else {
-      items = await this.manualItems(true);
-    }
+    const items = device ? (await this.manualDeviceRows(device)).map(manualItem) : await this.manualItems(true);
     return { protocolVersion: PROTOCOL_VERSION, schemaVersion: MANUAL_ASSIGNMENT_SCHEMA_VERSION, items };
   }
 
-  async putManualAssignment(body) {
+  async findManualAssignment(id, device) {
+    return device ? (await this.manualDeviceRows(device, id))[0] : this.q("SELECT * FROM manual_assignments WHERE id = ?", id).first();
+  }
+
+  async putManualAssignment(body, device = null) {
+    requireManualScope(device);
     const { baseRevision, item } = validateManualAssignmentPut(body);
     await this.manualStorageReady();
-    const current = await this.q("SELECT * FROM manual_assignments WHERE id = ?", item.id).first();
+    const current = await this.findManualAssignment(item.id, device);
     if (current?.revision === item.revision) {
       if (Object.entries(manualItem(current)).every(([key, value]) => item[key] === value)) return manualItem(current);
       throw manualRevisionConflict();
@@ -286,27 +302,32 @@ export class RemoteService {
     if (current && current.created_at !== item.createdAt) throw bad("bad_request", "createdAt 不能更改");
 
     const fields = [item.courseId, item.courseName, item.title, item.project, item.dueEpoch, item.updatedAt, item.revision];
+    const guard = device ? manualDeviceWriteGuard : "";
+    const args = device ? manualDeviceArgs(device) : [];
     const row = current ? await this.q(`UPDATE manual_assignments SET course_id = ?, course_name = ?, title = ?, project = ?,
-      due_epoch = ?, updated_at = ?, revision = ? WHERE id = ? AND revision = ? AND deleted = 0 RETURNING *`,
-      ...fields, item.id, baseRevision).first() : await this.q(`INSERT OR IGNORE INTO manual_assignments
+      due_epoch = ?, updated_at = ?, revision = ? WHERE id = ? AND revision = ? AND deleted = 0 ${guard} RETURNING *`,
+      ...fields, item.id, baseRevision, ...args).first() : await this.q(`INSERT OR IGNORE INTO manual_assignments
       (course_id, course_name, title, project, due_epoch, updated_at, revision, id, created_at, deleted)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0 WHERE (SELECT count(*) FROM manual_assignments) < ? RETURNING *`,
-      ...fields, item.id, item.createdAt, LIMITS.manualAssignmentRows).first();
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0 WHERE (SELECT count(*) FROM manual_assignments) < ? ${guard} RETURNING *`,
+      ...fields, item.id, item.createdAt, LIMITS.manualAssignmentRows, ...args).first();
     if (row) return manualItem(row);
-    // Concurrent retry of the same write may have won between the read and CAS.
-    const latest = await this.q("SELECT * FROM manual_assignments WHERE id = ?", item.id).first();
+    // Concurrent retry of the same write may have won between the read and CAS. Recheck authorization as well.
+    const latest = await this.findManualAssignment(item.id, device);
     if (latest && Object.entries(manualItem(latest)).every(([key, value]) => item[key] === value)) return manualItem(latest);
     if (!current && !latest) throw new ProtocolError(409, "manual_quota_reached", "手动作业达到存储上限（含已删除记录）");
     throw manualRevisionConflict();
   }
 
-  async deleteManualAssignment(body) {
+  async deleteManualAssignment(body, device = null) {
+    requireManualScope(device);
     const { id, baseRevision, revision } = validateManualAssignmentDelete(body);
     await this.manualStorageReady();
+    const guard = device ? manualDeviceWriteGuard : "";
+    const args = device ? manualDeviceArgs(device) : [];
     const row = await this.q(`UPDATE manual_assignments SET deleted = 1, revision = ?, updated_at = MAX(updated_at, ?)
-      WHERE id = ? AND revision = ? AND deleted = 0 RETURNING *`, revision, this.now(), id, baseRevision).first();
+      WHERE id = ? AND revision = ? AND deleted = 0 ${guard} RETURNING *`, revision, this.now(), id, baseRevision, ...args).first();
     if (row) return manualItem(row);
-    const latest = await this.q("SELECT * FROM manual_assignments WHERE id = ?", id).first();
+    const latest = await this.findManualAssignment(id, device);
     if (latest?.revision === revision && latest.deleted === 1) return manualItem(latest);
     if (!latest) throw new ProtocolError(404, "manual_not_found", "手动作业不存在");
     throw manualRevisionConflict();
