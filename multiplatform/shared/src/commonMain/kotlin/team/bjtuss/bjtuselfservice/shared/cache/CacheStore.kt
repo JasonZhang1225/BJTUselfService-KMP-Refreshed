@@ -80,6 +80,19 @@ data class CacheStoreHandle(
 class CacheDatabaseOpenException(cause: Throwable) :
     IllegalStateException("无法打开本地缓存数据库。", cause)
 
+data class CacheStorageAccount(
+    val accountScope: String,
+    val bytes: Long,
+    val clearableBytes: Long,
+    val assignmentDetailBytes: Long,
+)
+
+data class CacheStorageSnapshot(
+    val accounts: Map<String, CacheStorageAccount>,
+    val remoteAgentBytes: Long,
+    val remoteAgentEntries: Int,
+)
+
 /**
  * 普通业务缓存。不得向这里写入密码、Cookie、CSRF、CAPTCHA 或可复用会话。
  */
@@ -571,6 +584,102 @@ class CacheStore(
 
     fun accountScopes(): Set<String> = queries.selectAllAccountScopes().executeAsList()
         .map(protector::unprotect).filter { it.isNotBlank() && it != "remote-agent" }.toSet()
+
+    /**
+     * 按账号统计数据库记录的逻辑字节数。SQLite 页、索引与空闲页由调用方单独展示，
+     * 避免把共享数据库文件大小重复计入每个账号。
+     */
+    fun storageSnapshot(): CacheStorageSnapshot {
+        data class MutableAccount(
+            var bytes: Long = 0L,
+            var clearableBytes: Long = 0L,
+            var assignmentDetailBytes: Long = 0L,
+        )
+        val accounts = mutableMapOf<String, MutableAccount>()
+        fun account(scope: String) = accounts.getOrPut(scope) { MutableAccount() }
+
+        fun sumTable(table: String, columns: List<String>, clearable: Boolean) {
+            val expression = columns.joinToString(" + ") { "COALESCE(length(CAST($it AS BLOB)), 0)" }
+            val sql = "SELECT account_scope, COALESCE(SUM($expression), 0) FROM $table GROUP BY account_scope"
+            driver.executeQuery(
+                identifier = null,
+                sql = sql,
+                mapper = { cursor ->
+                    val rows = buildList {
+                        while (cursor.next().value) {
+                            val scope = protector.unprotect(cursor.getString(0).orEmpty())
+                            val bytes = cursor.getLong(1) ?: 0L
+                            add(scope to bytes)
+                        }
+                    }
+                    QueryResult.Value(rows)
+                },
+                parameters = 0,
+                binders = null,
+            ).value.forEach { (storedScope, bytes) ->
+                val entry = account(storedScope)
+                entry.bytes += bytes
+                if (clearable) entry.clearableBytes += bytes
+            }
+        }
+
+        sumTable("grade_cache", listOf("course_name", "course_teacher", "course_score", "course_credits", "course_year", "semester", "detail"), true)
+        sumTable("course_cache", listOf("course_id", "course_name", "course_teacher", "course_location_index", "course_time", "course_place", "is_current_semester"), true)
+        sumTable("exam_cache", listOf("exam_type", "course_name", "exam_time_and_place", "exam_status", "detail"), true)
+        sumTable("homework_cache", listOf(
+            "up_id", "id_sn_id", "score", "user_id", "course_id", "course_name", "title", "content", "create_date",
+            "end_time", "open_date", "status", "submit_count", "all_count", "sub_status", "score_id", "homework_type",
+        ), true)
+        sumTable("grade_selection_cache", listOf(
+            "course_name", "course_teacher", "course_year", "semester", "last_known_score", "last_known_credits", "occurrence",
+        ), false)
+        sumTable("program_course_type_cache", listOf("course_id", "course_type"), true)
+
+        var remoteBytes = 0L
+        var remoteEntries = 0
+        driver.executeQuery(
+            identifier = null,
+            sql = "SELECT account_scope, cache_key, length(CAST(value AS BLOB)) FROM cache_metadata",
+            mapper = { cursor ->
+                val rows = buildList {
+                    while (cursor.next().value) {
+                        add(Triple(cursor.getString(0).orEmpty(), cursor.getString(1).orEmpty(), cursor.getLong(2) ?: 0L))
+                    }
+                }
+                QueryResult.Value(rows)
+            },
+            parameters = 0,
+            binders = null,
+        ).value.forEach { (storedScope, storedKey, bytes) ->
+            val scope = protector.unprotect(storedScope)
+            val key = protector.unprotect(storedKey)
+            if (scope == "remote-agent") {
+                remoteBytes += bytes
+                remoteEntries++
+            } else if (isAssignmentDetailCacheMetadata(key)) {
+                account(scope).assignmentDetailBytes += bytes
+            } else {
+                val entry = account(scope)
+                entry.bytes += bytes
+                if (isRefetchableAccountMetadata(key)) entry.clearableBytes += bytes
+            }
+        }
+        return CacheStorageSnapshot(
+            accounts = accounts.mapValues { (scope, value) ->
+                CacheStorageAccount(scope, value.bytes, value.clearableBytes, value.assignmentDetailBytes)
+            },
+            remoteAgentBytes = remoteBytes,
+            remoteAgentEntries = remoteEntries,
+        )
+    }
+
+    /** 只清除作业详情与附件元数据，不触碰本地完成标记、筛选或其它账号。 */
+    fun clearAssignmentDetailCache(accountScope: String) = mutate {
+        val scope = protectedAccountScope(accountScope)
+        val keys = queries.selectMetadataKeysByAccount(scope).executeAsList()
+            .filter { isAssignmentDetailCacheMetadata(protector.unprotect(it)) }
+        queries.transaction { keys.forEach { key -> queries.deleteMetadata(scope, key) } }
+    }
 
     /** Legacy database-only exit cleanup; not the complete account cleanup contract. */
     fun clearAccount(accountScope: String) = mutate { clearAccountInAccount(accountScope = accountScope) }

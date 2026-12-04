@@ -317,6 +317,7 @@ fun SettingsWorkspace(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("本地数据与会话", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                StorageMaintenanceSection(model, state)
                 when (state.cacheAction) {
                     OfflineCacheActionState.Clearing -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     OfflineCacheActionState.Cleared ->
