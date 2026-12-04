@@ -12,10 +12,14 @@
 | [`agent/`](agent/) | AI 助手（本机 CLI / Skill 与私人远程 Site / MCP）现行契约与搭建指南 | `agent-query-contract.md` 与 `multiplatform/remote-site-template/agent-query-contract.md` 保持一致 |
 | [`build/`](build/) | 构建、打包与分发机制说明（macOS SDK 启动器、双更新源、Gitee 镜像） | 随打包脚本与工作流演进更新 |
 | [`security/`](security/) | 安全审计报告、修复汇总与真机核验记录 | 按日期归档备查；由根 `README.md` 引用 |
-| [`archive/`](archive/) | 已收口阶段的历史文档存档（KMP 迁移 M0–M17、阶段性计划、回放验收、交接记录与代码质量审计） | 只读历史参考，不代表当前状态（含 `archive/migration/`、`archive/agent/`、`archive/playback/`、`archive/plans/`、`archive/refactor/`） |
+| [`plans/`](plans/) | 现行计划与待办看板（2.0.4 待办与待验收、外观改造规格） | 只保留**未完成**的工作；做完即删或移入 `archive/`，不写进度与验证结果 |
+| [`archive/`](archive/) | 已收口阶段的历史文档存档（KMP 迁移 M0–M17、阶段性计划、回放验收、交接记录、代码质量审计与 2.0.4-Alpha 规划） | 只读历史参考，不代表当前状态（含 `archive/migration/`、`archive/agent/`、`archive/playback/`、`archive/plans/`、`archive/refactor/`、`archive/2.0.4-alpha/`） |
 
 ## 常用现行文档
 
+- **2.0.4 开发**
+  - [`plans/2.0.4-pending.md`](plans/2.0.4-pending.md)：待解决问题、待验收板块与后续 Wave 安排（**唯一看板**）。
+  - [`plans/2.0.4-appearance-plan.md`](plans/2.0.4-appearance-plan.md)：外观页改造评估与实现要点。
 - **AI 助手与远程 Site**
   - [`agent/agent-query-contract.md`](agent/agent-query-contract.md)：本机 `bjtu` CLI 与远程 MCP 工具共用的查询参数、返回结构与快照 schema。
   - [`agent/remote-setup.md`](agent/remote-setup.md)：Windows 本地开发预览、一句话创建私人 Site 与多设备配对说明。
