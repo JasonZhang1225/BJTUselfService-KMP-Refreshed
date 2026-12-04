@@ -21,8 +21,9 @@
 - 验证：`remote-site-template` `npm test` 86/86；`:shared:desktopTest --tests "*AppUpdateCheckerTest*" --tests "*SecurityReleaseConfigTest*" --tests "*MobileRemoteAgentTest*"` 21 项 0 失败；`plutil -lint` 两个 plist 通过。未跑全量 `desktopTest`、Android/iOS/macOS 构建（本机只有 JDK 25/11，无 21）。
 - 规划文档：`docs/plans/2.0.4-alpha-plan.md`（总规划）与 `docs/plans/2.0.4-g1…g6-*.md`（各组）。用户已拍板：回放手机端做 B站式体验、电脑端继续浏览器播放、优先复刻项目现有播放器；配色 Android 必做（壁纸取色 + 莫奈色卡）、其他平台能加就加；手动作业要截止时间/编辑删除/首页提醒/冲突副本 `-1` `-2`/旧版可不兼容/失败提示「请更新服务端」/本轮不做附件；Cloud 端由 GPT Sites 认证、成绩邮箱按授权范围显示；空间扫描显示「其他账号」、不含导出文件；多分支 PR → `feat/2.0.4-alpha` → 一次性合入 `main`；本轮保持 Alpha。
 - 分组结论：可并行的是文件面不重叠的组；G6 必须拆 G6a 协议与存储（先评审）/ G6b 本地 UI / G6c 云同步；G3 与 G6a 共享 `CacheStore.kt`，按分区约定（外观字段 vs 手动作业表）合并。
-- Wave 1：G1 实验 UI（codex gpt-6-luna xhigh，本地外观验证，不开模拟器）、G5 Cloud 复刻（pi minimax-m4 xhigh，本地浏览器验证）、G4 回放播放器调研（codex gpt-6.2-sol high，已完成，文档已提交到 `docs/2.0.4-g4-player-research` `5301b71f`）。
-- Wave 2（已启动 G4）：G4 实现（codex gpt-6.2-sol high，工作树 `.artifacts/tree/pi/2.0.4-g4-player`）。已拍板范围：扩展现有播放器（不引入 Media3 / AVPlayer）；首批含横滑预览跳转、长按 2×/3×、双击暂停、按钮全屏、进度条时间预览、全屏上下滑亮度/音量、跨次续播、「播放手势」开关与回退开关；桌面浏览器播放页长按方向右键快进（短按仍 ±15 秒）；不做画中画与锁屏后台音频；手势参数集中可调。G2 空间扫描清理尚未指派模型。
+- Wave 1：G1 实验 UI（codex gpt-6-luna xhigh，本地外观验证，不开模拟器，进行中）、G5 Cloud 复刻（pi minimax-m4 xhigh，**已完成**，已提交到 `feat/2.0.4-g5-cloud-replica` `da54f4b6`；`npm test` 97/97）、G4 回放播放器调研（codex gpt-6.2-sol high，已完成，文档已提交到 `docs/2.0.4-g4-player-research` `5301b71f`）。
+- G5 未验证边界：未在真实 GPT Sites owner-private 环境部署、未用真实账号数据、仅 Chromium 预览看过（Safari/Firefox、文字放大、读屏未逐一验证）；本地服务已停，遗留一个失效预览标签页。
+- Wave 2（进行中）：G4 实现（codex gpt-6.2-sol high，工作树 `.artifacts/tree/pi/2.0.4-g4-player`）与 G2 空间扫描清理（pi step-5 xhigh，工作树 `.artifacts/tree/pi/2.0.4-g2-storage-scan`）。G4 已拍板范围：扩展现有播放器（不引入 Media3 / AVPlayer）；首批含横滑预览跳转、长按 2×/3×、双击暂停、按钮全屏、进度条时间预览、全屏上下滑亮度/音量、跨次续播、「播放手势」开关与回退开关；桌面浏览器播放页长按方向右键快进（短按仍 ±15 秒）；不做画中画与锁屏后台音频；手势参数集中可调。
 - 剩余待确认：G3 色卡数量与命名、G6「项目」字段含义、发版形态（当前保持 Alpha）。
 
 ### 0. 物理在线验证码静默打卡与手动兜底（2026-12-02，未提交）
