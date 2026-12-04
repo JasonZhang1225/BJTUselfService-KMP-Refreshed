@@ -62,7 +62,8 @@ function localParts(epoch) {
   return { date: d.toISOString().slice(0, 10), hour: d.getUTCHours(), minute: d.getUTCMinutes() };
 }
 function todayOf(now) { return localParts(now).date; }
-function clockText(epoch) {
+/** 展示层（数据总览页面）复用：北京时间日期时间文案。 */
+export function clockText(epoch) {
   const t = localParts(epoch);
   return `${t.date}（${weekdayName(t.date)}）${pad2(t.hour)}:${pad2(t.minute)}`;
 }
@@ -81,7 +82,8 @@ export function remainingText(seconds) {
   return `还剩 ${minutes} 分钟`;
 }
 
-function ageText(seconds) {
+/** 展示层（数据总览页面）复用：相对时间文案。 */
+export function ageText(seconds) {
   const minutes = Math.trunc(seconds / 60);
   if (minutes < 1) return "刚刚";
   if (minutes < 60) return `${minutes} 分钟前`;
