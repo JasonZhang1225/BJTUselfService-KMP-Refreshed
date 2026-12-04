@@ -266,7 +266,18 @@ class RemoteManualAssignmentSyncTest {
         val delete = fixture.getValue("delete").jsonObject
         assertEquals(delete, remoteJson.encodeToJsonElement(RemoteManualAssignmentDelete.serializer(), RemoteManualAssignmentDelete(
             id = text(delete, "id"), baseRevision = text(delete, "baseRevision"), revision = text(delete, "revision"))).jsonObject)
-        val binding = fixture.getValue("device").jsonObject.getValue("binding").jsonObject
+        val device = fixture.getValue("device").jsonObject
+        // 「其他」作业（courseId = -1、空课程名）必须两端无损往返：Site 已接受，Kotlin 模型也必须能解码并原样回写。
+        val devicePut = device.getValue("put").jsonObject
+        val deviceItem = remoteJson.decodeFromJsonElement(ManualAssignment.serializer(), devicePut.getValue("item"))
+        assertEquals(-1, deviceItem.courseId)
+        assertEquals("", deviceItem.courseName)
+        assertEquals(devicePut, remoteJson.encodeToJsonElement(RemoteManualAssignmentPut.serializer(), RemoteManualAssignmentPut(
+            baseRevision = null, item = deviceItem)).jsonObject)
+        val deviceDelete = device.getValue("delete").jsonObject
+        assertEquals(deviceDelete, remoteJson.encodeToJsonElement(RemoteManualAssignmentDelete.serializer(), RemoteManualAssignmentDelete(
+            id = text(deviceDelete, "id"), baseRevision = text(deviceDelete, "baseRevision"), revision = text(deviceDelete, "revision"))).jsonObject)
+        val binding = device.getValue("binding").jsonObject
         assertEquals("bind_exampleAccount01", text(binding, "accountBindingId"))
         assertEquals("1", text(binding, "scopesRevision"))
         // Both are non-secret admission headers; the Site rejects a request from a replaced binding or scope generation.

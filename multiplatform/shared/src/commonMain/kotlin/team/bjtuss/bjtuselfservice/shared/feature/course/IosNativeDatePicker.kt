@@ -24,7 +24,7 @@ internal expect fun IosCompactDatePicker(
     modifier: Modifier = Modifier,
 )
 
-/** UIKit's compact date/time control, always presenting the school time zone. */
+/** UIKit's compact date/time control: picks in the device time zone and reports an absolute epoch. */
 @Composable
 internal expect fun IosCompactSchoolDateTimePicker(
     selectedEpoch: Long,
