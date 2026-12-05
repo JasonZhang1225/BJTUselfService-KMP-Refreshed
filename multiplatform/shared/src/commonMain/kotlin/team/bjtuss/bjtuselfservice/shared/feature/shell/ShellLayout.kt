@@ -20,16 +20,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,9 +47,20 @@ import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
 import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 
+/**
+ * 宽屏 / 桌面路由切换：纯淡入淡出，无缩放、无位移。
+ *
+ * 时长对照 FlClash `plugins/prism_ui/lib/motion.dart:7 fadeTabDuration = 220ms`（easeInOut）
+ * 与 `fade_through.dart:44 PageTransitionSwitcher` 默认 300ms，取两者之间的 280ms。
+ * 原来的 180ms 收得太快，用户反馈短窗口（13–14 寸）看不过来。减少动效时仍为 120ms 线性淡变。
+ */
+internal const val WideRouteFadeMillis = 280
+internal const val WideRouteReducedFadeMillis = 120
+
 internal fun wideRouteTransition(reduceMotion: Boolean): ContentTransform {
-    val timing = if (reduceMotion) tween<Float>(120, easing = LinearEasing)
-        else tween<Float>(180, easing = FastOutSlowInEasing)
+    val timing =
+        if (reduceMotion) tween<Float>(WideRouteReducedFadeMillis, easing = LinearEasing)
+        else tween<Float>(WideRouteFadeMillis, easing = FastOutSlowInEasing)
     return ContentTransform(fadeIn(timing), fadeOut(timing), sizeTransform = null)
 }
 
@@ -106,10 +114,10 @@ internal fun ShellLayout(ui: ShellUi) {
     } else if (navigator.windowClass == WindowClass.Expanded) {
         val reduceMotion = LocalReduceMotion.current
         var sidebarExpanded by rememberSaveable { mutableStateOf(true) }
-        Row(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.topSystemBars).padding(18.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
+        // 照抄 FlClash `app_manager.dart:AppSidebarContainer` + `home.dart:_HomeShell`：
+        // 整窗 Row 四边贴齐窗口（`Modifier.fillMaxSize()`，不再有 18.dp 外框与大间距），
+        // 侧栏是通高导航轨（上/下/左贴边，右缘 0.5.dp 分隔线），系统安全区只由内部消费一次。
+        Row(modifier = Modifier.fillMaxSize()) {
             AppSidebar(
                 profile = profile,
                 section = section,
@@ -277,10 +285,17 @@ internal fun ShellLayout(ui: ShellUi) {
         // 紧凑端一级 tab 显示底栏；更多子页与详情路由隐藏。底栏在 NavDisplay 外，tab 切换不重建。
         // 是否出现只读壳层那一条判断，避免绘制与净空各判一次而错位。
         val showsCompactBottomBar = ui.showsCompactBottomBar
+        // 紧凑端非 iOS 底栏一级 Tab 互切方向（+1 向右切页、-1 向左切页），对齐 FlClash `_HomePageView` 横向滑动。
+        var compactTabSlideDir by remember { mutableStateOf(0) }
+        LaunchedEffect(backStack.size) {
+            if (backStack.size > 1) compactTabSlideDir = 0
+        }
+        val compactTabSlideSpec = tween<IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
 
         Box(modifier = Modifier.fillMaxSize()) {
             // Android 使用 Navigation 3 的 seekable 场景内核，并按 Google full-screen surface
             // predictive-back 规范让前景 100%→90%、后景 110%→100%，同时保留小幅横向预览。
+            // 紧凑端一级底栏互切时（哪怕 Android 二级页走原生 Activity），在同 Activity 内播放 FlClash 式定向横滑。
             // iOS 使用可被 NavDisplay start-edge 手势 seek 的 UINavigationController 空间路径；
             // macOS 的紧凑窗口仍遵守桌面习惯，不播放手机式整页滑动。
             NavDisplay(
@@ -288,7 +303,18 @@ internal fun ShellLayout(ui: ShellUi) {
                 onBack = handleBack,
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
+                    val isCompactTabSlide = !ui.navigator.nativeTabBarEnabled &&
+                        platform.family != PlatformFamily.IOS &&
+                        showsCompactBottomBar &&
+                        compactTabSlideDir != 0
                     when {
+                        isCompactTabSlide && reduceMotion ->
+                            fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+                        isCompactTabSlide -> {
+                            val sign = direction * compactTabSlideDir
+                            slideInHorizontally(initialOffsetX = { sign * it }, animationSpec = compactTabSlideSpec) togetherWith
+                                slideOutHorizontally(targetOffsetX = { -sign * it }, animationSpec = compactTabSlideSpec)
+                        }
                         nativeNavigationEnabled ->
                             EnterTransition.None togetherWith ExitTransition.None
                         reduceMotion ->
@@ -320,7 +346,18 @@ internal fun ShellLayout(ui: ShellUi) {
                     }
                 },
                 popTransitionSpec = {
+                    val isCompactTabSlide = !ui.navigator.nativeTabBarEnabled &&
+                        platform.family != PlatformFamily.IOS &&
+                        showsCompactBottomBar &&
+                        compactTabSlideDir != 0
                     when {
+                        isCompactTabSlide && reduceMotion ->
+                            fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+                        isCompactTabSlide -> {
+                            val sign = direction * compactTabSlideDir
+                            slideInHorizontally(initialOffsetX = { sign * it }, animationSpec = compactTabSlideSpec) togetherWith
+                                slideOutHorizontally(targetOffsetX = { -sign * it }, animationSpec = compactTabSlideSpec)
+                        }
                         nativeNavigationEnabled ->
                             EnterTransition.None togetherWith ExitTransition.None
                         reduceMotion ->
@@ -513,7 +550,16 @@ internal fun ShellLayout(ui: ShellUi) {
                 CompactBottomNavigation(
                     section = section,
                     sections = compactBottomNavSections,
-                    onSectionSelected = { target -> navigateToSection(target) },
+                    onSectionSelected = { target ->
+                        val fromIndex = compactBottomNavSections.indexOf(section)
+                        val toIndex = compactBottomNavSections.indexOf(target)
+                        compactTabSlideDir = when {
+                            fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex ->
+                                if (toIndex > fromIndex) 1 else -1
+                            else -> 0
+                        }
+                        navigateToSection(target)
+                    },
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onMeasuredHeight = ui.chrome.onCompactBottomBarMeasured,
                 )

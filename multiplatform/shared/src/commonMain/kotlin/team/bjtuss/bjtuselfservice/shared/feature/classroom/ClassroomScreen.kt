@@ -118,7 +118,7 @@ fun ClassroomWorkspace(
                 model = model,
                 onRefresh = refresh,
                 showBuildingHeader = true,
-                modifier = Modifier.weight(0.68f).fillMaxHeight(),
+                modifier = Modifier.weight(0.68f).fillMaxHeight().padding(top = LocalTopBarClearance.current),
             )
         }
     } else {

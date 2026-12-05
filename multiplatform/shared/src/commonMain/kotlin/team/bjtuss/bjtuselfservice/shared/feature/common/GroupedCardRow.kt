@@ -48,6 +48,13 @@ internal fun groupedCardPosition(index: Int, size: Int): GroupedCardPosition = w
 internal fun groupedCardOuterRadius(position: GroupedCardPosition): Dp =
     if (position == GroupedCardPosition.SINGLE) ExpressiveCorners.anchor else ExpressiveCorners.group
 
+/**
+ * 诊断 / 测试计数器：真正走「有交互」分支的分组卡组合次数。
+ * 纯展示卡（`onClick == null && !selected`）走快路径，不建 interaction source、不订阅按压、
+ * 不跑圆角动画，因此不会增加这个计数。普通 Int，不参与 Compose 快照，不触发任何重组。
+ */
+internal var groupedCardInteractiveCompositions = 0
+
 internal fun groupedCardShape(position: GroupedCardPosition, outer: Dp, inner: Dp): RoundedCornerShape {
     val top = if (position == GroupedCardPosition.FIRST || position == GroupedCardPosition.SINGLE) outer else inner
     val bottom = if (position == GroupedCardPosition.LAST || position == GroupedCardPosition.SINGLE) outer else inner
@@ -65,10 +72,33 @@ internal fun GroupedCardRow(
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val outer = groupedCardOuterRadius(position)
+    // 纯展示分组卡（教室占用、教室人数等）走零分配快路径：
+    // 不建 MutableInteractionSource、不订阅按压、不跑圆角动画——一屏 60+ 行时这是最大的一笔组合开销。
+    if (onClick == null && !selected && !primarySelection) {
+        val shape = groupedCardShape(position, outer, ExpressiveCorners.connection)
+        val contentColor = contentColorFor(color).takeOrElse { colors.onSurface }
+        Box(
+            modifier.fillMaxWidth().heightIn(min = ExpressiveSpacing.touchTarget),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = ExpressiveSpacing.touchTarget)
+                    .background(color, shape),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                CompositionLocalProvider(LocalContentColor provides contentColor) {
+                    content()
+                }
+            }
+        }
+        return
+    }
+    groupedCardInteractiveCompositions += 1
     val motion = rememberContentMotion()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val colors = MaterialTheme.colorScheme
     val target = when {
         pressed -> ExpressiveCorners.pressedGroupConnection
         selected -> ExpressiveCorners.activeConnection
@@ -76,7 +106,6 @@ internal fun GroupedCardRow(
     }
     val animated by animateDpAsState(target, motion.scheme.fastSpatialSpec(), label = "grouped card corners")
     val inner = if (motion.reduced) target else animated.coerceIn(ExpressiveCorners.connection, ExpressiveCorners.pressedGroupConnection)
-    val outer = groupedCardOuterRadius(position)
     val shape = groupedCardShape(position, outer, inner)
     val marked = primarySelection && selected
     val painted = if (marked) colors.primary.copy(alpha = 0.07f).compositeOver(color) else color

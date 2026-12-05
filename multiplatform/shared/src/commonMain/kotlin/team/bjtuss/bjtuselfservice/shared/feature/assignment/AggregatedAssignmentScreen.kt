@@ -127,10 +127,15 @@ internal fun AggregatedAssignmentWorkspace(
     if (expanded) {
         // Both panes scroll independently; neither may become an iOS primary scroller.
         CompositionLocalProvider(LocalNativeScrollControllerReporter provides null) {
-            Row(modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(modifier.fillMaxSize().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 renderList(Modifier.weight(0.4f).fillMaxHeight())
                 val selected = assignments.firstOrNull { it.key == selectedKey }
-                AssignmentDetailPane(selected, fileGateway, selected?.let(markdown), Modifier.weight(0.6f).fillMaxHeight()) {
+                AssignmentDetailPane(
+                    selected,
+                    fileGateway,
+                    selected?.let(markdown),
+                    Modifier.weight(0.6f).fillMaxHeight().padding(top = top + 8.dp, bottom = 8.dp),
+                ) {
                     selected?.let { item -> key(item.key) { detailContent(item) } }
                 }
             }
@@ -243,9 +248,8 @@ private fun AssignmentDetailPane(item: AggregatedAssignment?, gateway: FileGatew
         if (item == null) {
             ExpressiveEmptyStateCard("选择一项作业", "查看作业要求、截止时间和附件。", DetailPaneIcon.ASSIGNMENT)
         } else Column(Modifier.fillMaxSize()) {
-            if (item.source != AssignmentSource.MANUAL) {
-                AssignmentMarkdownActions(item, gateway, markdown.orEmpty(), Modifier.padding(16.dp), showHeading = true)
-            }
+            // 全部四种来源（含手动添加）在宽屏详情右栏共享同一条顶部「作业详情 + Markdown 导出 + 忽略」操作栏。
+            AssignmentMarkdownActions(item, gateway, markdown.orEmpty(), Modifier.padding(16.dp), showHeading = true)
             Box(Modifier.weight(1f).fillMaxWidth()) { content() }
         }
     }

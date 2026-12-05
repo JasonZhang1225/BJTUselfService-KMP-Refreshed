@@ -135,7 +135,7 @@ private fun OtherFunctionPageScaffold(
         state = rememberScrollState(),
         modifier = modifier,
         contentModifier = (if (expanded) {
-            Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp).padding(top = LocalTopBarClearance.current)
         } else {
             // 短页也支持滚动，首项留在原生栏下（老起笔 14.dp + 栏高，其余平台恒 0 不变）。
             Modifier.padding(horizontal = 16.dp).padding(top = 14.dp + LocalTopBarClearance.current)

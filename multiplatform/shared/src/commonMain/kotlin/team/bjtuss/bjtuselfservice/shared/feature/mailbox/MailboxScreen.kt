@@ -1,6 +1,5 @@
 package team.bjtuss.bjtuselfservice.shared.feature.mailbox
 
-import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
 import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
@@ -39,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -89,6 +89,8 @@ import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.domain.mailbox.MailComposeDraft
 import team.bjtuss.bjtuselfservice.shared.domain.mailbox.MailMessage
 import team.bjtuss.bjtuselfservice.shared.domain.mailbox.MailSummary
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
@@ -816,11 +818,14 @@ private fun MailboxListPane(
                 MailboxEmptyState(Modifier.fillMaxWidth().fillParentMaxHeight(0.5f))
             }
         } else {
-            items(state.messages, key = { it.id }) { message ->
+            // 连通分组卡：外角 24.dp、内角 4.dp，行间只留 2.dp 干净缝隙，
+            // 不再是「每封邮件各一枚 28.dp 超大圆角胶囊 + 一条从圆角底部戳出去的旧分隔线」。
+            itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
                 MailboxMessageRow(
                     message = message,
                     folderKind = selectedFolder?.kind,
                     selected = message.id == selectedMessageId,
+                    position = groupedCardPosition(index, state.messages.size),
                     onClick = {
                         onOpenMessage(message)
                         onOpenNativeDetail?.invoke()
@@ -847,6 +852,8 @@ private fun MailboxListPane(
                 top = 16.dp + LocalTopBarClearance.current,
                 bottom = 22.dp + LocalBottomBarClearance.current,
             ),
+            // 邮件是连通分组卡：行间只留 2.dp 干净缝隙（与成绩、课表分组一致）。
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content,
         )
     } else {
@@ -855,6 +862,7 @@ private fun MailboxListPane(
             state = listState,
             modifier = modifier.desktopTouchScroll(listState),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 22.dp + LocalBottomBarClearance.current),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content,
         )
     }
@@ -921,6 +929,7 @@ private fun MailboxMessageRow(
     message: MailSummary,
     folderKind: MailboxFolderKind?,
     selected: Boolean,
+    position: GroupedCardPosition,
     onClick: () -> Unit,
 ) {
     val party = if (folderKind == MailboxFolderKind.SENT && message.recipients.isNotEmpty()) {
@@ -930,7 +939,7 @@ private fun MailboxMessageRow(
     }.ifBlank { "未知往来对象" }
     val date = formatMailboxDate(message.receivedAt.ifBlank { message.sentAt })
     GroupedCardRow(
-        position = GroupedCardPosition.SINGLE,
+        position = position,
         selected = selected,
         primarySelection = true,
         onClick = onClick,
@@ -939,7 +948,7 @@ private fun MailboxMessageRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 82.dp)
-                .padding(horizontal = 10.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.Top,
         ) {
             MailboxSenderAvatar(
@@ -1005,10 +1014,6 @@ private fun MailboxMessageRow(
             }
         }
     }
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 56.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.44f),
-    )
 }
 
 @Composable

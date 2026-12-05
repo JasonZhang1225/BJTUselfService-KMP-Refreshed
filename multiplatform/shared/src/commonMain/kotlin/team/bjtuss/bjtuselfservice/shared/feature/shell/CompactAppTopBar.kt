@@ -2,6 +2,8 @@ package team.bjtuss.bjtuselfservice.shared.feature.shell
 
 
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -19,6 +21,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -79,12 +83,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
+import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -180,6 +189,82 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
 
 /**
+ * FlClash `prism_ui` `FloatingHeader` (`sheet_header.dart` + `scaffold.dart`) 的 1:1 移植。
+ *
+ * 顶栏浮在滚动内容之上，以页面背景色 `0.9` 不透明度起笔，自状态栏底（`fadeStart`）起经 8 段
+ * `Curves.easeInOut` 平滑渐隐至 `0`，并向下溢出 [FloatingHeaderOverhang]（`16.dp`，不拦截点击）
+ * 消除硬边界。仅用于非 iOS 平台；iOS 始终保留原生 UIKit 液态玻璃导航栏。
+ */
+internal val FloatingHeaderOverhang: Dp = 16.dp
+internal const val FloatingHeaderAlpha: Float = 0.9f
+internal const val FloatingHeaderFadeSteps: Int = 8
+private val FloatingHeaderEaseInOut = CubicBezierEasing(0.42f, 0.0f, 0.58f, 1.0f)
+
+internal fun floatingHeaderFadeStart(topInset: Dp, toolbarHeight: Dp): Float {
+    val total = topInset.value + toolbarHeight.value
+    if (total <= 0f) return 0f
+    return (topInset.value / total).coerceIn(0f, 1f)
+}
+
+internal fun floatingHeaderScrimStops(
+    backgroundColor: Color,
+    totalHeightPx: Float,
+    overhangPx: Float,
+    fadeStart: Float,
+): Array<Pair<Float, Color>> {
+    val safeHeight = totalHeightPx.coerceAtLeast(1f)
+    val start = (((safeHeight - overhangPx) * fadeStart) / safeHeight).coerceIn(0f, 1f)
+    val stops = ArrayList<Pair<Float, Color>>(FloatingHeaderFadeSteps + 2)
+    stops.add(0f to backgroundColor.copy(alpha = FloatingHeaderAlpha))
+    for (i in 0..FloatingHeaderFadeSteps) {
+        val t = i.toFloat() / FloatingHeaderFadeSteps
+        val pos = (start + (1f - start) * t).coerceIn(0f, 1f)
+        val alpha = (FloatingHeaderAlpha * (1f - FloatingHeaderEaseInOut.transform(t))).coerceIn(0f, 1f)
+        stops.add(pos to backgroundColor.copy(alpha = alpha))
+    }
+    return stops.toTypedArray()
+}
+
+@Composable
+internal fun FloatingTopBarHeader(
+    backgroundColor: Color,
+    fadeStart: Float,
+    modifier: Modifier = Modifier,
+    overhang: Dp = FloatingHeaderOverhang,
+    content: @Composable () -> Unit,
+) {
+    val reduceTransparency = LocalReduceTransparency.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (reduceTransparency) {
+                    drawRect(color = backgroundColor, size = size)
+                } else {
+                    val overhangPx = overhang.toPx()
+                    val totalHeight = size.height + overhangPx
+                    val stops = floatingHeaderScrimStops(
+                        backgroundColor = backgroundColor,
+                        totalHeightPx = totalHeight,
+                        overhangPx = overhangPx,
+                        fadeStart = fadeStart,
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = stops,
+                            startY = 0f,
+                            endY = totalHeight,
+                        ),
+                        size = Size(size.width, totalHeight),
+                    )
+                }
+            },
+    ) {
+        content()
+    }
+}
+
+/**
  * 紧凑顶栏。
  *
  * 内容区固定高度，避免「作业」有同步胶囊、「更多」无胶囊时标题上下漂。
@@ -203,6 +288,8 @@ internal fun CompactAppTopBar(
     onBack: (() -> Unit)? = null,
     /** 教室查询详情把标题压矮，把高度留给教室列表。其它页保持原高度。 */
     dense: Boolean = false,
+    /** 浮在滚动内容之上的渐隐顶栏：由外层 [FloatingTopBarHeader] 绘制渐隐底幕，栏体本身透明。 */
+    floatingFade: Boolean = false,
 ) {
     // 顶栏与页面背景同色：iOS 的 SwiftUI 根视图在状态栏下方铺的就是 background，
     // 顶栏若用 surface 会在状态栏下方露出一条浅色带子，破坏沉浸感。
@@ -210,7 +297,7 @@ internal fun CompactAppTopBar(
     // WindowInsets.statusBars 在 iOS 上恢复为真实值，顶栏统一应用状态栏（含 Android 小窗标题栏）内边距。
     // 内容行固定高度：大标题与右侧「已同步」胶囊垂直居中同一条线，各 tab 一致。
     val topBarContentHeight = if (dense) 40.dp else 52.dp
-    Surface(color = MaterialTheme.colorScheme.pageCanvas) {
+    Surface(color = if (floatingFade) Color.Transparent else MaterialTheme.colorScheme.pageCanvas) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -535,26 +622,134 @@ internal fun HomeSyncDetailRow(item: HomeSyncItem, onEnterCaptcha: (() -> Unit)?
     }
 }
 
+/**
+ * 顶栏页面级动作。
+ *
+ * - 「今」：圆形玻璃钮（直接显示「今」）；
+ * - 「写信」：圆形玻璃钮 + 自绘「方框 + 斜笔」写信图标，与返回 / 刷新同一套 [ChromeCircleButton]，
+ *   尺寸与居中一致；iOS 不经过这里（宿主用声明的 `topBarActionLabel` 画 SF Symbol）；
+ * - 其它文字动作（「添加作业」「导出」等）：48.dp 触区居中包住 36.dp 视觉胶囊，
+ *   文字绝不再顶在圈上沿——上一版 `Surface` 默认 `TopStart` 对齐，把文字顶到了 48.dp 触区的最上面。
+ */
 @Composable
 internal fun TopBarCalendarAction(label: String, onClick: () -> Unit) {
-    if (label == "今") {
-        ChromeCircleButton(onClick, contentDescription = "回到今天") {
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    when (label) {
+        "今" -> {
+            ChromeCircleButton(onClick, contentDescription = "回到今天") {
+                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            }
+            return
         }
-        return
+        "写信" -> {
+            ChromeCircleButton(onClick, contentDescription = "写信") {
+                ComposeMailGlyph(Modifier.size(20.dp), LocalContentColor.current)
+            }
+            return
+        }
     }
+    val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(999.dp)
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        shape = shape,
-        modifier = Modifier.semantics { contentDescription = label }.expressiveClick(shape, onClick),
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clickable(
+                enabled = true,
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .expressivePress(
+                interaction,
+                shape,
+                ExpressivePressSize.CONTROL,
+                ink = Color.Transparent,
+            )
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .background(colors.primaryContainer, shape)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onPrimaryContainer,
+            )
+        }
+    }
+}
+
+/**
+ * 「写信」图标：一个信封方框 + 斜插出来的一支笔（Canvas 自绘，不引入 Material Icons）。
+ * 与返回箭头、刷新双弧同一套线宽与圆头端帽，视觉重量一致。
+ */
+@Composable
+internal fun ComposeMailGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val scale = size.minDimension / 24f
+        val stroke = 1.7f * scale
+        // 方框（信封外沿），左上角占据画布前 2/3。
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(2.2f * scale, 4.2f * scale),
+            size = Size(13.2f * scale, 10.4f * scale),
+            cornerRadius = CornerRadius(2.4f * scale),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        // 斜笔：沿 (1, -1) 方向，笔身两条平行线 + 笔尖两点 + 笔尾一条横线。
+        val ux = 0.7071f
+        val uy = -0.7071f
+        val halfWidth = 1.75f * scale
+        fun point(x: Float, y: Float, along: Float, across: Float) = Offset(
+            (x + ux * along + (-uy) * across) * scale,
+            (y + uy * along + ux * across) * scale,
+        )
+        val baseX = 9.4f
+        val baseY = 16.2f
+        val length = 8.2f
+        drawLine(
+            tint,
+            point(baseX, baseY, 0f, halfWidth),
+            point(baseX, baseY, length, halfWidth),
+            stroke,
+            StrokeCap.Round,
+        )
+        drawLine(
+            tint,
+            point(baseX, baseY, 0f, -halfWidth),
+            point(baseX, baseY, length, -halfWidth),
+            stroke,
+            StrokeCap.Round,
+        )
+        // 笔尖：从笔身底端再延出去一点，收到一个点。
+        drawLine(
+            tint,
+            point(baseX, baseY, 0f, halfWidth),
+            point(baseX, baseY, -2.4f, 0f),
+            stroke,
+            StrokeCap.Round,
+        )
+        drawLine(
+            tint,
+            point(baseX, baseY, 0f, -halfWidth),
+            point(baseX, baseY, -2.4f, 0f),
+            stroke,
+            StrokeCap.Round,
+        )
+        // 笔尾。
+        drawLine(
+            tint,
+            point(baseX, baseY, length, halfWidth),
+            point(baseX, baseY, length, -halfWidth),
+            stroke,
+            StrokeCap.Round,
         )
     }
 }

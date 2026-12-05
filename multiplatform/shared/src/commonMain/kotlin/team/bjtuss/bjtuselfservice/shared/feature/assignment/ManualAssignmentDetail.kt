@@ -45,6 +45,8 @@ internal fun ManualAssignmentDetailWorkspace(
     expanded: Boolean = false,
     loading: Boolean = false,
     loadFailed: Boolean = false,
+    /** 宽屏由外层 AssignmentDetailPane 顶栏统一渲染「忽略这项作业」，正文区不再重复出现。 */
+    showIgnoreInBody: Boolean = true,
     extraActions: (@Composable () -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
@@ -92,7 +94,8 @@ internal fun ManualAssignmentDetailWorkspace(
             )
         }
         item("content") {
-            AssignmentDetailSectionCard(title = "内容", selectable = true) {
+            // 与物理在线「作业要求」同层级：宽屏右栏内嵌次级卡面，紧凑独立页为明亮 contentCard。
+            AssignmentDetailSectionCard(title = "作业内容", selectable = true, nestedInPane = expanded) {
                 Text(
                     item.project.ifBlank { "未填写内容。" },
                     style = MaterialTheme.typography.bodyLarge,
@@ -100,69 +103,64 @@ internal fun ManualAssignmentDetailWorkspace(
             }
         }
         item("actions") {
-            AssignmentDetailSectionCard(title = "操作", nestedInPane = true) {
-                AssignmentDetailActionBar(
-                    primary = {
-                        AssignmentDetailPrimaryButton(
-                            label = if (saving) "正在保存…" else if (item.completed) "取消完成" else "标记完成",
-                            enabled = !saving && model != null,
-                            onClick = {
-                                val target = model ?: return@AssignmentDetailPrimaryButton
-                                saving = true
-                                feedback = null
-                                scope.launch {
-                                    try {
-                                        feedback = when (target.setCompleted(item, !item.completed)) {
-                                            ManualAssignmentWrite.Applied -> null
-                                            ManualAssignmentWrite.NoticeFailed -> "状态已保存，首页更新记录未能保存。"
-                                            ManualAssignmentWrite.Stale -> "这项作业已更新，请查看当前状态后重试。"
-                                            else -> "无法保存完成状态，请重试。"
-                                        }
-                                    } finally {
-                                        saving = false
+            // 对齐课程平台 / 物理在线底部直出操作按钮，不再多套「操作」「编辑」两层嵌套空盒。
+            AssignmentDetailActionBar(
+                primary = {
+                    AssignmentDetailPrimaryButton(
+                        label = if (saving) "正在保存…" else if (item.completed) "取消完成" else "标记完成",
+                        enabled = !saving && model != null,
+                        onClick = {
+                            val target = model ?: return@AssignmentDetailPrimaryButton
+                            saving = true
+                            feedback = null
+                            scope.launch {
+                                try {
+                                    feedback = when (target.setCompleted(item, !item.completed)) {
+                                        ManualAssignmentWrite.Applied -> null
+                                        ManualAssignmentWrite.NoticeFailed -> "状态已保存，首页更新记录未能保存。"
+                                        ManualAssignmentWrite.Stale -> "这项作业已更新，请查看当前状态后重试。"
+                                        else -> "无法保存完成状态，请重试。"
                                     }
+                                } finally {
+                                    saving = false
                                 }
-                            },
-                        )
-                    },
-                    secondary = listOf(
-                        {
-                            AssignmentIgnoreDetailButton(item.completionKey(), undoTitle = item.title)
+                            }
                         },
-                    ),
-                    destructive = if (actions != null) {
-                        {
-                            AssignmentDetailDestructiveButton(
-                                label = "删除这项作业",
-                                confirmTitle = "删除这项作业？",
-                                confirmMessage = "删除后无法恢复，首页提醒和列表里的这项作业都会消失。",
-                                enabled = !saving,
-                                onConfirm = { actions.delete(item) },
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-                AssignmentCompletionFeedback()
-                feedback?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        if (actions != null) item("edit-actions") {
-            AssignmentDetailSectionCard(title = "编辑", nestedInPane = true) {
-                AssignmentDetailActionBar(
-                    secondary = listOf(
-                        {
+                    )
+                },
+                secondary = buildList {
+                    if (actions != null) {
+                        add {
                             AssignmentDetailOutlinedButton(
                                 label = "编辑",
                                 enabled = !saving,
                                 onClick = { actions.edit(item) },
                             )
-                        },
-                    ),
-                )
+                        }
+                    }
+                    if (showIgnoreInBody) {
+                        add {
+                            AssignmentIgnoreDetailButton(item.completionKey(), undoTitle = item.title)
+                        }
+                    }
+                },
+                destructive = if (actions != null) {
+                    {
+                        AssignmentDetailDestructiveButton(
+                            label = "删除这项作业",
+                            confirmTitle = "删除这项作业？",
+                            confirmMessage = "删除后无法恢复，首页提醒和列表里的这项作业都会消失。",
+                            enabled = !saving,
+                            onConfirm = { actions.delete(item) },
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+            AssignmentCompletionFeedback()
+            feedback?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
         }
         if (extraActions != null) item("export") { extraActions() }

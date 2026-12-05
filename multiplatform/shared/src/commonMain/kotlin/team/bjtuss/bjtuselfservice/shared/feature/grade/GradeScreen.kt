@@ -254,7 +254,7 @@ internal fun GradeWorkspace(
     val topClearance = LocalTopBarClearance.current
     Column(
         modifier = if (expanded) {
-            modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier.padding(top = topClearance).padding(horizontal = 8.dp, vertical = 4.dp)
         } else {
             // 与课表/作业紧凑顶距对齐，避免 banner 视觉偏大。
             modifier.padding(horizontal = 16.dp).padding(top = if (topClearance > 0.dp) 0.dp else 8.dp)

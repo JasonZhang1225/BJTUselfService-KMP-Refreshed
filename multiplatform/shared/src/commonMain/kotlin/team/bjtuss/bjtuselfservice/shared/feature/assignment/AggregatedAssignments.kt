@@ -90,7 +90,8 @@ internal val AggregatedAssignment.schoolSubmitted: Boolean get() = source != Ass
 
 /** 已忽略的作业照常参与筛选和排序，之后由列表拆到末尾的“已忽略”分组，见 [partitionIgnoredAssignments]。 */
 fun filterAggregateAssignments(items: List<AggregatedAssignment>, filters: AggregateAssignmentFilters, now: Long): List<AggregatedAssignment> {
-    val visible = items.filter { filters.forSource(it.source).matches(it.courseId) && (!filters.hideSubmitted || !it.schoolSubmitted) &&
+    // 手动作业「标记完成」后 submitted == true，开启「只看未提交（hideSubmitted）」时与学校已提交作业等效隐藏。
+    val visible = items.filter { filters.forSource(it.source).matches(it.courseId) && (!filters.hideSubmitted || !it.submitted) &&
         deadlineInScope(it.dueTime, now, filters.hideExpired, filters.untilEpoch) }
     return sortAggregateAssignments(visible, filters.sortOrder)
 }

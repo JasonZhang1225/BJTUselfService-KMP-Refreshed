@@ -509,10 +509,13 @@ internal fun ShellDestination(
                 detailContent = { item ->
                     when (item.source) {
                         AssignmentSource.MANUAL -> item.manual?.let {
-                            ManualAssignmentDetailWorkspace(it, manualAssignmentModel, manualActions, expanded = true) {
-                                AssignmentMarkdownActions(item, fileGateway,
-                                    aggregateAssignmentMarkdown(item, homeworkState, phyVlabState, citelState), showIgnore = false)
-                            }
+                            ManualAssignmentDetailWorkspace(
+                                item = it,
+                                model = manualAssignmentModel,
+                                actions = manualActions,
+                                expanded = true,
+                                showIgnoreInBody = false,
+                            )
                         }
                         AssignmentSource.COURSE_PLATFORM -> HomeworkDetailWorkspace(homeworkModel, fileGateway,
                             reauthenticateSession, Modifier.fillMaxSize())

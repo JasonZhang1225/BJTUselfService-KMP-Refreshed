@@ -46,11 +46,17 @@ class HomeManualAssignmentTest {
         assertEquals(0, filterHomeAssignmentReminders(agenda, assignments, setOf(key)).dueSoonManual.size)
     }
 
-    @Test fun syncedCompletionRemovesReminderButKeepsListSearchAndAgenda() {
+    @Test fun syncedCompletionRemovesReminderHidesUnderUnsubmittedFilterAndKeepsSearchAndAgenda() {
         val manual = item("阅读", 3).copy(completed = true, project = "第一行\n第二行")
         val assignments = aggregateAssignments(emptyList(), emptyList(), emptyList(), zone, listOf(manual))
-        assertEquals(listOf(manual), filterAggregateAssignments(
-            assignments, AggregateAssignmentFilters(hideSubmitted = true), seconds).map { it.manual })
+        // 手动作业标记完成后等效于「已提交」：开启未提交筛选（hideSubmitted = true）时隐藏，关闭时仍可见。
+        assertTrue(
+            filterAggregateAssignments(assignments, AggregateAssignmentFilters(hideSubmitted = true), seconds).isEmpty(),
+        )
+        assertEquals(
+            listOf(manual),
+            filterAggregateAssignments(assignments, AggregateAssignmentFilters(hideSubmitted = false), seconds).map { it.manual },
+        )
         assertEquals(assignments, searchAggregateAssignments(assignments, "第二行", sortOrder = 1))
         val entry = assignments.single()
         assertTrue(entry.submitted)

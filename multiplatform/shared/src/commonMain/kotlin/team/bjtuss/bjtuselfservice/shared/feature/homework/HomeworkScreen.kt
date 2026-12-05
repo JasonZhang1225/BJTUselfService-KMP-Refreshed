@@ -180,8 +180,9 @@ fun HomeworkWorkspace(
         pendingHomework
     }
 
+    val filteredManual = if (state.hideSubmitted) manualAssignments.filterNot { it.completed } else manualAssignments
     val (visibleManual, ignoredManual) = partitionIgnoredAssignments(
-        manualAssignments, completion.completedKeys, { false }, ManualAssignment::completionKey,
+        filteredManual, completion.completedKeys, { false }, ManualAssignment::completionKey,
     )
     val displayedManual = if (searchActive) {
         val keyword = query.trim()
@@ -198,7 +199,7 @@ fun HomeworkWorkspace(
     val compactTopPad = if (topClearance > 0.dp) 0.dp else 8.dp
     Column(
         modifier = if (expanded) {
-            modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier.padding(top = topClearance).padding(horizontal = 8.dp, vertical = 4.dp)
         } else {
             modifier.padding(horizontal = 16.dp).padding(top = compactTopPad)
         },

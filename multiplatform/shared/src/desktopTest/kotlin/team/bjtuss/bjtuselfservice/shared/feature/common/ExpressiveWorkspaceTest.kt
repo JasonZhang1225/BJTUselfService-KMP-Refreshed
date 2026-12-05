@@ -37,6 +37,8 @@ import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgendaDay
 import team.bjtuss.bjtuselfservice.shared.feature.home.AgendaDayCell
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
+import team.bjtuss.bjtuselfservice.shared.feature.shell.WideRouteFadeMillis
+import team.bjtuss.bjtuselfservice.shared.feature.shell.WideRouteReducedFadeMillis
 import team.bjtuss.bjtuselfservice.shared.feature.shell.wideRouteTransition
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressScale
@@ -59,8 +61,9 @@ class ExpressiveWorkspaceTest {
     @Test
     fun wideRouteUsesOnlyOpacityWithStandardAndReducedTiming() {
         for (reduced in listOf(false, true)) {
-            val timing = if (reduced) tween<Float>(120, easing = LinearEasing)
-                else tween<Float>(180, easing = FastOutSlowInEasing)
+            // Wave E：宽屏淡变对照 FlClash 的 220ms / 300ms 取 280ms；减少动效仍为 120ms 线性。
+            val timing = if (reduced) tween<Float>(WideRouteReducedFadeMillis, easing = LinearEasing)
+                else tween<Float>(WideRouteFadeMillis, easing = FastOutSlowInEasing)
             val transform = wideRouteTransition(reduced)
             assertEquals(fadeIn(timing), transform.targetContentEnter)
             assertEquals(fadeOut(timing), transform.initialContentExit)

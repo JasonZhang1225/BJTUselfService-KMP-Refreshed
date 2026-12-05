@@ -183,7 +183,18 @@ class WaveD1RenderTest {
             assertEquals(AppSection.CLASSROOMS, selected.value, "收起后不可点击看不见的侧栏区域")
             expanded.value = true
             advance(36)
-            assertEquals(listOf(672, 826, 672), widths, "详情主区每次折叠仅收到一次新宽度")
+            // Wave E（问题 5）：主内容区不再一次性跳宽，而是**跟着侧栏边线逐帧平移**。
+            // 断言首尾回到 672（展开 228.dp）与 826（收起 74.dp），中间必须有足够多帧的连续宽度。
+            assertEquals(672, widths.first(), "展开态主内容宽度")
+            assertEquals(672, widths.last(), "重新展开后回到原宽度")
+            assertEquals(826, widths.max(), "收起态主内容宽度")
+            assertTrue(widths.all { it in 672..826 }, "宽度只能落在两个端点之间：$widths")
+            val collapsing = widths.dropWhile { it < 826 }
+            assertTrue(collapsing.size >= 8, "折叠过程必须是多帧连续拉伸，实际 ${collapsing.size} 帧：$widths")
+            assertTrue(
+                widths.zipWithNext { a, b -> kotlin.math.abs(b - a) }.all { it <= 40 },
+                "相邻两帧宽度变化不能超过 40px（不允许硬跳）：$widths",
+            )
             assertFalse(scene.nodes().any { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains("HTTP 明文传输") }
             })

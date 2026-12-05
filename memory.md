@@ -1,7 +1,14 @@
 # BJTUselfService 实时工作记忆
 
 > - **当前状态（2026-12-05）**
-> - **当前开发分支**：`t3/material-expressive-redesign`，基于 `9e36646b`。Material 3 Expressive Wave A / B / C / **D 第一批与第二批**都在本工作树里**未提交**（未 commit / push / tag / PR）；设计定稿来自本工作树既有的 `DESIGN.md` 和两份蓝图。`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。
+> - **当前开发分支**：`t3/material-expressive-redesign`，已完成 Wave A–E + `fix/library` + 真机反馈补修并提交推送至 `origin`，同时触发 `KMP package` 打包（不含 Release）；`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。
+> - **Wave E + 真机反馈补修（2026-12-05，已提交至本分支）**：
+>   - **FlClash `FloatingHeader` 非 iOS 顶栏渐隐（1:1 移植 `prism_ui/lib/sheet_header.dart` & `scaffold.dart`）**：新增 `FloatingTopBarHeader`（`FloatingHeaderAlpha = 0.9`、`FloatingHeaderFadeSteps = 8`、`Curves.easeInOut`、`FloatingHeaderOverhang = 16.dp` 向下无拦截溢出，`fadeStart = top / (top + toolbarHeight)`，`ReduceTransparency` 退实色）与 `CompactAppTopBar(floatingFade = true)`；`ShellPageScaffold` 仅在非 iOS（Android / macOS / Windows）可滚页启用浮层渐隐，**iOS 原生 UIKit 液态玻璃导航栏完全不动**；同步补齐宽屏分栏页（聚合/普通作业、成绩、考试、教室/教室占用、图书馆加载态、其他功能）的 `LocalTopBarClearance`，防止平板/桌面分栏被顶栏遮挡。
+>   - **紧凑悬浮液态玻璃底栏（FlClash `navigation_dock.dart` & `liquid_glass.dart`）**：高 `58.dp` + 四周 `4.dp` 内边距，底距改为 `maxOf(systemBottomInset, 8.dp)` 不再叠加过高；按住/拖拽透镜统一膨胀至 `1.24×`（清晰探出外框）+ 外框联动 `1.045×` 放大，透镜内图标与文字实时 `1.14×` 光学放大，`GlassLensSurface` 补强青/玫色散折边（`1.6.dp`）与外部扩散影；用 `rememberUpdatedState` 修复 `pointerInput` 旧闭包（根治拖到最右不切页和偶发点不动）。
+>   - **平板/桌面与交互修复**：`AppSidebar` 修正高分屏把 `Dp` 当 `px` 传给 `layout` 导致的平板重叠（改 `roundToPx()` + `Density(2.5f)` 回归），`ExpressivePress` 修复阻塞 `collect`、取消圆钮单轴椭圆变形、改 `drawWithContent` 解决收起态焦点外框溢出；非 iOS 紧凑根 Tab 补回 300ms 方向水平滑动转场；手动作业标记完成等效「已提交」（勾选隐藏已提交时同步隐藏）并统一宽屏详情层级与顶部 Markdown 导出栏。
+>   - **Wave E 既有 13 项**：单层壳层玻璃、`ExpressivePress` 短按 50ms 脉冲 + `_rubberBand`、侧栏 280ms 真实宽度拉伸贴边轨、宽屏淡变 280ms、首页大卡间距预取与单排 7 天周历/居中绿勾、`MonetSemantics` 纯 Kotlin 32 槽 LRU、教室占用列表外派生与零模糊高亮、`GroupedCardRow` 快路径、邮箱连通分组卡与写信圆钮、课程表合并单行 44.dp 控制栏。
+> - **最新验证（2026-12-05 23:05）**：Java 21 下定向回归 `WaveETokensTest`、`WaveERenderTest`（含 2.5x 平板侧栏、底栏往返全宽拖拽与点按、顶栏渐隐渲染）、`BottomUnderlapRenderTest`、`WaveD1RenderTest`、`HomeManualAssignmentTest`、`ManualAssignmentUiTest`、`FrostedChromeAndSidebarTest`、`ExpressiveWorkspaceTest` **39 项全通过**；双架构 `:androidApp:assembleDebug`（`arm64-v8a` + `x86_64`）、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 全部通过。渲染图更新至 `.artifacts/wave-e/rendered/`（含 `bottom-bar-5-dragged.png`、`bottom-bar-5-rest.png`、`top-bar-floating-fade-scrolled.png`）。`arm64-v8a` 调试包已复制到 `C:\Users\zjg\Downloads\BJTUselfService-2.0.4-Alpha-waveE-arm64-v8a-debug.apk`；`x86_64` 调试包已 `adb install -r` 覆盖安装到 `emulator-5554`（平板）与 `emulator-5556`（手机），保留登录数据、未打开应用。
+> - **未验证边界**：iOS 模拟器/真机（Windows 主机不能构建 Xcode；iOS 顶栏路径未动）、macOS / Windows 真机窗口目视、物理手机/平板真机验证最新底栏手感与顶栏渐隐。
 > - **Wave D 第一批验证**：Java 21、x86_64 下清理 Android app 构建产物后成功运行 `:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`。最终定向 `:shared:desktopTest --tests …` **143 项全通过**。全量 `:shared:desktopTest` **1760 项、1753 通过、6 失败、1 跳过**，失败为已知的 `DesktopAgentIntegrationTest` 3 项、`MacUninstallCleanerTest` 2 项、`StorageMaintenanceTest` 软链接 1 项。深色侧栏字色最后修正由最终定向像素回归覆盖。
 > - **Wave D 第二批验证（D3 + D4，2026-12-05）**：Java 21 下 `:shared:desktopTest` 全量 **1782 项、6 失败、1 跳过**——6 项仍是已知 Windows 环境项（`DesktopAgentIntegrationTest` 3、`MacUninstallCleanerTest` 2、`StorageMaintenanceTest` 软链接 1），**无新增失败**（较 D1 基线 1760 项新增 22 项）。主代理视觉与代码验收中补修了 4 处细节（首页独立日程卡改 `contentCard`、图书馆「即将到期」改锁定琥珀语义色、`HomeWeekProjection` 改纯 Kotlin LRU 兼容 iOS Native、`ShellPageScaffold` 保留 iOS 原生 `UITabBar` 底部净空），重跑 D3/D4 定向回归与重渲染图、`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 全部通过。脱敏渲染 12 张在 `.artifacts/wave-d2/rendered/`（首页 / 设置 / 悬浮底栏 / 图书馆 × 交大蓝·圣乔治马焦雷·纯黑 OLED）。干净 x86_64 APK 已用 `adb install -r` 覆盖 `emulator-5556`（手机）与 `emulator-5554`（平板），数据保留、未打开应用。
 > - **图书馆登录链路合入**：本地 `fix/library` 的 `fdd836de`（CAS init → SSO CAS → 回调换会话 → firstReferer 收尾；40000 归 `SERVICE_UNAUTHORIZED`）已按原样落进本工作树的数据层与测试（未提交）；`LiveLibraryProbeTest` 默认跳过，需 `BJTU_LIVE_LIBRARY_PROBE=1` 且配置 `BJTU_MIS_SECRET`/`MisSecret.env`。
@@ -19,6 +26,17 @@
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
 ## 进行中 / 待处理（详见看板）
+
+- **Wave E：真机体验与性能打磨（未提交，全部改动都在本工作树）**
+  - 问题 1 首页大卡粘连：`HomeScreen.kt` 的 `gap()` 改为在 `LazyListScope` 构建期逐段取定（`failureGap`/`anchorGap`/`discountGap`/`dueSoonGap`/`changesGap`/`weekGap`/`servicesGap`），首块 0.dp、其后每块 12.dp；`HomeWeekAgendaLayoutTest` 只断言间距行为，间距数值由渲染测试按像素核对。
+  - 问题 2 玻璃双层叠层 + 不 Q 弹：`FrostedChromeSurface` 改成 `glassPane` 管道（外部扩散影 → 裁外形 → tint + 顶部柔亮 → rim 1.2.dp + hairline 0.67.dp），参数在 `frostedChromeSpec`；`ExpressivePress` 用 `Animatable` + `PressInteraction` 监听，按下走 FlClash `_pressSpring`，短按补 `SHORT_TAP_PULSE_MILLIS = 50` 脉冲，`elasticPull` 打开 `_rubberBand`（上限 4.dp）/拉伸 0.5。
+  - 问题 3 切首页卡顿：`MonetSemantics` 加 32 容量 LRU（`semanticColorsSolveCount()` 供测试断言）；`AppSidebar` 的 `bounds` 改用 `snapshotFlow` 喂 `Animatable`，绘制只读动画值，首次量到直接落位。
+  - 问题 4/5/6：`wideRouteTransition` 280ms（减少动效 120ms）；`AppSidebar` 真实宽度 `animateDpAsState` + 测量阶段读宽度、内容按展开宽度排版 + `sidebarRevealShape` 裁切，`sidebarWidthAtProgress` / `sidebarExpandProgress` / `sidebarLabelAlpha` 供测试；`ShellLayout` 宽屏 `Row(fillMaxSize())` 贴边、安全区只由侧栏与顶栏各消费一次，侧栏 `surfaceContainerLow` + 0.5.dp 右缘分隔线。
+  - 问题 7/10：`AgendaDayCell` 圆角固定 16.dp；`agendaColumnCount` 恒 7（< 260.dp 才 4 列）；`agendaMarksPlacement` 抽出后绿勾单独出现时严格居中。
+  - 问题 8：`RememberOccupancyPalette` / `OccupancyPalette` / `occupancySlotStartTimes` / `RoomPeopleIndex` 全部在 `LazyColumn` 外算好；`currentPeriodHighlight` 用 2.dp 描边 + 顶部强调条替代 `dropShadow`；`GroupedCardRow` 纯展示快路径。
+  - 问题 9/13：邮箱 `itemsIndexed` + `groupedCardPosition`、删 `HorizontalDivider`、行距 2.dp；`TopBarCalendarAction` 的「写信」改 `ChromeCircleButton` + `ComposeMailGlyph`，其它文字动作 48.dp 触区居中包 36.dp 胶囊；课程表 `CourseControlBar` 合并周次与类型/日期为一条 44.dp 单行（`dense` 版 `CourseWeekNavigationGroup`）。
+  - 问题 11/12：`CompactBottomNavigation` 重写为 `FloatingGlassBar`（`FloatingBarTokens` 全部标注 FlClash 出处，透镜 platter ↔ 玻璃透镜随 lift 交接，Initial 通道消费拖拽、`selectable` 保留点击与读屏）；`compactBottomBarWidth` 2–3 入口收束居中、≥4 入口铺满（上限 440.dp）。
+  - 待办：iOS 模拟器/真机、macOS/Windows 实例目视、真机触屏与拖拽手感、真实账号数据下的四个页面。
 
 - **Material 3 Expressive Wave D 第一批（未提交）**
   - D0 按用户最新决定，撤下旧智慧教学通道的页内风险文案和侧栏总提示，删除同会话关闭状态。已有端点、协议、白名单和会话策略沿用现有实现。

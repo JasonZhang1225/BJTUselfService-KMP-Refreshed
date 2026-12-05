@@ -100,7 +100,7 @@ fun ExamScheduleWorkspace(
     val topClearance = LocalTopBarClearance.current
     Column(
         modifier = if (expanded) {
-            modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier.padding(top = topClearance).padding(horizontal = 8.dp, vertical = 4.dp)
         } else {
             modifier.padding(horizontal = 16.dp).padding(top = if (topClearance > 0.dp) 0.dp else 8.dp)
         },

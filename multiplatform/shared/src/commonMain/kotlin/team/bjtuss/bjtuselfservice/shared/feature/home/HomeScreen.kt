@@ -2,13 +2,11 @@ package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,7 +25,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetShapeFamily
 import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.heroCard
-import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberSemanticTone
 import team.bjtuss.bjtuselfservice.shared.domain.time.chineseLabel
 import team.bjtuss.bjtuselfservice.shared.domain.time.deadlineDisplay
@@ -381,19 +378,24 @@ fun HomeWorkspace(
                 // 间距由每块自己带：日程组内只有 2.dp 连接缝隙，整层统一 12.dp 会把分组卡拆散。
                 verticalArrangement = Arrangement.Top,
             ) {
+                // 间距在 LazyListScope 同步构建阶段就取定：`homeAgendaItems` 在构建期只调一次，
+                // 而 item 的 Modifier lambda 要到组合期才求值。若把 `gap()` 直接写进 item 里，
+                // 周历那段就会抢先拿到首块的 0.dp，跟「48 小时待完成」锚点卡 0.dp 贴死。
                 var nextGap = 0.dp
                 fun gap(): Dp = nextGap.also { nextGap = 12.dp }
                 state.failure?.let { failure ->
+                    val failureGap = gap()
                     item(key = "home-failure") {
                         Text(
                             failure.message(state.status != null),
-                            modifier = Modifier.padding(top = gap()),
+                            modifier = Modifier.padding(top = failureGap),
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
+                val anchorGap = gap()
                 item(key = "home-anchor") {
-                    Box(Modifier.fillMaxWidth().padding(top = gap())) {
+                    Box(Modifier.fillMaxWidth().padding(top = anchorGap)) {
                         HomeAnchorSection(
                             nowInstant = nowInstant,
                             dueSoonItems = dueSoonItems,
@@ -405,25 +407,28 @@ fun HomeWorkspace(
                         )
                     }
                 }
+                val discountGap = gap()
                 if (discountSoonItems.isNotEmpty()) {
                     item(key = "home-discount-soon") {
-                        Box(Modifier.fillMaxWidth().padding(top = gap())) {
+                        Box(Modifier.fillMaxWidth().padding(top = discountGap)) {
                             HomeDueSoonSection(discountSoonItems, onOpenHomework, reminderLabel = "开始折扣")
                         }
                     }
                 }
                 // 有一节课在进行/即将开始时，48 小时截止提醒排在折扣下面；
                 // 无课时它已经在首屏锚点里升格显示，这里不再重复一遍。
+                val dueSoonGap = gap()
                 if (dueSoonItems.isNotEmpty() && hasSessionNow.value == true) {
                     item(key = "home-due-soon") {
-                        Box(Modifier.fillMaxWidth().padding(top = gap())) {
+                        Box(Modifier.fillMaxWidth().padding(top = dueSoonGap)) {
                             HomeDueSoonSection(dueSoonItems, onOpenHomework)
                         }
                     }
                 }
+                val changesGap = gap()
                 if (hasMeaningfulChanges) {
                     item(key = "home-change-feed") {
-                        Box(Modifier.fillMaxWidth().padding(top = gap())) {
+                        Box(Modifier.fillMaxWidth().padding(top = changesGap)) {
                             HomeChangeFeedSection(
                                 changes = changes,
                                 onSelectDomain = { selectedChangeDomain = it },
@@ -432,6 +437,7 @@ fun HomeWorkspace(
                         }
                     }
                 }
+                val weekGap = gap()
                 homeAgendaItems(
                     host = agendaHost,
                     projection = weekProjection,
@@ -442,15 +448,16 @@ fun HomeWorkspace(
                     exams = exams,
                     phyVlabEvents = phyVlabEvents,
                     isLoading = isAgendaLoading,
-                    gapBefore = gap(),
+                    gapBefore = weekGap,
                     swipeThresholdPx = swipeThresholdPx,
                     weekScrollModifier = weekScrollModifier,
                     onSelectWeek = agendaHost.selection::selectWeek,
                     onSelectDate = { slot, date -> agendaHost.selection.selectDate(slot.startDate, date) },
                     onSwipeWeek = onSwipeWeek,
                 )
+                val servicesGap = gap()
                 item(key = "home-services") {
-                    Box(Modifier.fillMaxWidth().padding(top = gap())) {
+                    Box(Modifier.fillMaxWidth().padding(top = servicesGap)) {
                         HomeServices(status, mailboxUnread, libraryReminder, platform.family, onOpenMailbox, onOpenLibrary)
                     }
                 }
@@ -665,12 +672,12 @@ private fun HomeDueSoonSection(
 internal val HomeAgendaCardHorizontalPadding = 16.dp
 internal val HomeAgendaCardVerticalPadding = 14.dp
 
-/** 周历每行列数：放得下 7 个 48.dp 触区就排 7 列，否则 4 列。 */
-internal fun agendaColumnCount(width: androidx.compose.ui.unit.Dp): Int {
-    val gap = ExpressiveSpacing.connection
-    val fullWeekWidth = ExpressiveSpacing.touchTarget * 7 + gap * 6
-    return if (width >= fullWeekWidth) 7 else 4
-}
+/** 周历每行列数：主流手机到桌面一律单排 7 天，只有极端超窄窗口（< 260.dp）才退回 4 列兜底。 */
+internal fun agendaColumnCount(width: androidx.compose.ui.unit.Dp): Int =
+    if (width >= AgendaSixColumnFallbackWidth) 7 else 4
+
+/** 单排 7 天的兜底门槛：低于这个宽度连字母与数字都放不下，才允许折成两排。 */
+internal val AgendaSixColumnFallbackWidth = 260.dp
 
 /** 一格日期在给定列数下的实际宽度，用来决定 70% 截止红条与绿勾的空间。 */
 internal fun agendaDayCellWidth(width: androidx.compose.ui.unit.Dp, columns: Int): androidx.compose.ui.unit.Dp {
@@ -1555,19 +1562,10 @@ internal fun AgendaDayCell(
     }
     // 语义色按实际绘制背景求解：未选中格画在 contentCard 上。
     val semanticColors = monetSemanticColors(if (filled) cellColor else colors.contentCard)
-    val motion = rememberContentMotion()
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val targetRadius = when {
-        selected -> ExpressiveCorners.agendaDaySelected
-        pressed -> ExpressiveCorners.agendaDayPressed
-        else -> ExpressiveCorners.agendaDay
-    }
-    val radius by animateDpAsState(targetRadius, motion.scheme.fastSpatialSpec(), label = "agenda day corners")
-    val shape = RoundedCornerShape(
-        if (motion.reduced) targetRadius
-        else radius.coerceIn(ExpressiveCorners.agendaDayPressed, ExpressiveCorners.agendaDaySelected),
-    )
+    // 圆角固定：选中只换柔色底与文字色。上一版按「选中 / 按压 / 常态」动画切圆角，
+    // 点一下就能看到边角缩一下再弹回来，像在抖。
+    val shape = RoundedCornerShape(ExpressiveCorners.agendaDay)
     Box(
         modifier.heightIn(min = ExpressiveSpacing.touchTarget)
             .semantics { contentDescription = agendaDayDescription(day.date, isToday, selected, marks) }
@@ -1598,6 +1596,30 @@ internal fun AgendaDayCell(
             }
         }
     }
+}
+
+/** 日期格底部一组标记的横向排布（红条 + 绿勾），单位 px。 */
+internal data class AgendaMarksPlacement(val capsuleX: Int, val checkX: Int)
+
+/**
+ * 红条与绿勾的居中规则：
+ * - 两者都在（有截止、已完成）：先按「红条 + 2.dp + 绿勾」的整体宽度居中，绿勾接在红条右侧；
+ * - **只有绿勾**（已完成、无待完成）：绿勾自己居中，绝不能把 70% 红条的宽度算进整体宽度，
+ *   否则绿勾会被硬推到日期格最右边（真机上就是这样漂在圆点上方的）。
+ */
+internal fun agendaMarksPlacement(width: Int, capsuleWidth: Int?, checkWidth: Int, gap: Int): AgendaMarksPlacement {
+    val capsule = capsuleWidth ?: 0
+    val check = if (checkWidth > 0) checkWidth else 0
+    val groupWidth = when {
+        capsuleWidth != null && check > 0 -> capsule + gap + check
+        capsuleWidth != null -> capsule
+        else -> check
+    }
+    val startX = ((width - groupWidth) / 2).coerceAtLeast(0)
+    return AgendaMarksPlacement(
+        capsuleX = startX,
+        checkX = if (capsuleWidth != null && check > 0) startX + capsule + gap else startX,
+    )
 }
 
 /**
@@ -1638,15 +1660,15 @@ private fun AgendaDayMarks(
             androidx.compose.ui.unit.Constraints.fixed(capsuleWidth, 4.dp.roundToPx()),
         )
         val checkPlaceable = check?.measure(androidx.compose.ui.unit.Constraints())
-        val groupWidth = capsuleWidth + if (checkPlaceable != null) gap + checkPlaceable.width else 0
-        val startX = ((width - groupWidth) / 2).coerceAtLeast(0)
+        val placement = agendaMarksPlacement(
+            width = width,
+            capsuleWidth = capsulePlaceable?.let { capsuleWidth },
+            checkWidth = checkPlaceable?.width ?: 0,
+            gap = gap,
+        )
         layout(width, constraints.maxHeight) {
-            val centerY = (constraints.maxHeight - (capsulePlaceable?.height ?: checkPlaceable?.height ?: 0)) / 2
-            capsulePlaceable?.placeRelative(startX, centerY)
-            checkPlaceable?.placeRelative(
-                startX + capsuleWidth + gap,
-                (constraints.maxHeight - checkPlaceable.height) / 2,
-            )
+            capsulePlaceable?.placeRelative(placement.capsuleX, (constraints.maxHeight - capsulePlaceable.height) / 2)
+            checkPlaceable?.placeRelative(placement.checkX, (constraints.maxHeight - checkPlaceable.height) / 2)
         }
     }
 }

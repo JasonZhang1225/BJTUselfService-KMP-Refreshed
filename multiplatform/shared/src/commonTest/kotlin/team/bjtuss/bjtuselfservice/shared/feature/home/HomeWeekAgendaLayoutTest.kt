@@ -30,21 +30,48 @@ class HomeWeekAgendaLayoutTest {
         assertEquals(14.dp, HomeAgendaCardVerticalPadding)
     }
 
-    @Test fun weekGridFallsBackToFourColumnsWhenSevenTouchTargetsDoNotFit() {
-        val fullWeek = 48.dp * 7 + 2.dp * 6
-        assertEquals(7, agendaColumnCount(fullWeek))
-        assertEquals(7, agendaColumnCount(fullWeek + 40.dp))
-        assertEquals(4, agendaColumnCount(fullWeek - 1.dp))
-        assertEquals(4, agendaColumnCount(320.dp))
+    @Test fun weekIsAlwaysOneRowOfSevenOnRealPhones() {
+        // 主流手机（360–430.dp）减去页面 16.dp 与卡片 16.dp 后可用 296–358.dp，
+        // 一律必须单排 7 天，绝不能折成「一二三四 / 五六日」两排。
+        for (available in listOf(296.dp, 320.dp, 326.dp, 340.dp, 358.dp)) {
+            assertEquals(7, agendaColumnCount(available), "可用宽度 $available 必须单排 7 列")
+        }
+        assertEquals(7, agendaColumnCount(AgendaSixColumnFallbackWidth))
+        // 只有极端超窄窗口（< 260.dp）才允许 4 列兜底。
+        assertEquals(4, agendaColumnCount(AgendaSixColumnFallbackWidth - 1.dp))
     }
 
     @Test fun dayCellWidthSplitsTheMeasuredRowEvenly() {
         val sevenColumns = agendaDayCellWidth(48.dp * 7 + 2.dp * 6, 7)
         assertEquals(48.dp, sevenColumns)
-        // 390 宽手机：页面 16 + 卡片 16 之后剩 326，4 列各 80.dp。
-        val fourColumns = agendaDayCellWidth(326.dp, 4)
-        assertEquals(80.dp, fourColumns)
+        // 390 宽手机：页面 16 + 卡片 16 之后剩 326，(326 - 6*2)/7 ≈ 44.86.dp，单格仍 ≥ 40.dp 可读可点。
+        val phoneCell = agendaDayCellWidth(326.dp, 7)
+        assertEquals(44.857143f, phoneCell.value, 0.01f)
+        assertTrue(phoneCell >= 40.dp, "390.dp 手机上单格仍要有 40.dp 以上")
         assertEquals(0.dp, agendaDayCellWidth(0.dp, 7))
+    }
+
+    @Test fun completedOnlyDayCentersTheCheckInsteadOfPushingItRight() {
+        // 只有已完成、没有待完成时，绿勾必须严格居中：上一版把 70% 红条的宽度也算进整体，
+        // 绿勾被推到最右边，真机上明显漂在圆点上方半格的位置。
+        val width = 200
+        val checkWidth = 32
+        val gap = 4
+        val centered = agendaMarksPlacement(width, capsuleWidth = null, checkWidth = checkWidth, gap = gap)
+        assertEquals((width - checkWidth) / 2, centered.checkX)
+        assertEquals((width - checkWidth) / 2, centered.capsuleX)
+        assertEquals(centered.checkX * 2 + checkWidth, width, "绿勾中心 X 必须等于日期格中心 X")
+
+        // 红条与绿勾并存时，绿勾接在红条右侧，整体居中。
+        val capsuleWidth = (width * 0.7f).toInt()
+        val both = agendaMarksPlacement(width, capsuleWidth = capsuleWidth, checkWidth = checkWidth, gap = gap)
+        val groupWidth = capsuleWidth + gap + checkWidth
+        assertEquals((width - groupWidth) / 2, both.capsuleX)
+        assertEquals(both.capsuleX + capsuleWidth + gap, both.checkX)
+
+        // 只有红条时红条自己居中。
+        val barOnly = agendaMarksPlacement(width, capsuleWidth = capsuleWidth, checkWidth = 0, gap = gap)
+        assertEquals((width - capsuleWidth) / 2, barOnly.capsuleX)
     }
 
     @Test fun weekProjectionBuildsEachWeekOnceAndKeepsCapacityBounded() {

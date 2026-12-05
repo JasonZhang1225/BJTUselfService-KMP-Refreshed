@@ -126,12 +126,18 @@ fun LibraryWorkspace(
             },
         ) {
             when {
-                state.user == null && state.failure != null -> LibraryStartupFailure(
-                    message = state.failure!!.userMessage,
-                    onRetry = { scope.launch { model.retry() } },
-                )
+                state.user == null && state.failure != null -> Box(
+                    Modifier.fillMaxSize().padding(top = LocalTopBarClearance.current),
+                ) {
+                    LibraryStartupFailure(
+                        message = state.failure!!.userMessage,
+                        onRetry = { scope.launch { model.retry() } },
+                    )
+                }
 
-                state.user == null -> LibraryStartupLoading()
+                state.user == null -> Box(
+                    Modifier.fillMaxSize().padding(top = LocalTopBarClearance.current),
+                ) { LibraryStartupLoading() }
 
                 else -> LibraryReadyContent(
                     state = state,

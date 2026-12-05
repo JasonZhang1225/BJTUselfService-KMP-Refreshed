@@ -14,16 +14,29 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
@@ -36,24 +49,33 @@ import team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContra
 /**
  * 非 iOS 壳层的集中类液态玻璃材质（Android / macOS / Windows）。
  *
- * 配方借鉴 FlClash 的圆形液态玻璃返回键与顶栏圆钮：
- * - 半透明亮面底色（浅色基于 `contentCard` 约 0.82 alpha，深色基于 `surfaceContainerHigh` 约 0.86 alpha）；
- * - 顶部偏亮、底部渐淡的 0.75.dp 发丝高光环（`Brush.verticalGradient`），不刺眼发白；
- * - 柔和环境阴影（圆形按钮 4.dp、浮动胶囊 8.dp）；
- * - `fastSpatialSpec` 按压弹性缩放，只作用于视觉层，触区不变；
- * - 开启「减少透明度」时自动退回高对比实色；「减少动态效果」下关闭弹性缩放。
+ * 配方逐项对齐 FlClash `plugins/prism_ui/lib/liquid_glass.dart` 的
+ * `LiquidGlassStyle.regular` / `LiquidGlassStyle.pill` 与 `navigation_dock.dart` 的 `dockShadows`：
+ *
+ * - **阴影只画在玻璃轮廓外部**：FlClash `LiquidGlassPane._paintShadows` 先
+ *   `clipPath(rect.inflate(reach) 减去玻璃外形, evenOdd)` 再画阴影。上一版直接在
+ *   `alpha = 0.82` 的半透明填充下套 `Modifier.shadow`，阴影透过半透明内部显露，与 0.75.dp
+ *   发白描边叠成「白圆环套灰内圈」的双层叠层（正是 `current_outbound.dart:861`
+ *   “as one under glass would show through” 警告的形态）。现在阴影被挖空内部后只在
+ *   外圈扩散，玻璃内部绝对干净。
+ * - **发丝边 0.67.dp**（`liquid_glass.dart:21 _hairlineWidth = 0.67`）：黑色 15% 折光线，
+ *   用「双倍线宽 + 外形裁切」只留内侧半条；**折射高光 1.2.dp**（`rim = 0.28`、
+ *   `rimWidth = 1.2`）用 white 0.28 → 0.042 → 0.14 的左上到右下线性渐变。
+ * - **通透底色 + 顶部柔亮**：不再是死白粗圈，而是平滑的 tint 填充 + 上半部柔亮折射。
+ * - 按压沿用 [ElasticPressTokens] 的 `_pressSpring`（stiffness 311 / ratio 0.593）；
+ *   开启「减少透明度」或「增强对比度」退回高对比实色；「减少动态效果」关闭弹性。
  *
  * **iOS 绝不调用本组件**：iOS 的顶栏、底栏、回顶按钮与弹层全部由 UIKit 原生液态玻璃负责，
  * 在 iOS 分支画仿玻璃会与系统玻璃叠成两层。
  */
 internal enum class FrostedChromeRole {
-    /** 顶栏圆形按钮：视觉 36.dp / 触区 ≥ 48.dp，阴影 4.dp。 */
+    /** 顶栏圆形按钮：视觉 36.dp / 触区 ≥ 48.dp。 */
     CIRCLE_BUTTON,
 
-    /** 浮动胶囊操作条：阴影 8.dp。 */
+    /** 浮动胶囊操作条。 */
     FLOATING_PILL,
 
-    /** 悬浮紧凑底栏：阴影 6.dp。 */
+    /** 悬浮紧凑底栏：阴影最重。 */
     FLOATING_BAR,
 }
 
@@ -68,6 +90,71 @@ internal fun frostedChromeAlpha(dark: Boolean, reduceTransparency: Boolean): Flo
     else -> 0.82f
 }
 
+/** FlClash `_hairlineWidth`：玻璃边缘的折光线宽度。 */
+internal val FrostedChromeHairlineWidth: Dp = 0.67.dp
+
+/** FlClash `LiquidGlassStyle.regular` 的 `rimWidth`：折射高光宽度。 */
+internal val FrostedChromeRimWidth: Dp = 1.2.dp
+
+/** 一项玻璃材质的全部绘制参数（测试据此断言「没有双层内圈」「阴影只在外部」）。 */
+@Immutable
+internal data class FrostedChromeGlassSpec(
+    val alpha: Float,
+    val solid: Boolean,
+    /** FlClash `rim = 0.28`。 */
+    val rimAlpha: Float,
+    val rimWidth: Dp,
+    val hairlineWidth: Dp,
+    val hairlineAlpha: Float,
+    /** 顶部柔亮折射的最大 alpha。 */
+    val sheenAlpha: Float,
+    /** 只在轮廓外圈绘制的柔和扩散影总强度。 */
+    val shadowAlpha: Float,
+) {
+}
+
+internal fun frostedChromeSpec(dark: Boolean, reduceTransparency: Boolean, increasedContrast: Boolean): FrostedChromeGlassSpec {
+    val solid = frostedChromeIsSolid(reduceTransparency, increasedContrast)
+    return when {
+        solid -> FrostedChromeGlassSpec(
+            alpha = 1f,
+            solid = true,
+            rimAlpha = 0f,
+            rimWidth = FrostedChromeHairlineWidth,
+            hairlineWidth = 0.75.dp,
+            hairlineAlpha = 1f,
+            sheenAlpha = 0f,
+            shadowAlpha = 0f,
+        )
+        dark -> FrostedChromeGlassSpec(
+            alpha = frostedChromeAlpha(dark = true, reduceTransparency = false),
+            solid = false,
+            rimAlpha = 0.28f,
+            rimWidth = FrostedChromeRimWidth,
+            hairlineWidth = FrostedChromeHairlineWidth,
+            hairlineAlpha = 0.113f,
+            sheenAlpha = 0.16f,
+            shadowAlpha = 0.10f,
+        )
+        else -> FrostedChromeGlassSpec(
+            alpha = frostedChromeAlpha(dark = false, reduceTransparency = false),
+            solid = false,
+            rimAlpha = 0.28f,
+            rimWidth = FrostedChromeRimWidth,
+            hairlineWidth = FrostedChromeHairlineWidth,
+            hairlineAlpha = 0.15f,
+            sheenAlpha = 0.30f,
+            shadowAlpha = 0.075f,
+        )
+    }
+}
+
+private fun Outline.asPath(): Path = when (this) {
+    is Outline.Rectangle -> Path().apply { addRect(rect) }
+    is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
+    is Outline.Generic -> path
+}
+
 @Composable
 internal fun FrostedChromeSurface(
     role: FrostedChromeRole,
@@ -80,38 +167,60 @@ internal fun FrostedChromeSurface(
     },
     /** 由外层更大的触区提供按压/焦点状态时传入，材质层只负责视觉反馈。 */
     interactionSource: MutableInteractionSource? = null,
+    /** 壳层玻璃按钮 / 底栏透镜开启 FlClash 同款橡胶轻拉；其它用途保持克制。 */
+    elasticPull: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val reduceTransparency = LocalReduceTransparency.current
     val increasedContrast = rememberPlatformIncreasedContrast()
     val dark = colors.isDarkSurface
-    val solid = frostedChromeIsSolid(reduceTransparency, increasedContrast)
+    val spec = remember(dark, reduceTransparency, increasedContrast) {
+        frostedChromeSpec(dark, reduceTransparency, increasedContrast)
+    }
     val base = if (dark) colors.surfaceContainerHigh else colors.contentCard
-    val tint = base.copy(alpha = frostedChromeAlpha(dark, reduceTransparency))
-    val elevation = when (role) {
-        FrostedChromeRole.CIRCLE_BUTTON -> 4.dp
-        FrostedChromeRole.FLOATING_PILL -> 8.dp
-        FrostedChromeRole.FLOATING_BAR -> 6.dp
-    }
-    // 顶部偏亮、底部渐淡的发丝高光；纯装饰，不承担边界识别（边界由实色回退承担）。
-    val highlight = if (solid) {
-        Brush.verticalGradient(listOf(colors.outlineVariant, colors.outlineVariant))
-    } else {
-        val top = (if (dark) Color.White else colors.surfaceContainerLowest)
-            .copy(alpha = if (dark) 0.26f else 0.72f)
-        Brush.verticalGradient(listOf(top, top.copy(alpha = 0f)))
-    }
+    val tint = base.copy(alpha = spec.alpha)
+    val shadowColor = Color.Black.copy(alpha = spec.shadowAlpha)
+    val rim = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = spec.rimAlpha),
+            Color.White.copy(alpha = spec.rimAlpha * 0.15f),
+            Color.White.copy(alpha = spec.rimAlpha * 0.5f),
+        ),
+        start = Offset.Zero,
+        end = Offset.Infinite,
+    )
+    val sheen = Brush.verticalGradient(
+        0f to (if (dark) Color.White else colors.surfaceContainerLowest).copy(alpha = spec.sheenAlpha),
+        0.62f to Color.Transparent,
+    )
     val contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.42f)
     Box(
         modifier = modifier
-            .then(if (interactionSource == null) Modifier else Modifier.expressivePress(
-                interactionSource, shape, ExpressivePressSize.CHROME, enabled, contentColor,
-            ))
-            .shadow(if (solid) 0.dp else elevation, shape)
-            .clip(shape)
-            .background(tint, shape)
-            .border(0.75.dp, highlight, shape),
+            .then(
+                if (interactionSource == null) {
+                    Modifier
+                } else {
+                    Modifier.expressivePress(
+                        source = interactionSource,
+                        shape = shape,
+                        pressSize = ExpressivePressSize.CHROME,
+                        enabled = enabled,
+                        ink = contentColor,
+                        elasticPull = elasticPull,
+                    )
+                },
+            )
+            .glassPane(
+                shape = shape,
+                tint = tint,
+                rim = if (spec.solid) null else rim,
+                rimWidth = spec.rimWidth,
+                hairline = if (spec.solid) colors.outlineVariant else Color.Black.copy(alpha = spec.hairlineAlpha),
+                hairlineWidth = spec.hairlineWidth,
+                sheen = if (spec.solid) null else sheen,
+                shadow = if (spec.solid) null else shadowColor,
+            ),
         content = {
             CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
         },
@@ -154,9 +263,135 @@ internal fun ChromeCircleButton(
                 modifier = Modifier.size(36.dp),
                 enabled = enabled,
                 interactionSource = interaction,
+                elasticPull = true,
             ) {
                 Box(Modifier.size(36.dp), contentAlignment = androidx.compose.ui.Alignment.Center) { content() }
             }
         }
     }
+}
+
+/**
+ * 玻璃的绘制管道：阴影只在轮廓外 → 裁到外形 → 通透底色 + 顶部柔亮 → 折射高光 + 发丝折边。
+ *
+ * 顺序与 FlClash `LiquidGlassPane.paint` 一致：先 `_paintShadows`（clipped outside），
+ * 再 `_drawFrost`（fill + rim + hairline，双倍线宽由裁切只留内侧一半）。
+ * 阴影一定要在 `.clip(shape)` **之前**并自己挖空内部，否则半透明填充会让它透进玻璃里。
+ */
+private fun Modifier.glassPane(
+    shape: Shape,
+    tint: Color,
+    rim: Brush?,
+    rimWidth: Dp,
+    hairline: Color?,
+    hairlineWidth: Dp,
+    sheen: Brush?,
+    shadow: Color?,
+): Modifier = this
+    .drawBehind { shadow?.let { drawOutsideOnlyShadow(shape, it) } }
+    .clip(shape)
+    .drawBehind {
+        drawPath(shape.createOutline(size, layoutDirection, this).asPath(), tint)
+        if (sheen != null) drawRect(sheen)
+    }
+    .drawWithContent {
+        drawContent()
+        val outline = shape.createOutline(size, layoutDirection, this)
+        if (rim != null) {
+            drawOutline(outline, brush = rim, style = Stroke(width = rimWidth.toPx() * 2f))
+        }
+        if (hairline != null) {
+            drawOutline(outline, color = hairline, style = Stroke(width = hairlineWidth.toPx() * 2f))
+        }
+    }
+
+/** 只在玻璃轮廓外部画的柔和扩散影：挖空内部后再叠几层递减的外环，内部绝不留灰圈。 */
+private fun DrawScope.drawOutsideOnlyShadow(shape: Shape, color: Color) {
+    if (color.alpha <= 0f) return
+    val path = shape.createOutline(size, layoutDirection, this).asPath()
+    val reach = 8.dp.toPx()
+    val clip = Path().apply {
+        fillType = PathFillType.EvenOdd
+        addRect(Rect(-reach, -reach, size.width + reach, size.height + reach))
+        addPath(path)
+    }
+    clipPath(clip) {
+        val bands = 5
+        val step = reach / bands
+        for (band in 1..bands) {
+            val weight = band.toFloat() / bands
+            drawPath(
+                path = path,
+                color = color.copy(alpha = color.alpha * (1f - weight) * 0.7f),
+                style = Stroke(width = step * band),
+            )
+        }
+    }
+}
+
+/**
+ * 液态玻璃透镜：底栏选中项抬起 / 滑动时的那一块（FlClash `LiquidGlassStyle.lens`：
+ * `tint` 透明、`rim` 浅色 0.6 / 深色 0.3、`rimWidth` 1.1、`endShade` 0.045、`hairline` 0.42）。
+ *
+ * 它不画阴影以外的任何内圈：静止时干净通透，抬起时才出现镜面高光与底部暗角。
+ * 减少透明度或增强对比度时退成一枚高对比实色胶囊。
+ */
+@Composable
+internal fun GlassLensSurface(modifier: Modifier, shape: Shape, lift: Float) {
+    val colors = MaterialTheme.colorScheme
+    val reduceTransparency = LocalReduceTransparency.current
+    val increasedContrast = rememberPlatformIncreasedContrast()
+    val amount = lift.coerceIn(0f, 1f)
+    if (amount <= 0f) return
+    val solid = frostedChromeIsSolid(reduceTransparency, increasedContrast)
+    val dark = colors.isDarkSurface
+    if (solid) {
+        Box(
+            modifier.glassPane(
+                shape = shape,
+                tint = colors.secondaryContainer,
+                rim = null,
+                rimWidth = FrostedChromeHairlineWidth,
+                hairline = colors.outlineVariant,
+                hairlineWidth = 0.75.dp,
+                sheen = null,
+                shadow = null,
+            ),
+        )
+        return
+    }
+    val tint = if (dark) Color.White.copy(alpha = 0.08f * amount) else Color.White.copy(alpha = 0.14f * amount)
+    val rimPeak = (if (dark) 0.58f else 0.94f) * amount
+    val rimSide = (if (dark) 0.14f else 0.24f) * amount
+    val rimOpposite = (if (dark) 0.42f else 0.72f) * amount
+    // 凸面液态玻璃折射配方（对照 FlClash `LiquidGlassStyle.lens`: bevel=5.5, dispersion=6.5, rim=0.6）：
+    // 1. 外圈偏下柔和浮空阴影（绝不穿透玻璃内部）
+    // 2. 顶部弯曲液面反光 + 底部边缘折射暗角 + 极轻冷暖色散微光
+    // 3. 左上强高光 → 两侧透明折射 → 右下回光的 1.6.dp 凸面斜边亮环 + 0.67.dp 清晰玻璃折边
+    val sheen = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = (if (dark) 0.26f else 0.46f) * amount),
+        0.34f to Color.White.copy(alpha = (if (dark) 0.06f else 0.12f) * amount),
+        0.55f to Color.Transparent,
+        0.86f to Color.Black.copy(alpha = (if (dark) 0.10f else 0.045f) * amount),
+        1f to Color.White.copy(alpha = (if (dark) 0.16f else 0.28f) * amount),
+    )
+    val dispersionRim = Brush.linearGradient(
+        0f to Color(0xFFFFFFFF).copy(alpha = rimPeak),
+        0.22f to Color(0xFFD8F3FF).copy(alpha = rimPeak * 0.62f),
+        0.50f to Color.White.copy(alpha = rimSide),
+        0.78f to Color(0xFFFFE4EE).copy(alpha = rimOpposite * 0.65f),
+        1f to Color.White.copy(alpha = rimOpposite),
+    )
+    Box(
+        modifier.glassPane(
+            shape = shape,
+            tint = tint,
+            rim = dispersionRim,
+            rimWidth = 1.6.dp,
+            hairline = (if (dark) Color.White.copy(alpha = 0.22f * amount) else Color.Black.copy(alpha = 0.16f * amount)),
+            hairlineWidth = 0.67.dp,
+            sheen = sheen,
+            shadow = Color.Black.copy(alpha = (if (dark) 0.30f else 0.15f) * amount),
+        ),
+    )
 }

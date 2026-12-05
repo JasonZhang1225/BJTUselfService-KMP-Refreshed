@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 
 /**
  * 校园语义色：截止 / 已提交 / 即将开始 / 课程 / 实验 / 考试。
@@ -96,7 +97,86 @@ private fun prefersLightInk(background: Color): Boolean = background.relativeLum
 internal fun semanticColorsFor(scheme: ColorScheme, background: Color = scheme.surface): MonetSemanticColors =
     semanticColorsOn(background)
 
-private fun semanticColorsOn(background: Color) = MonetSemanticColors(
+/**
+ * 语义色的全局缓存（纯 Kotlin，四端共用，兼容 iOS Native）。
+ *
+ * 一套语义色要跑 7 个角色 × 每个角色最多 ~70 次 HCT 求值 + 对比度二分（`SemanticRole.toneOn`）。
+ * 首页一次挂载有 Hero、7 个日期格、图例与当日日程；教室占用一屏 60+ 间教室、每间 7 个格子。
+ * 逐个格子现算会让主线程第一帧掉进「HCT 二分风暴」，侧栏滑块的动画直接被抢掉帧。
+ * 这里按实际绘制的背景色做 LRU（容量 32）：同一表面只解一次，之后 O(1) 命中。
+ *
+ * 只在 Compose 主线程（组合 / 布局 / 绘制）读写，不做跨线程同步：
+ * 快照读取本身发生在 UI 线程，读到的值都是不可变对象，缓存条目整体替换。
+ */
+private const val SEMANTIC_CACHE_CAPACITY = 32
+
+private val semanticCacheKeys = IntArray(SEMANTIC_CACHE_CAPACITY) { Int.MIN_VALUE }
+private val semanticCacheValues = arrayOfNulls<MonetSemanticColors>(SEMANTIC_CACHE_CAPACITY)
+private val semanticCacheStamp = IntArray(SEMANTIC_CACHE_CAPACITY)
+private var semanticCacheTick = 0
+private var semanticCacheLookups = 0
+private var semanticCacheHits = 0
+private var semanticCacheSolves = 0
+
+/** 一次真正跑 HCT 求解的次数（测试用：断言不会重复求解）。 */
+internal fun semanticColorsSolveCount(): Int = semanticCacheSolves
+
+internal fun semanticColorsCacheHits(): Int = semanticCacheHits
+
+internal fun semanticColorsCacheLookups(): Int = semanticCacheLookups
+
+internal fun resetSemanticColorsCache() {
+    semanticCacheKeys.fill(Int.MIN_VALUE)
+    semanticCacheValues.fill(null)
+    semanticCacheStamp.fill(0)
+    semanticCacheTick = 0
+    semanticCacheLookups = 0
+    semanticCacheHits = 0
+    semanticCacheSolves = 0
+}
+
+private fun semanticColorsOn(background: Color): MonetSemanticColors {
+    val key = background.toArgb()
+    semanticCacheLookups++
+    val slot = slotOf(key)
+    if (slot >= 0) {
+        semanticCacheHits++
+        semanticCacheStamp[slot] = ++semanticCacheTick
+        return semanticCacheValues[slot]!!
+    }
+    val solved = solveSemanticColors(background)
+    semanticCacheSolves++
+    store(key, solved)
+    return solved
+}
+
+private fun slotOf(key: Int): Int {
+    for (index in 0 until SEMANTIC_CACHE_CAPACITY) {
+        if (semanticCacheKeys[index] == key) return index
+    }
+    return -1
+}
+
+/** 写进最久未命中的槽位（LRU）。 */
+private fun store(key: Int, value: MonetSemanticColors) {
+    var victim = 0
+    var oldest = Int.MAX_VALUE
+    for (index in 0 until SEMANTIC_CACHE_CAPACITY) {
+        if (semanticCacheKeys[index] == key) {
+            victim = index
+            break
+        }
+        if (semanticCacheStamp[index] < oldest) {
+            oldest = semanticCacheStamp[index]
+            victim = index
+        }
+    }
+    semanticCacheKeys[victim] = key
+    semanticCacheValues[victim] = value
+    semanticCacheStamp[victim] = ++semanticCacheTick
+}
+
+private fun solveSemanticColors(background: Color) = MonetSemanticColors(
     deadline = SemanticRole.DEADLINE.toneOn(background),
     submitted = SemanticRole.SUBMITTED.toneOn(background),
     starting = SemanticRole.STARTING.toneOn(background),
@@ -113,3 +193,6 @@ internal fun rememberSemanticTone(role: SemanticRole, background: Color): Semant
 @Composable
 internal fun monetSemanticColors(background: Color = MaterialTheme.colorScheme.surface): MonetSemanticColors =
     remember(background) { semanticColorsOn(background) }
+
+/** 一次性取整套配色表（不做 `remember`），供列表派生数据在 `LazyColumn` 外算好再透传。 */
+internal fun currentSemanticColors(background: Color): MonetSemanticColors = semanticColorsOn(background)

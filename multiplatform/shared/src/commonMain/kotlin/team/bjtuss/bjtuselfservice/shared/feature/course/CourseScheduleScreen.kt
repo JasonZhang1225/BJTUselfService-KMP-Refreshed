@@ -273,11 +273,6 @@ fun CourseScheduleWorkspace(
             state.isLoading && state.courses.isEmpty() && !expanded -> CourseLoadingState()
             else -> {
                 if (expanded) {
-                    CourseSummary(
-                        state = state,
-                        onOpenPicker = { showSchedulePicker = true },
-                        onOpenDatePicker = { showDatePicker = true },
-                    )
                     Row(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -305,15 +300,23 @@ fun CourseScheduleWorkspace(
                                 },
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                val (weekLabel, weekSubtitle) = courseWeekGroupLabels(state)
-                                CourseWeekNavigationGroup(
-                                    weekLabel = weekLabel,
-                                    subtitle = weekSubtitle,
+                                CourseControlBar(
+                                    state = state,
                                     canPrevious = model.canMoveWeekBy(-1),
                                     canNext = model.canMoveWeekBy(1),
                                     onPrevious = { model.moveWeekBy(-1) },
                                     onNext = { model.moveWeekBy(1) },
                                     onOpenPicker = { showSchedulePicker = true },
+                                    onOpenDatePicker = { showDatePicker = true },
+                                    onBackToCurrentWeek = if (
+                                        state.currentWeek > 0 &&
+                                        state.selectedWeek != state.currentWeek &&
+                                        state.selectedNonTeachingWeekStart == null
+                                    ) {
+                                        { model.selectWeek(state.currentWeek) }
+                                    } else {
+                                        null
+                                    },
                                 )
                                 CourseTypeLegend(
                                     mappingLoaded = courseTypesByCode != null,
@@ -1125,6 +1128,117 @@ private fun CourseGridCell(
     }
 }
 
+/** 合并控制栏的固定高度：44.dp 一行放得下「‹ 第 12 周 · 11/30–12/6 ›」+ 类型 + 前往日期。 */
+internal val CourseControlBarHeight = 44.dp
+
+/**
+ * 课表顶部**唯一**的一条控制栏（Wave E · 补充 13）。
+ *
+ * 上一版把「本学期课表 · 第 12 周 + 前往日期 + ⇄」放成一条 `primaryContainer` 大横幅，
+ * 下面又紧跟一条大号「‹ 第 12 周 11/30–12/6 ›」，两个「第 12 周」重复，吃掉近 180.dp
+ * 垂直高度把网格往下挤。现在合并为一条 44.dp 单行：
+ * - 左：连接式周次切换（中格仍是打开课表/周次选择的入口；在本周时副标题写「本周」，
+ *   不在本周时右侧出现「本周」轻徽标，一点回本周）；
+ * - 右：课表类型（本学期 / 选课，配 ⇄ 图标）+「前往日期」胶囊；
+ * - 窄屏（可用 < 340.dp）时动作另起一行紧凑排布，不挤掉周次标签。
+ * 功能与读屏语义不变：周次切换、回本周、选课课表、前往日期、导出仍在原入口。
+ */
+@Composable
+private fun CourseControlBar(
+    state: CourseScheduleUiState,
+    canPrevious: Boolean,
+    canNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onOpenPicker: () -> Unit,
+    onOpenDatePicker: () -> Unit,
+    onBackToCurrentWeek: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val (weekLabel, weekRange) = courseWeekGroupLabels(state)
+    val onCurrentWeek = state.currentWeek > 0 &&
+        state.selectedWeek == state.currentWeek &&
+        state.selectedNonTeachingWeekStart == null
+    val subtitle = listOfNotNull(weekRange, "本周".takeIf { onCurrentWeek }).joinToString(" · ")
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 340.dp
+        if (stacked) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CourseWeekNavigationGroup(
+                    weekLabel = weekLabel,
+                    subtitle = subtitle.takeIf { it.isNotEmpty() },
+                    canPrevious = canPrevious,
+                    canNext = canNext,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onOpenPicker = onOpenPicker,
+                    modifier = Modifier.fillMaxWidth(),
+                    dense = true,
+                    onBackToCurrentWeek = onBackToCurrentWeek,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ScheduleTypeSwitch(state.scheduleType, onOpenPicker)
+                    SummaryAction("前往日期", "选择日期并前往对应课程", onOpenDatePicker)
+                }
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CourseWeekNavigationGroup(
+                    weekLabel = weekLabel,
+                    subtitle = subtitle.takeIf { it.isNotEmpty() },
+                    canPrevious = canPrevious,
+                    canNext = canNext,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onOpenPicker = onOpenPicker,
+                    modifier = Modifier.weight(1f),
+                    dense = true,
+                    onBackToCurrentWeek = onBackToCurrentWeek,
+                )
+                ScheduleTypeSwitch(state.scheduleType, onOpenPicker)
+                SummaryAction("前往日期", "选择日期并前往对应课程", onOpenDatePicker)
+            }
+        }
+    }
+}
+
+/** 课表类型：紧凑胶囊显示当前是哪一张课表，点击打开已有选择弹层（⇄ = 可切换）。 */
+@Composable
+private fun ScheduleTypeSwitch(type: CourseScheduleType, onOpen: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onOpen,
+        color = colors.controlSurface,
+        contentColor = colors.onSurface,
+        shape = RoundedCornerShape(999.dp),
+        modifier = Modifier
+            .height(CourseControlBarHeight)
+            .semantics { contentDescription = "切换课表类型与周次" },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                if (type == CourseScheduleType.CURRENT) "本学期" else "选课",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            ExchangeArrowsIcon(modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
 /**
  * 连接式周次导航：上一周 / 当前周 / 下一周。
  * 箭头是命令按钮，中央打开已有的课表与周次选择；外端半高圆角、内侧 4→8.dp 形变、2.dp 缝隙。
@@ -1140,6 +1254,15 @@ internal fun CourseWeekNavigationGroup(
     onNext: () -> Unit,
     onOpenPicker: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * 紧凑单行（44.dp）：与「课表类型 / 前往日期」同排组成一条控制栏，
+     * 不再在它上面另放一条大号课表横幅（真机上因此叠出了两个「第 12 周」）。
+     */
+    dense: Boolean = false,
+    /**
+     * 一键回到当前教学周；不在本周时中央格右侧出现「本周」轻徽标，已在本周时传 null。
+     */
+    onBackToCurrentWeek: (() -> Unit)? = null,
 ) {
     val motion = rememberContentMotion()
     val colors = MaterialTheme.colorScheme
@@ -1150,15 +1273,17 @@ internal fun CourseWeekNavigationGroup(
         val sources = remember { List(3) { MutableInteractionSource() } }
         val pressed = sources.map { it.collectIsPressedAsState().value }
         val pressedIndex = pressed.indexOfFirst { it }
+        val arrowWidth = if (dense) 44.dp else 64.dp
         Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            modifier = Modifier.fillMaxWidth()
+                .then(if (dense) Modifier.height(CourseControlBarHeight) else Modifier.height(IntrinsicSize.Min)),
             horizontalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
         ) {
             WeekNavSegment(
                 index = 0, lastIndex = 2, motion = motion, interaction = sources[0],
                 spread = spread, pressedIndex = pressedIndex, enabled = canPrevious,
                 container = colors.controlSurface, contentColor = colors.onSurface,
-                description = "切换到上一个周位", onClick = onPrevious, modifier = Modifier.width(64.dp).fillMaxHeight(),
+                description = "切换到上一个周位", onClick = onPrevious, modifier = Modifier.width(arrowWidth).fillMaxHeight(),
             ) {
                 Text("‹", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
             }
@@ -1169,26 +1294,71 @@ internal fun CourseWeekNavigationGroup(
                 description = listOfNotNull(weekLabel, subtitle, "点按选择课表类型与周次").joinToString("，"),
                 onClick = onOpenPicker, modifier = Modifier.weight(1f).fillMaxHeight(),
             ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        weekLabel,
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    subtitle?.let {
+                if (dense) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    ) {
                         Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
+                            weekLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
                         )
+                        subtitle?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        if (onBackToCurrentWeek != null) {
+                            Text(
+                                "本周",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onPrimaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .background(colors.onPrimaryContainer.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                                    .clickable(
+                                        role = Role.Button,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = onBackToCurrentWeek,
+                                    )
+                                    .semantics { contentDescription = "回到本周" }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            weekLabel,
+                            style = MaterialTheme.typography.headlineSmallEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                        subtitle?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }
@@ -1196,7 +1366,7 @@ internal fun CourseWeekNavigationGroup(
                 index = 2, lastIndex = 2, motion = motion, interaction = sources[2],
                 spread = spread, pressedIndex = pressedIndex, enabled = canNext,
                 container = colors.controlSurface, contentColor = colors.onSurface,
-                description = "切换到下一个周位", onClick = onNext, modifier = Modifier.width(64.dp).fillMaxHeight(),
+                description = "切换到下一个周位", onClick = onNext, modifier = Modifier.width(arrowWidth).fillMaxHeight(),
             ) {
                 Text("›", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
             }
@@ -1407,21 +1577,23 @@ private fun CourseCompactScrollableContent(
                 modifier = if (shortViewport) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CourseSummary(
+                CourseControlBar(
                     state = state,
-                    compact = true,
-                    onOpenPicker = onOpenPicker,
-                    onOpenDatePicker = onOpenDatePicker,
-                )
-                val (weekLabel, weekSubtitle) = courseWeekGroupLabels(state)
-                CourseWeekNavigationGroup(
-                    weekLabel = weekLabel,
-                    subtitle = weekSubtitle,
                     canPrevious = model.canMoveWeekBy(-1),
                     canNext = model.canMoveWeekBy(1),
                     onPrevious = { model.moveWeekBy(-1) },
                     onNext = { model.moveWeekBy(1) },
                     onOpenPicker = onOpenPicker,
+                    onOpenDatePicker = onOpenDatePicker,
+                    onBackToCurrentWeek = if (
+                        state.currentWeek > 0 &&
+                        state.selectedWeek != state.currentWeek &&
+                        state.selectedNonTeachingWeekStart == null
+                    ) {
+                        { model.selectWeek(state.currentWeek) }
+                    } else {
+                        null
+                    },
                 )
                 CompactViewModeSelector(state.compactViewMode, model::selectCompactViewMode)
                 if (state.dateOutsideTeachingWeeks && state.selectedNonTeachingWeekStart == null) {
