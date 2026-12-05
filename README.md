@@ -148,7 +148,7 @@
 
 ### 环境要求
 
-- JDK 21+（推荐 Android Studio 自带 JBR 21 或本机 Temurin）
+- JDK 21+（可用 Android Studio 自带 JBR 编译；Windows 打包需带 `jpackage` 的完整 JDK）
 - Android SDK（minSdk 28，即 Android 9.0）
 - Xcode（构建 iOS，最低部署版本 iOS 18.0）
 - Apple Silicon macOS（Desktop 当前 arm64 自包含包）

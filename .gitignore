@@ -14,6 +14,7 @@
 .cxx
 local.properties
 /.idea/
+/multiplatform/.idea/
 
 # Local MIS credentials; never commit this file.
 /MisSecret.md

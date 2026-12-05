@@ -197,13 +197,24 @@ extra["desktopNativeFilter.configuration"] = "windowsRuntimeClasspath"
 extra["desktopNativeFilter.keep"] = listOf("org/sqlite/native/Windows/x86_64/", "com/sun/jna/win32-x86-64/")
 apply(from = rootProject.file("gradle/desktop-native-filter.gradle.kts"))
 
+// jpackage 只在完整 JDK 中提供，Android Studio 的 JBR 没有。优先选真正带 jpackage 的 JDK；
+// 如果只能在 JBR 下编译，则退回当前 JVM 保证编译通过，打包时再提示设置 WINDOWS_PACKAGE_JAVA_HOME。
+val windowsPackageJavaHomeCandidates = listOfNotNull(
+    providers.environmentVariable("WINDOWS_PACKAGE_JAVA_HOME").orNull,
+    providers.environmentVariable("JAVA_HOME").orNull,
+    providers.systemProperty("java.home").orNull,
+)
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+val windowsPackageJavaHome = windowsPackageJavaHomeCandidates
+    .firstOrNull { File(it, "bin/jpackage.exe").isFile }
+    ?: windowsPackageJavaHomeCandidates.firstOrNull()
+    ?: error("Set WINDOWS_PACKAGE_JAVA_HOME or JAVA_HOME to a full JDK that contains jpackage")
+
 compose.desktop {
     application {
         mainClass = "team.bjtuss.bjtuselfservice.windows.MainKt"
-        // jpackage 只在完整 JDK 有，Android Studio/PyCharm JBR 没有；打包显式指向本机完整 JDK。
-        javaHome = providers.environmentVariable("WINDOWS_PACKAGE_JAVA_HOME")
-            .orElse("C:/Users/zjg/jdk21/jdk-21.0.8+9")
-            .get()
+        javaHome = windowsPackageJavaHome
         jvmArgs += listOf(
             "--enable-native-access=ALL-UNNAMED",
         )
@@ -237,10 +248,7 @@ compose.desktop {
     }
 }
 
-val realJavaHomePath = providers.environmentVariable("WINDOWS_PACKAGE_JAVA_HOME")
-    .orElse("C:/Users/zjg/jdk21/jdk-21.0.8+9")
-    .get()
-    .trimEnd('/', '\\')
+val realJavaHomePath = windowsPackageJavaHome.trimEnd('/', '\\')
 val jpackageOverridePath = file("packaging/jpackage").absolutePath
 val shimCsPath = file("packaging/JpackageShim.cs").absolutePath
 val cscPath = "C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe"

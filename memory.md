@@ -10,6 +10,7 @@
 
 ## 进行中 / 待处理（详见看板）
 
+- **环境与配置清理（未提交）**：用户级 `JAVA_HOME` / `ANDROID_HOME` / `ANDROID_SDK_ROOT` 与 PATH 已配置；删除 `.artifacts` 下 49 个历史目录（保留 `release-v2.0.3-KMP`）、`.djl.ai`、旧 AVD 副本等；移除根 `.idea` 过期配置并在 `.gitignore` 忽略 `multiplatform/.idea`；`windowsApp` 改为自动选择带 `jpackage` 的 JDK；`AGENTS.md`、`memory.md`、`gradle.properties` 的过期描述已中性化。验证（Windows 本机）：JDK 21 与 Android Studio JBR 25 下 `:windowsApp:compileKotlinWindows` 均通过，JBR 25 下 `:androidApp:assembleDebug`（`BJTU_ANDROID_ABIS=x86_64`）通过。已提交到 `feat/2.0.4-wave5&7` 分支，待合入 `main`。
 - **外观与配色（Wave 5，已提交为 `3c18f8c3`）**：
   - 配色引擎从手写 `ColorScheme` 改为 **HCT 运行时生成**（`MonetColorScience.kt`，零依赖移植 material-color-utilities，黄金测试逐值对齐官方库）；色卡扩到 **15 组**（保留原 8 个 id，新增埃特勒塔 / 威尼斯礁湖 / 吉维尼草甸 / 向阳金 / 圣乔治马焦雷 / 山茶粉紫 / 鸢尾花）。
   - **交大蓝重取色**：`0xFF385885` → 种子 `#0068B7`，并把各端平台默认配色改成同一份，「不选色卡」与「选中交大蓝」仍等价。
@@ -28,7 +29,7 @@
 - 校园网限定：物理实验、演示实验、物理在线需校园网；物理实验主域名失败或 6 秒超时回退 `http://59.64.5.228/`；智慧教学直连 module 28 会被跳旧 CAS，走本科服务平台 `jwcZhjx` 回退；教务 `aa.bjtu.edu.cn` 偶发拒绝 443 时保留离线缓存。
 - 会话过期且学校恰好要求验证码时，后台静默恢复会停下交给用户。
 - 测试环境差异：Windows 本机跑全量 `desktopTest` 时 `DesktopAgentIntegrationTest`（3 项）与 `MacUninstallCleanerTest`（2 项）失败，macOS 与 CI 全绿。
-- 本机只有 JDK 25（无 21），Gradle 与 Android 构建可用。
+- JDK 版本按机器而异：Windows、macOS 与 CI 使用各自的 `JAVA_HOME`，共享文档不固定版本；构建前用 `java -version` 和 `gradlew --version` 确认当前机器，不套用另一台机器的结论。
 
 ## 接下来
 
