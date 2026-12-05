@@ -20,7 +20,10 @@ internal class RoomPeopleIndex(people: List<ClassroomCapacity>) {
         val names = HashMap<String, ClassroomCapacity>(people.size * 2)
         val numbers = HashMap<String, MutableList<ClassroomCapacity>>(people.size * 2)
         for (person in people) {
-            names.putIfAbsent(person.name.lowercase(), person)
+            // 首个同名记录优先；`putIfAbsent` 是 Java 8 的 Map 默认方法，
+            // Kotlin/Native 与 commonMain 元数据里都没有（iOS 编译会报 Unresolved reference）。
+            val folded = person.name.lowercase()
+            if (folded !in names) names[folded] = person
             val number = roomNumberOf(person.name) ?: continue
             numbers.getOrPut(number) { mutableListOf() }.add(person)
         }
