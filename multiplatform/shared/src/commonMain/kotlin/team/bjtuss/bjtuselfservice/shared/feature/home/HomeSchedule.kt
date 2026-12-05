@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
+import team.bjtuss.bjtuselfservice.shared.domain.home.pickHomeNowSessions
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -34,6 +35,14 @@ internal data class HomeSchedulePresentation(
     // 保持最后一个：探针页用尾随 lambda 传入。
     val onOpenSchedule: () -> Unit = {},
 )
+
+internal fun HomeSchedulePresentation.nowSessions(now: LocalDateTime) =
+    pickHomeNowSessions(
+        homeCoursesOnDate(this, now.date),
+        homePhysicsLabsOnDate(this, now.date),
+        now,
+        staggeredClassTimes,
+    )
 
 internal val LocalHomeSchedule = staticCompositionLocalOf { HomeSchedulePresentation() }
 

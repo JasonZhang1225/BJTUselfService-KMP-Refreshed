@@ -97,16 +97,17 @@ class HomeDiscountRemindersUiTest {
             fixture.pump()
             val texts = fixture.texts()
             val discountTitle = texts.single { it.text == "48 小时内有 4 项待完成作业开始折扣" }
-            val deadlineTitle = texts.single { it.text == "48 小时内有 4 项待完成作业截止" }
-            assertTrue(discountTitle.node.boundsInRoot.bottom < deadlineTitle.node.boundsInRoot.top)
+            val deadlineTitle = texts.single { it.text == "48 小时内截止" }
+            assertTrue(deadlineTitle.node.boundsInRoot.bottom < discountTitle.node.boundsInRoot.top)
             val buttons = fixture.buttons()
             assertEquals(2, buttons.size)
+            // 「另有 N 项」与按钮同排，按钮底边才是本组的下界；用按钮顶边会把溢出文案漏掉。
             fun summaryRows(title: TextNode, button: TextNode) = texts.filter {
                 it.node.boundsInRoot.top >= title.node.boundsInRoot.bottom &&
-                    it.node.boundsInRoot.bottom <= button.node.boundsInRoot.top
+                    it.node.boundsInRoot.bottom <= button.node.boundsInRoot.bottom
             }.map { it.text }
-            val discounts = summaryRows(discountTitle, buttons[0])
-            val deadlines = summaryRows(deadlineTitle, buttons[1])
+            val deadlines = summaryRows(deadlineTitle, buttons[0])
+            val discounts = summaryRows(discountTitle, buttons[1])
             assertEquals(listOf(1, 2, 3), discounts.filter { it.startsWith("CITEL · 折扣示例") }
                 .map { text -> (1..4).single { text.contains("折扣示例$it ·") } })
             assertEquals(listOf(1, 2, 3), deadlines.filter { it.startsWith("CITEL · 截止示例") }
@@ -171,12 +172,15 @@ class HomeDiscountRemindersUiTest {
         fun assertCategories(discount: Boolean, deadline: Boolean) {
             val texts = texts()
             val discounts = texts.filter { it.text == "48 小时内有 1 项待完成作业开始折扣" }
-            val deadlines = texts.filter { it.text == "48 小时内有 1 项待完成作业截止" }
+            // 无课时 48 小时截止升格为首屏锚点：标题与计数分开，不再用旧的一句式文案。
+            val deadlines = texts.filter { it.text == "48 小时内截止" }
             assertEquals(if (discount) 1 else 0, discounts.size)
             assertEquals(if (deadline) 1 else 0, deadlines.size)
             assertEquals(listOf(discount, deadline).count { it }, buttons().size)
-            if (discount && deadline) assertTrue(discounts.single().node.boundsInRoot.bottom < deadlines.single().node.boundsInRoot.top,
-                "折扣必须显示在截止上方，宽窗口也不能并排")
+            if (discount && deadline) assertTrue(
+                deadlines.single().node.boundsInRoot.bottom < discounts.single().node.boundsInRoot.top,
+                "无课时截止锚点必须显示在折扣上方，宽窗口也不能并排",
+            )
             for (item in discounts + deadlines + buttons()) {
                 val bounds = item.node.boundsInRoot
                 assertTrue(bounds.left >= 0f && bounds.right <= width + 1f, "窄窗口与大字号不得横向溢出：$bounds")

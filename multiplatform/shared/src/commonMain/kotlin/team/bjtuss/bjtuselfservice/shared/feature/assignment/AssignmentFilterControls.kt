@@ -35,6 +35,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
+import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
@@ -84,11 +85,13 @@ internal fun AssignmentDeadlineFilter(
     // 展开日期行时整体高度平滑变化。
     Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle("截止日期")
-        AppleSegmentedControl(
-            options = listOf("全部", "未过期", "指定日期"),
-            selectedIndex = scope.ordinal,
-            onSelect = { index ->
-                when (DeadlineScope.entries[index]) {
+        // 2–3 项互斥切换用连接式选择行：按压只变轮廓，测高 sheet 的外高不抖动。
+        ConnectedChoiceRow(
+            options = DeadlineScope.entries.toList(),
+            selected = scope,
+            label = { deadlineScopeLabel(it) },
+            onSelect = { picked ->
+                when (picked) {
                     DeadlineScope.ALL -> onChange(false, null)
                     DeadlineScope.UPCOMING -> onChange(true, null)
                     DeadlineScope.UNTIL_DATE -> onChange(true, endOfDayEpochSeconds(lastUntil, zone))
@@ -120,10 +123,11 @@ internal fun AssignmentDeadlineFilter(
 internal fun AssignmentSubmissionFilter(hideSubmitted: Boolean, ignoredCount: Int, onChange: (hideSubmitted: Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle("提交状态")
-        AppleSegmentedControl(
-            options = listOf("全部", "未提交"),
-            selectedIndex = if (hideSubmitted) 1 else 0,
-            onSelect = { onChange(it == 1) },
+        ConnectedChoiceRow(
+            options = listOf(false, true),
+            selected = hideSubmitted,
+            label = { if (it) "未提交" else "全部" },
+            onSelect = onChange,
         )
         if (ignoredCount > 0) {
             Text(
@@ -292,6 +296,13 @@ internal fun AppleSegmentedControl(
             }
         }
     }
+}
+
+/** 截止范围三档的中文标签。 */
+internal fun deadlineScopeLabel(scope: DeadlineScope): String = when (scope) {
+    DeadlineScope.ALL -> "全部"
+    DeadlineScope.UPCOMING -> "未过期"
+    DeadlineScope.UNTIL_DATE -> "指定日期"
 }
 
 private fun weekdayText(day: DayOfWeek): String = when (day) {

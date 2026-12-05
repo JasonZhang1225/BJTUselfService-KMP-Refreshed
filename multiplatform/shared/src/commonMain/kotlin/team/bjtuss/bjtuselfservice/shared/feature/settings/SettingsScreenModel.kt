@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
@@ -179,6 +180,8 @@ class SettingsScreenModel(
     fun setPalette(paletteId: String) = updatePreferences {
         copy(paletteId = paletteId, dynamicColor = false)
     }
+
+    fun setPaletteVariant(variant: MonetVariant) = updatePreferences { copy(paletteVariant = variant) }
 
     /** Android「壁纸取色」：回到平台默认配色并开启动态取色；其它平台设置页不展示这一档。 */
     fun setWallpaperColor() = updatePreferences {

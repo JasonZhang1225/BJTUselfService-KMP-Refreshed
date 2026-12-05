@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import kotlinx.datetime.LocalDate
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
 import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory
@@ -124,7 +125,7 @@ internal fun LiveActivityChip(
     Surface(
         modifier = modifier.alpha(if (pressed) 0.55f else 1f),
         shape = RoundedCornerShape(999.dp),
-        color = if (active) accent.copy(alpha = 0.16f) else scheme.surfaceVariant,
+        color = if (active) accent.copy(alpha = 0.16f) else scheme.controlSurface,
     ) {
         Box(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
             RadioWavesIcon(tint, Modifier.size(width = lineHeight * 1.5f, height = lineHeight))

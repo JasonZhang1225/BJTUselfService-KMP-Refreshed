@@ -6,8 +6,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import kotlin.math.abs
 
 /**
  * 校园语义色：截止 / 已提交 / 即将开始 / 课程 / 实验 / 考试。
@@ -21,6 +19,8 @@ import kotlin.math.abs
 internal data class SemanticTone(
     /** 小圆点、色条、描边：与表面对比度 ≥ 3:1。 */
     val mark: Color,
+    /** Text drawn directly on the supplied background, at least 4.5:1. */
+    val text: Color,
     /** 胶囊 / 底色：彩度封顶 16，只做轻微提示，不铺成大色块。 */
     val container: Color,
     /** 胶囊文字：与 [container] 对比度 ≥ 4.5:1。 */
@@ -45,82 +45,71 @@ internal data class MonetSemanticColors(
     val citel: SemanticTone,
 )
 
-/** 语义色相（CAM16 色相 + 彩度）；明度由 [semanticTone] 按当前表面求解。 */
-private val SEMANTIC_HUES = mapOf(
-    "deadline" to (25.0 to 60.0),
-    "submitted" to (145.0 to 48.0),
-    "starting" to (85.0 to 70.0),
-    "course" to (250.0 to 60.0),
-    "lab" to (300.0 to 50.0),
-    "exam" to (60.0 to 70.0),
-    "citel" to (190.0 to 45.0),
+/** Use the opaque, composited color underneath the mark or label. */
+internal enum class SemanticRole(private val hue: Double, private val chroma: Double) {
+    DEADLINE(25.0, 68.0),
+    SUBMITTED(145.0, 54.0),
+    STARTING(82.0, 64.0),
+    COURSE(250.0, 60.0),
+    LAB(300.0, 50.0),
+    EXAM(60.0, 70.0),
+    CITEL(190.0, 45.0);
+
+    fun toneOn(background: Color): SemanticTone {
+        val dark = prefersLightInk(background)
+        val container = matchingColor(
+            background, minOf(chroma, STATUS_CONTAINER_CHROMA_CAP), 1.18,
+            start = if (dark) 26 else 92, lighter = dark,
+        )
+        return SemanticTone(
+            mark = matchingColor(background, chroma, 3.0, if (dark) 78 else 40, dark),
+            text = readableColor(background),
+            container = container,
+            onContainer = readableColor(container),
+        )
+    }
+
+    private fun readableColor(background: Color): Color {
+        val lighter = prefersLightInk(background)
+        return matchingColor(background, chroma, 4.5, if (lighter) 86 else 30, lighter)
+    }
+
+    private fun matchingColor(
+        background: Color,
+        chroma: Double,
+        minimumContrast: Double,
+        start: Int,
+        lighter: Boolean,
+    ): Color {
+        val tones = if (lighter) start..100 else start downTo 0
+        for (tone in tones) {
+            val color = Color(argbFromHct(hue, chroma, tone.toDouble()))
+            if (contrastRatio(color, background) >= minimumContrast) return color
+        }
+        return if (lighter) Color.White else Color.Black
+    }
+}
+
+/** At this luminance black and white have the same contrast; the stronger polarity reaches 4.5:1. */
+private fun prefersLightInk(background: Color): Boolean = background.relativeLuminance() < 0.1791288
+
+internal fun semanticColorsFor(scheme: ColorScheme, background: Color = scheme.surface): MonetSemanticColors =
+    semanticColorsOn(background)
+
+private fun semanticColorsOn(background: Color) = MonetSemanticColors(
+    deadline = SemanticRole.DEADLINE.toneOn(background),
+    submitted = SemanticRole.SUBMITTED.toneOn(background),
+    starting = SemanticRole.STARTING.toneOn(background),
+    course = SemanticRole.COURSE.toneOn(background),
+    lab = SemanticRole.LAB.toneOn(background),
+    exam = SemanticRole.EXAM.toneOn(background),
+    citel = SemanticRole.CITEL.toneOn(background),
 )
 
-/** 语义色相与主题主色太近时挪开，避免「绿色主题里的已提交绿」和主色糊成一片。 */
-private const val HUE_CLASH_TOLERANCE = 22.0
-private const val HUE_CLASH_SHIFT = 32.0
-
-/** 朝远离主色的方向挪开，保证挪完一定离主色足够远（而不是从另一侧又撞上去）。 */
-private fun clashFreeHue(hue: Double, primaryHue: Double): Double {
-    val diff = ((hue - primaryHue + 540.0) % 360.0) - 180.0
-    if (abs(diff) >= HUE_CLASH_TOLERANCE) return hue
-    val direction = if (diff >= 0.0) 1.0 else -1.0
-    return sanitizeDegrees(primaryHue + direction * (HUE_CLASH_TOLERANCE + HUE_CLASH_SHIFT))
-}
-
-/** 从 [start] 朝 [step] 方向找第一个满足对比度的明度；找不到时退回 [start]。 */
-private fun toneMeeting(
-    hue: Double,
-    chroma: Double,
-    background: Color,
-    minimumContrast: Double,
-    start: Int,
-    step: Int,
-): Int {
-    var tone = start
-    while (tone in 0..100) {
-        val candidate = Color(argbFromHct(hue, chroma, tone.toDouble()))
-        if (contrastRatio(candidate, background) >= minimumContrast) return tone
-        tone += step
-    }
-    return start
-}
-
-private fun semanticTone(hue: Double, chroma: Double, surface: Color, dark: Boolean): SemanticTone {
-    val markTone = toneMeeting(hue, chroma, surface, 3.0, if (dark) 78 else 40, if (dark) 1 else -1)
-    val containerChroma = minOf(chroma, STATUS_CONTAINER_CHROMA_CAP)
-    val containerTone = toneMeeting(hue, containerChroma, surface, 1.18, if (dark) 26 else 92, if (dark) 1 else -1)
-    val container = Color(argbFromHct(hue, containerChroma, containerTone.toDouble()))
-    val onContainerTone = toneMeeting(hue, chroma, container, 4.5, if (dark) 90 else 25, if (dark) 1 else -1)
-    return SemanticTone(
-        mark = Color(argbFromHct(hue, chroma, markTone.toDouble())),
-        container = container,
-        onContainer = Color(argbFromHct(hue, chroma, onContainerTone.toDouble())),
-    )
-}
-
-/** 当前配色下的语义色；[scheme] 变化时重新求解。 */
-internal fun semanticColorsFor(scheme: ColorScheme): MonetSemanticColors {
-    val dark = scheme.background.relativeLuminance() < 0.5
-    val primaryHue = hctFromArgb(scheme.primary.toArgb()).hue
-    fun tone(name: String): SemanticTone {
-        val (hue, chroma) = SEMANTIC_HUES.getValue(name)
-        return semanticTone(clashFreeHue(hue, primaryHue), chroma, scheme.surface, dark)
-    }
-    return MonetSemanticColors(
-        deadline = tone("deadline"),
-        submitted = tone("submitted"),
-        starting = tone("starting"),
-        course = tone("course"),
-        lab = tone("lab"),
-        exam = tone("exam"),
-        citel = tone("citel"),
-    )
-}
-
-/** 页面里取语义色的入口：跟随当前主题，换色卡 / 切深浅 / 开纯黑都会重新求解。 */
 @Composable
-internal fun monetSemanticColors(): MonetSemanticColors {
-    val scheme = MaterialTheme.colorScheme
-    return remember(scheme) { semanticColorsFor(scheme) }
-}
+internal fun rememberSemanticTone(role: SemanticRole, background: Color): SemanticTone =
+    remember(role, background) { role.toneOn(background) }
+
+@Composable
+internal fun monetSemanticColors(background: Color = MaterialTheme.colorScheme.surface): MonetSemanticColors =
+    remember(background) { semanticColorsOn(background) }

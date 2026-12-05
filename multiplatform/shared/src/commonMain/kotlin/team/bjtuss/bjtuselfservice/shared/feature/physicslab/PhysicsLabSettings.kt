@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.physicslab
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
 import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountSettings
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
@@ -11,10 +12,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.experiment.ExperimentCard
 import team.bjtuss.bjtuselfservice.shared.feature.experiment.ExperimentStatusBar
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -123,8 +122,9 @@ internal fun PhysicsLabSettingsForm(
                 details = listOf("${lab.dates.joinToString("、")} · ${lab.timeRange ?: "第${lab.period}时段"}", "${lab.location} · ${lab.teacher}"),
             ) {
                     Row(
-                        modifier = Modifier.toggleable(
+                        modifier = Modifier.expressiveToggle(
                             value = lab.weekCount == 2,
+                            shape = MaterialTheme.shapes.medium,
                             enabled = ready && !state.refreshing,
                             role = Role.Checkbox,
                             onValueChange = { onTwoWeeksChanged(lab, it) },

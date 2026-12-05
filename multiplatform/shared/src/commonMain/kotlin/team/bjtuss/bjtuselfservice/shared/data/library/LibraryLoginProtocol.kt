@@ -53,6 +53,26 @@ internal fun parseLibraryCallback(html: String): LibraryCallbackParams? {
     return LibraryCallbackParams(data = data, time = time, enc = enc, displayName = displayName, firstReferer = firstReferer)
 }
 
+/**
+ * 从图书馆 CAS 接入页（`/OAuth2/bjtu/cas/init`）解析 SSO 登录地址。
+ *
+ * 页面只有一句 `window.location = "https://sso.bjtu.edu.cn/sso/login?service=..."`。
+ * 只接受 SSO 主机、HTTPS、`/sso/login`，且 `service` 必须是图书馆回调页，
+ * 免得被页面内容带去别处（`followAllowed` 还会再校验一次主机白名单）。
+ */
+internal fun parseCasInitRedirect(html: String): String? {
+    val raw = Regex("""window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""").find(html)
+        ?.groupValues?.get(1) ?: return null
+    val url = unescapeJsString(raw)
+    val parsed = runCatching { Url(url) }.getOrNull() ?: return null
+    val trusted = parsed.protocol.name == "https" &&
+        parsed.host == Url(LibraryEndpoints.SSO_ORIGIN).host &&
+        (parsed.specifiedPort == 0 || parsed.specifiedPort == 443) &&
+        parsed.encodedPath == "/sso/login" &&
+        parsed.parameters["service"].orEmpty().startsWith(LibraryEndpoints.CAS_CALLBACK)
+    return if (trusted) parsed.toString() else null
+}
+
 private fun unescapeJsString(raw: String): String = buildString {
     var index = 0
     while (index < raw.length) {
@@ -84,14 +104,21 @@ private fun unescapeJsString(raw: String): String = buildString {
 }
 
 /**
- * 图书馆登录：SSO 统一身份认证 OAuth2 授权 + 图书馆服务端回调页换会话。
+ * 图书馆登录：统一身份认证（SSO）CAS 接入 + 图书馆服务端回调页换会话。
  *
- * 流程（与浏览器一致，已用真实抓包验证）：
- * 1. GET SSO 授权地址。SSO 会话仍有效时直接 302 回 `opac.bjtu.edu.cn/OAuth2/bjtu/index?code=...`；
+ * 流程（与浏览器一致，2026-12 真实链路验证）：
+ * 1. GET `/OAuth2/bjtu/cas/init?isLogout=0&refer=<收尾页>`。服务端记下 `refer` 并回一份
+ *    只含 `window.location` 的页面，目标是 `sso.bjtu.edu.cn/sso/login?service=<图书馆 CAS 回调页>`。
+ *    少了这一步回调页的 `firstReferer` 会是 null，登录后会退到不可达的 calis 兜底页。
+ * 2. GET 该 SSO 地址。SSO 会话仍有效时直接 302 回 `opac.bjtu.edu.cn/OAuth2/bjtu/cas/index`；
  *    无效时落在 SSO 登录页，此时用应用内存中已有的统一身份认证凭据提交一次（密码 SM2 加密）。
- * 2. 回调页是服务端渲染 HTML，内含一次性的 `data/time/enc`。
- * 3. GET `/OAuth2/bjtu/login?...`，成功返回 `{"status":true}` 并写入 opac 会话 Cookie（`p_auth_token` 等）。
- *    之后所有 `/find/...` 接口只靠这份 Cookie 鉴权（抓包确认：不带动态 JWT 头也能读取借阅）。
+ * 3. 回调页是服务端渲染 HTML，内含一次性的 `data/time/enc` 与 `firstReferer`。
+ * 4. GET `/OAuth2/bjtu/cas/login?...`，成功返回 `{"status":true}` 并写入 opac 会话 Cookie。
+ * 5. GET `firstReferer?data=...&time=...&enc=...` 收尾：这一步才下发 `/find/…` 鉴权用的
+ *    `SESSION` Cookie；不跟这一步时所有 `/find/…` 都回 `errCode 401`。
+ *
+ * 2026-12 前这里走的是 SSO OAuth2 授权链（`/o/authorize/`）。学校下线那个客户端后
+ * SSO 在授权页直接返回 `40000 服务未授权`，已改为上述 CAS 链路。
  */
 class LibraryLoginProtocol(
     private val transport: SchoolHttpTransport,
@@ -119,7 +146,15 @@ class LibraryLoginProtocol(
     }
 
     private suspend fun handshake(): LibraryFailure? {
-        val authorized = followAllowed(LibraryEndpoints.SSO_AUTHORIZE_URL)
+        // 1. 图书馆 CAS 接入页：服务端记下 refer，并回一份只含 window.location 的跳转页。
+        //    不先走这里的话，SSO 回调页的 firstReferer 会是 null，登录后会掉到 calis 站点的兜底页。
+        val init = followAllowed(LibraryEndpoints.CAS_INIT_URL)
+            ?: return LibraryFailure(LibraryFailureKind.NETWORK)
+        val ssoLoginUrl = parseCasInitRedirect(init.bodyText())
+            ?: return LibraryFailure(LibraryFailureKind.MALFORMED_RESPONSE)
+
+        // 2. SSO 登录页；SSO 会话仍有效时这里直接 302 回图书馆回调页。
+        val authorized = followAllowed(ssoLoginUrl)
             ?: return LibraryFailure(LibraryFailureKind.NETWORK)
         val callbackPage: SchoolHttpResponse = if (isSsoLoginPage(authorized)) {
             val landing = loginWithStoredCredentials(authorized)
@@ -128,14 +163,14 @@ class LibraryLoginProtocol(
         } else {
             authorized
         }
-        if (!callbackPage.finalUrl.startsWith("${LibraryEndpoints.ORIGIN}/OAuth2/bjtu/index")) {
+        if (!callbackPage.finalUrl.startsWith(LibraryEndpoints.CAS_CALLBACK)) {
             return LibraryFailure(LibraryFailureKind.MALFORMED_RESPONSE)
         }
         val callback = parseLibraryCallback(callbackPage.bodyText())
             ?: return LibraryFailure(LibraryFailureKind.MALFORMED_RESPONSE)
 
         // 学校要求先换会话；失败时页面只回 {"status":false}，没有更多原因。
-        val loginUrl = LibraryEndpoints.OAUTH_LOGIN +
+        val loginUrl = LibraryEndpoints.CAS_LOGIN +
             "?data=" + callback.data.encodeURLParameter() +
             "&time=" + callback.time +
             "&enc=" + callback.enc +
@@ -163,8 +198,10 @@ class LibraryLoginProtocol(
         }
 
         // 浏览器此时会跳到 firstReferer 完成收尾：这一步才会下发 API 鉴权用的 SESSION Cookie
-        //（只做 /OAuth2/bjtu/login 时 /find/* 会全部 401，已实测）。失败按网络失败处理，
-        // 让 repository 的“会话过期重登一次”策略再试一轮。
+        //（只做 /OAuth2/bjtu/cas/login 时 /find/* 全部回 errCode 401，已实测）。
+        // firstReferer 由上一步的 CAS 接入页在服务端记录，缺失说明入口链被改了，
+        // 直接尝试固定收尾地址会拿到未登录的首页，无法建立会话。
+        if (callback.firstReferer.isNullOrBlank()) return LibraryFailure(LibraryFailureKind.MALFORMED_RESPONSE)
         val finishUrl = libraryFinishUrl(callback.firstReferer)
         val finished = followAllowed(
             finishUrl + (if ('?' in finishUrl) "&" else "?") +
@@ -196,6 +233,12 @@ class LibraryLoginProtocol(
             ssoFailure = LibraryFailure(LibraryFailureKind.CAPTCHA_REQUIRED)
             return null
         }
+        // 40000 是 SSO 判定“该服务未授权”（图书馆换认证方式时会出现在登录页里），
+        // 这时提交密码也没有意义，直接按入口失效处理。
+        if (page.error?.code == SSO_SERVICE_UNAUTHORIZED_CODE) {
+            ssoFailure = LibraryFailure(LibraryFailureKind.SERVICE_UNAUTHORIZED)
+            return null
+        }
         val credentials = credentialsProvider()?.takeIf { it.isValid }
         if (credentials == null) {
             ssoFailure = LibraryFailure(LibraryFailureKind.LOGIN_REQUIRED)
@@ -219,7 +262,7 @@ class LibraryLoginProtocol(
         val submitted = transport.executeWithoutRedirects(
             SchoolHttpRequest(
                 method = SchoolHttpMethod.POST,
-                url = LibraryEndpoints.SSO_LOGIN_URL,
+                url = LibraryEndpoints.SSO_LOGIN,
                 headers = mapOf(
                     "Referer" to loginPage.finalUrl,
                     "Origin" to LibraryEndpoints.SSO_ORIGIN,
@@ -245,6 +288,7 @@ class LibraryLoginProtocol(
             val error = (parseOffMain { parseSsoLoginPage(landing.bodyText()) } as? ParseResult.Success)?.value?.error
             ssoFailure = when {
                 error == null -> LibraryFailure(LibraryFailureKind.MALFORMED_RESPONSE)
+                error.code == SSO_SERVICE_UNAUTHORIZED_CODE -> LibraryFailure(LibraryFailureKind.SERVICE_UNAUTHORIZED)
                 error.requiresCaptcha -> LibraryFailure(LibraryFailureKind.CAPTCHA_REQUIRED)
                 error.wrongCredentials -> LibraryFailure(LibraryFailureKind.LOGIN_REJECTED)
                 else -> LibraryFailure(LibraryFailureKind.SERVER, error.message)
@@ -287,6 +331,7 @@ class LibraryLoginProtocol(
 
     private companion object {
         val ALLOWED_HOSTS = setOf("opac.bjtu.edu.cn", "sso.bjtu.edu.cn")
+        const val SSO_SERVICE_UNAUTHORIZED_CODE = 40000
     }
 
     private fun resolveAllowed(base: String, location: String): String? {

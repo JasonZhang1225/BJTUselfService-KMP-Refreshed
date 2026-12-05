@@ -1,7 +1,8 @@
 package team.bjtuss.bjtuselfservice.shared.feature.citel
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,7 +40,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -319,14 +319,14 @@ private fun CitelBatchCacheAction(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(percent = 50),
-        color = colorScheme.surfaceContainerHigh,
+        color = colorScheme.contentCard,
         border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.6f)),
         shadowElevation = 8.dp,
     ) {
         Row(
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .expressiveClick(RoundedCornerShape(percent = 50), onClick, enabled)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

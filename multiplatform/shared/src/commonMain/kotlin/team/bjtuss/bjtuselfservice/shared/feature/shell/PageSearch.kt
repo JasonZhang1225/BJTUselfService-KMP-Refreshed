@@ -1,8 +1,8 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -110,7 +110,7 @@ internal fun MaterialSearchHeader(
             state.consumeFocus()
         }
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier.fillMaxWidth()) {
+    Surface(color = MaterialTheme.colorScheme.pageCanvas, modifier = modifier.fillMaxWidth()) {
         Column {
             Row(
                 modifier = Modifier
@@ -177,7 +177,7 @@ internal fun AppleSearchHeader(
             state.consumeFocus()
         }
     }
-    Surface(color = MaterialTheme.colorScheme.background, modifier = modifier.fillMaxWidth()) {
+    Surface(color = MaterialTheme.colorScheme.pageCanvas, modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -233,12 +233,9 @@ internal fun AppleSearchHeader(
                     )
                 }
                 if (state.query.isNotEmpty()) {
-                    Box(
-                        Modifier
-                            .size(28.dp)
-                            .clickable(onClickLabel = "清除搜索内容") { state.update("") },
-                        contentAlignment = Alignment.Center,
-                    ) { ClearGlyph() }
+                    ChromeCircleButton(onClick = { state.update("") }, contentDescription = "清除搜索内容") {
+                        ClearGlyph()
+                    }
                 }
             }
             TextButton(onClick = state::close) { Text("取消") }

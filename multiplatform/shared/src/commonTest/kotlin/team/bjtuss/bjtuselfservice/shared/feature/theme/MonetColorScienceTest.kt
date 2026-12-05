@@ -2,6 +2,9 @@ package team.bjtuss.bjtuselfservice.shared.feature.theme
 
 import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
+import kotlin.math.cbrt
+import kotlin.math.pow
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -47,6 +50,12 @@ class MonetColorScienceTest {
         assertEquals(1.0, contrastRatio(Color.White, Color.White), 0.001)
     }
 
+    @Test fun oklabDistanceUsesLinearSrgbAndUnitLightness() {
+        assertEquals(0.0, okLabDistance(Color.Red, Color.Red), 0.00001)
+        assertEquals(1.0, okLabDistance(Color.White, Color.Black), 0.00001)
+        assertEquals(0.53709, okLabDistance(Color.Red, Color.Blue), 0.0001)
+    }
+
     @Test fun tonalPaletteSnapshotIsStable() {
         val palette = TonalPalette(250.0, 48.0)
         val first = palette.snapshot(listOf(40, 80, 90))
@@ -86,4 +95,28 @@ class MonetColorScienceTest {
             GoldenTone(300.0, 5.0, 50, 0xFF79767B.toInt()),
         )
     }
+}
+
+
+// The test matrix measures the final sRGB rendering, after HCT gamut mapping.
+internal fun okLabDistance(first: Color, second: Color): Double {
+    val a = first.okLab()
+    val b = second.okLab()
+    return sqrt(a.zip(b).sumOf { (x, y) -> (x - y) * (x - y) })
+}
+
+private fun Color.okLab(): List<Double> {
+    fun linear(channel: Float): Double =
+        if (channel <= 0.04045f) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
+    val r = linear(red)
+    val g = linear(green)
+    val b = linear(blue)
+    val l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    val m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    val s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    return listOf(
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
 }

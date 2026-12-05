@@ -1,8 +1,12 @@
 package team.bjtuss.bjtuselfservice.shared.feature.courseware
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailScroll
+import team.bjtuss.bjtuselfservice.shared.feature.common.LocalExpressiveDetailPane
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,10 +29,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.data.courseware.CoursewareSyncFailure
@@ -149,20 +153,22 @@ fun PlaybackScreen(
             AppErrorBanner(message = playbackFailureMessage(it, "课程列表"), onRetry = onRefresh)
         }
         when {
-            coursewareState.isLoading && courses.isEmpty() -> WorkspaceLoadingState("正在读取课程并连接智慧教学平台…")
-            courses.isEmpty() -> WorkspaceEmptyState(
-                title = "暂无课程",
-                description = "智慧教学平台没有返回本学期的课程。",
-                onRefresh = onRefresh,
-            )
             expanded -> Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                ElevatedCard(modifier = Modifier.weight(0.24f).fillMaxHeight()) {
+                Surface(Modifier.weight(0.24f).fillMaxHeight(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.contentCard) {
                     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("课程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        PlaybackCourseList(courses, state.courseId, selectCourse, Modifier.weight(1f).fillMaxWidth())
+                        when {
+                            coursewareState.isLoading && courses.isEmpty() -> WorkspaceLoadingState("正在读取课程并连接智慧教学平台…")
+                            courses.isEmpty() -> WorkspaceEmptyState(
+                                title = "暂无课程",
+                                description = "智慧教学平台没有返回本学期的课程。",
+                                onRefresh = onRefresh,
+                            )
+                            else -> PlaybackCourseList(courses, state.courseId, selectCourse, Modifier.weight(1f).fillMaxWidth())
+                        }
                     }
                 }
-                ElevatedCard(modifier = Modifier.weight(if (onOpenDetail != null) 0.76f else 0.30f).fillMaxHeight()) {
+                Surface(Modifier.weight(if (onOpenDetail != null) 0.76f else 0.30f).fillMaxHeight(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.contentCard) {
                     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             course?.name ?: "选择课程",
@@ -179,17 +185,12 @@ fun PlaybackScreen(
                         )
                     }
                 }
-                if (onOpenDetail == null) ElevatedCard(modifier = Modifier.weight(0.46f).fillMaxHeight()) {
+                if (onOpenDetail == null) ExpressiveDetailPane(Modifier.weight(0.46f).fillMaxHeight()) {
                     val lesson = state.selectedLesson
                     if (lesson == null) {
-                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text("选择一节课查看回放", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        ExpressiveEmptyStateCard("选择一节课", "查看可播放的录像和保存选项。", DetailPaneIcon.PLAYBACK)
                     } else {
-                        val detailScroll = rememberScrollState()
-                        Column(
-                            Modifier.fillMaxSize().verticalScroll(detailScroll).desktopTouchScroll(detailScroll).padding(16.dp),
-                        ) {
+                        ExpressiveDetailScroll(Modifier.fillMaxSize()) {
                             PlaybackDetailBody(state, lesson, course, model, fileGateway, onOpenTasks = { showTasks = true; model.clearSelection() }) {
                                 course?.let { model.selectLesson(it, lesson.stableKey) }
                             }
@@ -344,7 +345,7 @@ fun PlaybackDetailWorkspace(
         PlaybackTasksPage(tasks, model.taskManager, modifier.padding(top = LocalTopBarClearance.current).padding(16.dp))
         return
     }
-    val lesson = state.selectedLesson ?: return
+    val lesson = state.selectedLesson
     val course = courses.firstOrNull { it.id == state.courseId }
     val scroll = rememberScrollState()
     // 内容从屏幕顶画起、靠顶边距让开，滚动时穿到玻璃顶栏后。
@@ -355,6 +356,7 @@ fun PlaybackDetailWorkspace(
             .padding(16.dp)
             .padding(top = LocalTopBarClearance.current, bottom = LocalBottomBarClearance.current),
     ) {
+        if (lesson == null) return@TopScrollColumn
         PlaybackDetailBody(state, lesson, course, model, fileGateway,
             onOpenTasks = { showTasks = true }) {
             course?.let { model.selectLesson(it, lesson.stableKey) }
@@ -380,7 +382,7 @@ private fun PlaybackCourseList(
             val selected = course.id == selectedCourseId
             Surface(
                 onClick = { onSelect(course) },
-                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.nestedSurface,
                 contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(14.dp),
             ) {
@@ -421,7 +423,7 @@ private fun PlaybackLessonList(
                 contentPadding = PaddingValues(bottom = 18.dp + LocalBottomBarClearance.current),
             ) {
                 items(state.lessons, key = PlaybackLesson::stableKey) { lesson ->
-                    PlaybackLessonRow(lesson, selected = lesson.stableKey == state.selectedLessonKey) { onSelect(lesson) }
+                    PlaybackLessonRow(lesson, selected = lesson.stableKey == state.selectedLessonKey, nested = true) { onSelect(lesson) }
                 }
             }
         }
@@ -436,8 +438,13 @@ private fun PlaybackPlaceholder(text: String) {
 }
 
 @Composable
-private fun PlaybackLessonRow(lesson: PlaybackLesson, selected: Boolean, onClick: () -> Unit) {
-    ElevatedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+private fun PlaybackLessonRow(lesson: PlaybackLesson, selected: Boolean, nested: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        color = if (nested) MaterialTheme.colorScheme.nestedSurface else MaterialTheme.colorScheme.contentCard,
+        shape = MaterialTheme.shapes.large,
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -728,9 +735,10 @@ private fun PlaybackStreamChooser(
 
 @Composable
 private fun PlaybackStreamCard(stream: PlaybackStream, selected: Boolean, onToggle: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        shape = shape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (LocalExpressiveDetailPane.current) MaterialTheme.colorScheme.nestedSurface else MaterialTheme.colorScheme.contentCard,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier.widthIn(min = 180.dp, max = 260.dp),
@@ -742,7 +750,7 @@ private fun PlaybackStreamCard(stream: PlaybackStream, selected: Boolean, onTogg
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .clickable(role = Role.Checkbox, onClick = onToggle)
+                        .expressiveToggle(selected, shape, Role.Checkbox) { onToggle() }
                         .semantics {
                             this.selected = selected
                             contentDescription = "${stream.kind.label}，${if (selected) "已选" else "未选"}"
@@ -750,7 +758,7 @@ private fun PlaybackStreamCard(stream: PlaybackStream, selected: Boolean, onTogg
                 )
             }
             Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Checkbox, onClick = onToggle).padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().expressiveToggle(selected, shape, Role.Checkbox) { onToggle() }.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -805,7 +813,7 @@ private fun originOf(url: String): String {
 
 @Composable
 private fun PlaybackNotice(text: String) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
+    Surface(color = MaterialTheme.colorScheme.nestedSurface, shape = RoundedCornerShape(12.dp)) {
         Text(text, modifier = Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -814,7 +822,7 @@ private fun PlaybackNotice(text: String) {
 private fun PlaybackOption(label: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change),
+            .expressiveToggle(checked, MaterialTheme.shapes.medium, Role.Switch, enabled, change),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -951,7 +959,7 @@ fun PlaybackTasksPage(tasks: List<PlaybackTask>, manager: PlaybackTaskManager, m
 
 @Composable
 private fun PlaybackTaskCard(task: PlaybackTask, manager: PlaybackTaskManager) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.contentCard, shape = MaterialTheme.shapes.large) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

@@ -1,6 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
-import androidx.compose.foundation.clickable
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -174,7 +174,7 @@ private fun StorageCategoryRow(
     val canClean = !report.readOnly && report.clearableBytes > 0L && !report.failed
     Row(
         modifier = Modifier.fillMaxWidth()
-            .then(if (canClean) Modifier.clickable(enabled = enabled) { onToggle(!selected) } else Modifier)
+            .then(if (canClean) Modifier.expressiveToggle(selected, MaterialTheme.shapes.medium, androidx.compose.ui.semantics.Role.Checkbox, enabled, onToggle) else Modifier)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

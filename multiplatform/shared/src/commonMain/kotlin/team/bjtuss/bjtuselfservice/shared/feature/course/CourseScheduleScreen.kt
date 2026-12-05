@@ -1,5 +1,13 @@
 package team.bjtuss.bjtuselfservice.shared.feature.course
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailScroll
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseCategoryColors
 import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory
 import team.bjtuss.bjtuselfservice.shared.presentation.course.colorCategory
@@ -32,6 +40,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -118,6 +127,32 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.LayoutDirection
+import kotlinx.datetime.LocalDateTime
+import team.bjtuss.bjtuselfservice.shared.domain.home.parseHmRange
+import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.connectedGroupShape
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ContentMotion
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
+import team.bjtuss.bjtuselfservice.shared.presentation.course.courseCategoryAccent
+import team.bjtuss.bjtuselfservice.shared.presentation.course.courseColorCategory
 
 /** 详情/网格等完整日名。 */
 private val dayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -235,7 +270,7 @@ fun CourseScheduleWorkspace(
         }
 
         when {
-            state.isLoading && state.courses.isEmpty() -> CourseLoadingState()
+            state.isLoading && state.courses.isEmpty() && !expanded -> CourseLoadingState()
             else -> {
                 if (expanded) {
                     CourseSummary(
@@ -243,105 +278,103 @@ fun CourseScheduleWorkspace(
                         onOpenPicker = { showSchedulePicker = true },
                         onOpenDatePicker = { showDatePicker = true },
                     )
-                    if (state.scheduleCourses.isEmpty() && !state.isNonTeachingWeek) {
-                        CourseEmptyState(state.scheduleType, onRefresh)
-                    } else {
-                        Row(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            if (state.dateOutsideTeachingWeeks && state.selectedNonTeachingWeekStart == null) {
-                                NonTeachingDateState(state.selectedDate, Modifier.weight(0.65f).fillMaxHeight())
-                            } else {
-                                val weekPaneModifier = Modifier
-                                    .weight(0.65f)
-                                    .fillMaxHeight()
-                                Column(
-                                    modifier = if (useFingerWeekPager) {
-                                        weekPaneModifier
-                                    } else {
-                                        weekPaneModifier.courseWeekScrollNavigation(weekScrollAccumulator) { direction ->
-                                            when (direction) {
-                                                CourseWeekScrollDirection.PREVIOUS -> model.moveWeekBy(-1)
-                                                CourseWeekScrollDirection.NEXT -> model.moveWeekBy(1)
-                                            }
-                                        }
-                                    },
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        CourseTypeLegend(mappingLoaded = courseTypesByCode != null)
-                                        Spacer(Modifier.weight(1f))
-                                        // 移动端只保留手指横滑；上一周/下一周按钮只留给宽屏/桌面。
-                                        if (!useFingerWeekPager) {
-                                            CourseWeekNavigationControls(
-                                                canPrevious = model.canMoveWeekBy(-1),
-                                                canNext = model.canMoveWeekBy(1),
-                                                onPrevious = { model.moveWeekBy(-1) },
-                                                onNext = { model.moveWeekBy(1) },
-                                            )
+                    Row(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (state.scheduleCourses.isEmpty() && !state.isNonTeachingWeek) {
+                            Box(Modifier.weight(0.65f).fillMaxHeight()) {
+                                if (state.isLoading) CourseLoadingState() else CourseEmptyState(state.scheduleType, onRefresh)
+                            }
+                        } else if (state.dateOutsideTeachingWeeks && state.selectedNonTeachingWeekStart == null) {
+                            NonTeachingDateState(state.selectedDate, Modifier.weight(0.65f).fillMaxHeight())
+                        } else {
+                            val weekPaneModifier = Modifier
+                                .weight(0.65f)
+                                .fillMaxHeight()
+                            Column(
+                                modifier = if (useFingerWeekPager) {
+                                    weekPaneModifier
+                                } else {
+                                    weekPaneModifier.courseWeekScrollNavigation(weekScrollAccumulator) { direction ->
+                                        when (direction) {
+                                            CourseWeekScrollDirection.PREVIOUS -> model.moveWeekBy(-1)
+                                            CourseWeekScrollDirection.NEXT -> model.moveWeekBy(1)
                                         }
                                     }
-                                    if (useFingerWeekPager) {
-                                        ExpandedWeekPager(
-                                            state = state,
-                                            courseTypesByCode = courseTypesByCode,
-                                            model = model,
-                                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                                        )
-                                    } else {
-                                        AnimatedContent(
-                                            targetState = CourseScheduleWeekPage(
-                                                teachingWeek = state.selectedWeek.takeIf {
-                                                    state.selectedNonTeachingWeekStart == null
-                                                },
-                                                startDate = state.selectedNonTeachingWeekStart
-                                                    ?: state.weekDate()?.startDate,
-                                                isOverview = state.selectedWeek == 0 &&
-                                                    state.selectedNonTeachingWeekStart == null,
-                                            ),
-                                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                                            transitionSpec = {
-                                                val movingForward = courseWeekTransitionMovesForward(
-                                                    initial = initialState,
-                                                    target = targetState,
-                                                )
-                                                val pagingSpring = spring<IntOffset>(
-                                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                                    stiffness = Spring.StiffnessMediumLow,
-                                                )
-                                                (slideInHorizontally(
-                                                    animationSpec = pagingSpring,
-                                                    initialOffsetX = { width -> if (movingForward) width else -width },
-                                                ) + fadeIn(tween(180))) togetherWith
-                                                    (slideOutHorizontally(
-                                                        animationSpec = pagingSpring,
-                                                        targetOffsetX = { width -> if (movingForward) -width else width },
-                                                    ) + fadeOut(tween(140)))
+                                },
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val (weekLabel, weekSubtitle) = courseWeekGroupLabels(state)
+                                CourseWeekNavigationGroup(
+                                    weekLabel = weekLabel,
+                                    subtitle = weekSubtitle,
+                                    canPrevious = model.canMoveWeekBy(-1),
+                                    canNext = model.canMoveWeekBy(1),
+                                    onPrevious = { model.moveWeekBy(-1) },
+                                    onNext = { model.moveWeekBy(1) },
+                                    onOpenPicker = { showSchedulePicker = true },
+                                )
+                                CourseTypeLegend(
+                                    mappingLoaded = courseTypesByCode != null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (useFingerWeekPager) {
+                                    ExpandedWeekPager(
+                                        state = state,
+                                        courseTypesByCode = courseTypesByCode,
+                                        model = model,
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    )
+                                } else {
+                                    AnimatedContent(
+                                        targetState = CourseScheduleWeekPage(
+                                            teachingWeek = state.selectedWeek.takeIf {
+                                                state.selectedNonTeachingWeekStart == null
                                             },
-                                            label = "desktop-course-week",
-                                        ) { page ->
-                                            WeekGrid(
-                                                courses = state.coursesForPage(page.teachingWeek, page.startDate),
-                                                courseTypesByCode = courseTypesByCode,
-                                                weekStartDate = page.startDate,
-                                                selectedCourseId = state.selectedCourseId,
-                                                onOpen = model::showCourseDetails,
-                                                modifier = Modifier.fillMaxSize(),
+                                            startDate = state.selectedNonTeachingWeekStart
+                                                ?: state.weekDate()?.startDate,
+                                            isOverview = state.selectedWeek == 0 &&
+                                                state.selectedNonTeachingWeekStart == null,
+                                        ),
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        transitionSpec = {
+                                            val movingForward = courseWeekTransitionMovesForward(
+                                                initial = initialState,
+                                                target = targetState,
                                             )
-                                        }
+                                            val pagingSpring = spring<IntOffset>(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            )
+                                            (slideInHorizontally(
+                                                animationSpec = pagingSpring,
+                                                initialOffsetX = { width -> if (movingForward) width else -width },
+                                            ) + fadeIn(tween(180))) togetherWith
+                                                (slideOutHorizontally(
+                                                    animationSpec = pagingSpring,
+                                                    targetOffsetX = { width -> if (movingForward) -width else width },
+                                                ) + fadeOut(tween(140)))
+                                        },
+                                        label = "desktop-course-week",
+                                    ) { page ->
+                                        WeekGrid(
+                                            courses = state.coursesForPage(page.teachingWeek, page.startDate),
+                                            courseTypesByCode = courseTypesByCode,
+                                            weekStartDate = page.startDate,
+                                            selectedCourseId = state.selectedCourseId,
+                                            onOpen = model::showCourseDetails,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
                                     }
                                 }
                             }
-                            CourseDetailPanel(
-                                weekStartDate = state.selectedNonTeachingWeekStart ?: state.weekDate()?.startDate,
-                                course = state.selectedCourse,
-                                modifier = Modifier.weight(0.35f).fillMaxHeight(),
-                            )
                         }
+                        CourseDetailPanel(
+                            weekStartDate = state.selectedNonTeachingWeekStart ?: state.weekDate()?.startDate,
+                            course = state.selectedCourse,
+                            modifier = Modifier.weight(0.35f).fillMaxHeight(),
+                        )
                     }
                 } else if (state.scheduleCourses.isEmpty() && !state.isNonTeachingWeek) {
                     Column(
@@ -415,18 +448,12 @@ fun CourseScheduleWorkspace(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.scheduleType == CourseScheduleType.CURRENT,
-                        onClick = { model.selectScheduleType(CourseScheduleType.CURRENT) },
-                        label = { Text("本学期课表") },
-                    )
-                    FilterChip(
-                        selected = state.scheduleType == CourseScheduleType.SELECTION,
-                        onClick = { model.selectScheduleType(CourseScheduleType.SELECTION) },
-                        label = { Text("选课课表") },
-                    )
-                }
+                ConnectedChoiceRow(
+                    options = listOf(CourseScheduleType.CURRENT, CourseScheduleType.SELECTION),
+                    selected = state.scheduleType,
+                    label = { if (it == CourseScheduleType.CURRENT) "本学期课表" else "选课课表" },
+                    onSelect = model::selectScheduleType,
+                )
                 Text(
                     "教学周",
                     style = MaterialTheme.typography.titleSmall,
@@ -575,7 +602,7 @@ private fun CourseSummaryBody(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clickable(onClick = onOpenPicker)
+                    .expressiveClick(MaterialTheme.shapes.medium, onOpenPicker, pressSize = ExpressivePressSize.CONTROL)
                     .padding(horizontal = 2.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
@@ -599,7 +626,7 @@ private fun CourseSummaryBody(
             SummaryAction("前往日期", "选择日期并前往对应课程", onOpenDatePicker)
             Surface(
                 onClick = onOpenPicker,
-                color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.72f),
+                color = MaterialTheme.colorScheme.controlSurface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.semantics { contentDescription = "切换课表类型与周次" },
@@ -638,7 +665,7 @@ private fun CourseSummaryBody(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clickable(onClick = onOpenPicker)
+                    .expressiveClick(MaterialTheme.shapes.medium, onOpenPicker, pressSize = ExpressivePressSize.CONTROL)
                     .padding(vertical = 2.dp, horizontal = 4.dp),
             ) {
                 Text(
@@ -837,6 +864,35 @@ private fun courseWeekLabel(state: CourseScheduleUiState, week: Int): String =
         "第${week}周"
     }
 
+/** 连接式周次导航中央的文案：周次 / 概览 / 非教学周，以及日期区间或非教学周状态。 */
+internal fun courseWeekGroupLabels(state: CourseScheduleUiState): Pair<String, String?> {
+    val label = when {
+        state.isNonTeachingWeek -> "非教学周"
+        state.selectedWeek == 0 -> "概览"
+        else -> "第 ${state.selectedWeek} 周"
+    }
+    val start = state.selectedNonTeachingWeekStart ?: state.weekDate()?.startDate
+    val subtitle = when {
+        start != null -> start.displayWeekRange()
+        state.isNonTeachingWeek -> "校历未安排教学周"
+        else -> null
+    }
+    return label to subtitle
+}
+
+/** 这一格的课此刻是否正在上：按北京时间的学校时钟判断；实验/考试用自身时间。 */
+internal fun courseOngoingNow(
+    course: Course,
+    schoolDate: LocalDate,
+    staggered: Boolean,
+    now: LocalDateTime,
+): Boolean {
+    if (schoolDate != now.date) return false
+    val range = course.scheduleEventTime ?: course.classTimeRange(staggered) ?: return false
+    val (start, end) = parseHmRange(range) ?: return false
+    return now.hour * 60 + now.minute in start until end
+}
+
 @Composable
 private fun CourseWeekChipLabel(
     primary: String,
@@ -895,27 +951,25 @@ private fun WeekGrid(
     val headerHeight = 42.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
     ReadableWeekGridViewport(modifier, fitAllSlots) { gridModifier ->
         Column(
-            modifier = gridModifier.border(
+            modifier = gridModifier
+                .background(MaterialTheme.colorScheme.contentCard, RoundedCornerShape(16.dp))
+                .border(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant,
                 shape = RoundedCornerShape(16.dp),
             ).padding(1.dp),
         ) {
+            val today = schoolNow().date
             Row(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
                 Box(modifier = Modifier.width(78.dp).fillMaxHeight())
                 dayLabels.forEachIndexed { index, day ->
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(day, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                            weekStartDate?.let { start ->
-                                Text(
-                                    start.plusDays(index).displayMonthDay(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                    WeekDayHeaderCell(
+                        label = day,
+                        date = weekStartDate?.plusDays(index),
+                        today = today,
+                        large = true,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
                 }
             }
             repeat(7) { slot ->
@@ -957,6 +1011,7 @@ private fun NonTeachingWeekGrid(
 ) {
     Box(
         modifier = modifier
+            .background(MaterialTheme.colorScheme.contentCard, RoundedCornerShape(16.dp))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
             .padding(24.dp),
         contentAlignment = Alignment.Center,
@@ -996,6 +1051,7 @@ private fun CourseGridCell(
     modifier: Modifier,
 ) {
     val staggered = LocalStaggeredClassTimes.current
+    val schoolClock = schoolNow()
     Box(
         modifier = modifier.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant).padding(2.dp),
         contentAlignment = Alignment.Center,
@@ -1010,16 +1066,23 @@ private fun CourseGridCell(
                     } ?: CourseType.UNKNOWN
                     val colors = scheduleCourseColors(course, courseType)
                     val isSelected = course.id == selectedCourseId
+                    val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolClock)
+                    val accent = courseCategoryAccent(courseColorCategory(course, courseTypesByCode))
                     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                         val showLocation = maxWidth >= 56.dp && maxHeight * course.eventSlotHeight >= if (showTime) 80.dp else 52.dp
+                        val roomyForOngoing = maxHeight >= 56.dp
                         Surface(
                             onClick = { onOpen(course.id) },
                             modifier = Modifier.fillMaxWidth().courseBlockPlacement(course, maxHeight, staggered),
                             color = colors.container,
                             shape = RoundedCornerShape(7.dp),
                             border = androidx.compose.foundation.BorderStroke(
-                                width = if (isSelected) 2.dp else 0.5.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else colors.border,
+                                width = if (isSelected || ongoing) 2.dp else 0.5.dp,
+                                color = when {
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    ongoing -> accent
+                                    else -> colors.border
+                                },
                             ),
                         ) {
                             Column(
@@ -1046,6 +1109,13 @@ private fun CourseGridCell(
                                     overflow = TextOverflow.Ellipsis,
                                     color = colors.onContainer.accessibleAlpha(0.78f),
                                 )
+                                // 格子不增高：只有高度放得下才写「进行中」，否则靠类别色描边表达。
+                                if (ongoing && roomyForOngoing) Text(
+                                    "进行中",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                                    maxLines = 1,
+                                    color = colors.onContainer,
+                                )
                             }
                         }
                     }
@@ -1055,55 +1125,184 @@ private fun CourseGridCell(
     }
 }
 
+/**
+ * 连接式周次导航：上一周 / 当前周 / 下一周。
+ * 箭头是命令按钮，中央打开已有的课表与周次选择；外端半高圆角、内侧 4→8.dp 形变、2.dp 缝隙。
+ * 边界周次禁用箭头；读屏播报周次与日期范围。手指横滑仍由 Pager 单独处理，这里不接管手势。
+ */
 @Composable
-private fun CourseWeekNavigationControls(
+internal fun CourseWeekNavigationGroup(
+    weekLabel: String,
+    subtitle: String?,
     canPrevious: Boolean,
     canNext: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onOpenPicker: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CourseWeekNavigationButton(
-            label = "‹",
-            contentDescription = "切换到上一个周位",
-            enabled = canPrevious,
-            onClick = onPrevious,
-        )
-        CourseWeekNavigationButton(
-            label = "›",
-            contentDescription = "切换到下一个周位",
-            enabled = canNext,
-            onClick = onNext,
-        )
+    val motion = rememberContentMotion()
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val spread = motion.neighborRetreat.takeIf {
+            maxWidth >= 280.dp && LocalDensity.current.fontScale < 1.3f
+        } ?: 0.dp
+        val sources = remember { List(3) { MutableInteractionSource() } }
+        val pressed = sources.map { it.collectIsPressedAsState().value }
+        val pressedIndex = pressed.indexOfFirst { it }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
+        ) {
+            WeekNavSegment(
+                index = 0, lastIndex = 2, motion = motion, interaction = sources[0],
+                spread = spread, pressedIndex = pressedIndex, enabled = canPrevious,
+                container = colors.controlSurface, contentColor = colors.onSurface,
+                description = "切换到上一个周位", onClick = onPrevious, modifier = Modifier.width(64.dp).fillMaxHeight(),
+            ) {
+                Text("‹", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            }
+            WeekNavSegment(
+                index = 1, lastIndex = 2, motion = motion, interaction = sources[1],
+                spread = spread, pressedIndex = pressedIndex, enabled = true,
+                container = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+                description = listOfNotNull(weekLabel, subtitle, "点按选择课表类型与周次").joinToString("，"),
+                onClick = onOpenPicker, modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        weekLabel,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                    subtitle?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            WeekNavSegment(
+                index = 2, lastIndex = 2, motion = motion, interaction = sources[2],
+                spread = spread, pressedIndex = pressedIndex, enabled = canNext,
+                container = colors.controlSurface, contentColor = colors.onSurface,
+                description = "切换到下一个周位", onClick = onNext, modifier = Modifier.width(64.dp).fillMaxHeight(),
+            ) {
+                Text("›", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
 
 @Composable
-private fun CourseWeekNavigationButton(
-    label: String,
-    contentDescription: String,
+private fun WeekNavSegment(
+    index: Int,
+    lastIndex: Int,
+    motion: ContentMotion,
+    interaction: MutableInteractionSource,
+    spread: Dp,
+    pressedIndex: Int,
     enabled: Boolean,
+    container: Color,
+    contentColor: Color,
+    description: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier
-            .size(34.dp)
-            .semantics { this.contentDescription = contentDescription },
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(999.dp),
+    val colors = MaterialTheme.colorScheme
+    val pressed by interaction.collectIsPressedAsState()
+    val innerTarget = if (pressed) ExpressiveCorners.activeConnection else ExpressiveCorners.connection
+    val inner by animateDpAsState(innerTarget, motion.scheme.fastSpatialSpec(), label = "week nav corners")
+    val retreatTarget = when {
+        pressedIndex < 0 || pressedIndex == index -> 0.dp
+        index < pressedIndex -> -spread
+        else -> spread
+    }
+    val retreat by animateDpAsState(retreatTarget, motion.scheme.fastSpatialSpec(), label = "week nav spacing")
+    val shape = connectedGroupShape(index, lastIndex, if (motion.reduced) innerTarget else inner)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Box(
+        modifier
+            .heightIn(min = ExpressiveSpacing.touchTarget)
+            .semantics { contentDescription = description }
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxSize().heightIn(min = ExpressiveSpacing.touchTarget)
+                .expressivePress(
+                    interaction, shape, ExpressivePressSize.CONTROL, enabled,
+                    retreatPx = { with(density) { retreat.coerceIn(-spread, spread).toPx() } }, rtl = rtl,
+                )
+                .background(if (enabled) container else colors.controlSurface, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(
+                LocalContentColor provides if (enabled) contentColor else colors.onSurfaceVariant,
+            ) { content() }
+        }
+    }
+}
+
+/** 周网格表头的一格：今天用 secondaryContainer 轻亮标出，并整体播报「今天」。 */
+@Composable
+private fun WeekDayHeaderCell(
+    label: String,
+    date: LocalDate?,
+    today: LocalDate,
+    large: Boolean,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isToday = date != null && date == today
+    Box(
+        modifier
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isToday) colors.secondaryContainer else Color.Transparent)
+            .clearAndSetSemantics {
+                contentDescription = listOfNotNull(
+                    if (isToday) "今天" else null,
+                    label,
+                    date?.displayMonthDay(),
+                ).joinToString("，")
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 label,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Medium,
+                style = if (large) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isToday) colors.onSecondaryContainer else colors.onSurface,
             )
+            date?.let {
+                Text(
+                    it.displayMonthDay(),
+                    style = if (large) MaterialTheme.typography.labelSmall
+                    else MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = if (isToday) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -1112,7 +1311,7 @@ private fun CourseWeekNavigationButton(
 private fun CompactDaySelector(selectedDay: Int, onSelect: (Int) -> Unit) {
     // 固定单行七等分，不随字号/机型折成两行（原 FlowRow +「周一」会在 Pro Max 上折行）。
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.48f),
+        color = MaterialTheme.colorScheme.controlSurface,
         shape = RoundedCornerShape(14.dp),
     ) {
         Row(
@@ -1214,6 +1413,16 @@ private fun CourseCompactScrollableContent(
                     onOpenPicker = onOpenPicker,
                     onOpenDatePicker = onOpenDatePicker,
                 )
+                val (weekLabel, weekSubtitle) = courseWeekGroupLabels(state)
+                CourseWeekNavigationGroup(
+                    weekLabel = weekLabel,
+                    subtitle = weekSubtitle,
+                    canPrevious = model.canMoveWeekBy(-1),
+                    canNext = model.canMoveWeekBy(1),
+                    onPrevious = { model.moveWeekBy(-1) },
+                    onNext = { model.moveWeekBy(1) },
+                    onOpenPicker = onOpenPicker,
+                )
                 CompactViewModeSelector(state.compactViewMode, model::selectCompactViewMode)
                 if (state.dateOutsideTeachingWeeks && state.selectedNonTeachingWeekStart == null) {
                     NonTeachingDateState(state.selectedDate, if (shortViewport) Modifier.fillMaxWidth().height(gridHeight) else Modifier.weight(1f).fillMaxWidth())
@@ -1257,7 +1466,7 @@ private fun LandscapeCourseControls(
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(Modifier.fillMaxWidth().clickable(onClick = onOpenPicker)) {
+        Column(Modifier.fillMaxWidth().expressiveClick(MaterialTheme.shapes.medium, onOpenPicker, pressSize = ExpressivePressSize.CONTROL)) {
             Text(if (state.scheduleType == CourseScheduleType.CURRENT) "本学期课表" else "选课课表",
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(when {
@@ -1273,7 +1482,7 @@ private fun LandscapeCourseControls(
             SummaryAction("课表／周次", "切换课表类型与周次", onOpenPicker)
             SummaryAction("前往日期", "选择日期并前往对应课程", onOpenDatePicker)
         }
-        CompactViewModeSelector(state.compactViewMode, model::selectCompactViewMode, showIcons = false)
+        CompactViewModeSelector(state.compactViewMode, model::selectCompactViewMode)
         if (state.compactViewMode == CourseCompactViewMode.DAY) {
             CompactDaySelector(state.selectedDay, model::selectDay)
         }
@@ -1283,83 +1492,18 @@ private fun LandscapeCourseControls(
     }
 }
 
+/** 周网格 / 课程列表：两项互斥切换走连接式选择，窄屏与大字体下不截断。 */
 @Composable
 private fun CompactViewModeSelector(
     mode: CourseCompactViewMode,
     onSelect: (CourseCompactViewMode) -> Unit,
-    showIcons: Boolean = true,
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = mode == CourseCompactViewMode.WEEK,
-            onClick = { onSelect(CourseCompactViewMode.WEEK) },
-            label = {
-                if (showIcons) CompactViewModeLabel(
-                    text = "色块概览",
-                    icon = { CompactTableIcon(Modifier.size(17.dp)) },
-                ) else Text("色块概览", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1)
-            },
-            modifier = Modifier.weight(1f),
-        )
-        FilterChip(
-            selected = mode == CourseCompactViewMode.DAY,
-            onClick = { onSelect(CourseCompactViewMode.DAY) },
-            label = {
-                if (showIcons) CompactViewModeLabel(
-                    text = "课程列表",
-                    icon = { CompactListIcon(Modifier.size(17.dp)) },
-                ) else Text("课程列表", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1)
-            },
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun CompactViewModeLabel(
-    text: String,
-    icon: @Composable () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        icon()
-        Text(text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun CompactListIcon(modifier: Modifier) {
-    val color = LocalContentColor.current
-    Canvas(modifier) {
-        val dotRadius = size.minDimension * 0.08f
-        val lineStart = size.width * 0.34f
-        val lineEnd = size.width * 0.92f
-        listOf(0.22f, 0.5f, 0.78f).forEach { fraction ->
-            val y = size.height * fraction
-            drawCircle(color, dotRadius, Offset(size.width * 0.12f, y))
-            drawLine(color, Offset(lineStart, y), Offset(lineEnd, y), strokeWidth = size.height * 0.1f, cap = StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
-private fun CompactTableIcon(modifier: Modifier) {
-    val color = LocalContentColor.current
-    Canvas(modifier) {
-        val stroke = size.minDimension * 0.09f
-        val left = stroke / 2f
-        val right = size.width - stroke / 2f
-        val top = stroke / 2f
-        val bottom = size.height - stroke / 2f
-        drawLine(color, Offset(left, top), Offset(right, top), stroke, StrokeCap.Round)
-        drawLine(color, Offset(left, bottom), Offset(right, bottom), stroke, StrokeCap.Round)
-        drawLine(color, Offset(left, top), Offset(left, bottom), stroke, StrokeCap.Round)
-        drawLine(color, Offset(right, top), Offset(right, bottom), stroke, StrokeCap.Round)
-        drawLine(color, Offset(size.width / 2f, top), Offset(size.width / 2f, bottom), stroke)
-        drawLine(color, Offset(left, size.height / 2f), Offset(right, size.height / 2f), stroke)
-    }
+    ConnectedChoiceRow(
+        options = listOf(CourseCompactViewMode.WEEK, CourseCompactViewMode.DAY),
+        selected = mode,
+        label = { if (it == CourseCompactViewMode.WEEK) "色块概览" else "课程列表" },
+        onSelect = onSelect,
+    )
 }
 
 @Composable
@@ -1678,28 +1822,21 @@ private fun CompactWeekGrid(
     ReadableWeekGridViewport(modifier, fitAllSlots) { gridModifier ->
         Column(
             modifier = gridModifier
+                .background(MaterialTheme.colorScheme.contentCard, RoundedCornerShape(13.dp))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(13.dp))
                 .padding(1.dp),
         ) {
+            val today = schoolNow().date
             Row(modifier = Modifier.fillMaxWidth().height(headerHeight)) {
                 Box(modifier = Modifier.width(45.dp).fillMaxHeight())
                 compactDayLabels.forEachIndexed { day, label ->
-                    Box(
+                    WeekDayHeaderCell(
+                        label = label,
+                        date = weekStartDate?.plusDays(day),
+                        today = today,
+                        large = false,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            weekStartDate?.let { start ->
-                                Text(
-                                    start.plusDays(day).displayMonthDay(),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
             }
             repeat(7) { slot ->
@@ -1807,23 +1944,36 @@ private fun CompactCourseColorBlock(
     } ?: CourseType.UNKNOWN
     val colors = scheduleCourseColors(course, courseType)
     val staggered = LocalStaggeredClassTimes.current
+    val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolNow())
+    val accent = courseCategoryAccent(courseColorCategory(course, courseTypesByCode))
     androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val roomyForOngoing = maxHeight >= 26.dp
         Surface(
             onClick = { onOpen(course.id) },
             modifier = Modifier.fillMaxWidth().courseBlockPlacement(course, maxHeight, staggered).semantics {
                 val time = course.displayEventTime(schoolDate)
                     ?: listOfNotNull(course.displayClassTime(staggered, schoolDate).takeIf { course.isStaggered(staggered) || showTime }, course.courseTime).joinToString(" ")
-                contentDescription = "${displayScheduleCourseName(course.courseName)}，${course.eventDatesLabel()} $time，${displayCoursePlace(course.coursePlace)}，点按查看详情"
+                contentDescription = "${displayScheduleCourseName(course.courseName)}，${course.eventDatesLabel()} $time，${displayCoursePlace(course.coursePlace)}" +
+                    (if (ongoing) "，进行中" else "") + "，点按查看详情"
             },
             color = colors.container,
             shape = RoundedCornerShape(5.dp),
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.border),
+            border = androidx.compose.foundation.BorderStroke(
+                width = if (ongoing) 2.dp else 0.5.dp,
+                color = if (ongoing) accent else colors.border,
+            ),
         ) {
-            if (showTime) course.displayStartTime(staggered, schoolDate)?.let { clock ->
-                Box(Modifier.fillMaxSize().padding(1.dp), contentAlignment = Alignment.Center) {
-                    Text(clock, style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
-                        maxLines = 2, textAlign = TextAlign.Center, color = colors.onContainer)
-                }
+            Box(Modifier.fillMaxSize().padding(1.dp), contentAlignment = Alignment.Center) {
+                // 色块只放得下一行：优先显示发生时刻，其次才是「进行中」。
+                val label = if (showTime) course.displayStartTime(staggered, schoolDate)
+                else if (ongoing && roomyForOngoing) "进行中" else null
+                if (label != null) Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                    color = colors.onContainer,
+                )
             }
         }
     }
@@ -1861,8 +2011,13 @@ private fun DayScheduleSlotRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.accessibleAlpha(0.55f),
                 )
             } else {
-                slotCourses.forEach { course ->
-                    CourseListCard(course, courseTypesByCode, onOpen, showStaggeredTime = staggeredLabel == null, schoolDate = schoolDate)
+                slotCourses.forEachIndexed { index, course ->
+                    CourseListCard(
+                        course, courseTypesByCode, onOpen,
+                        showStaggeredTime = staggeredLabel == null,
+                        schoolDate = schoolDate,
+                        position = groupedCardPosition(index, slotCourses.size),
+                    )
                 }
             }
         }
@@ -1876,6 +2031,7 @@ private fun CourseListCard(
     onOpen: (Int) -> Unit,
     showStaggeredTime: Boolean,
     schoolDate: LocalDate,
+    position: GroupedCardPosition,
 ) {
     // 底色与「色块概览」同源：培养方案课程号 → 课程性质 → 配色；未命中用 UNKNOWN 灰。
     val courseType = courseTypesByCode?.let { mapping ->
@@ -1883,21 +2039,32 @@ private fun CourseListCard(
     } ?: CourseType.UNKNOWN
     val colors = scheduleCourseColors(course, courseType)
     val staggered = LocalStaggeredClassTimes.current
-    // 扁平 Surface：无 elevation 阴影描边，避免外圈偏深、正文区又叠浅色矩形的双层感。
-    Surface(
-        onClick = { onOpen(course.id) },
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+    val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolNow())
+    val accent = courseCategoryAccent(courseColorCategory(course, courseTypesByCode))
+    // 同一节的多门课收拢为连接行；无 elevation 阴影描边，避免外圈偏深、正文区又叠浅色矩形的双层感。
+    GroupedCardRow(
+        position = position,
         color = colors.container,
-        contentColor = colors.onContainer,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+        onClick = { onOpen(course.id) },
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(course.displayTitleWithTeacher(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (ongoing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(8.dp).background(accent, ExpressiveCorners.capsule))
+                    Text(
+                        "进行中",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = colors.onContainer,
+                    )
+                }
+            }
+            Text(course.displayTitleWithTeacher(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onContainer)
             Text(
                 displayCoursePlace(course.coursePlace),
                 style = MaterialTheme.typography.bodySmall,
@@ -1917,27 +2084,18 @@ private fun CourseListCard(
 
 @Composable
 private fun CourseDetailPanel(course: Course?, modifier: Modifier, weekStartDate: LocalDate?) {
-    val detailScrollState = rememberScrollState()
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.54f),
-        shape = RoundedCornerShape(22.dp),
-    ) {
+    ExpressiveDetailPane(modifier) {
         if (course == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("选择一门课程查看详情", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            ExpressiveEmptyStateCard("选择一门课程", "查看上课时间、地点和周次。", DetailPaneIcon.COURSE)
         } else {
-            CourseDetailContent(
-                course = course,
-                schoolDate = course.dateInWeek(weekStartDate),
-                staggeredClassTimes = LocalStaggeredClassTimes.current,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(detailScrollState)
-                    .desktopTouchScroll(detailScrollState)
-                    .padding(22.dp),
-            )
+            ExpressiveDetailScroll(Modifier.fillMaxSize()) {
+                CourseDetailContent(
+                    course = course,
+                    schoolDate = course.dateInWeek(weekStartDate),
+                    staggeredClassTimes = LocalStaggeredClassTimes.current,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

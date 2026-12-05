@@ -14,6 +14,8 @@ enum class LibraryFailureKind {
     MALFORMED_RESPONSE,
     LOGIN_REQUIRED,
     LOGIN_REJECTED,
+    /** SSO 判定图书馆这个接入服务未授权（学校换认证方式时出现，40000）。 */
+    SERVICE_UNAUTHORIZED,
     CAPTCHA_REQUIRED,
     SERVER,
 }
@@ -26,10 +28,12 @@ data class LibraryFailure(
     val userMessage: String
         get() = when (kind) {
             LibraryFailureKind.NETWORK -> "图书馆服务暂时无法连接，请检查校园网后重试。"
-            LibraryFailureKind.SESSION_EXPIRED -> "图书馆登录已过期，请下拉刷新重新登录。"
+            LibraryFailureKind.SESSION_EXPIRED -> "图书馆登录已过期，请点顶部刷新按钮重新登录。"
             LibraryFailureKind.MALFORMED_RESPONSE -> "图书馆返回的数据格式有变化，暂时无法解析。"
             LibraryFailureKind.LOGIN_REQUIRED -> "需要重新登录统一身份认证后才能使用图书馆。"
             LibraryFailureKind.LOGIN_REJECTED -> "统一身份认证拒绝了登录，请先在应用内重新登录。"
+            LibraryFailureKind.SERVICE_UNAUTHORIZED ->
+                "图书馆的登录入口已调整，当前版本暂时无法登录，请更新应用后再试。"
             LibraryFailureKind.CAPTCHA_REQUIRED -> "学校要求验证码，请在应用内重新登录后再试。"
             LibraryFailureKind.SERVER -> detail?.takeIf { it.isNotBlank() } ?: "图书馆服务暂时不可用，请稍后重试。"
         }

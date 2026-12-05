@@ -6,14 +6,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.onSizeChanged
@@ -37,6 +35,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
+import team.bjtuss.bjtuselfservice.shared.feature.shell.FrostedChromeRole
+import team.bjtuss.bjtuselfservice.shared.feature.shell.FrostedChromeSurface
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 /** Keep the saved position on entry. Only a filter, sort or search change starts a new list. */
@@ -116,20 +116,27 @@ internal expect fun AssignmentScrollToTopButton(modifier: Modifier, onClick: () 
 
 @Composable
 internal fun DefaultAssignmentScrollToTopButton(modifier: Modifier, onClick: () -> Unit) {
+    val arrowColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val interaction = remember { MutableInteractionSource() }
+    // 触区固定 48.dp：点击与无障碍语义挂在外层，材质层只负责视觉与按压弹性。
     Box(
-        modifier.size(48.dp).clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+        modifier.size(48.dp)
+            .clickable(
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
             .semantics { contentDescription = "回到顶部" },
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
-            modifier = Modifier.size(44.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        // Android / 桌面走集中封装的类液态玻璃圆钮；iOS 原生回顶按钮不经过这里。
+        FrostedChromeSurface(
+            role = FrostedChromeRole.CIRCLE_BUTTON,
+            modifier = Modifier.size(36.dp),
+            interactionSource = interaction,
         ) {
-            val arrowColor = MaterialTheme.colorScheme.onPrimaryContainer
-            Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(22.dp)) {
                     val tip = Offset(size.width * 0.5f, size.height * 0.2f)
                     val stroke = 2.dp.toPx()

@@ -34,6 +34,9 @@ internal class ShellUi(
     val entryLoggingIn: Boolean get() = chrome.entryLoggingIn
     val sessionRecoveryInProgress: Boolean get() = chrome.sessionRecoveryInProgress
     val compactBottomBarOverlayPadding: Dp get() = chrome.compactBottomBarOverlayPadding
+
+    /** 唯一一条「紧凑底栏是否出现」判断：绘制与净空都读它。 */
+    val showsCompactBottomBar: Boolean get() = chrome.showsCompactBottomBar
 }
 
 /** 页面骨架/顶栏依赖但不属于业务的数据。 */
@@ -42,6 +45,10 @@ internal class ShellChrome(
     val entryLoggingIn: Boolean,
     val sessionRecoveryInProgress: Boolean,
     val compactBottomBarOverlayPadding: Dp,
+    /** 一级入口且底栏由 Compose 绘制时为 true；ShellLayout 与 ShellPageScaffold 共用。 */
+    val showsCompactBottomBar: Boolean,
+    /** 底栏上报的完整遮挡高度（栏高 + 悬浮间距 + 系统安全区）。 */
+    val onCompactBottomBarMeasured: (Dp) -> Unit,
     val nativeNavigationEnabled: Boolean,
     val useNativeTitleBar: Boolean,
     val popBackStack: () -> Unit,
@@ -79,7 +86,6 @@ internal class ShellViewState(
     val phyVlabCaptchaAccount = mutableStateOf<Credentials?>(null)
     val phyVlabCaptchaOrigin = mutableStateOf<PhyVlabCaptchaOrigin?>(null)
     val showCourseCalendarExport = mutableStateOf(false)
-    val legacyWarningDismissed = mutableStateOf(session.legacyHttpWarningDismissed)
     val classroomIntroBannerDismissed = mutableStateOf(session.classroomIntroBannerDismissed)
 }
 

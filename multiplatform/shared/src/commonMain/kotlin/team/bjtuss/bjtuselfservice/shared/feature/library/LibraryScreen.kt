@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -61,13 +62,24 @@ import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoan
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryReminder
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryRenewResult
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryUser
+import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberSemanticTone
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheetOrAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
+import team.bjtuss.bjtuselfservice.shared.feature.shell.FloatingActionPill
+import team.bjtuss.bjtuselfservice.shared.feature.shell.FloatingActionPillBottomGap
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
 
@@ -185,17 +197,16 @@ private fun LibraryReadyContent(
     val topClearance = LocalTopBarClearance.current
     val bottomClearance = LocalBottomBarClearance.current
     val horizontal = if (expanded) 24.dp else 16.dp
-    // 续借栏只在当前借阅有书时出现：空列表时全选/续借都无事可做，不再白占一条。
-    val showActionBar = state.tab == LibraryTab.CURRENT && state.loans.isNotEmpty()
-    val density = LocalDensity.current
-    var actionBarHeight by remember { mutableStateOf(0.dp) }
-    // 壳层给出的净空可能是旋转前（竖屏 34pt）的值；横屏真实 home indicator 只有 ~21pt。
-    // 取当前窗口的真实底部安全区，不超过壳层净空，避免胶囊悬得过高。
-    val liveBottomInset = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
-    val actionBarBottom = 10.dp + if (bottomClearance > 0.dp) minOf(bottomClearance, liveBottomInset) else 0.dp
+    // 续借浮层只在当前借阅真的有可续借的书时出现：没有可操作项、或卡被冻结不可续借时整条隐藏。
+    val showActionBar = state.tab == LibraryTab.CURRENT &&
+        state.loans.isNotEmpty() && state.user?.isFrozen != true
+    // 悬浮底栏浮在内容上：浮层离底距离 = 壳层测得的完整遮挡高度（栏高 + 系统安全区）+ 10.dp，
+    // 与成绩页自选胶囊同一套规则，既不压住底栏也不重复叠加安全区。
+    val pillBottomOffset = bottomClearance + FloatingActionPillBottomGap
+    var pillHeight by remember { mutableStateOf(0.dp) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 账户摘要与 tab 作为列表首项随内容滚动：内容可以滚进 iOS 原生玻璃顶栏后面，
+        // 账户摘要与分组随内容滚动：内容可以滚进 iOS 原生玻璃顶栏后面，
         // 横屏矮视口也不会被固定头部挤成一条细缝。
         TopScrollLazyColumn(
             state = listState,
@@ -204,10 +215,11 @@ private fun LibraryReadyContent(
                 start = horizontal,
                 end = horizontal,
                 top = 8.dp + topClearance,
-                // 续借胶囊浮在列表上方：末尾让开胶囊本身与它下方的安全区。
-                bottom = if (showActionBar) actionBarHeight + actionBarBottom + 16.dp else 24.dp + bottomClearance,
+                // 浮层压在列表上方：视口一直到底边，末尾按实测高度 + 浮层自身离底距离让位。
+                bottom = if (showActionBar) pillHeight + pillBottomOffset + 16.dp else 24.dp + bottomClearance,
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            // 组间 10.dp、组内 2.dp 连接缝隙都写在每项自己身上，列表不再统一加间距。
+            verticalArrangement = Arrangement.Top,
         ) {
             item(key = "library-header") {
                 Column(
@@ -229,16 +241,20 @@ private fun LibraryReadyContent(
             // 已有数据时刷新失败只做页内提示条，不清空列表；续借结果对话框打开时不重复亮红条。
             if (state.failure != null && state.renewResult == null) {
                 item(key = "library-failure") {
-                    AppErrorBanner(
-                        message = state.failure.userMessage,
-                        onRetry = onRetry,
-                        onDismiss = onDismissFailure,
-                    )
+                    Box(Modifier.padding(top = 10.dp)) {
+                        AppErrorBanner(
+                            message = state.failure.userMessage,
+                            onRetry = onRetry,
+                            onDismiss = onDismissFailure,
+                        )
+                    }
                 }
             }
             if (state.message != null && state.renewResult == null && state.failure == null && !state.renewing) {
                 item(key = "library-message") {
-                    LibraryMessageBar(message = state.message, onDismiss = onDismissMessage)
+                    Box(Modifier.padding(top = 10.dp)) {
+                        LibraryMessageBar(message = state.message, onDismiss = onDismissMessage)
+                    }
                 }
             }
             when (state.tab) {
@@ -253,19 +269,20 @@ private fun LibraryReadyContent(
                 LibraryTab.HISTORY -> historyItems(state = state, onRefresh = onRefresh)
             }
         }
-        if (showActionBar) {
-            LibraryRenewBar(
+        FloatingActionPill(
+            visible = showActionBar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                // 横屏刘海侧：浮层避开水平安全区。
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(start = horizontal, end = horizontal, bottom = pillBottomOffset)
+                .fillMaxWidth(),
+            onMeasuredHeight = { pillHeight = it },
+        ) {
+            LibraryRenewBarContent(
                 state = state,
                 onToggleAll = onSelectAll,
                 onRenew = onRenewSelected,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    // 横屏刘海侧：胶囊避开水平安全区。
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .padding(start = horizontal, end = horizontal, bottom = actionBarBottom)
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    .onSizeChanged { size -> actionBarHeight = with(density) { size.height.toDp() } },
             )
         }
     }
@@ -281,11 +298,7 @@ private fun LibraryAccountCard(
     expanded: Boolean,
     onRefresh: () -> Unit,
 ) {
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
+    GroupedCardRow(GroupedCardPosition.SINGLE, color = MaterialTheme.colorScheme.contentCard) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -352,22 +365,13 @@ private fun LibraryAccountCard(
 
 @Composable
 private fun LibraryTabRow(tab: LibraryTab, onTab: (LibraryTab) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FilterChip(
-            selected = tab == LibraryTab.CURRENT,
-            onClick = { onTab(LibraryTab.CURRENT) },
-            label = { Text("当前借阅") },
-        )
-        FilterChip(
-            selected = tab == LibraryTab.HISTORY,
-            onClick = { onTab(LibraryTab.HISTORY) },
-            label = { Text("借阅历史") },
-        )
-    }
+    // 二选一的互斥切换用连接式选择行，不再用两枚筛选胶囊拼成一组。
+    ConnectedChoiceRow(
+        options = LibraryTab.entries,
+        selected = tab,
+        label = { if (it == LibraryTab.CURRENT) "当前借阅" else "借阅历史" },
+        onSelect = onTab,
+    )
 }
 
 private fun LazyListScope.currentLoanItems(
@@ -379,53 +383,72 @@ private fun LazyListScope.currentLoanItems(
 ) {
     if (state.loans.isEmpty()) {
         item(key = "library-current-empty") {
-            LibraryEmptyHint(
-                title = "暂无当前借阅",
-                description = "在图书馆借书后，这里会显示应还日期和续借入口。",
-                onRefresh = onRefresh,
-            )
+            Box(Modifier.padding(top = 10.dp)) {
+                LibraryEmptyHint(
+                    title = "暂无当前借阅",
+                    description = "在图书馆借书后，这里会显示应还日期和续借入口。",
+                    onRefresh = onRefresh,
+                )
+            }
         }
         return
     }
     val overdueIds = reminder.overdue.mapTo(mutableSetOf(), LibraryLoan::loanId)
     val dueSoonIds = reminder.dueSoon.mapTo(mutableSetOf(), LibraryLoan::loanId)
-    items(items = state.loans, key = { it.loanId }) { loan ->
-        LibraryLoanCard(
-            loan = loan,
-            checked = loan.loanId in state.selectedLoanIds,
-            renewing = state.renewing,
-            frozen = state.user?.isFrozen == true,
-            overdue = loan.loanId in overdueIds,
-            dueSoon = loan.loanId in dueSoonIds,
-            onToggle = { onToggleSelect(loan.loanId) },
-            onRenew = { onRenewOne(loan) },
-        )
+    itemsIndexed(items = state.loans, key = { _, loan -> loan.loanId }) { index, loan ->
+        Box(
+            Modifier
+                .padding(top = if (index == 0) 10.dp else ExpressiveSpacing.connection)
+                .animateItem(),
+        ) {
+            LibraryLoanCard(
+                loan = loan,
+                checked = loan.loanId in state.selectedLoanIds,
+                renewing = state.renewing,
+                frozen = state.user?.isFrozen == true,
+                overdue = loan.loanId in overdueIds,
+                dueSoon = loan.loanId in dueSoonIds,
+                position = groupedCardPosition(index, state.loans.size),
+                onToggle = { onToggleSelect(loan.loanId) },
+                onRenew = { onRenewOne(loan) },
+            )
+        }
     }
 }
 
 private fun LazyListScope.historyItems(state: LibraryUiState, onRefresh: () -> Unit) {
     if (state.history.isEmpty()) {
         item(key = "library-history-empty") {
-            LibraryEmptyHint(
-                title = "暂无借阅历史",
-                description = "已归还的图书会保留在这里，方便回看借还时间。",
-                onRefresh = onRefresh,
-            )
+            Box(Modifier.padding(top = 10.dp)) {
+                LibraryEmptyHint(
+                    title = "暂无借阅历史",
+                    description = "已归还的图书会保留在这里，方便回看借还时间。",
+                    onRefresh = onRefresh,
+                )
+            }
         }
         return
     }
     // 历史记录只读、不可交互，不设 key：同一本书多次借还时服务器可能复用 loanId，
     // 用 loanId 作 key 会让 LazyColumn 因重复 key 崩溃。
-    items(items = state.history) { loan ->
-        LibraryHistoryCard(loan)
+    itemsIndexed(items = state.history) { index, loan ->
+        Box(
+            Modifier
+                .padding(top = if (index == 0) 10.dp else ExpressiveSpacing.connection)
+                .animateItem(),
+        ) {
+            LibraryHistoryCard(loan, groupedCardPosition(index, state.history.size))
+        }
     }
     if (state.historyHasMore) {
         item(key = "library-history-more") {
-            Text(
-                text = "仅显示最近 ${state.history.size} 条，共 ${state.historyTotal} 条。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Box(Modifier.padding(top = 10.dp)) {
+                Text(
+                    text = "仅显示最近 ${state.history.size} 条，共 ${state.historyTotal} 条。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -439,19 +462,25 @@ private fun LibraryLoanCard(
     frozen: Boolean,
     overdue: Boolean,
     dueSoon: Boolean,
+    position: GroupedCardPosition,
     onToggle: () -> Unit,
     onRenew: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    // 超期和即将到期均用锁定的语义色相（红 / 琥珀），不把整行铺成错误色，也不随主题 tertiary 漂色。
+    val overdueTone = rememberSemanticTone(SemanticRole.DEADLINE, colors.contentCard)
+    val dueSoonTone = rememberSemanticTone(SemanticRole.STARTING, colors.contentCard)
     // 整张卡片可点选：复选框、续借按钮本身会消费点击，不会与卡片点击重复触发。
-    ElevatedCard(
-        onClick = onToggle,
+    GroupedCardRow(
+        position = position,
+        color = colors.contentCard,
+        selected = checked,
+        primarySelection = true,
         enabled = !renewing,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        onClick = onToggle,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, top = 6.dp, end = 10.dp, bottom = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 10.dp, bottom = 12.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Checkbox(
@@ -475,7 +504,7 @@ private fun LibraryLoanCard(
                     Text(
                         text = loan.author,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -498,7 +527,7 @@ private fun LibraryLoanCard(
                     Text(
                         text = "借出 ${loan.loanDate.ifBlank { "未提供" }}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -507,18 +536,31 @@ private fun LibraryLoanCard(
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = if (overdue || dueSoon) FontWeight.Medium else FontWeight.Normal,
                         color = when {
-                            overdue -> MaterialTheme.colorScheme.error
-                            dueSoon -> MaterialTheme.colorScheme.tertiary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            overdue -> overdueTone.text
+                            dueSoon -> dueSoonTone.text
+                            else -> colors.onSurfaceVariant
                         },
                         maxLines = 1,
                         softWrap = false,
                     )
+                    if (overdue) {
+                        Surface(
+                            shape = ExpressiveCorners.capsule,
+                            color = overdueTone.container,
+                            contentColor = overdueTone.onContainer,
+                        ) {
+                            Text(
+                                "已逾期",
+                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = libraryRenewalText(loan),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                 )
             }
             TextButton(
@@ -533,12 +575,9 @@ private fun LibraryLoanCard(
 }
 
 @Composable
-private fun LibraryHistoryCard(loan: LibraryLoan) {
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
+private fun LibraryHistoryCard(loan: LibraryLoan, position: GroupedCardPosition) {
+    val colors = MaterialTheme.colorScheme
+    GroupedCardRow(position = position, color = colors.contentCard) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -554,7 +593,7 @@ private fun LibraryHistoryCard(loan: LibraryLoan) {
                 Text(
                     text = loan.author,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -562,67 +601,59 @@ private fun LibraryHistoryCard(loan: LibraryLoan) {
             Text(
                 text = "借出 ${loan.loanDate.ifBlank { "未提供" }}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onSurfaceVariant,
             )
             Text(
                 text = "应还 ${loan.dueDate.ifBlank { "未提供" }}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onSurfaceVariant,
             )
             Text(
                 text = "归还 ${loan.returnDate?.takeIf(String::isNotBlank) ?: "未归还"}",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary,
+                color = colors.primary,
             )
         }
     }
 }
 
 /**
- * 续借操作条：浮在列表上方的胶囊，内容在它后面继续滚动，不再画一整条铺底的 Material 底栏，
- * 也不在底部安全区留实心空带。
+ * 续借浮层的内容：全选、已选数量与续借动作。
+ * 容器（iOS 高可读实体胶囊 / 非 iOS 磨砂）由共享 [FloatingActionPill] 提供，
+ * 离底距离、实测高度回报与列表让位也在那里统一处理。
  */
 @Composable
-private fun LibraryRenewBar(
+private fun LibraryRenewBarContent(
     state: LibraryUiState,
     onToggleAll: () -> Unit,
     onRenew: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(percent = 50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        shadowElevation = 8.dp,
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = state.allVisibleSelected,
-                onCheckedChange = { onToggleAll() },
-                enabled = !state.renewing,
-                modifier = Modifier.semantics { contentDescription = "全选当前借阅" },
-            )
-            Text("全选", style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.weight(1f))
-            Button(onClick = onRenew, enabled = state.canRenew) {
-                if (state.renewing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = LocalContentColor.current,
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("正在续借…")
-                } else {
-                    Text("续借(${state.selectedLoanIds.size})")
-                }
+        Checkbox(
+            checked = state.allVisibleSelected,
+            onCheckedChange = { onToggleAll() },
+            enabled = !state.renewing,
+            modifier = Modifier.semantics { contentDescription = "全选当前借阅" },
+        )
+        Text("全选", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.weight(1f))
+        Button(onClick = onRenew, enabled = state.canRenew) {
+            if (state.renewing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = LocalContentColor.current,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("正在续借…")
+            } else {
+                Text("续借(${state.selectedLoanIds.size})")
             }
         }
     }
@@ -768,10 +799,7 @@ private fun LibraryStartupLoading() {
 @Composable
 private fun LibraryStartupFailure(message: String, onRetry: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        ElevatedCard(
-            shape = RoundedCornerShape(17.dp),
-            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
+        GroupedCardRow(GroupedCardPosition.SINGLE, color = MaterialTheme.colorScheme.contentCard) {
             Column(
                 modifier = Modifier.padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

@@ -1,5 +1,10 @@
 package team.bjtuss.bjtuselfservice.shared.feature.phyvlab
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailHeroCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.domain.assignment.assignmentGradeText
 import team.bjtuss.bjtuselfservice.shared.domain.time.assignmentDeadlineText
 import team.bjtuss.bjtuselfservice.shared.domain.time.assignmentStartText
@@ -27,9 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LocalContentColor
@@ -369,7 +372,7 @@ fun PhyVlabDetailWorkspace(
 private fun PhyVlabCourseRow(course: PhyVlabCourse, selected: Boolean, onSelect: () -> Unit) {
     Surface(
         onClick = onSelect,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.contentCard,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -399,8 +402,8 @@ internal fun filterPhyVlabActivities(activities: List<PhyVlabActivity>, filters:
 }
 
 @Composable
-internal fun PhyVlabActivityRow(activity: PhyVlabActivity, nowEpochSeconds: Long, onOpen: () -> Unit, source: AssignmentSource? = null) {
-    AssignmentCard(activity.completionKey(), activity.title, activity.completed, onOpen) {
+internal fun PhyVlabActivityRow(activity: PhyVlabActivity, nowEpochSeconds: Long, onOpen: () -> Unit, source: AssignmentSource? = null, selected: Boolean = false) {
+    AssignmentCard(activity.completionKey(), activity.title, activity.completed, onOpen, selected = selected) {
         AssignmentCardHeader(activity.courseName, activity.title, activity.completed, source, completionKey = activity.completionKey())
         Text("类型 · ${activity.activityType}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("开始 · ${assignmentStartText(activity.openText)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -426,7 +429,7 @@ private fun phyVlabActivityStatusPalette(
         PhyVlabActivityDeadlineState.DUE_SOON -> semantics.starting.toStatusPalette()
         PhyVlabActivityDeadlineState.OVERDUE -> semantics.deadline.toStatusPalette()
         PhyVlabActivityDeadlineState.UNKNOWN -> PhyVlabStatusPalette(
-            container = MaterialTheme.colorScheme.surfaceVariant,
+            container = MaterialTheme.colorScheme.controlSurface,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -576,8 +579,15 @@ private fun PhyVlabAssignmentDetailContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         headerContent?.invoke()
-        Text(activity.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text(activity.courseName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        // 与其余三类作业详情页齐平：顶部摘要 Hero 卡（来源/状态胶囊 + 截止时间）。
+        AssignmentDetailHeroCard(
+            courseLabel = activity.courseName,
+            title = activity.title,
+            sourceLabel = "物理在线",
+            statusLabel = if (submitted) "已提交" else phyVlabActivityStatusLabel(deadlineState),
+            statusRole = if (submitted) SemanticRole.SUBMITTED else SemanticRole.DEADLINE,
+            deadlineLabel = dueAt ?: "未提供",
+        )
         if (openedAt != null || dueAt != null || submittedAt != null || detail != null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 // macOS 的 ModalBottomSheet 有约 640dp 的最大内容宽度；扣除 sheet 内边距后，
@@ -825,7 +835,7 @@ private fun PhyVlabSubmissionDetailSection(
     PhyVlabDetailSection(
         modifier = modifier,
         title = "提交与批改",
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        containerColor = MaterialTheme.colorScheme.nestedSurface,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         PhyVlabDetailLine("提交状态", phyVlabSubmissionStatusLabel(page))

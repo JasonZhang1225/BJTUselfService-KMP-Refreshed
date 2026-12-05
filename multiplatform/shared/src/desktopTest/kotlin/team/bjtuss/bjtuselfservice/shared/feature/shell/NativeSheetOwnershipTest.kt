@@ -1,12 +1,28 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.Dispatchers
+import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
+import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
+import team.bjtuss.bjtuselfservice.shared.ReducedMotionScheme
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetPalettes
+import team.bjtuss.bjtuselfservice.shared.feature.theme.expressiveShapes
 import javax.swing.SwingUtilities
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -94,6 +110,75 @@ class NativeSheetOwnershipTest {
         }
     }
 
+    @Test
+    fun independentlyComposedBodyReceivesUpdatedThemeAndAccessibilityLocals() = onUiThread {
+        data class Snapshot(
+            val scheme: ColorScheme,
+            val type: Typography,
+            val shapes: Shapes,
+            val motion: MotionScheme,
+            val ink: Color,
+            val fontScale: Float,
+            val reduced: Boolean,
+            val opaque: Boolean,
+        )
+
+        val host = TestSheetHost()
+        val accessibility = mutableStateOf(false)
+        val regularMotion = MotionScheme.expressive()
+        val typography = Typography().let { it.copy(bodyLarge = it.titleLarge) }
+        var observed: Snapshot? = null
+        withScene(host, content = {
+            val reduced = accessibility.value
+            MaterialTheme(
+                colorScheme = if (reduced) MonetPalettes.brand.black else MonetPalettes.brand.light,
+                shapes = expressiveShapes,
+                typography = typography,
+                motionScheme = if (reduced) ReducedMotionScheme else regularMotion,
+            ) {
+                CompositionLocalProvider(
+                    LocalContentColor provides if (reduced) Color.White else Color.Blue,
+                    LocalDensity provides Density(1f, if (reduced) 1.5f else 1f),
+                    LocalReduceMotion provides reduced,
+                    LocalReduceTransparency provides reduced,
+                ) {
+                    AppleSheet(onDismissRequest = {}) {
+                        val locals = Snapshot(
+                            MaterialTheme.colorScheme, MaterialTheme.typography, MaterialTheme.shapes,
+                            MaterialTheme.motionScheme, LocalContentColor.current, LocalDensity.current.fontScale,
+                            LocalReduceMotion.current, LocalReduceTransparency.current,
+                        )
+                        SideEffect { observed = locals }
+                    }
+                }
+            }
+        }) { render ->
+            render()
+            val presentation = host.presentations.single()
+            val body = ImageComposeScene(320, 280, coroutineContext = Dispatchers.Unconfined) {
+                presentation.content?.invoke()
+            }
+            try {
+                body.render().close()
+                assertEquals(
+                    Snapshot(MonetPalettes.brand.light, typography, expressiveShapes, regularMotion, Color.Blue, 1f, false, false),
+                    observed,
+                )
+                accessibility.value = true
+                render()
+                body.render().close()
+                assertEquals(
+                    Snapshot(MonetPalettes.brand.black, typography, expressiveShapes, ReducedMotionScheme, Color.White, 1.5f, true, true),
+                    observed,
+                )
+                assertEquals(1, presentation.presentCalls)
+                assertEquals(1, host.presentations.size)
+            } finally {
+                body.close()
+            }
+        }
+    }
+
     private fun onUiThread(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
 
     private fun withScene(
@@ -120,7 +205,7 @@ class NativeSheetOwnershipTest {
     }
 
     private class TestPresentation : NativeSheetPresenter {
-        var content: (@Composable () -> Unit)? = null
+        var content: (@Composable () -> Unit)? by mutableStateOf(null)
         var title: String? = null
         var presented = false
         var presentCalls = 0

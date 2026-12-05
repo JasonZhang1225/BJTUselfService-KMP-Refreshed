@@ -57,7 +57,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsWorkspace
 import team.bjtuss.bjtuselfservice.shared.logging.SyncTiming
-import team.bjtuss.bjtuselfservice.shared.usesLegacySmartTransportFor
 
 @Composable
 internal fun ShellDestination(
@@ -65,7 +64,6 @@ internal fun ShellDestination(
     route: AppRoute,
     expanded: Boolean,
     modifier: Modifier,
-    usesLegacySmartTransport: Boolean,
 ) {
     val session = ui.session
     val data = rememberShellData(session, ui.sessionRecoveryInProgress, route = route)
@@ -169,12 +167,7 @@ internal fun ShellDestination(
     var citelSyncDialogVisible by ui.view.citelSyncDialogVisible
     var aggregateSyncDialogVisible by ui.view.aggregateSyncDialogVisible
     var showCourseCalendarExport by ui.view.showCourseCalendarExport
-    var legacyWarningDismissed by ui.view.legacyWarningDismissed
     var classroomIntroBannerDismissed by ui.view.classroomIntroBannerDismissed
-    val dismissLegacyWarning: () -> Unit = {
-        session.legacyHttpWarningDismissed = true
-        legacyWarningDismissed = true
-    }
     val dismissClassroomIntroBanner: () -> Unit = {
         session.classroomIntroBannerDismissed = true
         classroomIntroBannerDismissed = true
@@ -297,6 +290,7 @@ internal fun ShellDestination(
                     now = homeworkState.now,
                     nowInstant = homeworkState.nowInstant,
                     timeZone = homeworkState.timeZone,
+                    hasCachedAgenda = homeworkState.source != null || courseState.source != null || examState.source != null,
                     isAgendaLoading = homeworkState.isLoading || examState.isLoading ||
                         courseState.isLoading || (phyVlabEnabled && phyVlabState.isLoading) || citelState.refreshing,
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
@@ -553,9 +547,6 @@ internal fun ShellDestination(
             HomeworkWorkspace(
                 state = homeworkState,
                 expanded = expanded,
-                usesLegacySmartTransport = usesLegacySmartTransport,
-                legacyWarningVisible = usesLegacySmartTransportFor(platform.family) && !legacyWarningDismissed,
-                onDismissLegacyWarning = dismissLegacyWarning,
                 model = homeworkModel,
                 fileGateway = fileGateway,
                 onReauthenticate = reauthenticateSession,
@@ -599,9 +590,6 @@ internal fun ShellDestination(
             CoursewareWorkspace(
                 state = coursewareState,
                 expanded = expanded,
-                usesLegacySmartTransport = usesLegacySmartTransport,
-                legacyWarningVisible = usesLegacySmartTransportFor(platform.family) && !legacyWarningDismissed,
-                onDismissLegacyWarning = dismissLegacyWarning,
                 model = coursewareModel,
                 fileGateway = fileGateway,
                 directoryGateway = directoryGateway,
@@ -615,7 +603,8 @@ internal fun ShellDestination(
         ) {
             session.playbackModel?.let { model ->
                 team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackDetailWorkspace(
-                    model, coursewareState.courses, fileGateway, Modifier.fillMaxSize())
+                    model, coursewareState.courses, fileGateway, Modifier.fillMaxSize(),
+                )
             }
         }
         AppSection.PLAYBACK -> DestinationPage(
@@ -884,6 +873,8 @@ internal fun ShellDestination(
                 onOpenAppearance = {
                     navigator.pushOrOpen(AppearanceRoute, APPEARANCE_ROUTE_ID)
                 },
+                // 更新日志仍按「更多」子页处理：返回一定回到更多目录，不会把设置挤成两级。
+                onOpenChangelog = { navigateToSection(AppSection.CHANGELOG) },
             )
         }
         AppSection.MAILBOX -> DestinationPage(

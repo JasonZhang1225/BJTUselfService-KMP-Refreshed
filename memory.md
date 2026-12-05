@@ -1,14 +1,52 @@
 # BJTUselfService 实时工作记忆
 
 > - **当前状态（2026-12-05）**
-> - **开发分支**：当前工作树 `.artifacts/tree/codex/2.0.4-wave7`，分支 `feat/2.0.4-wave7`，已提交并推送 `c9784f68`；集成分支为 `feat/2.0.4-alpha`，2.0.4 尚未合入 `main` 或发布。
-> - **本轮范围**：Wave 7 手动作业与时间选择器已实现，和 Wave 5 外观与配色（`3c18f8c3`）一起待实机验收。Wave 6 课程回放和空间扫描暂缓。
+> - **当前开发分支**：`t3/material-expressive-redesign`，基于 `9e36646b`。Material 3 Expressive Wave A / B / C / **D 第一批与第二批**都在本工作树里**未提交**（未 commit / push / tag / PR）；设计定稿来自本工作树既有的 `DESIGN.md` 和两份蓝图。`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。
+> - **Wave D 第一批验证**：Java 21、x86_64 下清理 Android app 构建产物后成功运行 `:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`。最终定向 `:shared:desktopTest --tests …` **143 项全通过**。全量 `:shared:desktopTest` **1760 项、1753 通过、6 失败、1 跳过**，失败为已知的 `DesktopAgentIntegrationTest` 3 项、`MacUninstallCleanerTest` 2 项、`StorageMaintenanceTest` 软链接 1 项。深色侧栏字色最后修正由最终定向像素回归覆盖。
+> - **Wave D 第二批验证（D3 + D4，2026-12-05）**：Java 21 下 `:shared:desktopTest` 全量 **1782 项、6 失败、1 跳过**——6 项仍是已知 Windows 环境项（`DesktopAgentIntegrationTest` 3、`MacUninstallCleanerTest` 2、`StorageMaintenanceTest` 软链接 1），**无新增失败**（较 D1 基线 1760 项新增 22 项）。主代理视觉与代码验收中补修了 4 处细节（首页独立日程卡改 `contentCard`、图书馆「即将到期」改锁定琥珀语义色、`HomeWeekProjection` 改纯 Kotlin LRU 兼容 iOS Native、`ShellPageScaffold` 保留 iOS 原生 `UITabBar` 底部净空），重跑 D3/D4 定向回归与重渲染图、`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 全部通过。脱敏渲染 12 张在 `.artifacts/wave-d2/rendered/`（首页 / 设置 / 悬浮底栏 / 图书馆 × 交大蓝·圣乔治马焦雷·纯黑 OLED）。干净 x86_64 APK 已用 `adb install -r` 覆盖 `emulator-5556`（手机）与 `emulator-5554`（平板），数据保留、未打开应用。
+> - **图书馆登录链路合入**：本地 `fix/library` 的 `fdd836de`（CAS init → SSO CAS → 回调换会话 → firstReferer 收尾；40000 归 `SERVICE_UNAUTHORIZED`）已按原样落进本工作树的数据层与测试（未提交）；`LiveLibraryProbeTest` 默认跳过，需 `BJTU_LIVE_LIBRARY_PROBE=1` 且配置 `BJTU_MIS_SECRET`/`MisSecret.env`。
+> - **Wave D 第一批交付**：22 张脱敏宽屏 PNG 和对照总览存于 `.artifacts/wave-d1/`。使用最终干净 x86_64 APK 对 `BJTU-API36-tablet-x86_64` 执行 `adb -s emulator-5554 install -r`，返回 `Success`，首次安装时间一致。安装后未打开应用，验证和图片均用离线样例。代码清单见 `.artifacts/wave-d1/changed-files.txt`。
+> - **Wave C 验证**：`:shared:desktopTest` 全量 **1752 项、6 失败、1 跳过**——6 项全是已知 Windows 环境项（`DesktopAgentIntegrationTest` 3、`MacUninstallCleanerTest` 2、`StorageMaintenanceTest` 软链接 1）。定向回归（`ExpressiveSurfacesTest`、`FrostedChromeAndSidebarTest`、`GradeHeroAndPillRenderTest`、`MonetPalettesTest`、`MonetVariantTest`、`ThemeResolutionDesktopTest`、作业/成绩/首页/课表/外观全部定向套件）**全部通过**。`BJTU_ANDROID_ABIS=x86_64 :androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。
+> - **Wave C 模拟器实拍**：`.artifacts/wave-c/android/`（11 张截图 + `wave-c-motion.mp4`）与 `.artifacts/wave-c/rendered/`（6 张无窗口宽屏渲染），用 `.artifacts/wave-c/probe` 的脱敏探针（init script 注入，**不进仓库主代码**）在 `BJTU-API36-x86_64` 上渲染；全程无真实账号数据。验收后已卸载 `.wavecprobe`，并用最新干净构建的 `androidApp-x86_64-debug.apk` 执行 `adb install -r` 覆盖升级 `team.bjtuss.bjtuselfservice.kmp`（用户本地数据与 Keystore 保留，未打开应用）。
+> - **Wave B 验证**：`:shared:desktopTest` 全量 **1743 项、6 失败、1 跳过**——6 项全是已知 Windows 环境项（`DesktopAgentIntegrationTest` 3、`MacUninstallCleanerTest` 2、`StorageMaintenanceTest` 软链接 1）。Wave B 定向测试（`MonetVariantTest`、`HomeWaveBTest`、`CourseWeekNavigationGroupTest`、`HomeDiscountRemindersUiTest`、`HomeAssignmentRemindersUiTest` 等）**全部通过**。`BJTU_ANDROID_ABIS=x86_64 :androidApp:assembleDebug`（干净构建与探针构建）、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。
+> - **Wave B 模拟器实拍**：`.artifacts/wave-b/android/`（19 张截图 + `wave-b-motion.mp4`），用 `.artifacts/wave-b/probe` 的脱敏探针（init script 注入 `:shared` androidMain 与 `:androidApp` debug，**不进仓库主代码**）在 `BJTU-API36-x86_64` 上渲染真实的 `AppearanceScreen` / `HomeWorkspace` / `CourseScheduleWorkspace`；全程无真实账号数据。
+> - **Wave A 验证**：Java 21 下 Android x86_64 `:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。全量 `:shared:desktopTest` 执行 1730 项，6 项 Windows 环境相关失败、1 项跳过。Wave A 主题、外观、无障碍、独立 sheet 根、底边滚动与首页语义相关定向测试 52 项通过。
+> - **上一工作树**：原工作树 `.artifacts/tree/codex/2.0.4-wave7`，分支 `feat/2.0.4-wave7`，已提交并推送 `c9784f68`；集成分支为 `feat/2.0.4-alpha`，2.0.4 尚未合入 `main` 或发布。
+> - **上一轮范围**：Wave 7 手动作业与时间选择器已实现，和 Wave 5 外观与配色（`3c18f8c3`）一起待实机验收。Wave 6 课程回放和空间扫描暂缓。
 > - **Wave 7 本地验证**：`./gradlew :shared:desktopTest` **1724 项、0 失败、1 跳过**（独立重跑确认），含 Compose 无窗口的作业表单、选择器与详情回归。Android `:androidApp:assembleDebug`、macOS `:desktopApp:compileKotlin`、Windows `:windowsApp:compileKotlinWindows`、iOS `:shared:compileKotlinIosArm64` 与 `:shared:compileKotlinIosSimulatorArm64` 均通过。arm64 签名 iOS 模拟器目标 `xcodebuild` 与 `codesign --verify` 通过。Site `npm test` **107/107**，`npm run build` 通过。未启动模拟器、真机或桌面实例，真实 Site 与多设备同步待验收。
 > - **Wave 7 打包**：已触发 `KMP package`，run [47383252976](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/47383252976)，构建提交 `c9784f68`；只出测试包，不建 Release。
 > - **测试包**：`KMP package`（`workflow_dispatch`，不建 Release）run `47359850300`：macOS DMG、Android arm64 APK、Windows MSI 已成功，iOS sideload IPA 打包中；用户自行下载验收，**macOS 已实测**。
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
 ## 进行中 / 待处理（详见看板）
+
+- **Material 3 Expressive Wave D 第一批（未提交）**
+  - D0 按用户最新决定，撤下旧智慧教学通道的页内风险文案和侧栏总提示，删除同会话关闭状态。已有端点、协议、白名单和会话策略沿用现有实现。
+  - D1 宽屏详情统一用 `ExpressiveDetailPane`，右栏独立滚动，缺省状态使用静态纸片图标，工作区加载接入 Expressive 指示器。统一四来源作业、课表网格、两类教室、考试、成绩、邮箱、课件、回放及附属页内容表面。成绩详情选中用中性卡面、7% 主色状态层和 3.dp 主色短条，计算勾选和详情操作各有独立语义。
+  - D2 固定触区与同形状态层串联壳层按钮、自定义行和日期格，按控件分级缩放并提供减少动效分支。侧栏根据实测行位置绘制一个指示器，折叠时一次提交主内容目标宽度，在侧栏内裁切与淡变。宽屏路由采用 180ms 纯淡变，减少动效为 120ms 线性淡变。紧凑导航沿用原路径。
+  - 视觉对照放在 `.artifacts/wave-d1/rendered/`，全部使用离线样例数据。自查修正了课表样例周次格式、成绩样例分数字段和侧栏深色文字对比度。
+  - **第二批 D3 + D4 已实现（未提交）**：
+    - D3 首页：周历卡统一 16.dp 横向 / 14.dp 纵向内距（Pager 与宽屏分支同一份）；周历卡 + 日期标题 + 当日各条事件拆成外层 Lazy items（键 `种类@日期#业务id`，连接分组位置保留，切日按 `animateItem` 淡入淡出）；日详情区域的左右滑切周改成条目级手势；去掉 7 个日期格各自的 `BoxWithConstraints`（外层一次量列数/格宽，红条 70% 与绿勾由一次轻量布局决定，空间不够优先保红条）；`calendarHeightPx` 改为按「周列表 + 列数 + 字号 + 密度」重置的一次求解，不再只增不减、也不回灌 Pager；新增 `HomeWeekProjection`（当前周 + 邻周，LRU 3）替代滑动时的全量过滤排序；30 秒时钟下沉到 `HomeAnchorSection`，只把「有没有正在上的课」这一位广播出去（值不变不写状态），周历与日列表不再每 30 秒重组。
+    - D4 设置：五段分组（账号与登录 / 课程体验 / 导航与本机行为 / 更新与关于 / 本地数据与会话），外观首项改明亮 `contentCard` + 40.dp 色卡纸片，开关行整行 `expressiveToggle`（与 28.dp 卡片同形、零矩形水波纹），更新源改 `ConnectedChoiceRow`，清缓存/全量清理改动作行且 `AppleAlert` 文案与 `Destructive`/`Cancel` 范围不变，新增「更新日志」入口（走 `navigateToSection(CHANGELOG)`）。
+    - D4 底栏：非 iOS 紧凑底栏改悬浮磨砂胶囊（`FrostedChromeSurface.FLOATING_BAR`，12.dp 边距、8.dp 悬浮、64.dp 内容高、6.dp 阴影；增强对比度或减少透明度退实色），选中指示器是一枚按各入口实测横坐标/宽度滑移的共享胶囊，入口 ≥48.dp 触区；壳层收敛出一条 `showsCompactBottomBar`，底栏上报「胶囊 + 悬浮间距 + 系统安全区」完整遮挡高度写入 `LocalBottomBarClearance`，页面改走 underlap（视口到底边、末项停在胶囊上方）。iOS 紧凑分支与原生 `UITabBar` 未改。
+    - D4 浮层与图书馆：`FloatingActionPill` 退场期间保持实测净空、离场后清零，入场位移上限 8.dp；图书馆账户卡/借阅/历史改 `contentCard` 分组行、选项卡改 `ConnectedChoiceRow`、超期用局部语义红标，续借条迁入 `FloatingActionPill` 并按完整底栏净空让位。
+    - 未验证：macOS / Windows 实例目视、签名 iOS 模拟器（原生 `UITabBar` 与玻璃顶栏）、Android 真机帧时序（Perfetto）、真实账号登录后的图书馆续借与课表/首页跳转、真液态玻璃（背景实时模糊，本波按 DESIGN §4.4 保持「基线磨砂」）。
+
+- **Material 3 Expressive Wave C（未提交，Android 模拟器已实拍）**：
+  - **板块 1 全局语义表面角色**：新增 `feature/theme/ExpressiveSurfaces.kt`（`pageCanvas` / `contentCard` / `nestedSurface` / `controlSurface` / `heroCard` / `secondaryAnchor`），按 `ColorScheme` 实际明暗统一映射，同时根治 15 组莫奈色卡与 **Android 壁纸动态取色**的「前景背景融合」：深色下 `contentCard` 取 `surfaceContainer`（不再误落比底更黑的 `surfaceContainerLowest` tone 4）。`MonetPalettes.kt` 表面阶梯与官方 M3 完全同构（浅色 100/97/92–94/90/87，深色 4/6–8/10/15/20/26，纯黑 OLED 2/6/11/16/22），画布彩度收敛到 5.5–8.5（浓郁档 +4）；`ThemeResolution.kt` 新增「壁纸取色 + 纯黑」路径（只压黑画布、保留系统容器阶梯）；`App.kt` 根底色 / `IosHostBackground` / `ApplyPlatformSystemBarAppearance` / `ShellPageScaffold` / `PageSearch` / `CompactAppTopBar` / `AppearanceScreen` 全部走 `pageCanvas`。
+  - **macOS 宽屏深色反馈（用户新增）**：彻底消灭用 `surfaceVariant` 当大面积面板底色的老写法。宽屏右侧详情外框（成绩 / 课程 / 考试 / 作业聚合 / 邮箱列表）统一改为干净 `pageCanvas`，内部卡片再浮 `contentCard`；分段轨道、筛选胶囊、表格槽改 `controlSurface` / `nestedSurface`。`ExpressiveSurfacesTest` 用标准 M3 壁纸阶梯 + 15 色卡 × 3 风格 × 浅/深/纯黑断言 `contentCard` 恒亮于 `pageCanvas`、绝不反转。
+  - **板块 2 非 iOS 液态玻璃壳**：新增 `feature/shell/FrostedChromeSurface.kt`（半透明 tint、0.75.dp 顶部渐淡高光、4/8.dp 阴影、`fastSpatialSpec` 按压缩放、减少透明度退实色、减少动效关弹性）与 `ChromeCircleButton`（iOS 保留原实色圆钮，**绝不调用磨砂壳**）；接入 `CompactAppTopBar` 返回/刷新/状态/搜索与作业回顶按钮。`AppSidebar` 重写为 Q 弹可折叠（展开 228.dp / 收起图标轨 74.dp，`defaultSpatialSpec`，`LocalReduceMotion` 直接切换，顶角自绘折叠钮 + 「收起侧栏 / 展开侧栏」语义，选中态柔和胶囊 + 3.dp×18.dp 主色指示条，收起态账号退为首字头像）；`ShellLayout` 去掉 `weight(0.22f)` 改由侧栏自管宽度，主内容 `weight(1f)`，宽屏 `NavDisplay` 改淡入淡出 + 0.985 极轻微缩放。
+  - **板块 3 作业页**：新增 `feature/assignment/AssignmentDetailComponents.kt`（`AssignmentDetailHeroCard` / `AssignmentDetailSectionCard` / `AssignmentDetailActionBar` / 主次危险按钮，危险操作走 `AppleAlert` Destructive）；`ManualAssignmentDetail.kt` 全面重写；课程平台 / 物理在线 / CITEL 三类详情页同步接入同一套 Hero + 分组卡。筛选摘要卡改 `contentCard`（24.dp），截止范围与提交状态改 `ConnectedChoiceRow`，课程多选保留 `FilterChip`。
+  - **板块 4 成绩页**：新增共享 `feature/shell/FloatingActionPill.kt`（iOS 高可读实体胶囊 / 非 iOS `FrostedChromeSurface`，回报实测高度供列表尾部让位）；`GradeScreen` 顶部 28.dp Hero 锚点以 `displaySmallEmphasized` 显示 `GradeInfoResult.Calculated.averageScore`（复用 `formatOneDecimal`，不解析 `formattedMessage`），列表改 `GroupedCardRow`（`contentCard` 浮于 `pageCanvas`，2.dp 缝隙），自选计算浮动胶囊实时显示加权均分 / 门数 / 清空 / 退出。
+  - **实拍中发现并修复**：`FloatingActionPill` 的调用方 modifier 原先被套在内层 Box 上，导致胶囊被摆到列表顶部而不是底部（实拍截图确认）——改为把 modifier 作用在 `AnimatedVisibility` 容器上后正常。
+  - 未验证：iOS（Windows 主机不能构建 Xcode / 模拟器）、macOS 实例、真实账号登录后的导航与真实课表数据、真实服务器同步；成绩页课程性质徽章在探针 fixture 下不显示（fixture 的 `courseTypesByCode` 按课程代码键控，与成绩行不匹配，非回归）。
+
+- **Material 3 Expressive Wave B（未提交，Android 模拟器已实拍）**：
+  - 板块 1：`MonetVariant`（默认配方 / 撞色 / 浓郁）接入 `AppPreferences`、`CacheStore`（`SettingKey.PALETTE_VARIANT`）、`SettingsScreenModel.setPaletteVariant`、`ThemeResolution.resolvePaletteScheme`、`App.kt`、各端 `ThemePlatform*.kt`、`IosHostBackground.kt` 与外观页；未知值回退 `STANDARD`，增强对比度与壁纸取色仍压过风格。`ConnectedChoiceRow` 去掉选中态 1.dp 描边（只留键盘焦点 2.dp），`PreviewStage` 改为 0.5.dp 低透明度柔边界。
+  - 板块 2：首页 Hero 锚点（`displaySmallEmphasized` 倒计时，窄屏/长文案降级 `headlineMediumEmphasized`）、多场并发连接行、无课时 48 小时截止升格为锚点；48 小时提醒与开始折扣分组卡；周历日期格 4.dp 截止红胶囊 + 独立绿色对勾（红条优先）；`AgendaEventRow` 改为显式 `AgendaEventKind` + `AgendaEventStatus`，**已提交只让截止类变绿，开始/折扣开始保持琥珀**。
+  - 板块 3：课表连接式周次导航（上一周 / 周次 / 下一周，外半高圆角、内侧 4→8.dp、边界禁用、读屏播报周次与区间）；视图模式与课表类型改用 `ConnectedChoiceRow`；今日表头 `secondaryContainer`；进行中课程用类别色描边 + 「进行中」；列表模式改 `GroupedCardRow`。Pager / 触摸板切周与版本令牌逻辑未改。
+  - 板块 4：新增 `MonetVariantTest`（含 15 色卡 × 3 风格 × 浅/深/纯黑对比度）、`HomeWaveBTest`、`CourseWeekNavigationGroupTest`；`HomeDiscountRemindersUiTest` 按新的无课锚点文案与顺序更新（原断言写死旧文案与「折扣在截止上方」）。
+  - 未验证：iOS（Windows 主机不能构建 Xcode / 模拟器）、macOS 实例、真实账号登录后的导航与真实课表数据、真实服务器同步。`DESIGN.md` / `AGENTS.md` 本轮未被代理改动（`DESIGN.md` 的改动是本任务开始前就在工作树里的）。
 
 - **外观与配色（Wave 5，已提交为 `3c18f8c3`）**：
   - 配色引擎从手写 `ColorScheme` 改为 **HCT 运行时生成**（`MonetColorScience.kt`，零依赖移植 material-color-utilities，黄金测试逐值对齐官方库）；色卡扩到 **15 组**（保留原 8 个 id，新增埃特勒塔 / 威尼斯礁湖 / 吉维尼草甸 / 向阳金 / 圣乔治马焦雷 / 山茶粉紫 / 鸢尾花）。
@@ -27,12 +65,16 @@
 
 - 校园网限定：物理实验、演示实验、物理在线需校园网；物理实验主域名失败或 6 秒超时回退 `http://59.64.5.228/`；智慧教学直连 module 28 会被跳旧 CAS，走本科服务平台 `jwcZhjx` 回退；教务 `aa.bjtu.edu.cn` 偶发拒绝 443 时保留离线缓存。
 - 会话过期且学校恰好要求验证码时，后台静默恢复会停下交给用户。
-- 测试环境差异：Windows 本机跑全量 `desktopTest` 时 `DesktopAgentIntegrationTest`（3 项）与 `MacUninstallCleanerTest`（2 项）失败，macOS 与 CI 全绿。
-- 本机只有 JDK 25（无 21），Gradle 与 Android 构建可用。
+- 测试环境差异：Windows 本机跑全量 `desktopTest` 时 `DesktopAgentIntegrationTest`（3 项）、`MacUninstallCleanerTest`（2 项）和 `StorageMaintenanceTest` 的软链接用例（1 项）失败。前两组为已知平台差异，软链接用例报当前用户缺少创建软链接的权限。
+- Wave C 实拍用的探针在 `.artifacts/wave-c/probe`（`probe.gradle` init script + `shared/WaveCProbe.kt` + `app/WaveCProbeActivity.kt` + `AndroidManifest.xml`）；构建命令是 `BJTU_ANDROID_ABIS=x86_64 ./gradlew --offline -I ../.artifacts/wave-c/probe/probe.gradle :androidApp:assembleDebug`，产物 applicationId 带 `.wavecprobe`。探针页签：应用 / 首页 / 作业 / 作业详情 / 成绩，底部第二行切浅深 / 纯黑 / 1.5× / 换色卡 / 自选。
+- 宽屏无窗口渲染导出用 `desktopTest` 里的 `WaveCRenderExportTest`（写 `../.artifacts/wave-c/rendered/`，产物需从 `multiplatform/.artifacts/` 挪到仓库根 `.artifacts/`）。
+- 该 AVD 的 `agent-device` 会话若被其它线程占用，直接 `open` 会报 `DEVICE_IN_USE`；可加 `--wait`，或复用占用的 `--session`（本轮复用的是 `t3-ddc77cd7a9209badc3642efb`）。
+- Windows 本次使用 `C:/Users/zjg/jdk21/jdk-21.0.8+9` 和 `C:/Users/zjg/Android/Sdk` 构建。
 
 ## 接下来
 
-1. 等待 `KMP package` run `47383252976` 完成并下载四端测试包。
+1. Wave B/D 收口：iOS（Xcode 构建、原生玻璃与 sheet 目视、原生 `UITabBar` 下的净空）、macOS / Windows 实例（宽窄窗口、悬浮底栏、设置分组）、真实账号登录后的首页 / 课表导航 / 图书馆借阅待验。
+2. 等待 `KMP package` run `47383252976` 完成并下载四端测试包。
 2. 实机验收 Wave 5 与 Wave 7，重点检查 iOS 顶栏玻璃、桌面编辑菜单焦点、日期与时间选择、详情和无障碍。
 2. 在真实 Site 增量执行 `0006` 后验证两台设备的完成、取消完成、并发编辑与墓碑。
 3. 验收本次 KMP package 测试包（macOS 已实测；Android / Windows / iOS 待用户验收）。

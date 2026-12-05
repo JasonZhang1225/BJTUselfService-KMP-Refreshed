@@ -221,9 +221,14 @@ fun phyVlabEventDate(event: PhyVlabEvent, timeZone: TimeZone): LocalDate? =
 data class AgendaWeekMarks(val courses: Int, val labs: Int, val exams: Int, val startingHomework: Int,
     val pendingHomework: Int, val submittedHomework: Int)
 
-fun agendaWeekMarks(day: HomeAgendaDay): AgendaWeekMarks {
+fun agendaWeekMarks(
+    day: HomeAgendaDay,
+    homeworkCompleted: (Homework) -> Boolean = ::isHomeworkSubmitted,
+    eventCompleted: (PhyVlabEvent) -> Boolean = PhyVlabEvent::submitted,
+    manualCompleted: (ManualAssignment) -> Boolean = ManualAssignment::completed,
+): AgendaWeekMarks {
     val deadlines = day.phyVlabEvents.filter { it.kind == PhyVlabEventKind.DEADLINE }
-    val submitted = day.homeworkDue.count(::isHomeworkSubmitted) + deadlines.count { it.submitted } + day.manualDue.count { it.completed }
+    val submitted = day.homeworkDue.count(homeworkCompleted) + deadlines.count(eventCompleted) + day.manualDue.count(manualCompleted)
     return AgendaWeekMarks(day.courses.size, day.physicsLabCourses.size, day.exams.size,
         day.homeworkStarting.size + day.phyVlabEvents.count { it.kind == PhyVlabEventKind.START },
         day.homeworkDue.size + deadlines.size + day.manualDue.size - submitted, submitted)

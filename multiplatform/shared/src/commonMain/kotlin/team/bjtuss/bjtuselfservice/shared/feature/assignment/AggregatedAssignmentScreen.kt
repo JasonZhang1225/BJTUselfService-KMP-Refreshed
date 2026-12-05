@@ -1,17 +1,20 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
-import androidx.compose.foundation.border
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.launch
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.files.*
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -150,13 +153,17 @@ internal fun AggregatedAssignmentCard(
     item: AggregatedAssignment, now: Long, selected: Boolean = false,
     onOpen: () -> Unit,
 ) {
-    Box(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(17.dp)) else Modifier) {
-        when (item.source) {
-            AssignmentSource.COURSE_PLATFORM -> item.homework?.let { HomeworkCard(it, false, { onOpen() }, source = item.source) }
-            AssignmentSource.PHYVLAB -> item.physical?.let { PhyVlabActivityRow(it, now, onOpen, source = item.source) }
-            AssignmentSource.CITEL -> item.citel?.let { CitelTaskCard(it, onOpen, source = item.source) }
-            AssignmentSource.MANUAL -> item.manual?.let { ManualAssignmentCard(it, onOpen) }
+    when (item.source) {
+        AssignmentSource.COURSE_PLATFORM -> item.homework?.let {
+            HomeworkCard(it, selected, { onOpen() }, source = item.source)
         }
+        AssignmentSource.PHYVLAB -> item.physical?.let {
+            PhyVlabActivityRow(it, now, onOpen, source = item.source, selected = selected)
+        }
+        AssignmentSource.CITEL -> item.citel?.let {
+            CitelTaskCard(it, onOpen, source = item.source, selected = selected)
+        }
+        AssignmentSource.MANUAL -> item.manual?.let { ManualAssignmentCard(it, onOpen, selected) }
     }
 }
 
@@ -232,9 +239,9 @@ internal fun AssignmentSyncDetails(
 @Composable
 private fun AssignmentDetailPane(item: AggregatedAssignment?, gateway: FileGateway,
     markdown: String?, modifier: Modifier, content: @Composable () -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-        if (item == null) Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text("选择一项作业查看要求和附件", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ExpressiveDetailPane(modifier) {
+        if (item == null) {
+            ExpressiveEmptyStateCard("选择一项作业", "查看作业要求、截止时间和附件。", DetailPaneIcon.ASSIGNMENT)
         } else Column(Modifier.fillMaxSize()) {
             if (item.source != AssignmentSource.MANUAL) {
                 AssignmentMarkdownActions(item, gateway, markdown.orEmpty(), Modifier.padding(16.dp), showHeading = true)

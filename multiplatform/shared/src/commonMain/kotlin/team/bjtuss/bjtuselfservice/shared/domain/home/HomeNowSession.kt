@@ -17,6 +17,16 @@ data class HomeNowSession(
     val isLab: Boolean,
 )
 
+internal fun HomeNowSession.countdownLabel(nowMinute: Int): String {
+    val minutes = (if (ongoing) endMinutes - nowMinute else startMinutes - nowMinute).coerceAtLeast(0)
+    val duration = when {
+        minutes < 60 -> "$minutes 分钟"
+        minutes % 60 == 0 -> "${minutes / 60} 小时"
+        else -> "${minutes / 60} 小时 ${minutes % 60} 分"
+    }
+    return if (ongoing) "还剩 $duration" else "距开始 $duration"
+}
+
 fun pickHomeNowSessions(
     todayCourses: List<Course>,
     todayLabs: List<Course>,

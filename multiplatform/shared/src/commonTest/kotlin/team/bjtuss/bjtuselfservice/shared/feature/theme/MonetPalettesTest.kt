@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 class MonetPalettesTest {
     @Test fun paletteListIsBoundedAndIdsAreUnique() {
         val ids = MonetPalettes.all.map { it.id }
-        assertTrue(ids.size in 12..16, "色卡数量应在 12–16 组之间，实际 ${ids.size}")
+        assertEquals(15, ids.size)
         assertEquals(ids.size, ids.toSet().size, "色卡 id 必须唯一")
         assertEquals(MonetPalettes.BRAND_ID, ids.first(), "默认交大蓝应排在第一位")
         MonetPalettes.all.forEach { assertTrue(it.name.isNotBlank(), "色卡必须有中文名") }
@@ -23,7 +23,10 @@ class MonetPalettesTest {
 
     @Test fun legacyIdsSurviveTheExpansion() {
         // 老用户保存过的 id 必须仍然有效，否则升级后配色会悄悄回落到默认。
-        listOf("bjtublue", "waterlily", "sunrise", "haystack", "japanesebridge", "gare", "parliament", "magpie")
+        listOf(
+            "bjtublue", "gare", "magpie", "cliff", "lagoon", "waterlily", "japanesebridge", "giverny",
+            "haystack", "sunflower", "sunrise", "sangiorgio", "camellia", "parliament", "iris",
+        )
             .forEach { id -> assertTrue(MonetPalettes.byId(id) != null, "旧 id $id 失效") }
     }
 
@@ -36,26 +39,61 @@ class MonetPalettesTest {
         assertEquals(MonetPalettes.brand.dark, monetSchemeFor(MonetPalettes.BRAND_ID, darkTheme = true))
     }
 
-    @Test fun roleTonesFollowTheMaterialTable() {
+    @Test fun emotionCanvasAndContainerTonesMatchTheDesign() {
         MonetPalettes.all.forEach { palette ->
-            val t = palette.tones
-            listOf(false to palette.light, true to palette.dark).forEach { (dark, scheme) ->
-                val label = "${palette.id}/${if (dark) "深色" else "浅色"}"
-                assertEquals(t.primary.color(if (dark) 80 else 40), scheme.primary, "$label primary")
-                assertEquals(t.primary.color(if (dark) 20 else 100), scheme.onPrimary, "$label onPrimary")
-                assertEquals(t.primaryContainer.color(if (dark) 30 else 90), scheme.primaryContainer, "$label primaryContainer")
-                assertEquals(t.primaryContainer.color(if (dark) 90 else 10), scheme.onPrimaryContainer, "$label onPrimaryContainer")
-                assertEquals(t.secondary.color(if (dark) 80 else 40), scheme.secondary, "$label secondary")
-                assertEquals(t.tertiary.color(if (dark) 80 else 40), scheme.tertiary, "$label tertiary")
-                assertEquals(t.neutral.color(if (dark) 6 else 98), scheme.surface, "$label surface")
-                assertEquals(t.neutral.color(if (dark) 6 else 98), scheme.background, "$label background")
-                assertEquals(t.neutral.color(if (dark) 90 else 10), scheme.onSurface, "$label onSurface")
-                assertEquals(t.neutralVariant.color(if (dark) 30 else 90), scheme.surfaceVariant, "$label surfaceVariant")
-                assertEquals(t.neutralVariant.color(if (dark) 60 else 50), scheme.outline, "$label outline")
-                assertEquals(t.neutral.color(if (dark) 4 else 100), scheme.surfaceContainerLowest, "$label surfaceContainerLowest")
-                assertEquals(t.neutral.color(if (dark) 12 else 94), scheme.surfaceContainer, "$label surfaceContainer")
-                assertEquals(t.neutral.color(if (dark) 22 else 90), scheme.surfaceContainerHighest, "$label surfaceContainerHighest")
+            val light = palette.light
+            val dark = palette.dark
+            assertEquals(light.background, light.surface, palette.id)
+            assertEquals(dark.background, dark.surface, palette.id)
+            val canvas = hctFromArgb(light.background.toArgb())
+            assertTrue(canvas.tone in 90.7..96.3, "${palette.id} light canvas tone ${canvas.tone}")
+            assertTrue(canvas.chroma in 4.5..12.8, "${palette.id} light canvas chroma ${canvas.chroma}")
+            assertTrue(lstarFromArgb(dark.background.toArgb()) in 4.7..9.3, "${palette.id} dark canvas")
+            assertTrue(lstarFromArgb(light.surfaceContainerLowest.toArgb()) in 98.0..100.0)
+            assertTrue(okLabDistance(light.background, light.surfaceContainerLowest) >= 0.028, palette.id)
+            assertEquals(40.0, lstarFromArgb(light.primary.toArgb()), 0.25, palette.id)
+            assertEquals(80.0, lstarFromArgb(dark.primary.toArgb()), 0.25, palette.id)
+            val lightLadder = light.containers().map { lstarFromArgb(it.toArgb()) }
+            val darkLadder = dark.containers().map { lstarFromArgb(it.toArgb()) }
+            assertTrue(lightLadder.zipWithNext().all { (first, next) -> first > next }, palette.id)
+            assertTrue(darkLadder.zipWithNext().all { (first, next) -> first < next }, palette.id)
+        }
+    }
+
+    @Test fun nearbyPalettesHaveDistinctCanvasOrAccentsInBothModes() {
+        val ids = listOf("gare", "magpie", "cliff", "lagoon", "waterlily", "japanesebridge")
+        val palettes = ids.map { requireNotNull(MonetPalettes.byId(it)) }
+        for (dark in listOf(false, true)) {
+            palettes.forEachIndexed { index, first ->
+                palettes.drop(index + 1).forEach { second ->
+                    val a = first.scheme(dark)
+                    val b = second.scheme(dark)
+                    val distances = listOf(
+                        okLabDistance(a.background, b.background),
+                        okLabDistance(a.surfaceContainerLow, b.surfaceContainerLow),
+                        okLabDistance(a.primary, b.primary),
+                        okLabDistance(a.secondaryContainer, b.secondaryContainer),
+                        okLabDistance(a.tertiaryContainer, b.tertiaryContainer),
+                    )
+                    val thresholds = listOf(0.016, 0.014, 0.035, 0.026, 0.027)
+                    assertTrue(
+                        distances.zip(thresholds).count { (distance, minimum) -> distance >= minimum } >= 2,
+                        "${first.id}/${second.id} dark=$dark OKLab distances $distances",
+                    )
+                }
             }
+        }
+    }
+
+    @Test fun previewVariantsLeaveTheSavedRecipeIntact() {
+        MonetPalettes.all.forEach { palette ->
+            val standard = palette.scheme(false)
+            val contrasting = palette.scheme(false, variant = MonetVariant.CONTRASTING)
+            val rich = palette.scheme(false, variant = MonetVariant.RICH)
+            assertEquals(standard.background, contrasting.background)
+            assertTrue(standard.secondary != contrasting.secondary || standard.tertiary != contrasting.tertiary)
+            assertTrue(standard.background != rich.background || standard.primary != rich.primary)
+            assertEquals(standard, palette.scheme(false))
         }
     }
 
@@ -109,7 +147,10 @@ class MonetPalettesTest {
             val black = palette.black
             assertEquals(Color.Black, black.background, "${palette.id}：纯黑背景应为纯黑")
             assertEquals(Color.Black, black.surface, "${palette.id}：纯黑表面应为纯黑")
-            assertEquals(Color.Black, black.surfaceContainerLowest, "${palette.id}：纯黑最低容器应为纯黑")
+            assertTrue(black.surfaceContainerLowest != Color.Black, palette.id)
+            palette.dark.containers().zip(black.containers()).forEach { (dark, oled) ->
+                assertTrue(lstarFromArgb(dark.toArgb()) > lstarFromArgb(oled.toArgb()), palette.id)
+            }
             // 卡片层级必须保留，否则无描边的卡片会和页面底色融成一片。
             assertTrue(black.surfaceContainer != Color.Black, "${palette.id}：纯黑下卡片容器不能也是纯黑")
             assertTrue(
@@ -122,17 +163,9 @@ class MonetPalettesTest {
         }
     }
 
-    @Test fun surfacesStayNeutralEnoughToAvoidTintedSlabs() {
-        // 中性表面彩度过高会让红 / 粉 / 绿主题整页染色（上一版实机反馈的大片粉红底块）。
-        MonetPalettes.all.forEach { palette ->
-            modes(palette).forEach { (mode, scheme) ->
-                listOf(scheme.background, scheme.surface, scheme.surfaceContainer).forEach { color ->
-                    val chroma = hctFromArgb(color.toArgbInt()).chroma
-                    assertTrue(chroma <= 6.0, "${palette.id}/$mode：表面彩度 $chroma 过高（${color.toArgbInt().toHex()}）")
-                }
-            }
-        }
-    }
+    private fun ColorScheme.containers() = listOf(
+        surfaceContainerLowest, surfaceContainerLow, surfaceContainer, surfaceContainerHigh, surfaceContainerHighest,
+    )
 
     private fun modes(palette: MonetPalette): List<Pair<String, ColorScheme>> = listOf(
         "浅色" to palette.light,
@@ -210,5 +243,3 @@ private fun Double.fmt(): String {
     val scaled = (this * 100).toInt()
     return "${scaled / 100}.${(scaled % 100).toString().padStart(2, '0')}"
 }
-
-private fun Int.toHex(): String = (this and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')

@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -130,7 +131,14 @@ internal fun DestinationPage(
     val effectiveRefreshAction = refreshAction ?: refresh
     // iOS 内容视口延伸到屏幕底，底部净空仅交给滚动内容末尾消费。
     // 宿主上报的是整个 tab bar frame 的高度，已经包含其底部安全区，不重复叠加。
-    val reserveBottomBarSpace = !hostState.systemManagedContentBounds && !expanded && !showBack && !isPushedHostDestination
+    // - iOS 原生 UITabBar（nativeTabBarEnabled=true）：一级根页保留原生栏净空，推入的二级页不再留栏位；
+    // - Compose 悬浮紧凑底栏（nativeTabBarEnabled=false）：绘制与净空共认壳层唯一的 showsCompactBottomBar。
+    val hasBottomBar = if (nativeTabBarEnabled) {
+        !expanded && !showBack && !isPushedHostDestination
+    } else {
+        ui.showsCompactBottomBar
+    }
+    val reserveBottomBarSpace = hasBottomBar && !hostState.systemManagedContentBounds
     val systemBottomInset = maxOf(
         WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding(),
         hostState.systemBottomInsetDp.dp,
@@ -144,10 +152,14 @@ internal fun DestinationPage(
     )
     // Android secondary pages draw behind the transparent gesture area;
     // their scroll content still consumes the system inset at its tail.
+    // 紧凑悬浮磨砂底栏浮在内容上：视口一直到底边，内容从胶囊下流过，
+    // 净空只作为滚动内容末尾的留白（与 iOS 原生栏同一套约定）。
+    val floatingCompactBar = reserveBottomBarSpace && platform.family != PlatformFamily.IOS
     val usesBottomUnderlap = platform.family == PlatformFamily.IOS ||
-        (platform.family == PlatformFamily.Android && !reserveBottomBarSpace)
+        (platform.family == PlatformFamily.Android && !reserveBottomBarSpace) ||
+        floatingCompactBar
     val bottomLayoutInset = if (usesBottomUnderlap) 0.dp else bottomContentClearance
-    Box(modifier = modifier.background(MaterialTheme.colorScheme.background)) {
+    Box(modifier = modifier.background(MaterialTheme.colorScheme.pageCanvas)) {
         Column(
             modifier = Modifier.fillMaxSize().padding(bottom = bottomLayoutInset),
         ) {

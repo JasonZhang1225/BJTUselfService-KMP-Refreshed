@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -95,6 +96,7 @@ internal fun TopScrollColumn(
     enabled: Boolean = true,
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val nativeReporter = LocalNativeScrollControllerReporter.current.takeIf { enabled }
@@ -116,7 +118,7 @@ internal fun TopScrollColumn(
             Column(
                 // enabled 只控制是否向壳层上报顶栏浓度；内嵌（宽屏详情窗格）时仍须响应滚轮/触控板，
                 // 与 TopScrollLazyColumn 的 userScrollEnabled 一致，只在原生代理接管时关闭。
-                modifier = viewportModifier.verticalScroll(state, enabled = nativeReporter == null, overscrollEffect = effect).then(contentModifier),
+                modifier = viewportModifier.verticalScroll(state, enabled = nativeReporter == null, overscrollEffect = effect).then(contentModifier).padding(contentPadding),
                 verticalArrangement = verticalArrangement,
                 horizontalAlignment = horizontalAlignment,
                 content = content,

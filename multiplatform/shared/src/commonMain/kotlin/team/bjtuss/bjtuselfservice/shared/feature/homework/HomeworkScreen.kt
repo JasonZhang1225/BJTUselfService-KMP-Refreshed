@@ -1,5 +1,19 @@
 package team.bjtuss.bjtuselfservice.shared.feature.homework
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailSectionCard
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailPrimaryButton
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailHeroCard
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailActionBar
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.domain.assignment.assignmentGradeText
 import team.bjtuss.bjtuselfservice.shared.domain.homework.isHomeworkSubmitted
 import team.bjtuss.bjtuselfservice.shared.domain.time.assignmentDeadlineText
@@ -39,7 +53,6 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceLoadingState
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,14 +72,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -133,7 +143,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PageSearchEmptyState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PageSearchState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
-import team.bjtuss.bjtuselfservice.shared.feature.shell.LegacySmartTransportWarning
 import team.bjtuss.bjtuselfservice.shared.feature.shell.SessionRefreshCoordinator
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -141,9 +150,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.SessionRefreshCoordinato
 fun HomeworkWorkspace(
     state: HomeworkUiState,
     expanded: Boolean,
-    usesLegacySmartTransport: Boolean = false,
-    legacyWarningVisible: Boolean = false,
-    onDismissLegacyWarning: () -> Unit = {},
     model: HomeworkScreenModel,
     fileGateway: FileGateway,
     onReauthenticate: (suspend () -> Boolean)? = null,
@@ -202,11 +208,6 @@ fun HomeworkWorkspace(
         if ((expanded || LocalTopBarClearance.current <= 0.dp) && manualLoadFailed) {
             ManualAssignmentLoadError(onRetry = onRetryManual)
         }
-        // 宽屏有独立列表/详情两栏，提示留在工作区顶部；紧凑端则放进
-        // 同一个 LazyColumn，随作业列表一起滚动，避免红色 banner 固定遮挡正文。
-        if ((expanded || state.homework.isEmpty()) && legacyWarningVisible) {
-            LegacySmartTransportWarning(onDismiss = onDismissLegacyWarning)
-        }
 
         // 同步进度条由 DestinationPage 钉在顶栏下，此处不再重复。
         // 失败横幅：宽屏仍钉在工作区顶部；紧凑端 underlap 时跟 legacy 提示一样收进列表第一项，
@@ -223,13 +224,17 @@ fun HomeworkWorkspace(
         }
 
         when {
-            // 短内容（加载/空）不滚动：留在栏下，老起笔位置（外层已无占位，这里补回）。
-            state.isLoading && state.homework.isEmpty() && manualAssignments.isEmpty() -> Box(
-                Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
-            ) { HomeworkLoadingState() }
-            state.homework.isEmpty() && manualAssignments.isEmpty() -> Box(
-                Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
-            ) { HomeworkEmptyState(onRefresh) }
+            expanded && state.homework.isEmpty() && manualAssignments.isEmpty() -> Row(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(Modifier.weight(0.4f).fillMaxHeight()) {
+                    if (state.isLoading) HomeworkLoadingState() else HomeworkEmptyState(onRefresh)
+                }
+                ExpressiveDetailPane(Modifier.weight(0.6f).fillMaxHeight()) {
+                    ExpressiveEmptyStateCard("选择一项作业", "查看作业要求、截止时间和附件。", DetailPaneIcon.ASSIGNMENT)
+                }
+            }
             else -> {
                 if (expanded) {
                     if (!searchActive) {
@@ -278,7 +283,9 @@ fun HomeworkWorkspace(
                             )
                             val selectedManual = manualAssignments.firstOrNull { it.id == selectedManualId }
                             if (selectedManualId != null) {
-                                manualDetail(selectedManual, Modifier.weight(0.6f).fillMaxHeight())
+                                ExpressiveDetailPane(Modifier.weight(0.6f).fillMaxHeight()) {
+                                    manualDetail(selectedManual, Modifier.fillMaxSize())
+                                }
                             } else HomeworkDetailPanel(
                                 homework = state.selectedHomework,
                                 detail = state.detail,
@@ -312,8 +319,6 @@ fun HomeworkWorkspace(
                         ignored = ignoredHomework,
                         searchActive = searchActive,
                         query = query,
-                        legacyWarningVisible = legacyWarningVisible,
-                        onDismissLegacyWarning = onDismissLegacyWarning,
                         onOpenFilter = { showFilterSheet = true },
                         onRetry = onRefresh,
                         onDismissFailure = model::dismissFailure,
@@ -662,12 +667,12 @@ internal fun subtitleWithBoldFilterMarker(text: String): AnnotatedString {
 internal fun HomeworkSummaryBanner(count: Int, subtitle: String, onOpenFilter: (() -> Unit)? = null) {
     // 与成绩/课表 Banner 对齐：摘要 + 右侧筛选 pill；同步态在顶栏右上。
     Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.contentCard,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(ExpressiveCorners.group),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -677,7 +682,7 @@ internal fun HomeworkSummaryBanner(count: Int, subtitle: String, onOpenFilter: (
                     .then(
                         if (onOpenFilter != null) {
                             Modifier
-                                .clickable(onClick = onOpenFilter)
+                                .expressiveClick(MaterialTheme.shapes.medium, onOpenFilter)
                                 .padding(vertical = 2.dp, horizontal = 4.dp)
                         } else {
                             Modifier
@@ -686,21 +691,20 @@ internal fun HomeworkSummaryBanner(count: Int, subtitle: String, onOpenFilter: (
             ) {
                 Text(
                     "${count} 项作业",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     subtitleWithBoldFilterMarker(subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.accessibleAlpha(0.78f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (onOpenFilter != null) {
                 Surface(
                     onClick = onOpenFilter,
-                    color = MaterialTheme.colorScheme.surface.accessibleAlpha(0.86f),
+                    color = MaterialTheme.colorScheme.controlSurface,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.semantics { contentDescription = "筛选与排序" },
@@ -867,8 +871,9 @@ private fun CourseFilterRow(title: String, selected: Boolean, onClick: () -> Uni
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .toggleable(
+                .expressiveToggle(
                     value = selected,
+                    shape = RoundedCornerShape(14.dp),
                     role = Role.Checkbox,
                     onValueChange = { onClick() },
                 )
@@ -895,8 +900,6 @@ private fun HomeworkScrollableContent(
     ignored: List<Homework>,
     searchActive: Boolean,
     query: String,
-    legacyWarningVisible: Boolean = false,
-    onDismissLegacyWarning: () -> Unit = {},
     onOpenFilter: () -> Unit,
     onOpen: (String) -> Unit,
     onRetry: () -> Unit = {},
@@ -923,6 +926,22 @@ private fun HomeworkScrollableContent(
                 bottom = 18.dp + overlayClearance + LocalBottomBarClearance.current,
             ),
         ) {
+            if (!searchActive && state.homework.isEmpty() && manualAssignments.isEmpty() && ignoredManual.isEmpty()) {
+                state.failure?.takeIf { topClearance > 0.dp }?.let { failure ->
+                    item(key = "homework-failure") {
+                        HomeworkFailureBanner(failure, false, onRetry, onDismissFailure)
+                    }
+                }
+                if (manualLoadFailed && topClearance > 0.dp) {
+                    item(key = "homework-manual-error") { ManualAssignmentLoadError(onRetryManual) }
+                }
+                item(key = "homework-initial-state") {
+                    Box(Modifier.fillMaxWidth().fillParentMaxHeight(0.65f)) {
+                        if (state.isLoading) HomeworkLoadingState() else HomeworkEmptyState(onRetry)
+                    }
+                }
+                return@TopScrollLazyColumn
+            }
             if (searchActive) {
                 // 搜索层：只有结果，没有失败横幅、迁移提示和筛选 banner。
                 if (displayed.isEmpty() && manualAssignments.isEmpty()) {
@@ -948,11 +967,6 @@ private fun HomeworkScrollableContent(
                 }
                 if (manualLoadFailed && topClearance > 0.dp) {
                     item(key = "homework-manual-error") { Box(Modifier.animateItem()) { ManualAssignmentLoadError(onRetryManual) } }
-                }
-                if (legacyWarningVisible) {
-                    item(key = "homework-legacy-warning") {
-                        Box(Modifier.animateItem()) { LegacySmartTransportWarning(onDismiss = onDismissLegacyWarning) }
-                    }
                 }
                 item(key = "homework-summary") {
                     Box(Modifier.animateItem()) { HomeworkSummary(state = state, visible = displayed, onOpenFilter = onOpenFilter) }
@@ -1011,11 +1025,7 @@ internal fun HomeworkCard(
         title = item.title,
         submitted = submitted,
         onOpen = { onOpen(key) },
-        containerColor = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
+        selected = selected,
     ) {
         team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCardHeader(
             item.courseName, item.title, submitted, source, completionKey = item.completionKey())
@@ -1133,15 +1143,9 @@ private fun HomeworkDetailPanel(
     isSubmitting: Boolean,
     modifier: Modifier,
 ) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.54f),
-        shape = RoundedCornerShape(22.dp),
-    ) {
+    ExpressiveDetailPane(modifier) {
         if (homework == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("选择一项作业查看要求和附件", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            ExpressiveEmptyStateCard("选择一项作业", "查看作业要求、截止时间和附件。", DetailPaneIcon.ASSIGNMENT)
         } else {
             HomeworkDetailContent(
                 homework = homework,
@@ -1321,13 +1325,23 @@ private fun HomeworkDetailSheetBody(
                 modifier = Modifier.semantics { heading() },
             )
         }
-        Text(homework.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        HomeworkDetailLine("课程", homework.courseName)
-        HomeworkDetailLine("类型", homework.typeLabel())
-        HomeworkDetailLine("开放时间", homework.openDate.ifBlank { "未提供" }.let(::formatSchoolDateTime))
-        HomeworkDetailLine("截止时间", homework.endTime.ifBlank { "未提供" }.let(::formatSchoolDeadline))
-        HomeworkDetailLine("提交状态", homework.subStatus.ifBlank { "未标明" })
-        if (homework.score.isNotBlank()) HomeworkDetailLine("评分", homework.score)
+        AssignmentDetailHeroCard(
+            courseLabel = homework.courseName,
+            title = homework.title,
+            sourceLabel = "课程平台",
+            statusLabel = homework.subStatus.ifBlank { "未标明" },
+            statusRole = if (homework.subStatus == "已提交") SemanticRole.SUBMITTED else SemanticRole.DEADLINE,
+            deadlineLabel = homework.endTime.ifBlank { "未提供" }.let(::formatSchoolDeadline),
+            subtitle = homework.typeLabel(),
+        )
+        AssignmentDetailSectionCard(title = "作业信息") {
+            HomeworkDetailLine("课程", homework.courseName)
+            HomeworkDetailLine("类型", homework.typeLabel())
+            HomeworkDetailLine("开放时间", homework.openDate.ifBlank { "未提供" }.let(::formatSchoolDateTime))
+            HomeworkDetailLine("截止时间", homework.endTime.ifBlank { "未提供" }.let(::formatSchoolDeadline))
+            HomeworkDetailLine("提交状态", homework.subStatus.ifBlank { "未标明" })
+            if (homework.score.isNotBlank()) HomeworkDetailLine("评分", homework.score)
+        }
         if (isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         failure?.let {
             Text(
@@ -1354,57 +1368,59 @@ private fun HomeworkDetailSheetBody(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        Text("作业要求", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(
-            team.bjtuss.bjtuselfservice.shared.util.schoolRichTextToAnnotated(detail?.content?.takeIf { it.isNotBlank() } ?: "老师未填写文字要求。"),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Text("老师提供的附件", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        if (teacherAttachments.isEmpty()) {
-            Text("暂无附件", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            teacherAttachments.forEach { attachment ->
-                HomeworkAttachmentRow(
-                    attachment = attachment,
-                    downloadEnabled = fileGatewayAvailable && !isFileTransferInProgress,
-                    onDownload = { onDownloadTeacher(attachment.id) },
-                )
-            }
+        AssignmentDetailSectionCard(title = "作业要求", selectable = true) {
+            Text(
+                team.bjtuss.bjtuselfservice.shared.util.schoolRichTextToAnnotated(detail?.content?.takeIf { it.isNotBlank() } ?: "老师未填写文字要求。"),
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
-        if (showSubmittedSection) {
-            Text("我已提交的附件", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (isSubmittedLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else if (submittedAttachments.isEmpty()) {
-                Text("没有找到已提交附件", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AssignmentDetailSectionCard(title = "老师提供的附件", nestedInPane = true) {
+            if (teacherAttachments.isEmpty()) {
+                Text("暂无附件", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                submittedAttachments.forEach { attachment ->
-                    SubmittedHomeworkAttachmentRow(
+                teacherAttachments.forEach { attachment ->
+                    HomeworkAttachmentRow(
                         attachment = attachment,
                         downloadEnabled = fileGatewayAvailable && !isFileTransferInProgress,
-                        onDownload = { onDownloadSubmitted(attachment.id) },
+                        onDownload = { onDownloadTeacher(attachment.id) },
                     )
                 }
             }
         }
-        FilledTonalButton(
-            onClick = onUpload,
-            enabled = fileGatewayAvailable && !isSubmitting && !isFileTransferInProgress,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (isSubmitting) "正在提交" else "上传作业")
+        if (showSubmittedSection) {
+            AssignmentDetailSectionCard(title = "我已提交的附件", nestedInPane = true) {
+                if (isSubmittedLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else if (submittedAttachments.isEmpty()) {
+                    Text("没有找到已提交附件", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    submittedAttachments.forEach { attachment ->
+                        SubmittedHomeworkAttachmentRow(
+                            attachment = attachment,
+                            downloadEnabled = fileGatewayAvailable && !isFileTransferInProgress,
+                            onDownload = { onDownloadSubmitted(attachment.id) },
+                        )
+                    }
+                }
+            }
         }
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.45f),
-            shape = RoundedCornerShape(14.dp),
-        ) {
+        AssignmentDetailSectionCard(title = "操作", nestedInPane = true) {
+            AssignmentDetailActionBar(
+                primary = {
+                    AssignmentDetailPrimaryButton(
+                        label = if (isSubmitting) "正在提交" else "上传作业",
+                        enabled = fileGatewayAvailable && !isSubmitting && !isFileTransferInProgress,
+                        onClick = onUpload,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+            )
             Text(
                 if (fileGatewayAvailable) {
                     "下载会先获取附件，再由系统保存面板选择位置；上传会先让你检查文件列表，再发送到学校平台。"
                 } else {
                     "当前平台的系统文件面板仍在接入；不会静默写入文件，也不会把网络完成冒充为保存成功。"
                 },
-                modifier = Modifier.padding(14.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1460,7 +1476,7 @@ private fun HomeworkAttachmentRow(
     downloadEnabled: Boolean,
     onDownload: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(12.dp)) {
+    Surface(color = MaterialTheme.colorScheme.nestedSurface, shape = RoundedCornerShape(12.dp)) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(attachment.fileName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(
@@ -1485,7 +1501,7 @@ private fun SubmittedHomeworkAttachmentRow(
     downloadEnabled: Boolean,
     onDownload: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(12.dp)) {
+    Surface(color = MaterialTheme.colorScheme.nestedSurface, shape = RoundedCornerShape(12.dp)) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(attachment.fileName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(

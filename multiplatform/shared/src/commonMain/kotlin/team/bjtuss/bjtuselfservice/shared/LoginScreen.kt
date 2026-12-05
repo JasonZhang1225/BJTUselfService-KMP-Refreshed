@@ -1,5 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import kotlinx.coroutines.CancellationException
 
 import androidx.compose.foundation.Canvas
@@ -24,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import org.jetbrains.compose.resources.decodeToImageBitmap
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.auth.AuthenticationResult
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginCoordinator
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginResult
@@ -1123,7 +1125,7 @@ private fun LoginCard(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(if (compact) 24.dp else 28.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.contentCard),
     ) {
         Column(
             modifier = Modifier.padding(if (compact) 18.dp else 24.dp),
@@ -1175,8 +1177,9 @@ private fun LoginCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .toggleable(
+                        .expressiveToggle(
                             value = rememberCredentials,
+                            shape = MaterialTheme.shapes.medium,
                             enabled = !busy,
                             role = Role.Checkbox,
                             onValueChange = onRememberCredentialsChange,
@@ -1307,7 +1310,7 @@ private fun CaptchaBlock(
                     .width(150.dp)
                     .height(52.dp),
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.controlSurface,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     when {

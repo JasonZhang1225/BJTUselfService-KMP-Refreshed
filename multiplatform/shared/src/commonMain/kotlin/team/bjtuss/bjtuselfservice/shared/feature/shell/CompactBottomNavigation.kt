@@ -1,194 +1,92 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
-
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.LayoutDirection
-import kotlinx.coroutines.launch
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
-import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.ui.NavDisplay
-import androidx.navigationevent.NavigationEvent
+import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
-import team.bjtuss.bjtuselfservice.shared.PlatformFamily
-import team.bjtuss.bjtuselfservice.shared.PlatformInfo
-import team.bjtuss.bjtuselfservice.shared.WindowClass
-import team.bjtuss.bjtuselfservice.shared.currentPlatform
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
+import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 import kotlin.math.PI
-import team.bjtuss.bjtuselfservice.shared.accessibleAlpha
-import team.bjtuss.bjtuselfservice.shared.data.grade.formatGradeDetailForDisplay
-import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
-import team.bjtuss.bjtuselfservice.shared.usesLegacySmartTransportFor
-import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
-import team.bjtuss.bjtuselfservice.shared.data.grade.GradeSyncFailure
-import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusFailure
-import team.bjtuss.bjtuselfservice.shared.data.home.HomeChangeFeedRepository
-import team.bjtuss.bjtuselfservice.shared.data.homework.HomeworkSyncFailure
-import team.bjtuss.bjtuselfservice.shared.data.courseware.CoursewareSyncFailure
-import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSyncFailure
-import team.bjtuss.bjtuselfservice.shared.data.exam.ExamScheduleSyncFailure
-import team.bjtuss.bjtuselfservice.shared.data.classroomoccupancy.ClassroomOccupancySyncFailure
-import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleContentSource
-import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleContentSource
-import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkContentSource
-import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkDetailWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareContentSource
-import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.OtherFunctionScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.SCHOOL_CALENDAR_ARTICLE_URL
-import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.SchoolCalendarArticleWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.ReportCardDownloadWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomBuildingState
-import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomBuildingWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomUiState
-import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyBuildingWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyQueryState
-import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateResultDialog
-import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUiState
-import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxFailure
-import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxComposeScreen
-import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabDetailWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabContentSource
-import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSyncFailure
-import team.bjtuss.bjtuselfservice.shared.feature.shell.SessionRefreshCoordinator
-import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
-import team.bjtuss.bjtuselfservice.shared.feature.home.HomeScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.home.HomeWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.home.homeIdleStatusText
-import team.bjtuss.bjtuselfservice.shared.feature.home.HomeSyncItem
-import team.bjtuss.bjtuselfservice.shared.feature.home.HomeSyncItemState
-import team.bjtuss.bjtuselfservice.shared.feature.home.homeSyncDialogTitle
-import team.bjtuss.bjtuselfservice.shared.webview.openExternalUrl
-import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommand
-import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
-import team.bjtuss.bjtuselfservice.shared.files.FileGateway
-import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
-import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
-import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
-import team.bjtuss.bjtuselfservice.shared.domain.grade.GradeInfoResult
-import team.bjtuss.bjtuselfservice.shared.domain.grade.GradeSortOrder
-import team.bjtuss.bjtuselfservice.shared.domain.grade.displayCourseName
-import team.bjtuss.bjtuselfservice.shared.domain.grade.displayName
-import team.bjtuss.bjtuselfservice.shared.domain.grade.scoreForSorting
-import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeKind
-import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
-import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
+import kotlin.math.roundToInt
+
+/** 紧凑底栏胶囊内容高度；每个入口在胶囊里固定 ≥48.dp 触区。 */
+internal val CompactBottomBarContentHeight = 64.dp
+
+/** 胶囊与屏幕底边的悬浮间距。 */
+internal val CompactBottomBarBottomGap = 8.dp
+
+/** 胶囊的左右外边距：悬浮而不是铺满整条。 */
+internal val CompactBottomBarHorizontalMargin = 12.dp
 
 /**
- * 紧凑底栏：Material3 官方 [NavigationBar] + [NavigationBarItem]。
- * 挂在 NavDisplay 外层，一级 tab 切换时实例不销毁，按压/水波纹才能播完。
- * windowInsets 用 [WindowInsets.bottomSystemBars]（导航栏 ∪ 小窗手势条），由组件处理 Home Indicator / 手势条，
- * 避免自绘固定高度把标签裁切或与系统安全区叠错。
+ * 首帧尚未拿到实测高度时的稳定 fallback：
+ * 胶囊内容 + 悬浮间距 + 系统导航栏安全区，与实测完整遮挡高度同构。
+ */
+internal fun estimatedCompactBottomBarInset(systemInset: Dp): Dp =
+    CompactBottomBarContentHeight + CompactBottomBarBottomGap + maxOf(systemInset, 0.dp)
+
+/**
+ * 紧凑底栏：悬浮磨砂胶囊。
+ *
+ * - 入口来源仍是 `bottomNavSections()`（含「物理在线」隐藏与自定义顺序），一级 tab 切换时实例不销毁；
+ * - Android / 桌面用 [FrostedChromeSurface]（半透明主题 tint + 0.75.dp 顶部高光 + 轻阴影），
+ *   开启「减少透明度」或「增强对比度」时自动退回高对比实色；
+ * - 选中指示器是一枚共享的 X 轴滑动胶囊，按各入口实测横坐标与宽度滑移，减少动态效果时瞬切；
+ * - 每个入口固定 ≥48.dp 触区，按压走 [expressivePress]（无矩形水波纹）；
+ * - 量到的高度包含系统导航栏安全区与悬浮间距，作为壳层唯一的底栏净空来源。
+ *
+ * iOS 紧凑分支不使用本组件（系统 `UITabBar` 负责），也绝不调用磨砂壳。
  */
 @Composable
 internal fun CompactBottomNavigation(
@@ -196,35 +94,125 @@ internal fun CompactBottomNavigation(
     sections: List<AppSection>,
     onSectionSelected: (AppSection) -> Unit,
     modifier: Modifier = Modifier,
+    onMeasuredHeight: (Dp) -> Unit = {},
 ) {
-    NavigationBar(
-        modifier = modifier.fillMaxWidth(),
-        windowInsets = WindowInsets.bottomSystemBars,
+    val density = LocalDensity.current
+    val motion = rememberContentMotion()
+    val reduceMotion = LocalReduceMotion.current
+    val colors = MaterialTheme.colorScheme
+    val itemBounds = remember { mutableStateMapOf<Int, Rect>() }
+    val selectedIndex = sections.indexOfFirst { item ->
+        if (item == AppSection.MORE) section !in sections || section == AppSection.MORE else section == item
+    }.coerceAtLeast(0)
+    val indicatorX = remember { Animatable(0f) }
+    val indicatorWidth = remember { Animatable(0f) }
+    val targetBounds = itemBounds[selectedIndex]
+    LaunchedEffect(targetBounds, reduceMotion) {
+        val rect = targetBounds ?: return@LaunchedEffect
+        if (indicatorWidth.value <= 0f || reduceMotion) {
+            indicatorX.snapTo(rect.left)
+            indicatorWidth.snapTo(rect.width)
+        } else {
+            // 共享指示器从当前值带着速度重指向，连续点按不会先闪回再滑过去。
+            coroutineScope {
+                launch { indicatorX.animateTo(rect.left, motion.scheme.fastSpatialSpec()) }
+                launch { indicatorWidth.animateTo(rect.width, motion.scheme.fastSpatialSpec()) }
+            }
+        }
+    }
+    val horizontalInsetPx = with(density) { 4.dp.toPx() }
+    val verticalInsetPx = with(density) { 6.dp.toPx() }
+    Column(
+        // onSizeChanged 放在最外层：回报的是「胶囊 + 悬浮间距 + 系统安全区」的完整遮挡高度。
+        modifier = modifier.onSizeChanged { size -> onMeasuredHeight(with(density) { size.height.toDp() }) }
+            .fillMaxWidth()
+            // 系统导航栏/手势条安全区由底栏自己消费，壳层净空不再二次叠加。
+            .windowInsetsPadding(WindowInsets.bottomSystemBars)
+            .padding(
+                start = CompactBottomBarHorizontalMargin,
+                end = CompactBottomBarHorizontalMargin,
+                bottom = CompactBottomBarBottomGap,
+            ),
     ) {
-        sections.forEach { item ->
-            val selected =
-                if (item == AppSection.MORE) section !in sections || section == AppSection.MORE else section == item
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSectionSelected(item) },
-                icon = {
-                    // 固定 24.dp 图标盒，保证各 tab 标签基线一致。
+        FrostedChromeSurface(
+            role = FrostedChromeRole.FLOATING_BAR,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(Modifier.fillMaxWidth().height(CompactBottomBarContentHeight)) {
+                if (targetBounds != null && indicatorWidth.value > 0f) {
                     Box(
-                        modifier = Modifier.size(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CompactTabIcon(item)
-                    }
-                },
-                label = {
-                    Text(
-                        item.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        textAlign = TextAlign.Center,
+                        Modifier
+                            .offset { IntOffset((indicatorX.value + horizontalInsetPx).roundToInt(), verticalInsetPx.roundToInt()) }
+                            .width(with(density) { (indicatorWidth.value - 2 * horizontalInsetPx).coerceAtLeast(0f).toDp() })
+                            .height(CompactBottomBarContentHeight - 12.dp)
+                            .background(colors.secondaryContainer, ExpressiveCorners.capsule),
                     )
-                },
-                alwaysShowLabel = true,
+                }
+                Row(Modifier.fillMaxSize()) {
+                    sections.forEachIndexed { index, item ->
+                        CompactBottomBarItem(
+                            item = item,
+                            selected = index == selectedIndex,
+                            enabled = true,
+                            onClick = { onSectionSelected(item) },
+                            onMeasured = { rect -> itemBounds[index] = rect },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.CompactBottomBarItem(
+    item: AppSection,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onMeasured: (Rect) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val ink = when {
+        selected -> colors.onSecondaryContainer
+        else -> colors.onSurfaceVariant
+    }
+    Box(
+        modifier = Modifier.weight(1f).fillMaxHeight()
+            .onGloballyPositioned { onMeasured(it.boundsInParent()) }
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .expressivePress(interaction, ExpressiveCorners.capsule, ExpressivePressSize.CONTROL, enabled, ink = ink)
+                .padding(horizontal = 2.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides ink) {
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    CompactTabIcon(item)
+                }
+            }
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.labelSmall,
+                color = ink,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }

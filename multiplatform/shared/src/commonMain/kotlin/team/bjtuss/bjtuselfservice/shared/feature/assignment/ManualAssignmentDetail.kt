@@ -1,36 +1,41 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline
 import team.bjtuss.bjtuselfservice.shared.domain.homework.statusLabel
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveStatusIndicator
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * 手动作业二级详情页。
+ *
+ * 与课程平台 / 物理在线 / CITEL 三类详情页完全齐平：顶部摘要 Hero 卡 →
+ * 明亮 `contentCard` 正文分组卡 → 规整的操作按钮区。
+ * 保留全部完成同步、revision 冲突、忽略、编辑、删除与 `extraActions` 能力。
+ */
 @Composable
 internal fun ManualAssignmentDetailWorkspace(
     item: ManualAssignment?,
@@ -59,51 +64,105 @@ internal fun ManualAssignmentDetailWorkspace(
     ) {
         if (loadFailed && model != null) item("load-error") { ManualAssignmentLoadError(model::reload) }
         if (item == null) {
-            if (loading) item("loading") { CircularProgressIndicator() }
-            else if (!loadFailed) item("empty") { Text("这项作业已删除或不存在。") }
+            if (loading) {
+                item("loading") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                        ExpressiveStatusIndicator(label = "正在读取作业…")
+                    }
+                }
+            } else if (!loadFailed) {
+                item("empty") {
+                    Text(
+                        "这项作业已删除或不存在。",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             return@TopScrollLazyColumn
         }
         item("summary") {
-            Text(item.title, style = MaterialTheme.typography.titleLarge)
-            Text(item.courseName.ifBlank { "未指定课程" }, style = MaterialTheme.typography.bodyLarge)
-            Text("截止 · ${formatManualAssignmentDeadline(item.dueEpoch)}", style = MaterialTheme.typography.bodyMedium)
-            Text("${AssignmentSource.MANUAL.displayLabel} · ${item.statusLabel}", style = MaterialTheme.typography.bodyMedium)
-        }
-        item("actions") {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (model != null) Button(enabled = !saving, onClick = {
-                    saving = true
-                    feedback = null
-                    scope.launch {
-                        try {
-                            feedback = when (model.setCompleted(item, !item.completed)) {
-                                ManualAssignmentWrite.Applied -> null
-                                ManualAssignmentWrite.NoticeFailed -> "状态已保存，首页更新记录未能保存。"
-                                ManualAssignmentWrite.Stale -> "这项作业已更新，请查看当前状态后重试。"
-                                else -> "无法保存完成状态，请重试。"
-                            }
-                        } finally {
-                            saving = false
-                        }
-                    }
-                }) { Text(if (saving) "正在保存…" else if (item.completed) "取消完成" else "标记完成") }
-                AssignmentIgnoreDetailButton(item.completionKey(), undoTitle = item.title)
-            }
-            AssignmentCompletionFeedback()
-            feedback?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            AssignmentDetailHeroCard(
+                courseLabel = item.courseName.ifBlank { "未指定课程" },
+                title = item.title,
+                sourceLabel = AssignmentSource.MANUAL.displayLabel,
+                statusLabel = item.statusLabel,
+                statusRole = if (item.completed) SemanticRole.SUBMITTED else SemanticRole.DEADLINE,
+                deadlineLabel = formatManualAssignmentDeadline(item.dueEpoch),
+            )
         }
         item("content") {
-            Text("内容", style = MaterialTheme.typography.titleMedium)
-            SelectionContainer {
-                Text(item.project.ifBlank { "未填写内容。" }, style = MaterialTheme.typography.bodyLarge)
+            AssignmentDetailSectionCard(title = "内容", selectable = true) {
+                Text(
+                    item.project.ifBlank { "未填写内容。" },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+        item("actions") {
+            AssignmentDetailSectionCard(title = "操作", nestedInPane = true) {
+                AssignmentDetailActionBar(
+                    primary = {
+                        AssignmentDetailPrimaryButton(
+                            label = if (saving) "正在保存…" else if (item.completed) "取消完成" else "标记完成",
+                            enabled = !saving && model != null,
+                            onClick = {
+                                val target = model ?: return@AssignmentDetailPrimaryButton
+                                saving = true
+                                feedback = null
+                                scope.launch {
+                                    try {
+                                        feedback = when (target.setCompleted(item, !item.completed)) {
+                                            ManualAssignmentWrite.Applied -> null
+                                            ManualAssignmentWrite.NoticeFailed -> "状态已保存，首页更新记录未能保存。"
+                                            ManualAssignmentWrite.Stale -> "这项作业已更新，请查看当前状态后重试。"
+                                            else -> "无法保存完成状态，请重试。"
+                                        }
+                                    } finally {
+                                        saving = false
+                                    }
+                                }
+                            },
+                        )
+                    },
+                    secondary = listOf(
+                        {
+                            AssignmentIgnoreDetailButton(item.completionKey(), undoTitle = item.title)
+                        },
+                    ),
+                    destructive = if (actions != null) {
+                        {
+                            AssignmentDetailDestructiveButton(
+                                label = "删除这项作业",
+                                confirmTitle = "删除这项作业？",
+                                confirmMessage = "删除后无法恢复，首页提醒和列表里的这项作业都会消失。",
+                                enabled = !saving,
+                                onConfirm = { actions.delete(item) },
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+                AssignmentCompletionFeedback()
+                feedback?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
         if (actions != null) item("edit-actions") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(enabled = !saving, onClick = { actions.edit(item) }) { Text("编辑") }
-                TextButton(enabled = !saving, onClick = { actions.delete(item) }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
+            AssignmentDetailSectionCard(title = "编辑", nestedInPane = true) {
+                AssignmentDetailActionBar(
+                    secondary = listOf(
+                        {
+                            AssignmentDetailOutlinedButton(
+                                label = "编辑",
+                                enabled = !saving,
+                                onClick = { actions.edit(item) },
+                            )
+                        },
+                    ),
+                )
             }
         }
         if (extraActions != null) item("export") { extraActions() }

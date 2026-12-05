@@ -1,5 +1,15 @@
 package team.bjtuss.bjtuselfservice.shared.feature.classroom
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceLoadingState
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 import androidx.compose.foundation.BorderStroke
@@ -19,15 +29,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -156,8 +164,6 @@ fun ClassroomBuildingWorkspace(
         onRefresh = refresh,
         // 楼名与刷新在顶栏；页内只保留数据窗口说明与筛选列表。
         showBuildingHeader = false,
-        emptyMessage = "正在打开教学楼…",
-        emptyHint = "若长时间无内容，请返回后重新选择。",
         modifier = modifier.fillMaxSize(),
     )
 }
@@ -188,7 +194,7 @@ private fun BuildingList(
                 top = 8.dp + topClearance,
                 bottom = 16.dp + LocalBottomBarClearance.current,
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (introBannerVisible) {
                 item(key = "intro-banner") {
@@ -205,18 +211,11 @@ private fun BuildingList(
                     )
                 }
             }
-            items(buildings, key = { it }) { building ->
-                ElevatedCard(
+            itemsIndexed(buildings, key = { _, building -> building }) { index, building ->
+                GroupedCardRow(
+                    position = groupedCardPosition(index, buildings.size),
+                    selected = selected == building,
                     onClick = { onSelect(building) },
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = if (selected == building) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         building,
@@ -240,100 +239,87 @@ private fun ClassroomDetail(
     emptyHint: String = "选择后显示教室容量、已用人数和空位状态。",
     modifier: Modifier,
 ) {
-    val selected = state.selectedBuilding
-    if (selected == null) {
-        Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(emptyMessage, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    emptyHint,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+    if (showBuildingHeader) {
+        ExpressiveDetailPane(modifier) {
+            if (state.selectedBuilding == null) {
+                ExpressiveEmptyStateCard(emptyMessage, emptyHint, DetailPaneIcon.CLASSROOM)
+            } else {
+                ClassroomDetailList(state, model, onRefresh, showBuildingHeader = true, modifier = Modifier.fillMaxSize())
             }
         }
-        return
+    } else {
+        ClassroomDetailList(state, model, onRefresh, showBuildingHeader = false, modifier = modifier)
     }
+}
 
-    // 与其它页一致水平 16.dp；矮搜索 + 两行芯片，高度留给列表。
-    Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+@Composable
+private fun ClassroomDetailList(
+    state: ClassroomUiState,
+    model: ClassroomScreenModel,
+    onRefresh: () -> Unit,
+    showBuildingHeader: Boolean,
+    modifier: Modifier,
+) {
+    val selected = state.selectedBuilding
+    val listState = rememberLazyListState()
+    val roomColor = if (showBuildingHeader) MaterialTheme.colorScheme.nestedSurface else MaterialTheme.colorScheme.contentCard
+    TopScrollLazyColumn(
+        state = listState,
+        modifier = modifier.desktopTouchScroll(listState),
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp,
+            top = 8.dp + LocalTopBarClearance.current,
+            bottom = 12.dp + LocalBottomBarClearance.current,
+        ),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (showBuildingHeader) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(selected, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        if (selected == null) {
+            item(key = "classroom-opening") { WorkspaceLoadingState("正在打开教学楼…") }
+            return@TopScrollLazyColumn
+        }
+        item(key = "classroom-controls") {
+            Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showBuildingHeader) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(selected, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            ClassroomDataWindowLine(state)
+                        }
+                        Button(onClick = onRefresh, enabled = !state.isLoading) { Text("刷新") }
+                    }
+                } else {
                     ClassroomDataWindowLine(state)
                 }
-                Button(onClick = onRefresh, enabled = !state.isLoading) { Text("刷新") }
+                if (state.isLoading && state.visibleClassrooms.isNotEmpty()) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+                }
+                (state.buildingState as? ClassroomBuildingState.Failed)?.let { ErrorCard(it.reason) }
+                ClassroomNameSearchField(
+                    committedQuery = state.filter.nameQuery,
+                    onQueryCommit = model::setNameQuery,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ClassroomFilterAndSortRows(state = state, model = model)
             }
-        } else {
-            ClassroomDataWindowLine(state)
         }
-
-        if (state.isLoading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
-        }
-        (state.buildingState as? ClassroomBuildingState.Failed)?.let { failed ->
-            ErrorCard(failed.reason)
-        }
-
-        // 搜索框用本地草稿 + 防抖再写 model：避免每敲一字就 StateFlow 全量重组 + 列表重算。
-        // 不用 OutlinedTextField+固定 48.dp：M3 最小高度约 56.dp，硬压高度会裁切占位文案、
-        // 垂直不居中，并在 iOS 聚焦时偶发布局/输入崩溃。自绘描边 + BasicTextField 可安全居中。
-        ClassroomNameSearchField(
-            committedQuery = state.filter.nameQuery,
-            onQueryCommit = model::setNameQuery,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        // 两行：左图标 + 横滑芯片。第一行筛选，第二行排序；行高保持芯片高度。
-        ClassroomFilterAndSortRows(state = state, model = model)
-
         when {
-            state.isLoading && state.visibleClassrooms.isEmpty() -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    CircularProgressIndicator()
-                    Text("正在读取教室人数…", modifier = Modifier.padding(top = 10.dp))
+            state.isLoading && state.visibleClassrooms.isEmpty() -> item(key = "classroom-loading") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp)) {
+                    WorkspaceLoadingState("正在读取教室人数…")
                 }
             }
-            state.visibleClassrooms.isEmpty() -> {
+            state.visibleClassrooms.isEmpty() -> item(key = "classroom-empty") {
                 Column(
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 16.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        "没有符合筛选条件的教室",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = model::clearFilter,
-                        modifier = Modifier.padding(top = 10.dp),
-                    ) { Text("清除筛选") }
+                    Text("没有符合筛选条件的教室", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = model::clearFilter) { Text("清除筛选") }
                 }
             }
-            else -> {
-                val listState = rememberLazyListState()
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f, fill = true).desktopTouchScroll(listState),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp + LocalBottomBarClearance.current),
-                ) {
-                    items(state.visibleClassrooms, key = { it.name }) { room ->
-                        ClassroomCard(room)
-                    }
-                }
+            else -> itemsIndexed(state.visibleClassrooms, key = { _, room -> room.name }) { index, room ->
+                ClassroomCard(room, groupedCardPosition(index, state.visibleClassrooms.size), roomColor)
             }
         }
     }
@@ -376,7 +362,7 @@ private fun ClassroomNameSearchField(
             .height(48.dp)
             .semantics { contentDescription = "搜索教室名" },
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.controlSurface,
         border = BorderStroke(1.dp, borderColor),
     ) {
         Box(
@@ -620,12 +606,8 @@ private fun ClassroomDataWindowLine(state: ClassroomUiState) {
 }
 
 @Composable
-private fun ClassroomCard(room: ClassroomCapacity) {
-    // 圆角与教学楼列表卡片、作业卡一致，避免直角满行条带感。
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-    ) {
+private fun ClassroomCard(room: ClassroomCapacity, position: GroupedCardPosition, color: Color) {
+    GroupedCardRow(position = position, color = color) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,

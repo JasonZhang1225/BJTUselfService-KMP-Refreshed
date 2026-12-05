@@ -1,5 +1,13 @@
 package team.bjtuss.bjtuselfservice.shared.feature.exam
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.domain.exam.displayExamTimeAndPlace
 
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
@@ -8,7 +16,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceEmptyState
 import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceLoadingState
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,9 +38,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LocalContentColor
@@ -115,7 +120,35 @@ fun ExamScheduleWorkspace(
         }
 
         when {
-            // 短内容（加载/空）不滚动：留在栏下，老起笔位置（外层已无占位，这里补回）。
+            expanded -> Row(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(Modifier.weight(0.58f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (state.exams.isNotEmpty()) {
+                        ExamSummary(state, onOpenFilter = { showFilterSheet = true })
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        when {
+                            state.isLoading && state.exams.isEmpty() -> ExamLoadingState()
+                            state.exams.isEmpty() -> ExamEmptyState(onRefresh)
+                            state.visibleExams.isEmpty() -> Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("当前类型下没有考试安排", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { showFilterSheet = true }) { Text("调整筛选") }
+                            }
+                            else -> ExamList(state.visibleExams, state.selectedExamId, model::showExamDetails, Modifier.fillMaxSize())
+                        }
+                    }
+                }
+                ExamDetailPanel(
+                    exam = state.selectedExam,
+                    onAddToCalendar = { examToCalendar = it },
+                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                )
+            }
             state.isLoading && state.exams.isEmpty() -> Box(
                 Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
             ) { ExamLoadingState() }
@@ -123,70 +156,34 @@ fun ExamScheduleWorkspace(
                 Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
             ) { ExamEmptyState(onRefresh) }
             else -> {
-                if (expanded) {
-                    // 与移动端一致：同步态在顶栏；Banner 内筛选入口；类型 chips 进 sheet（不再页内重复）。
-                    ExamSummary(
-                        state = state,
-                        onOpenFilter = { showFilterSheet = true },
-                    )
-                    if (state.visibleExams.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text("当前类型下没有考试安排", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                TextButton(onClick = { showFilterSheet = true }) { Text("调整筛选") }
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            ExamList(
-                                exams = state.visibleExams,
-                                selectedExamId = state.selectedExamId,
-                                onOpen = model::showExamDetails,
-                                modifier = Modifier.weight(0.58f).fillMaxHeight(),
-                            )
-                            ExamDetailPanel(
-                                exam = state.selectedExam,
-                                onAddToCalendar = { examToCalendar = it },
-                                modifier = Modifier.weight(0.42f).fillMaxHeight(),
-                            )
-                        }
-                    }
-                } else {
-                    // 紧凑端：同步态在顶栏；Banner 内筛选入口；类型 chips 进 sheet。
-                    ExamScrollableContent(
-                        state = state,
-                        onOpenFilter = { showFilterSheet = true },
-                        onOpen = model::showExamDetails,
-                        onRetry = onRefresh,
-                        onDismissFailure = model::dismissFailure,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
-                    state.selectedExam?.let { exam ->
-                        // 详情只有几行：按正文高度展开（iOS 自定义 detent，其他平台底部 sheet 本来就按内容定高），
-                        // 不再一上来铺满全屏；超出可用高度时由 sheet 负责滚动。
-                        AppleSheet(
-                            onDismissRequest = model::dismissExamDetails,
-                            title = "考试详情",
-                            fitContentHeight = true,
-                        ) {
-                            ExamDetailSheetBody(
-                                exam = exam,
-                                onAddToCalendar = {
-                                    model.dismissExamDetails()
-                                    examToCalendar = exam
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp)
-                                    .padding(bottom = 28.dp),
-                            )
-                        }
+                // 紧凑端：同步态在顶栏；Banner 内筛选入口；类型 chips 进 sheet。
+                ExamScrollableContent(
+                    state = state,
+                    onOpenFilter = { showFilterSheet = true },
+                    onOpen = model::showExamDetails,
+                    onRetry = onRefresh,
+                    onDismissFailure = model::dismissFailure,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+                state.selectedExam?.let { exam ->
+                    // 详情只有几行：按正文高度展开（iOS 自定义 detent，其他平台底部 sheet 本来就按内容定高），
+                    // 不再一上来铺满全屏；超出可用高度时由 sheet 负责滚动。
+                    AppleSheet(
+                        onDismissRequest = model::dismissExamDetails,
+                        title = "考试详情",
+                        fitContentHeight = true,
+                    ) {
+                        ExamDetailSheetBody(
+                            exam = exam,
+                            onAddToCalendar = {
+                                model.dismissExamDetails()
+                                examToCalendar = exam
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp)
+                                .padding(bottom = 28.dp),
+                        )
                     }
                 }
             }
@@ -291,7 +288,7 @@ private fun ExamSummary(
                     .then(
                         if (onOpenFilter != null) {
                             Modifier
-                                .clickable(onClick = onOpenFilter)
+                                .expressiveClick(MaterialTheme.shapes.medium, onOpenFilter)
                                 .padding(vertical = 2.dp, horizontal = 4.dp)
                         } else {
                             Modifier
@@ -494,17 +491,11 @@ private fun ExamCard(
     selected: Boolean,
     onOpen: (Int) -> Unit,
 ) {
-    ElevatedCard(
+    GroupedCardRow(
+        position = GroupedCardPosition.SINGLE,
+        selected = selected,
+        primarySelection = true,
         onClick = { onOpen(exam.id) },
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        ),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(15.dp),
@@ -548,15 +539,9 @@ private fun ExamDetailPanel(
     onAddToCalendar: (ExamSchedule) -> Unit,
     modifier: Modifier,
 ) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.54f),
-        shape = RoundedCornerShape(22.dp),
-    ) {
+    ExpressiveDetailPane(modifier) {
         if (exam == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("选择一项考试查看详情", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            ExpressiveEmptyStateCard("选择一项考试", "查看考试时间、地点和相关说明。", DetailPaneIcon.EXAM)
         } else {
             ExamDetailContent(
                 exam = exam,

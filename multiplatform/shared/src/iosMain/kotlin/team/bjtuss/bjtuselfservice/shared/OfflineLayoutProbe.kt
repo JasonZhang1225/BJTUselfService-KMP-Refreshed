@@ -73,7 +73,7 @@ fun OfflineLayoutBootstrap(owner: IosAppRuntimeOwner, onReady: (AuthenticatedSes
             libraryModel = source.libraryModel, citelModel = citel,
             fileGateway = source.fileGateway, directoryGateway = source.directoryGateway,
             systemCalendarGateway = source.systemCalendarGateway, onLogout = {},
-        ).also { it.legacyHttpWarningDismissed = true }
+        )
     }
     LaunchedEffect(session) {
         citel?.configure("layout-fixture", "fixture", remember = false, enabled = true)

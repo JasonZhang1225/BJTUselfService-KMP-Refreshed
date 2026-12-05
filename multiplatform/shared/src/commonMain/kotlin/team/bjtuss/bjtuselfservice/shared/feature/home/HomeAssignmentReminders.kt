@@ -1,5 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
+import team.bjtuss.bjtuselfservice.shared.domain.homework.isHomeworkSubmitted
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
+import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgenda
@@ -50,6 +54,26 @@ internal fun rememberHomeAssignmentReminders(
     return remember(agenda, assignments, completion.completedKeys) {
         filterHomeAssignmentReminders(agenda, assignments, completion.completedKeys)
     }
+}
+
+internal class HomeAgendaCompletion(
+    private val assignments: List<AggregatedAssignment> = emptyList(),
+    private val completedKeys: Set<AssignmentCompletionKey> = emptySet(),
+) {
+    fun homework(item: Homework) = isHomeworkSubmitted(item) || item.completionKey() in completedKeys
+
+    fun event(item: PhyVlabEvent) = item.submitted ||
+        (completedKeys.isNotEmpty() && item.reminderCompletionKey(assignments) in completedKeys)
+
+    fun manual(item: ManualAssignment) = item.completed || item.completionKey() in completedKeys
+}
+
+internal val LocalHomeAgendaCompletion = staticCompositionLocalOf { HomeAgendaCompletion() }
+
+@Composable
+internal fun rememberHomeAgendaCompletion(assignments: List<AggregatedAssignment>): HomeAgendaCompletion {
+    val keys = assignmentCompletionState().completedKeys
+    return remember(assignments, keys) { HomeAgendaCompletion(assignments, keys) }
 }
 
 private fun PhyVlabEvent.reminderCompletionKey(assignments: List<AggregatedAssignment>): AssignmentCompletionKey? {

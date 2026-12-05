@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.cache
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 import app.cash.sqldelight.Query
 import app.cash.sqldelight.db.SqlDriver
@@ -42,6 +43,7 @@ data class AppPreferences(
     val dynamicColor: Boolean = true,
     /** 外观：选中的莫奈色卡 id；null = 平台默认配色（Android 上配合 [dynamicColor] 为壁纸取色）。 */
     val paletteId: String? = null,
+    val paletteVariant: MonetVariant = MonetVariant.STANDARD,
     /** 外观：深色下把页面底色压成纯黑（OLED）；浅色下不生效。 */
     val pureBlack: Boolean = false,
     val theme: String = "System",
@@ -623,6 +625,7 @@ class CacheStore(
         updatePostponedUntilMillis = setting(SettingKey.UPDATE_POSTPONED_UNTIL)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
         dynamicColor = booleanSetting(SettingKey.DYNAMIC_COLOR, true),
         paletteId = setting(SettingKey.PALETTE_ID)?.takeIf(String::isNotBlank),
+        paletteVariant = MonetVariant.fromSetting(setting(SettingKey.PALETTE_VARIANT)),
         pureBlack = booleanSetting(SettingKey.PURE_BLACK, false),
         theme = setting(SettingKey.THEME)?.takeIf(String::isNotBlank) ?: "System",
         showPhyVlabInBottomNav = booleanSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, true),
@@ -659,6 +662,7 @@ class CacheStore(
             putSetting(SettingKey.UPDATE_POSTPONED_UNTIL, preferences.updatePostponedUntilMillis.coerceAtLeast(0L).toString())
             putSetting(SettingKey.DYNAMIC_COLOR, preferences.dynamicColor.toString())
             putSetting(SettingKey.PALETTE_ID, preferences.paletteId.orEmpty())
+            putSetting(SettingKey.PALETTE_VARIANT, preferences.paletteVariant.name)
             putSetting(SettingKey.PURE_BLACK, preferences.pureBlack.toString())
             putSetting(SettingKey.THEME, preferences.theme.ifBlank { "System" })
             putSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, preferences.showPhyVlabInBottomNav.toString())
@@ -1010,6 +1014,7 @@ private object SettingKey {
     const val UPDATE_POSTPONED_UNTIL = "update_postponed_until"
     const val DYNAMIC_COLOR = "dynamic_color"
     const val PALETTE_ID = "palette_id"
+    const val PALETTE_VARIANT = "palette_variant"
     const val PURE_BLACK = "pure_black"
     const val THEME = "theme"
     const val BOTTOM_NAVIGATION_ITEMS = "bottom_navigation_items"

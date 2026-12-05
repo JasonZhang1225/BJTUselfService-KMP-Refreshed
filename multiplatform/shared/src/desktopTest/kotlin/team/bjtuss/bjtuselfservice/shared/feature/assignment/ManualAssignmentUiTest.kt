@@ -123,7 +123,9 @@ class ManualAssignmentUiTest {
             assertTrue("手动添加" in scene.labels())
             assertTrue(scene.clickLabel(assignment.title))
             scene.await { assignment.project in scene.labels() }
-            assertTrue("手动添加 · 已完成" in scene.labels())
+            // 来源与状态严格解耦：两个独立胶囊。
+            assertTrue("手动添加" in scene.labels())
+            assertTrue("已完成" in scene.labels())
         } finally {
             scene.close()
         }

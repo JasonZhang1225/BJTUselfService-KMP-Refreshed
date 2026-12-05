@@ -1,15 +1,22 @@
 package team.bjtuss.bjtuselfservice.shared
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetPalettes
+import team.bjtuss.bjtuselfservice.shared.feature.theme.relativeLuminance
 
 /** 平台默认 = 「交大蓝」色卡；逐值相同，选中第一组色卡与不选色卡看不出差别。 */
 private val LightColors: ColorScheme get() = MonetPalettes.brand.light
@@ -58,6 +65,28 @@ internal actual fun platformColorScheme(
 
 actual fun platformSupportsDynamicColor(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-internal actual fun publishPlatformHostBackground(paletteId: String?, increasedContrast: Boolean, pureBlack: Boolean) {
+internal actual fun publishPlatformHostBackground(
+    paletteId: String?, increasedContrast: Boolean, pureBlack: Boolean, darkThemeOverride: Boolean?,
+    paletteVariant: MonetVariant,
+) {
     // Android 窗口底色由 Compose Surface 铺满，没有需要同步的预绘制宿主底色。
+}
+
+
+@Composable
+internal actual fun ApplyPlatformSystemBarAppearance(background: Color) {
+    val view = LocalView.current
+    val window = LocalContext.current.hostActivity()?.window ?: return
+    val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }
+    val lightBackground = background.relativeLuminance() >= 0.18
+    SideEffect {
+        controller.isAppearanceLightStatusBars = lightBackground
+        controller.isAppearanceLightNavigationBars = lightBackground
+    }
+}
+
+private tailrec fun Context.hostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.hostActivity()
+    else -> null
 }

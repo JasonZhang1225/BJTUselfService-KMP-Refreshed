@@ -49,6 +49,7 @@ internal fun AssignmentSourceBadge(source: AssignmentSource) {
     val tone = when (source) {
         AssignmentSource.MANUAL -> SemanticTone(
             mark = MaterialTheme.colorScheme.secondary,
+            text = MaterialTheme.colorScheme.onSurface,
             container = MaterialTheme.colorScheme.secondaryContainer,
             onContainer = MaterialTheme.colorScheme.onSecondaryContainer,
         )

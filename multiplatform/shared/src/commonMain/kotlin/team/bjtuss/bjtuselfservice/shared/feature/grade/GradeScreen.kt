@@ -1,5 +1,26 @@
 package team.bjtuss.bjtuselfservice.shared.feature.grade
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.lazy.itemsIndexed
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.heroCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
+import team.bjtuss.bjtuselfservice.shared.feature.shell.floatingActionPillClearance
+import team.bjtuss.bjtuselfservice.shared.feature.shell.FloatingActionPillBottomGap
+import team.bjtuss.bjtuselfservice.shared.feature.shell.FloatingActionPill
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.domain.grade.formatOneDecimal
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.presentation.course.courseTypeColors
 
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
@@ -24,7 +45,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -121,7 +141,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
 import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetScrollContentPadding
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
-import team.bjtuss.bjtuselfservice.shared.usesLegacySmartTransportFor
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.data.grade.GradeSyncFailure
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusFailure
@@ -256,7 +275,24 @@ internal fun GradeWorkspace(
         }
 
         when {
-            // 短内容（加载/空）不滚动：留在栏下，老起笔位置（外层已无占位，这里补回）。
+            expanded -> Row(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(Modifier.weight(0.58f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (state.grades.isNotEmpty()) {
+                        GradeSummaryCard(state, gradeInfo, visibleGrades.size, onOpenFilter = { showFilterSheet = true })
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        when {
+                            state.isLoading && state.grades.isEmpty() -> GradeLoadingState()
+                            state.grades.isEmpty() -> GradeEmptyState(onRefresh)
+                            else -> GradeList(state, gradeRows, model, Modifier.fillMaxSize())
+                        }
+                    }
+                }
+                GradeDetailPanel(state.selectedGrade, Modifier.weight(0.42f).fillMaxHeight())
+            }
             state.isLoading && state.grades.isEmpty() -> Box(
                 Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
             ) { GradeLoadingState() }
@@ -264,58 +300,34 @@ internal fun GradeWorkspace(
                 Modifier.fillMaxWidth().padding(top = 8.dp + topClearance),
             ) { GradeEmptyState(onRefresh) }
             else -> {
-                if (expanded) {
-                    GradeSummaryCard(
-                        state = state,
-                        gradeInfo = gradeInfo,
-                        visibleGradeCount = visibleGrades.size,
-                        onOpenFilter = { showFilterSheet = true },
-                    )
-                    Row(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                // 紧凑端：Banner 放进 LazyColumn，与列表同一滚动体。
+                // 固定在列表上方时，iOS 橡皮筋只拉卡片、Banner 不动，会出现大空档并与下拉刷新抢手势。
+                GradeScrollableContent(
+                    state = state,
+                    rows = gradeRows,
+                    gradeInfo = gradeInfo,
+                    model = model,
+                    onOpenFilter = { showFilterSheet = true },
+                    onRetry = onRefresh,
+                    onDismissFailure = model::dismissFailure,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+                state.selectedGrade?.let { grade ->
+                    // 单条成绩详情半屏就放得下 → 允许 medium 停靠（半屏透、全屏实）。
+                    AppleSheet(
+                        onDismissRequest = model::dismissGradeDetails,
+                        title = "成绩详情",
                     ) {
-                        GradeList(
-                            state = state,
-                            rows = gradeRows,
-                            model = model,
-                            modifier = Modifier.weight(0.58f).fillMaxHeight(),
+                        val detailScrollState = rememberScrollState()
+                        GradeDetailSheetBody(
+                            grade = grade,
+                            showTitle = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .sheetBodyScroll(detailScrollState)
+                                .padding(horizontal = 24.dp)
+                                .padding(bottom = 28.dp),
                         )
-                        GradeDetailPanel(
-                            grade = state.selectedGrade,
-                            modifier = Modifier.weight(0.42f).fillMaxHeight(),
-                        )
-                    }
-                } else {
-                    // 紧凑端：Banner 放进 LazyColumn，与列表同一滚动体。
-                    // 固定在列表上方时，iOS 橡皮筋只拉卡片、Banner 不动，会出现大空档并与下拉刷新抢手势。
-                    GradeScrollableContent(
-                        state = state,
-                        rows = gradeRows,
-                        gradeInfo = gradeInfo,
-                        model = model,
-                        onOpenFilter = { showFilterSheet = true },
-                        onRetry = onRefresh,
-                        onDismissFailure = model::dismissFailure,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
-                    state.selectedGrade?.let { grade ->
-                        // 单条成绩详情半屏就放得下 → 允许 medium 停靠（半屏透、全屏实）。
-                        AppleSheet(
-                            onDismissRequest = model::dismissGradeDetails,
-                            title = "成绩详情",
-                        ) {
-                            val detailScrollState = rememberScrollState()
-                            GradeDetailSheetBody(
-                                grade = grade,
-                                showTitle = false,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .sheetBodyScroll(detailScrollState)
-                                    .padding(horizontal = 24.dp)
-                                    .padding(bottom = 28.dp),
-                            )
-                        }
                     }
                 }
             }
@@ -345,6 +357,12 @@ internal fun GradeWorkspace(
     }
 }
 
+/**
+ * 成绩页顶部视觉锚点卡（28.dp 圆角 Hero）。
+ *
+ * 主锚点是 `GradeInfoResult.Calculated.averageScore`（复用一位小数格式化，不解析 `formattedMessage`），
+ * 副行清晰呈现统计门数与筛选状态；`NoGrades` 保留清晰引导空态。
+ */
 @Composable
 private fun GradeSummaryCard(
     state: GradeUiState,
@@ -352,14 +370,6 @@ private fun GradeSummaryCard(
     visibleGradeCount: Int,
     onOpenFilter: () -> Unit,
 ) {
-    val title = when (val info = gradeInfo) {
-        GradeInfoResult.NoGrades -> if (state.selectionMode) {
-            "请选择用于计算的课程"
-        } else {
-            "暂无可计算成绩"
-        }
-        is GradeInfoResult.Calculated -> info.formattedMessage
-    }
     val semesterFiltered =
         state.semesterFilterForQuery.isNotEmpty() || state.excludedCourseTypes.isNotEmpty()
     val subtitle = when {
@@ -367,40 +377,72 @@ private fun GradeSummaryCard(
         semesterFiltered -> "筛选后 $visibleGradeCount 门 · 共 ${state.grades.size} 门"
         else -> "共 ${state.grades.size} 门课程"
     }
+    GradeHeroAnchorPreview(
+        gradeInfo = gradeInfo,
+        subtitle = subtitle,
+        anchorLabel = if (state.selectionMode) "自选加权平均分" else "加权平均分",
+        emptyTitle = if (state.selectionMode) "请选择用于计算的课程" else "暂无可计算成绩",
+        onOpenFilter = onOpenFilter,
+    )
+}
 
-    // 尺寸与课表 CourseSummary 对齐：18dp 圆角、14/12 内边距、右侧 pill 操作。
+/**
+ * 成绩 Hero 锚点卡的纯展示部分：主锚点是 `GradeInfoResult.Calculated.averageScore`
+ * （复用一位小数格式化，不解析 `formattedMessage`），`NoGrades` 保留清晰引导空态。
+ */
+@Composable
+internal fun GradeHeroAnchorPreview(
+    gradeInfo: GradeInfoResult,
+    subtitle: String,
+    anchorLabel: String = "加权平均分",
+    emptyTitle: String = "暂无可计算成绩",
+    onOpenFilter: (() -> Unit)? = null,
+) {
+    val anchorValue = (gradeInfo as? GradeInfoResult.Calculated)?.let { formatOneDecimal(it.averageScore) }
     Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
+        color = MaterialTheme.colorScheme.heroCard,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(ExpressiveCorners.anchor),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clickable(onClick = onOpenFilter)
+                    .then(if (onOpenFilter != null) Modifier.expressiveClick(MaterialTheme.shapes.medium, onOpenFilter) else Modifier)
                     .padding(vertical = 2.dp, horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (anchorValue != null) {
+                    Text(
+                        anchorLabel,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.accessibleAlpha(0.78f),
+                    )
+                    Text(
+                        anchorValue,
+                        style = MaterialTheme.typography.displaySmallEmphasized,
+                    )
+                } else {
+                    Text(
+                        emptyTitle,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.accessibleAlpha(0.78f),
                 )
             }
-            Surface(
+            if (onOpenFilter != null) Surface(
                 onClick = onOpenFilter,
-                color = MaterialTheme.colorScheme.surface.accessibleAlpha(0.86f),
+                color = MaterialTheme.colorScheme.contentCard,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.semantics { contentDescription = "筛选与排序" },
@@ -487,7 +529,7 @@ internal fun GradeCourseTypeFilterChip(
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = colors.container,
             selectedLabelColor = colors.onContainer,
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.35f),
+            containerColor = MaterialTheme.colorScheme.controlSurface,
             labelColor = MaterialTheme.colorScheme.onSurfaceVariant.accessibleAlpha(0.48f),
         ),
         border = BorderStroke(
@@ -688,8 +730,7 @@ private fun ColumnScope.GradeFilterSheet(
                                     },
                                     selectedLabelColor = colors.onContainer,
                                     // 未选：刻意更淡，和筛选「全选满色」区分开
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                        .accessibleAlpha(0.22f),
+                                    containerColor = MaterialTheme.colorScheme.controlSurface,
                                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         .accessibleAlpha(0.42f),
                                 ),
@@ -726,7 +767,7 @@ private fun ColumnScope.GradeFilterSheet(
                 fontWeight = FontWeight.SemiBold,
             )
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.55f),
+                color = MaterialTheme.colorScheme.nestedSurface,
                 shape = RoundedCornerShape(14.dp),
             ) {
                 Row(
@@ -785,19 +826,22 @@ private fun GradeScrollableContent(
     val listState = rememberLazyListState()
     // CompositionLocal 不能在 LazyColumn 的 DSL 作用域里读，提到可组合上下文。
     val topClearance = LocalTopBarClearance.current
+    var pillHeight by remember { mutableStateOf(0.dp) }
     // 真实偏移上报给壳层算玻璃浓度（手势累加会漂，读列表状态不会）。
     // 稳定 key 重排时 LazyColumn 会锚定旧 item，导致跳到列表尾；排序变化时回顶。
     LaunchedEffect(state.sortOrder) {
         listState.scrollToItem(0)
     }
+    Box(modifier) {
     TopScrollLazyColumn(
         state = listState,
-        modifier = modifier.desktopTouchScroll(listState),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize().desktopTouchScroll(listState),
+        verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
         contentPadding = PaddingValues(
             // 首项靠内部顶边距让开原生栏（外层已不再占位）：8.dp 还原起笔位置。
             top = 8.dp + topClearance,
-            bottom = 20.dp + LocalBottomBarClearance.current,
+            // 末尾按浮动胶囊实测高度让位，视口一直到底边。
+            bottom = 20.dp + LocalBottomBarClearance.current + floatingActionPillClearance(pillHeight),
         ),
     ) {
         // underlap 时失败横幅也收进列表（外层已跳过），平时保持外层旧布局。
@@ -837,9 +881,10 @@ private fun GradeScrollableContent(
                 }
             }
         } else {
-            items(rows, key = GradeRowData::id) { row ->
+            itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
                 GradeRow(
                     row = row,
+                    position = groupedCardPosition(index, rows.size),
                     selectionMode = state.selectionMode,
                     selectedForCalculation = row.id in state.selectedGradeIds,
                     selectedForDetails = row.id == state.selectedGradeId,
@@ -847,6 +892,61 @@ private fun GradeScrollableContent(
                     onSelectionChange = { selected -> model.setGradeSelected(row.id, selected) },
                 )
             }
+        }
+    }
+        GradeSelectionPill(
+            state = state,
+            gradeInfo = gradeInfo,
+            model = model,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = LocalBottomBarClearance.current + FloatingActionPillBottomGap),
+            onMeasuredHeight = { pillHeight = it },
+        )
+    }
+}
+
+/**
+ * 自选计算的浮动汇总胶囊：实时显示自选加权均分、已选门数、清空与退出入口。
+ * 0 门时给出清晰指引；列表底部按实测高度让位，不截断。
+ */
+@Composable
+private fun GradeSelectionPill(
+    state: GradeUiState,
+    gradeInfo: GradeInfoResult,
+    model: GradeScreenModel,
+    modifier: Modifier = Modifier,
+    onMeasuredHeight: (androidx.compose.ui.unit.Dp) -> Unit,
+) {
+    FloatingActionPill(
+        visible = state.selectionMode,
+        modifier = modifier,
+        onMeasuredHeight = onMeasuredHeight,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val selected = state.selectedGradeIds.size
+                if (selected == 0) {
+                    Text("请在列表中勾选课程", style = MaterialTheme.typography.titleSmall)
+                    Text("勾选后这里实时显示加权均分", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text(
+                        (gradeInfo as? GradeInfoResult.Calculated)?.let { formatOneDecimal(it.averageScore) } ?: "—",
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                    )
+                    Text("自选 $selected 门 · 加权均分", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            TextButton(onClick = model::clearAllSelections, enabled = state.selectedGradeIds.isNotEmpty()) {
+                Text("清空")
+            }
+            TextButton(onClick = { model.setSelectionMode(false) }) { Text("退出") }
         }
     }
 }
@@ -877,11 +977,12 @@ private fun GradeList(
                 .verticalScroll(scrollState)
                 .desktopTouchScroll(scrollState)
                 .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
         ) {
-            rows.forEach { row ->
+            rows.forEachIndexed { index, row ->
                 GradeRow(
                     row = row,
+                    position = groupedCardPosition(index, rows.size),
                     selectionMode = state.selectionMode,
                     selectedForCalculation = row.id in state.selectedGradeIds,
                     selectedForDetails = row.id == state.selectedGradeId,
@@ -898,17 +999,18 @@ private fun GradeList(
         LazyColumn(
             state = listState,
             modifier = modifier.desktopTouchScroll(listState),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
             contentPadding = PaddingValues(bottom = 20.dp),
         ) {
-            items(rows, key = GradeRowData::id) { row ->
-            GradeRow(
-                row = row,
-                selectionMode = state.selectionMode,
-                selectedForCalculation = row.id in state.selectedGradeIds,
-                selectedForDetails = row.id == state.selectedGradeId,
-                onOpen = { model.showGradeDetails(row.id) },
-                onSelectionChange = { selected -> model.setGradeSelected(row.id, selected) },
+            itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
+                GradeRow(
+                    row = row,
+                    position = groupedCardPosition(index, rows.size),
+                    selectionMode = state.selectionMode,
+                    selectedForCalculation = row.id in state.selectedGradeIds,
+                    selectedForDetails = row.id == state.selectedGradeId,
+                    onOpen = { model.showGradeDetails(row.id) },
+                    onSelectionChange = { selected -> model.setGradeSelected(row.id, selected) },
                 )
             }
         }
@@ -926,29 +1028,29 @@ private data class GradeRowData(
     val courseType: CourseType?,
 )
 
+/**
+ * 成绩列表行：明亮 `contentCard` 分组行浮在 `pageCanvas` 上（外 24.dp / 内 4→8.dp / 2.dp 缝隙）。
+ * 「查看详情」与「勾选用于计算」是两个独立语义，互不触发。
+ */
 @Composable
 private fun GradeRow(
     row: GradeRowData,
+    position: GroupedCardPosition,
     selectionMode: Boolean,
     selectedForCalculation: Boolean,
     selectedForDetails: Boolean,
     onOpen: () -> Unit,
     onSelectionChange: (Boolean) -> Unit,
 ) {
-    Surface(
+    val colors = MaterialTheme.colorScheme
+    GroupedCardRow(
+        position = position,
+        selected = selectedForDetails,
+        primarySelection = true,
         onClick = onOpen,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = if (selectedForDetails) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -967,13 +1069,13 @@ private fun GradeRow(
                     )
                     // 性质未同步（null）或未知的课程不显示标签，避免把映射缺失误读成任选。
                     if (row.courseType != null && row.courseType != CourseType.UNKNOWN) {
-                        val colors = courseTypeColors(row.courseType)
+                        val categoryColors = courseTypeColors(row.courseType)
                         Text(
                             row.courseType.displayName(),
-                            color = colors.onContainer,
+                            color = categoryColors.onContainer,
                             modifier = Modifier
-                                .background(colors.container, RoundedCornerShape(6.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .background(categoryColors.container, ExpressiveCorners.capsule)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -981,30 +1083,36 @@ private fun GradeRow(
                 Text(
                     row.semesterTeacher,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     row.credits,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                 )
             }
             Text(
                 row.score,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLargeEmphasized,
                 color = gradeScoreColor(row.scoreValue),
             )
             if (selectionMode) {
-                Checkbox(
-                    checked = selectedForCalculation,
-                    onCheckedChange = onSelectionChange,
-                    modifier = Modifier.size(48.dp).semantics {
-                        contentDescription = "选择${row.courseName}用于计算"
-                    },
-                )
+                // 自选计算勾选：独立语义 + FastSpatial 对勾形变，不触发详情。
+                Box(
+                    modifier = Modifier.size(48.dp)
+                        .expressiveToggle(
+                            shape = RoundedCornerShape(12.dp),
+                            value = selectedForCalculation,
+                            role = Role.Checkbox,
+                            onValueChange = onSelectionChange,
+                        )
+                        .semantics { contentDescription = "选择${row.courseName}用于计算" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Checkbox(checked = selectedForCalculation, onCheckedChange = null)
+                }
             }
         }
     }
@@ -1012,19 +1120,9 @@ private fun GradeRow(
 
 @Composable
 private fun GradeDetailPanel(grade: Grade?, modifier: Modifier) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.54f),
-        shape = RoundedCornerShape(22.dp),
-    ) {
+    ExpressiveDetailPane(modifier) {
         if (grade == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    "选择一门课程查看详情",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            ExpressiveEmptyStateCard("选择一门课程", "查看成绩、学分和绩点明细。", DetailPaneIcon.GRADE)
         } else {
             GradeDetailContent(
                 grade = grade,
@@ -1080,7 +1178,7 @@ private fun GradeDetailSheetBody(
         DetailLine("成绩", grade.courseScore)
         if (grade.detail.isNotBlank()) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.45f),
+                color = MaterialTheme.colorScheme.nestedSurface,
                 shape = RoundedCornerShape(14.dp),
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {

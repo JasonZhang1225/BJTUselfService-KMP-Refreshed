@@ -1,5 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared.feature.citel
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailSectionCard
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailHeroCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.domain.assignment.assignmentGradeText
 import team.bjtuss.bjtuselfservice.shared.domain.time.assignmentDeadlineText
 import team.bjtuss.bjtuselfservice.shared.domain.time.assignmentStartText
@@ -7,7 +11,6 @@ import team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadlineEpoch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -125,8 +128,8 @@ internal fun filteredCitelTasks(tasks: List<CitelTask>, pendingOnly: Boolean, hi
 }
 
 @Composable
-internal fun CitelTaskCard(task: CitelTask, onOpen: () -> Unit, source: AssignmentSource? = null) {
-    AssignmentCard(task.completionKey(), task.title, task.completed, onOpen) {
+internal fun CitelTaskCard(task: CitelTask, onOpen: () -> Unit, source: AssignmentSource? = null, selected: Boolean = false) {
+    AssignmentCard(task.completionKey(), task.title, task.completed, onOpen, selected = selected) {
         AssignmentCardHeader(task.courseName, task.title, task.completed, source, statusLabel = task.cardStatusText,
             completionKey = task.completionKey())
         CitelTaskLine("类型", if (task.programming) "编程作业" else "实验报告")
@@ -192,13 +195,24 @@ fun CitelDetailWorkspace(model: CitelModel, fileGateway: FileGateway, onOpen: (S
             .padding(top = 12.dp + LocalTopBarClearance.current, bottom = 28.dp + LocalBottomBarClearance.current),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         headerContent?.invoke()
-        Text(task.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        CitelDetailLine("课程", task.courseName)
-        CitelDetailLine("类型", if (task.programming) "编程作业" else "实验报告")
-        CitelDetailLine("开放时间", task.openTime?.let(::citelDateText) ?: "未提供")
-        task.discountTime?.let { CitelDetailLine("折扣开始", team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadlineEpoch(it) + (task.discount?.let { factor -> " · ×$factor" } ?: "")) }
-        CitelDetailLine("截止时间", task.dueTime?.let(::formatDeadlineEpoch) ?: "未提供")
-        CitelDetailLine("提交状态", result?.displayStatus ?: state.submission?.status ?: task.submissionStatusText())
+        // 与其余三类作业详情页齐平：顶部摘要 Hero 卡（来源/状态胶囊 + 截止时间）。
+        AssignmentDetailHeroCard(
+            courseLabel = task.courseName,
+            title = task.title,
+            sourceLabel = "CITEL",
+            statusLabel = result?.displayStatus ?: state.submission?.status ?: task.submissionStatusText(),
+            statusRole = if (accepted) SemanticRole.SUBMITTED else SemanticRole.DEADLINE,
+            deadlineLabel = task.dueTime?.let(::formatDeadlineEpoch) ?: "未提供",
+            subtitle = if (task.programming) "编程作业" else "实验报告",
+        )
+        AssignmentDetailSectionCard(title = "作业信息") {
+            CitelDetailLine("课程", task.courseName)
+            CitelDetailLine("类型", if (task.programming) "编程作业" else "实验报告")
+            CitelDetailLine("开放时间", task.openTime?.let(::citelDateText) ?: "未提供")
+            task.discountTime?.let { CitelDetailLine("折扣开始", team.bjtuss.bjtuselfservice.shared.domain.time.formatDeadlineEpoch(it) + (task.discount?.let { factor -> " · ×$factor" } ?: "")) }
+            CitelDetailLine("截止时间", task.dueTime?.let(::formatDeadlineEpoch) ?: "未提供")
+            CitelDetailLine("提交状态", result?.displayStatus ?: state.submission?.status ?: task.submissionStatusText())
+        }
         if (task.programming) {
             if (result != null) ProgrammingJudgeResult(result, autoRefreshing = testing && !holdNetwork && windowFocused && !state.programmingPollingPaused)
             else if (accepted) Text("已通过（AC），无需再次提交。", color = MaterialTheme.colorScheme.primary)
@@ -316,7 +330,7 @@ internal fun ProgrammingJudgeResult(result: CitelProgrammingResult, autoRefreshi
             Text("平台尚未提供测试用例结果。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         result.testCases.forEach { test ->
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.contentCard) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("测试用例 ${test.number} · ${when (test.passed) { true -> "通过"; false -> "未通过"; null -> "待判定" }}",
                         fontWeight = FontWeight.Medium)

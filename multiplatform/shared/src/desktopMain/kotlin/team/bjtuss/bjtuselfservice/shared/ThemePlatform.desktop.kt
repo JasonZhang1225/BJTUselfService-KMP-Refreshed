@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -50,6 +51,11 @@ internal actual fun publishPlatformHostBackground(
     paletteId: String?,
     increasedContrast: Boolean,
     pureBlack: Boolean,
+    darkThemeOverride: Boolean?,
+    paletteVariant: MonetVariant,
 ) {
     // 桌面窗口底色由 Compose Surface 铺满，没有需要同步的预绘制宿主底色。
 }
+
+@Composable
+internal actual fun ApplyPlatformSystemBarAppearance(background: Color) = Unit

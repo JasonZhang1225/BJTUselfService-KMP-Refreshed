@@ -66,6 +66,31 @@ class ThemeResolutionDesktopTest {
         )
     }
 
+    @Test fun hostAndComposeShareDefaultOledAndWallpaperPriority() {
+        val platform = DarkColors.copy(background = Color.Blue)
+        assertEquals(
+            Color.Black,
+            resolvePaletteScheme(platform, null, true, increasedContrast = false, pureBlack = true).background,
+        )
+        // 壁纸取色 + 纯黑：只压黑画布，系统给的容器阶梯原样保留（卡片仍比纯黑底亮）。
+        val wallpaperOled = resolvePaletteScheme(
+            platform, null, true, increasedContrast = false, pureBlack = true, wallpaperColorActive = true,
+        )
+        assertEquals(Color.Black, wallpaperOled.background)
+        assertEquals(Color.Black, wallpaperOled.surface)
+        assertEquals(platform.surfaceContainer, wallpaperOled.surfaceContainer)
+        // 壁纸取色 + 非纯黑：平台底色原样保留。
+        assertEquals(
+            Color.Blue,
+            resolvePaletteScheme(platform, null, true, increasedContrast = false, pureBlack = false,
+                wallpaperColorActive = true).background,
+        )
+        assertEquals(
+            HighContrastDarkColors.background,
+            resolvePaletteScheme(HighContrastDarkColors, null, true, increasedContrast = true, pureBlack = true).background,
+        )
+    }
+
     @Test fun desktopHostBackgroundPublishIsANoOp() {
         // 桌面窗口底色由 Compose Surface 铺满；只要求不抛异常。
         publishPlatformHostBackground("waterlily", increasedContrast = false)

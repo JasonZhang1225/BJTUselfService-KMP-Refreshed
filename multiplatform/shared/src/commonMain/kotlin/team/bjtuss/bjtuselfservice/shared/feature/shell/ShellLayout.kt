@@ -4,8 +4,10 @@ import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -17,6 +19,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -25,8 +28,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -41,7 +48,13 @@ import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
-import team.bjtuss.bjtuselfservice.shared.usesLegacySmartTransportFor
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
+
+internal fun wideRouteTransition(reduceMotion: Boolean): ContentTransform {
+    val timing = if (reduceMotion) tween<Float>(120, easing = LinearEasing)
+        else tween<Float>(180, easing = FastOutSlowInEasing)
+    return ContentTransform(fadeIn(timing), fadeOut(timing), sizeTransform = null)
+}
 
 @Composable
 internal fun ShellLayout(ui: ShellUi) {
@@ -56,7 +69,6 @@ internal fun ShellLayout(ui: ShellUi) {
         .collectAsState(initial = session.settingsModel.state.value.preferences)
     val compactBottomNavSections = remember(preferences) { bottomNavSections(preferences) }
     val phyVlabEnabled = preferences.isPhyVlabEnabled
-    val compactBottomBarOverlayPadding = ui.compactBottomBarOverlayPadding
     val useNativeSecondaryRoutes = navigator.useNativeSecondaryRoutes
     val mailboxState = if (navigator.sectionFor(currentRoute) == AppSection.MAILBOX) {
         val state by session.mailboxModel.state.collectAsState()
@@ -90,9 +102,10 @@ internal fun ShellLayout(ui: ShellUi) {
             route = currentRoute,
             expanded = false,
             modifier = Modifier.fillMaxSize(),
-            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
         )
     } else if (navigator.windowClass == WindowClass.Expanded) {
+        val reduceMotion = LocalReduceMotion.current
+        var sidebarExpanded by rememberSaveable { mutableStateOf(true) }
         Row(
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.topSystemBars).padding(18.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -103,19 +116,18 @@ internal fun ShellLayout(ui: ShellUi) {
                 showPhyVlab = phyVlabEnabled,
                 sections = compactBottomNavSections,
                 onSectionSelected = { target -> navigateToSection(target) },
-                // 随窗口比例伸缩，避免小窗时侧栏仍占固定 236dp 挤掉内容区。
-                modifier = Modifier.weight(0.22f).fillMaxHeight(),
+                modifier = Modifier.fillMaxHeight(),
+                expanded = sidebarExpanded,
+                onExpandedChange = { sidebarExpanded = it },
             )
-            // 宽屏侧栏布局按 macOS/iPad 的并列工作区处理，不播放手机式 push/pop。
+            val wideTransition = wideRouteTransition(reduceMotion)
             NavDisplay(
                 backStack = backStack,
                 onBack = handleBack,
-                modifier = Modifier.weight(0.78f).fillMaxHeight(),
-                transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                predictivePopTransitionSpec = { _: Int ->
-                    EnterTransition.None togetherWith ExitTransition.None
-                },
+                modifier = Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.pageCanvas),
+                transitionSpec = { wideTransition },
+                popTransitionSpec = { wideTransition },
+                predictivePopTransitionSpec = { _: Int -> wideTransition },
                 entryProvider = entryProvider {
                     entry<AppSection> { route ->
                         ShellDestination(
@@ -123,7 +135,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = route,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<ClassroomDetailRoute> {
@@ -132,7 +143,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ClassroomDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<ClassroomOccupancyDetailRoute> {
@@ -141,7 +151,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ClassroomOccupancyDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<HomeworkDetailRoute> {
@@ -150,7 +159,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = HomeworkDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<ManualAssignmentDetailRoute> {
@@ -159,7 +167,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ManualAssignmentDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<ExamDetailRoute> {
@@ -168,7 +175,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ExamDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<CitelSettingsRoute> {
@@ -177,7 +183,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = CitelSettingsRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<CitelDetailRoute> {
@@ -186,7 +191,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = CitelDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<PlaybackDetailRoute> {
@@ -195,7 +199,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = PlaybackDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<PhyVlabDetailRoute> {
@@ -204,7 +207,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = PhyVlabDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<MailboxDetailRoute> {
@@ -213,7 +215,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = MailboxDetailRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<MailboxComposeRoute> {
@@ -222,32 +223,25 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = MailboxComposeRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                     entry<CitelBatchCacheRoute> {
-                        ShellDestination(ui, route = CitelBatchCacheRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = CitelBatchCacheRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<AiAssistantSettingsRoute> {
-                        ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<AppearanceRoute> {
-                        ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhysicsDemoSettingsRoute> {
-                        ShellDestination(ui, route = PhysicsDemoSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = PhysicsDemoSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhysicsDemoRoute> {
-                        ShellDestination(ui, route = PhysicsDemoRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = PhysicsDemoRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhyVlabSettingsRoute> {
-                        ShellDestination(ui, route = PhyVlabSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = PhyVlabSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhysicsLabSettingsRoute> {
                         ShellDestination(
@@ -255,7 +249,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = PhysicsLabSettingsRoute,
                             expanded = true,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family),
                         )
                     }
                 },
@@ -282,7 +275,8 @@ internal fun ShellLayout(ui: ShellUi) {
         )
 
         // 紧凑端一级 tab 显示底栏；更多子页与详情路由隐藏。底栏在 NavDisplay 外，tab 切换不重建。
-        val showsCompactBottomBar = !nativeTabBarEnabled && currentRoute in compactBottomNavSections
+        // 是否出现只读壳层那一条判断，避免绘制与净空各判一次而错位。
+        val showsCompactBottomBar = ui.showsCompactBottomBar
 
         Box(modifier = Modifier.fillMaxSize()) {
             // Android 使用 Navigation 3 的 seekable 场景内核，并按 Google full-screen surface
@@ -397,7 +391,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = route,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<ClassroomDetailRoute> {
@@ -406,7 +399,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ClassroomDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<ClassroomOccupancyDetailRoute> {
@@ -415,7 +407,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ClassroomOccupancyDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<HomeworkDetailRoute> {
@@ -424,7 +415,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = HomeworkDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<ManualAssignmentDetailRoute> {
@@ -433,7 +423,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ManualAssignmentDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<ExamDetailRoute> {
@@ -442,7 +431,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = ExamDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<CitelSettingsRoute> {
@@ -451,7 +439,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = CitelSettingsRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<CitelDetailRoute> {
@@ -460,7 +447,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = CitelDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<PlaybackDetailRoute> {
@@ -469,7 +455,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = PlaybackDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<PhyVlabDetailRoute> {
@@ -478,7 +463,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = PhyVlabDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<MailboxDetailRoute> {
@@ -487,7 +471,6 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = MailboxDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<MailboxComposeRoute> {
@@ -496,32 +479,25 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = MailboxComposeRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                     entry<CitelBatchCacheRoute> {
-                        ShellDestination(ui, route = CitelBatchCacheRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false)
+                        ShellDestination(ui, route = CitelBatchCacheRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<AiAssistantSettingsRoute> {
-                        ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<AppearanceRoute> {
-                        ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhysicsDemoSettingsRoute> {
-                        ShellDestination(ui, route = PhysicsDemoSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = PhysicsDemoSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhysicsDemoRoute> {
-                        ShellDestination(ui, route = PhysicsDemoRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = PhysicsDemoRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhyVlabSettingsRoute> {
-                        ShellDestination(ui, route = PhyVlabSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = usesLegacySmartTransportFor(platform.family))
+                        ShellDestination(ui, route = PhyVlabSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<PhysicsLabSettingsRoute> {
                         ShellDestination(
@@ -529,17 +505,17 @@ internal fun ShellLayout(ui: ShellUi) {
                             route = PhysicsLabSettingsRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
-                            usesLegacySmartTransport = false,
                         )
                     }
                 },
             )
-            if (showsCompactBottomBar && compactBottomBarOverlayPadding > 0.dp) {
+            if (showsCompactBottomBar) {
                 CompactBottomNavigation(
                     section = section,
                     sections = compactBottomNavSections,
                     onSectionSelected = { target -> navigateToSection(target) },
                     modifier = Modifier.align(Alignment.BottomCenter),
+                    onMeasuredHeight = ui.chrome.onCompactBottomBarMeasured,
                 )
             }
         }

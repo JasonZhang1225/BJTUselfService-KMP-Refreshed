@@ -1,11 +1,11 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,6 +18,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
@@ -37,7 +39,7 @@ fun AssignmentOverview(item: AssignmentPresentation, modifier: Modifier = Modifi
         Text("${item.source} · ${item.course}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(item.status, style = MaterialTheme.typography.bodyMedium)
-        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+        Surface(color = MaterialTheme.colorScheme.nestedSurface, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("开始 · ${item.open?.takeIf { it.isNotBlank() } ?: "未提供"}")
                 Text("折扣 · ${item.discount?.takeIf { it.isNotBlank() } ?: "平台未提供"}")
@@ -51,7 +53,7 @@ fun AssignmentOverview(item: AssignmentPresentation, modifier: Modifier = Modifi
 @Composable
 fun AssignmentCard(item: AssignmentPresentation, onOpen: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier) {
     ElevatedCard(onClick = onOpen, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)) {
+        colors = CardDefaults.elevatedCardColors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.contentCard)) {
         AssignmentOverview(item, Modifier.padding(16.dp))
     }
 }
@@ -112,7 +114,7 @@ fun AssignmentUploadFiles(
         onDrop = { result -> onDrop?.invoke(result) },
     )
     val areaBorder = if (dropHovered) BorderStroke(2.dp, colors.primary) else null
-    val areaColor = if (dropHovered) colors.primaryContainer.copy(alpha = 0.55f) else colors.surfaceVariant.copy(alpha = 0.45f)
+    val areaColor = if (dropHovered) colors.primaryContainer.copy(alpha = 0.55f) else colors.nestedSurface
     val total = existing.size - existing.count { it in removed } + pending.size
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Text("提交文件", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
@@ -186,7 +188,8 @@ fun AssignmentUploadFiles(
             }
             if (pickEnabled) {
                 UploadRowDivider()
-                Surface(onClick = onPick, enabled = !busy, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.Transparent, modifier = Modifier.fillMaxWidth()
+                    .expressiveClick(MaterialTheme.shapes.medium, onPick, enabled = !busy)) {
                     Text(if (dropHovered) "松开以添加文件" else if (singleFile) "更换文件" else "添加文件",
                         color = if (busy) colors.onSurfaceVariant else colors.primary,
                         style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,

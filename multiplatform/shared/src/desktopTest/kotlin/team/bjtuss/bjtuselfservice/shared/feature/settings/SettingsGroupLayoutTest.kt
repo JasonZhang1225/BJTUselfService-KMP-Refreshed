@@ -1,0 +1,194 @@
+package team.bjtuss.bjtuselfservice.shared.feature.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import java.awt.image.BufferedImage
+import java.io.File
+import javax.imageio.ImageIO
+import javax.swing.SwingUtilities
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import org.jetbrains.skia.EncodedImageFormat
+import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+
+/**
+ * 设置页分组化回归：外观首项 → 账号与登录 → 课程体验 → 导航与本机行为 → 更新与关于 → 本地数据与会话。
+ *
+ * 只断言分组顺序、明亮卡面与交互（开关、破坏性动作仍需确认），不依赖真实账号或网络。
+ */
+class SettingsGroupLayoutTest {
+    @Test fun appearanceStaysFirstAndGroupsFollowTheAgreedOrder() = onUiThread {
+        withSettings { scene, _, _, cardArgb ->
+            val labels = listOf("账号与登录", "课程体验", "导航与本机行为", "更新与关于", "本地数据与会话")
+            val labelTops = labels.map { label -> scene.textNode(label).boundsInRoot.top }
+            assertEquals(labelTops.sorted(), labelTops, "分组标题按固定顺序出现：$labelTops")
+            val appearance = scene.textNode("外观")
+            assertTrue(appearance.boundsInRoot.top < scene.textNode("账号与登录").boundsInRoot.top, "外观是首项")
+            assertTrue(scene.textNode("当前账号").boundsInRoot.top > appearance.boundsInRoot.top)
+
+            // 碎片化的单项卡已合并：同一分组里相邻两行只有 2.dp 连接缝隙。
+            val switchRows = scene.nodes()
+                .filter { it.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Switch }
+                .sortedBy { it.boundsInRoot.top }
+            assertTrue(switchRows.size >= 2, "至少两行开关")
+            val gap = switchRows[1].boundsInRoot.top - switchRows[0].boundsInRoot.bottom
+            assertTrue(gap in 1.5f..2.5f, "组内相邻行只有 2.dp 缝隙（实际 $gap）")
+
+            // 外观首项用明亮 contentCard 纸面，不再铺 secondaryContainer。
+            val image = scene.image(2_000_000_000L)
+            val sampleX = 300
+            val sampleY = appearance.boundsInRoot.center.y.toInt()
+            assertEquals(cardArgb, image.getRGB(sampleX, sampleY), "外观卡是 contentCard 纸面")
+        }
+    }
+
+    @Test fun switchRowsToggleAndDestructiveRowsStillAskFirst() = onUiThread {
+        withSettings { scene, model, logout, _ ->
+            val before = model.state.value.preferences.aggregateAssignments
+            scene.click(scene.textNode("作业聚合").boundsInRoot.center)
+            scene.frames()
+            assertEquals(!before, model.state.value.preferences.aggregateAssignments, "整行点按即可切换开关")
+
+            // 退出登录仍是整行动作。
+            scene.click(scene.textNode("退出并清除登录信息").boundsInRoot.center)
+            scene.frames()
+            assertEquals(1, logout.calls, "退出登录仍是整行动作")
+
+            // 破坏性动作仍走原来的 AppleAlert 确认：点一下不会立刻清缓存。
+            scene.click(scene.textNode("清除离线缓存").boundsInRoot.center)
+            scene.frames()
+            assertEquals(
+                OfflineCacheActionState.Idle,
+                model.state.value.cacheAction,
+                "必须先确认才清缓存",
+            )
+            // 原生/Compose 警告框不在同一 scene 语义树里：改用源码断言守住确认框与文案范围。
+            val source = repoFile(
+                "multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/feature/settings/SettingsScreen.kt",
+            ).readText()
+            listOf(
+                "SettingsRow(\"settings-clear-cache\", onClick = { confirmClear = true })",
+                "title = \"清除当前账号离线缓存？\"",
+                "title = \"清除全部本地数据？\"",
+                "AppleAlertAction(\"清除缓存\", AppleAlertRole.Destructive)",
+                "AppleAlertAction(\"全部清除\", AppleAlertRole.Destructive)",
+                "AppleAlertAction(\"清理并退出登录\", AppleAlertRole.Destructive)",
+            ).forEach { snippet -> assertTrue(snippet in source, "缺少原有确认文案：$snippet") }
+        }
+    }
+
+    private fun repoFile(path: String): File = generateSequence(File("").absoluteFile) { it.parentFile }
+        .first { File(it, "AGENTS.md").isFile }
+        .resolve(path)
+
+    private class LogoutProbe {
+        var calls = 0
+    }
+
+    private fun onUiThread(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
+
+    private fun withSettings(block: (ImageComposeScene, SettingsScreenModel, LogoutProbe, Int) -> Unit) {
+        val model = SettingsScreenModel(
+            initialPreferences = AppPreferences(theme = "Light", dynamicColor = false),
+            persistPreferences = { true },
+            clearAccountCache = { true },
+            wipeAllLocalData = { true },
+            checkLatestRelease = { AppUpdateChecker.Result.Unavailable },
+        )
+        val logout = LogoutProbe()
+        var cardArgb = 0
+        val scene = ImageComposeScene(390, 4200, Density(1f), coroutineContext = Dispatchers.Unconfined) {
+            val state by model.state.collectAsState()
+            PlatformAppTheme(false, false, paletteId = state.preferences.paletteId) {
+                cardArgb = MaterialTheme.colorScheme.contentCard.toArgb()
+                CompositionLocalProvider(
+                    LocalTopBarClearance provides 86.dp,
+                    LocalBottomBarClearance provides 34.dp,
+                ) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        SettingsWorkspace(
+                            model = model,
+                            accountName = "示例用户 · fixture",
+                            platform = PlatformInfo(PlatformFamily.Android, "Android 16", isWindows = false),
+                            expanded = false,
+                            onLogout = { logout.calls += 1 },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            scene.frames()
+            block(scene, model, logout, cardArgb)
+            val image = scene.render(3_000_000_000L)
+            try {
+                val data = image.encodeToData(EncodedImageFormat.PNG)!!
+                val file = File("build/reports/settings-groups/groups.png")
+                file.parentFile.mkdirs()
+                file.writeBytes(data.bytes)
+                data.close()
+                assertTrue(file.length() > 1000L)
+            } finally {
+                image.close()
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun ImageComposeScene.frames() {
+        var time = 1_000_000_000L
+        repeat(6) {
+            render(time).close()
+            time += 16_000_000L
+        }
+    }
+
+    private fun ImageComposeScene.click(at: Offset) {
+        sendPointerEvent(PointerEventType.Press, at)
+        sendPointerEvent(PointerEventType.Release, at)
+    }
+
+    private fun ImageComposeScene.image(time: Long): BufferedImage = render(time).use { image ->
+        checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(it.bytes.inputStream()) }
+    }
+
+    private fun ImageComposeScene.textNode(text: String): SemanticsNode = nodes()
+        .filter { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } }
+        .minBy { it.boundsInRoot.top }
+
+    private fun ImageComposeScene.matchingText(text: String): List<SemanticsNode> = nodes().filter { node ->
+        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }
+    }
+
+    private fun ImageComposeScene.nodes(): List<SemanticsNode> {
+        fun collect(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::collect)
+        return semanticsOwners.flatMap { collect(it.unmergedRootSemanticsNode) }
+    }
+}

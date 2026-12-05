@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -19,7 +20,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,12 +45,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -107,10 +105,11 @@ import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.WindowClass
 import kotlin.math.PI
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 import team.bjtuss.bjtuselfservice.shared.accessibleAlpha
 import team.bjtuss.bjtuselfservice.shared.data.grade.formatGradeDetailForDisplay
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
-import team.bjtuss.bjtuselfservice.shared.usesLegacySmartTransportFor
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.data.grade.GradeSyncFailure
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusFailure
@@ -211,7 +210,7 @@ internal fun CompactAppTopBar(
     // WindowInsets.statusBars 在 iOS 上恢复为真实值，顶栏统一应用状态栏（含 Android 小窗标题栏）内边距。
     // 内容行固定高度：大标题与右侧「已同步」胶囊垂直居中同一条线，各 tab 一致。
     val topBarContentHeight = if (dense) 40.dp else 52.dp
-    Surface(color = MaterialTheme.colorScheme.background) {
+    Surface(color = MaterialTheme.colorScheme.pageCanvas) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -221,21 +220,13 @@ internal fun CompactAppTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 二级页返回箭头；一级 tab（首页/作业/更多…）无返回，标题左缘固定。
+            // 非 iOS 壳层：圆形类液态玻璃圆钮（视觉 36.dp / 触区 ≥ 48.dp），自绘左箭头。
             if (onBack != null) {
-                Surface(
+                ChromeCircleButton(
                     onClick = onBack,
-                    color = Color.Transparent,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.size(topBarContentHeight),
+                    contentDescription = "返回",
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .semantics { contentDescription = "返回" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BackChevron()
-                    }
+                    BackChevron()
                 }
                 Spacer(modifier = Modifier.width(2.dp))
             }
@@ -324,9 +315,10 @@ internal fun TopBarBusyStatusCapsule(
     val modifier = Modifier.semantics {
         contentDescription = "$text，点按查看同步详情"
     }
+    val capsuleColor = MaterialTheme.colorScheme.controlSurface
     if (onClick == null) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.55f),
+            color = capsuleColor,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             shape = RoundedCornerShape(999.dp),
             modifier = modifier,
@@ -334,11 +326,10 @@ internal fun TopBarBusyStatusCapsule(
         )
     } else {
         Surface(
-            onClick = onClick,
-            color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.55f),
+            color = capsuleColor,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             shape = RoundedCornerShape(999.dp),
-            modifier = modifier,
+            modifier = modifier.expressiveClick(RoundedCornerShape(999.dp), onClick),
             content = content,
         )
     }
@@ -355,15 +346,7 @@ internal fun TopBarStatusCircle(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
     }
-    val modifier = Modifier
-        .size(32.dp)
-        .semantics {
-            contentDescription = if (enabled) {
-                "$text，点按查看同步详情"
-            } else {
-                text
-            }
-        }
+    val description = if (enabled) "$text，点按查看同步详情" else text
     val content: @Composable () -> Unit = {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (text == "已同步") {
@@ -383,20 +366,9 @@ internal fun TopBarStatusCircle(
         }
     }
     if (enabled && onClick != null) {
-        Surface(
-            onClick = onClick,
-            color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.68f),
-            shape = CircleShape,
-            modifier = modifier,
-            content = content,
-        )
+        ChromeCircleButton(onClick = onClick, contentDescription = description) { content() }
     } else {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.30f),
-            shape = CircleShape,
-            modifier = modifier,
-            content = content,
-        )
+        ChromeCircleButton(onClick = {}, enabled = false, contentDescription = description) { content() }
     }
 }
 
@@ -405,13 +377,7 @@ internal fun TopBarRefreshCircle(
     onClick: () -> Unit,
     enabled: Boolean,
 ) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(if (enabled) 0.68f else 0.30f),
-        shape = CircleShape,
-        modifier = Modifier.size(32.dp).semantics { contentDescription = "刷新" },
-    ) {
+    ChromeCircleButton(onClick = onClick, enabled = enabled, contentDescription = "刷新") {
         TopBarRefreshIcon(
             modifier = Modifier.size(16.dp),
             tint = if (enabled) {
@@ -426,16 +392,8 @@ internal fun TopBarRefreshCircle(
 /** Compose 顶栏上的搜索入口：圆形按钮，和刷新钮同一排；打开后整条顶栏换成搜索视图。 */
 @Composable
 internal fun TopBarSearchCircle(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.68f),
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        shape = CircleShape,
-        modifier = Modifier.size(32.dp).semantics { contentDescription = "搜索" },
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            TopBarSearchIcon(modifier = Modifier.size(16.dp))
-        }
+    ChromeCircleButton(onClick = onClick, contentDescription = "搜索") {
+        TopBarSearchIcon(modifier = Modifier.size(16.dp))
     }
 }
 
@@ -579,12 +537,18 @@ internal fun HomeSyncDetailRow(item: HomeSyncItem, onEnterCaptcha: (() -> Unit)?
 
 @Composable
 internal fun TopBarCalendarAction(label: String, onClick: () -> Unit) {
+    if (label == "今") {
+        ChromeCircleButton(onClick, contentDescription = "回到今天") {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        }
+        return
+    }
+    val shape = RoundedCornerShape(999.dp)
     Surface(
-        onClick = onClick,
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.semantics { contentDescription = label },
+        shape = shape,
+        modifier = Modifier.semantics { contentDescription = label }.expressiveClick(shape, onClick),
     ) {
         Text(
             label,
@@ -701,11 +665,11 @@ internal fun TopBarSyncedIcon(
     }
 }
 
-/** 返回箭头：与 MoreEntryChevron 同风格的 Canvas 左尖括号，不引入图标库。 */
+/** 返回箭头：与 MoreEntryChevron 同风格的 Canvas 左箭头，不引入图标库。 */
 @Composable
 internal fun BackChevron() {
     val color = MaterialTheme.colorScheme.primary
-    Canvas(modifier = Modifier.size(10.dp, 16.dp)) {
+    Canvas(modifier = Modifier.size(12.dp, 18.dp)) {
         val strokeWidth = 2.dp.toPx()
         val mid = size.height / 2
         drawLine(

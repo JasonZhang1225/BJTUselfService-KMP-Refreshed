@@ -1,5 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +32,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.CampusAccountEntry
 import team.bjtuss.bjtuselfservice.shared.feature.home.CampusAccountEntryDialog
 import team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabModel
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 
 @Composable
 internal fun MoreWorkspace(
@@ -144,11 +148,12 @@ private fun ApplicationTileCard(entry: ApplicationTile, modifier: Modifier) {
         SpecialTileIcon.AGENT -> MaterialTheme.colorScheme.primary
         null -> applicationIconColor(requireNotNull(entry.section))
     }
+    val shape = RoundedCornerShape(ExpressiveCorners.group)
     Surface(
-        onClick = entry.onClick,
-        modifier = modifier.heightIn(min = 104.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier.heightIn(min = 104.dp)
+            .expressiveClick(shape, entry.onClick, pressSize = ExpressivePressSize.CONTROL),
+        shape = shape,
+        color = MaterialTheme.colorScheme.contentCard,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(

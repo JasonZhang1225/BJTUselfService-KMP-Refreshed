@@ -1,5 +1,12 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
+import androidx.compose.ui.semantics.selected as selectedState
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -26,7 +33,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -47,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
 import kotlin.math.roundToInt
@@ -96,7 +103,7 @@ internal fun AssignmentCard(
     submitted: Boolean,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    selected: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val store = LocalAssignmentCompletionStore.current
@@ -114,46 +121,59 @@ internal fun AssignmentCard(
     var menuAnchor by remember { mutableStateOf(Offset.Zero) }
     val dim by animateFloatAsState(if (ignored) 0.62f else 1f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))
 
+    val colors = MaterialTheme.colorScheme
+    val paleSelection = colors.primary.copy(alpha = 0.07f).compositeOver(colors.contentCard)
+    val interactions = remember { MutableInteractionSource() }
     val card: @Composable () -> Unit = {
-        ElevatedCard(
-            modifier = modifier.fillMaxWidth(),
-            shape = AssignmentCardShape,
-            colors = CardDefaults.elevatedCardColors(containerColor = containerColor),
-        ) {
-            Box {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .then(if (key == null) Modifier else Modifier.assignmentMenuTrigger(
-                            onPress = { menuAnchor = it },
-                            onSecondaryClick = { menuOpen = true },
-                        ))
-                        .combinedClickable(
-                            onClick = onOpen,
-                            onLongClickLabel = if (key != null) "更多操作" else null,
-                            onLongClick = if (key != null) {
-                                { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menuOpen = true }
-                            } else null,
-                        )
-                        .semantics {
-                            if (ignored) stateDescription = "已忽略"
-                            if (key != null) customActions = listOf(CustomAccessibilityAction(actionLabel) { toggle(); canToggle })
-                        }
-                        .padding(15.dp)
-                        // 只调淡内容，卡片底色保持不透明，左滑的背景不会从卡片后面透出来。
-                        .alpha(dim),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                    content = content,
+        Box(
+            modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .then(if (key == null) Modifier else Modifier.assignmentMenuTrigger(
+                    onPress = { menuAnchor = it },
+                    onSecondaryClick = { menuOpen = true },
+                ))
+                .combinedClickable(
+                    interactionSource = interactions,
+                    indication = null,
+                    onClick = onOpen,
+                    onLongClickLabel = if (key != null) "更多操作" else null,
+                    onLongClick = if (key != null) {
+                        { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menuOpen = true }
+                    } else null,
                 )
-                if (key != null) {
-                    // 零尺寸锚点放在按下的位置，菜单从手指/指针处出现，而不是卡片左下角。
-                    Box(Modifier.offset { IntOffset(menuAnchor.x.roundToInt(), menuAnchor.y.roundToInt()) }.size(0.dp)) {
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(actionLabel) },
-                                enabled = canToggle,
-                                onClick = { menuOpen = false; toggle() },
-                            )
-                        }
+                .semantics {
+                    selectedState = selected
+                    if (ignored) stateDescription = "已忽略"
+                    if (key != null) customActions = listOf(CustomAccessibilityAction(actionLabel) { toggle(); canToggle })
+                },
+        ) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .expressivePress(interactions, AssignmentCardShape, ExpressivePressSize.ROW)
+                    .background(if (selected) paleSelection else colors.contentCard, AssignmentCardShape),
+            ) {
+                if (selected) {
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = 5.dp).size(3.dp, 18.dp)
+                        .background(colors.primary, RoundedCornerShape(percent = 50)))
+                }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalContentColor provides colors.onSurface,
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(15.dp).alpha(dim),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        content = content,
+                    )
+                }
+            }
+            if (key != null) {
+                // Use the press location as the anchor for both the pointer and long-press menu.
+                Box(Modifier.offset { IntOffset(menuAnchor.x.roundToInt(), menuAnchor.y.roundToInt()) }.size(0.dp)) {
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(actionLabel) },
+                            enabled = canToggle,
+                            onClick = { menuOpen = false; toggle() },
+                        )
                     }
                 }
             }
@@ -233,7 +253,7 @@ private fun SwipeToIgnore(
 /** 卡片头部替换“未提交”的灰色状态胶囊。 */
 @Composable
 internal fun AssignmentIgnoredBadge() {
-    Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+    Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.controlSurface,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
         Text("已忽略", Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)

@@ -1,5 +1,16 @@
 package team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.common.LocalExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 import androidx.compose.animation.AnimatedVisibility
@@ -28,15 +39,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -152,6 +160,7 @@ fun ClassroomOccupancyWorkspace(
         ) {
             OccupancyBuildingList(
                 buildings = state.buildings,
+                selected = state.selectedBuilding,
                 showListHeading = true,
                 onSelect = { building -> model.selectBuilding(building) },
                 modifier = Modifier.weight(0.32f).fillMaxHeight(),
@@ -228,6 +237,7 @@ fun ClassroomOccupancyBuildingWorkspace(
 @Composable
 private fun OccupancyBuildingList(
     buildings: List<OccupancyBuilding>,
+    selected: OccupancyBuilding? = null,
     showListHeading: Boolean,
     onSelect: (OccupancyBuilding) -> Unit,
     modifier: Modifier,
@@ -248,7 +258,7 @@ private fun OccupancyBuildingList(
             top = 8.dp + topClearance,
             bottom = 16.dp + LocalBottomBarClearance.current,
         ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.Top,
     ) {
         if (showListHeading) {
             item(key = "list-heading") {
@@ -260,47 +270,24 @@ private fun OccupancyBuildingList(
                 )
             }
         }
-        item(key = "building-list") {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+        itemsIndexed(buildings, key = { _, building -> building.id }) { index, building ->
+            GroupedCardRow(
+                position = groupedCardPosition(index, buildings.size),
+                modifier = Modifier.padding(bottom = 2.dp),
+                selected = building == selected,
+                primarySelection = true,
+                onClick = { onSelect(building) },
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    buildings.forEachIndexed { index, building ->
-                        Surface(
-                            onClick = { onSelect(building) },
-                            color = Color.Transparent,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    building.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (building.name in CLASSROOM_BUILDINGS) {
-                                    PeopleTag(onClick = { onSelect(building) })
-                                    Spacer(Modifier.width(12.dp))
-                                }
-                                OccupancyEntryChevron()
-                            }
-                        }
-                        if (index < buildings.lastIndex) {
-                            Spacer(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp)
-                                    .height(0.5.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.accessibleAlpha(0.55f)),
-                            )
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(building.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    if (building.name in CLASSROOM_BUILDINGS) {
+                        PeopleTag(onClick = { onSelect(building) })
+                        Spacer(Modifier.width(12.dp))
                     }
+                    OccupancyEntryChevron()
                 }
             }
         }
@@ -361,28 +348,34 @@ private fun OccupancyDetail(
     emptyHint: String,
     modifier: Modifier,
 ) {
-    var showWeekPicker by remember { mutableStateOf(false) }
-    // 弹层选周必须挂这个 scope：弹层 dismiss 会销毁弹层自己的 scope，否则 selectWeek 被取消 → 「同步中」卡死。
-    val hostScope = rememberCoroutineScope()
-    val selected = state.selectedBuilding
-    if (selected == null) {
-        Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(emptyMessage, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    emptyHint,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+    if (showBuildingHeader) {
+        ExpressiveDetailPane(modifier) {
+            if (state.selectedBuilding == null) {
+                ExpressiveEmptyStateCard(emptyMessage, emptyHint, DetailPaneIcon.CLASSROOM)
+            } else {
+                OccupancyDetailContent(state, model, onRefresh, true, Modifier.fillMaxSize())
             }
         }
-        return
+    } else {
+        if (state.selectedBuilding == null) {
+            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(emptyMessage) }
+        } else {
+            OccupancyDetailContent(state, model, onRefresh, false, modifier)
+        }
     }
+}
 
+@Composable
+private fun OccupancyDetailContent(
+    state: ClassroomOccupancyUiState,
+    model: ClassroomOccupancyScreenModel,
+    onRefresh: () -> Unit,
+    showBuildingHeader: Boolean,
+    modifier: Modifier,
+) {
+    val selected = state.selectedBuilding ?: return
+    var showWeekPicker by remember { mutableStateOf(false) }
+    val hostScope = rememberCoroutineScope()
     LaunchedEffect(selected.id) { model.refreshPeople() }
     val nowLocal = rememberOccupancyNow()
     val selectedSchoolDate = model.weekDateOf(state.selectedWeek)?.startDate
@@ -520,12 +513,13 @@ private fun OccupancyDetail(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.weight(1f, fill = true).desktopTouchScroll(listState),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                             contentPadding = PaddingValues(bottom = 8.dp + LocalBottomBarClearance.current),
                         ) {
-                            items(query.rooms, key = ClassroomOccupancy::room) { room ->
+                            itemsIndexed(query.rooms, key = { _, room -> room.room }) { index, room ->
                                 ClassroomOccupancyCard(
                                     room = room, weekday = state.selectedWeekday,
+                                    position = groupedCardPosition(index, query.rooms.size),
                                     schoolDate = selectedSchoolDate,
                                     currentPeriod = currentPeriod,
                                     people = matchingRoomPeople(room.room, state.people),
@@ -837,8 +831,8 @@ private fun NonTeachingOccupancyState(
 ) {
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.48f),
-        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.contentCard,
+        shape = RoundedCornerShape(ExpressiveCorners.group),
     ) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -871,7 +865,7 @@ private fun OccupancyCompactDaySelector(
 ) {
     val labels = listOf("一", "二", "三", "四", "五", "六", "日")
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.48f),
+        color = MaterialTheme.colorScheme.controlSurface,
         shape = RoundedCornerShape(14.dp),
     ) {
         Row(
@@ -1008,9 +1002,9 @@ private fun occupancyCellColors(kind: OccupancyKind): Pair<Color, Color> = when 
     OccupancyKind.EXPERIMENT ->
         MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
     OccupancyKind.OTHER ->
-        MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialTheme.colorScheme.controlSurface to MaterialTheme.colorScheme.onSurfaceVariant
     OccupancyKind.UNKNOWN ->
-        MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.6f) to
+        MaterialTheme.colorScheme.nestedSurface to
             MaterialTheme.colorScheme.onSurfaceVariant
 }
 
@@ -1025,13 +1019,11 @@ internal fun ClassroomOccupancyCard(
     currentPeriod: Int? = null,
     onRefreshPeople: () -> Unit = {},
     schoolDate: LocalDate = team.bjtuss.bjtuselfservice.shared.domain.time.schoolNow().date,
+    position: GroupedCardPosition = GroupedCardPosition.SINGLE,
 ) {
-    ElevatedCard(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        modifier = Modifier.fillMaxWidth(),
+    GroupedCardRow(
+        position = position,
+        color = if (LocalExpressiveDetailPane.current) MaterialTheme.colorScheme.nestedSurface else MaterialTheme.colorScheme.contentCard,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),

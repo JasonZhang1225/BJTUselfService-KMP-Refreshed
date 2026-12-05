@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,7 +41,7 @@ import kotlin.test.assertTrue
 
 /**
  * 合成图检查（不含任何个人信息）：每组色卡的浅色 / 深色 / 纯黑色板，以及外观页在几种状态下的样子。
- * 输出到忽略目录 `.artifacts/wave5-appearance/`。
+ * 输出到忽略目录 `.artifacts/wave-a/rendered/`。
  */
 class MonetPaletteRenderTest {
     @Test fun rendersEveryPaletteSheet() {
@@ -56,6 +59,7 @@ class MonetPaletteRenderTest {
         }
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test fun rendersAppearanceScreenVariants() {
         SwingUtilities.invokeAndWait {
             data class Variant(
@@ -63,9 +67,13 @@ class MonetPaletteRenderTest {
                 val preferences: AppPreferences,
                 val wallpaper: Boolean,
                 val fontScale: Float,
+                val width: Int = 780,
+                val height: Int = 1688,
             )
             val variants = listOf(
                 Variant("page-light-brand", AppPreferences(paletteId = "bjtublue", theme = "Light"), false, 1f),
+                Variant("page-light-sunrise", AppPreferences(paletteId = "sunrise", theme = "Light"), false, 1f),
+                Variant("page-light-wide", AppPreferences(paletteId = "lagoon", theme = "Light"), false, 1f, 1840, 1280),
                 Variant("page-light-rose", AppPreferences(paletteId = "sangiorgio", theme = "Light"), false, 1f),
                 Variant("page-dark-waterlily", AppPreferences(paletteId = "waterlily", theme = "Dark"), false, 1f),
                 Variant(
@@ -83,9 +91,12 @@ class MonetPaletteRenderTest {
                 ),
             )
             variants.forEach { variant ->
-                val bytes = render(width = 780, height = 1500, fontScale = variant.fontScale) {
-                    MaterialTheme(colorScheme = MonetPalettes.brand.light) {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                val bytes = render(width = variant.width, height = variant.height, fontScale = variant.fontScale) {
+                    val dark = ThemeMode.fromSetting(variant.preferences.theme).isDark(false)
+                    val scheme = MonetPalettes.byId(variant.preferences.paletteId)
+                        ?.scheme(dark, variant.preferences.pureBlack) ?: MonetPalettes.brand.light
+                    MaterialExpressiveTheme(colorScheme = scheme, shapes = expressiveShapes, typography = expressiveTypography) {
+                        Surface(Modifier.fillMaxSize(), color = scheme.background, contentColor = scheme.onBackground) {
                             AppearanceScreen(
                                 model = model(variant.preferences),
                                 wallpaperColorAvailable = variant.wallpaper,
@@ -129,7 +140,7 @@ class MonetPaletteRenderTest {
     }
 
     private fun write(name: String, bytes: ByteArray) {
-        val output = File("../../.artifacts/wave5-appearance/$name")
+        val output = File("../../.artifacts/wave-a/rendered/$name")
         output.parentFile.mkdirs()
         output.writeBytes(bytes)
         assertTrue(bytes.size > 1000, "$name 渲染结果为空")

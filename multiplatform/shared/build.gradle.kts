@@ -106,6 +106,7 @@ kotlin {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
+            implementation("androidx.graphics:graphics-shapes:1.1.0")
             implementation(libs.compose.ui)
             implementation(libs.compose.resources)
             implementation(libs.navigation3.ui)

@@ -130,7 +130,8 @@ fun calculateGradeInfo(grades: List<Grade>): GradeInfoResult {
     )
 }
 
-private fun formatOneDecimal(value: Double): String {
+/** 一位小数（half-up），成绩页锚点与汇总胶囊共用。 */
+internal fun formatOneDecimal(value: Double): String {
     // 成绩是非负值；显式使用 half-up，保持 Java String.format("%.1f") 的显示结果。
     val rounded = floor(value * 10.0 + 0.5) / 10.0
     val text = rounded.toString()

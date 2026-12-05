@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.time.Clock
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline
@@ -219,7 +220,7 @@ private fun ManualAssignmentTextField(
 @Composable
 internal fun ManualAssignmentCard(item: ManualAssignment, onOpen: () -> Unit, selected: Boolean = false) {
     AssignmentCard(item.completionKey(), item.title, submitted = false, onOpen = onOpen,
-        containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        selected = selected,
     ) {
         AssignmentCardHeader(
             course = item.courseName,

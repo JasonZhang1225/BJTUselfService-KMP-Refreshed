@@ -1,7 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 
 /**
  * 平台默认色板（不含用户选择的色卡；色卡叠加见 `feature/theme/ThemeResolution.kt`）。
@@ -32,4 +34,10 @@ internal expect fun publishPlatformHostBackground(
     paletteId: String?,
     increasedContrast: Boolean,
     pureBlack: Boolean = false,
+    darkThemeOverride: Boolean? = null,
+    paletteVariant: MonetVariant = MonetVariant.STANDARD,
 )
+
+/** Keep platform system controls readable over the resolved root canvas. */
+@Composable
+internal expect fun ApplyPlatformSystemBarAppearance(background: Color)

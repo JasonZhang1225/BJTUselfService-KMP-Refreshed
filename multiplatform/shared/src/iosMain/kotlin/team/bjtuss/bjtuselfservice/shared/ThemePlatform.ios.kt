@@ -1,10 +1,12 @@
 package team.bjtuss.bjtuselfservice.shared
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetPalettes
-import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSchemeFor
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
+import team.bjtuss.bjtuselfservice.shared.feature.theme.resolvePaletteScheme
 
 /** 平台默认 = 「交大蓝」色卡；逐值相同，选中第一组色卡与不选色卡看不出差别。 */
 private val LightColors: ColorScheme get() = MonetPalettes.brand.light
@@ -36,13 +38,14 @@ internal actual fun platformColorScheme(
     dynamicColorEnabled: Boolean,
     increasedContrast: Boolean,
 ): ColorScheme {
-    // iOS 无 Material You 动态取色；开关忽略，仅品牌色 + 高对比。
-    return when {
-        darkTheme && increasedContrast -> HighContrastDarkColors
-        darkTheme -> DarkColors
-        increasedContrast -> HighContrastLightColors
-        else -> LightColors
-    }
+    return iosPlatformScheme(darkTheme, increasedContrast)
+}
+
+private fun iosPlatformScheme(darkTheme: Boolean, increasedContrast: Boolean): ColorScheme = when {
+    darkTheme && increasedContrast -> HighContrastDarkColors
+    darkTheme -> DarkColors
+    increasedContrast -> HighContrastLightColors
+    else -> LightColors
 }
 
 actual fun platformSupportsDynamicColor(): Boolean = false
@@ -51,15 +54,17 @@ internal actual fun publishPlatformHostBackground(
     paletteId: String?,
     increasedContrast: Boolean,
     pureBlack: Boolean,
+    darkThemeOverride: Boolean?,
+    paletteVariant: MonetVariant,
 ) {
-    val light: Color
-    val dark: Color
-    if (increasedContrast) {
-        light = HighContrastLightColors.background
-        dark = HighContrastDarkColors.background
-    } else {
-        light = (monetSchemeFor(paletteId, darkTheme = false) ?: LightColors).background
-        dark = (monetSchemeFor(paletteId, darkTheme = true, pureBlack = pureBlack) ?: DarkColors).background
-    }
-    IosHostBackground.publish(light = light, dark = dark)
+    fun background(dark: Boolean) = resolvePaletteScheme(
+        iosPlatformScheme(dark, increasedContrast), paletteId, dark, increasedContrast, pureBlack,
+        paletteVariant = paletteVariant,
+    ).pageCanvas
+    IosHostBackground.publish(
+        light = background(false), dark = background(true), darkThemeOverride = darkThemeOverride,
+    )
 }
+
+@Composable
+internal actual fun ApplyPlatformSystemBarAppearance(background: Color) = Unit

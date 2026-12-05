@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -8,6 +9,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Surface
@@ -27,6 +30,9 @@ import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStoreHandle
 import team.bjtuss.bjtuselfservice.shared.feature.shell.NativeHostState
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
+import team.bjtuss.bjtuselfservice.shared.feature.theme.expressiveShapes
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
+import team.bjtuss.bjtuselfservice.shared.feature.theme.expressiveTypography
 import team.bjtuss.bjtuselfservice.shared.feature.theme.resolveColorScheme
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalNativeSheetPresenter
@@ -89,7 +95,8 @@ fun App(
         mutableStateOf(runCatching(cacheStore::prepareRedesignPreferences).getOrDefault(AppPreferences(bottomNavigationItems = emptyList())))
     }
     // 主题模式（跟随系统 / 浅色 / 深色）与纯黑都来自偏好；Android 可按 preferences.dynamicColor 启用 Material You 动态取色。
-    val useDarkTheme = ThemeMode.fromSetting(appPreferences.theme).isDark(isSystemInDarkTheme())
+    val themeMode = ThemeMode.fromSetting(appPreferences.theme)
+    val useDarkTheme = themeMode.isDark(isSystemInDarkTheme())
     val onPreferencesChanged: (AppPreferences) -> Boolean = { updated ->
         runCatching { cacheStore.savePreferences(updated) }.isSuccess.also { saved ->
             if (saved) appPreferences = updated
@@ -100,10 +107,12 @@ fun App(
         useDarkTheme = useDarkTheme,
         dynamicColorEnabled = appPreferences.dynamicColor,
         paletteId = appPreferences.paletteId,
+        paletteVariant = appPreferences.paletteVariant,
         pureBlack = appPreferences.pureBlack,
+        themeMode = themeMode,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.pageCanvas) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().then(
                     if (currentPlatform().family == PlatformFamily.IOS) {
                         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -162,14 +171,17 @@ fun AuthenticatedDestinationApp(
     val hostState = nativeHostState ?: remember { NativeHostState() }
     // 跟设置页开关同一 StateFlow，切换动态取色时原生二级页也会立刻换色。
     val settingsState by session.settingsModel.state.collectAsState()
+    val themeMode = ThemeMode.fromSetting(settingsState.preferences.theme)
     PlatformAppTheme(
-        useDarkTheme = ThemeMode.fromSetting(settingsState.preferences.theme).isDark(isSystemInDarkTheme()),
+        useDarkTheme = themeMode.isDark(isSystemInDarkTheme()),
         dynamicColorEnabled = settingsState.preferences.dynamicColor,
         paletteId = settingsState.preferences.paletteId,
+        paletteVariant = settingsState.preferences.paletteVariant,
         pureBlack = settingsState.preferences.pureBlack,
+        themeMode = themeMode,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.pageCanvas) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().then(
                     if (currentPlatform().family == PlatformFamily.IOS && !hostState.systemManagedContentBounds) {
                         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -203,12 +215,15 @@ fun AuthenticatedDestinationApp(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PlatformAppTheme(
     useDarkTheme: Boolean,
     dynamicColorEnabled: Boolean,
     paletteId: String? = null,
     pureBlack: Boolean = false,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    paletteVariant: MonetVariant = MonetVariant.STANDARD,
     content: @Composable (effectiveFontScale: Float) -> Unit,
 ) {
     val systemDensity = LocalDensity.current
@@ -222,17 +237,24 @@ internal fun PlatformAppTheme(
         dynamicColorEnabled = dynamicColorEnabled,
         increasedContrast = increasedContrast,
         pureBlack = pureBlack,
+        paletteVariant = paletteVariant,
     )
+    ApplyPlatformSystemBarAppearance(colorScheme.pageCanvas)
     // iOS 宿主在 Compose 首帧之前先画底色，顶栏玻璃色调也取自它；换色卡后要同步。
-    SideEffect { publishPlatformHostBackground(paletteId, increasedContrast, pureBlack) }
+    SideEffect {
+        val darkOverride = useDarkTheme.takeUnless { themeMode == ThemeMode.SYSTEM }
+        publishPlatformHostBackground(paletteId, increasedContrast, pureBlack, darkOverride, paletteVariant)
+    }
     CompositionLocalProvider(
         LocalDensity provides Density(systemDensity.density, effectiveFontScale),
         LocalReduceMotion provides reduceMotion,
         LocalReduceTransparency provides reduceTransparency,
     ) {
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
-            motionScheme = if (reduceMotion) ReducedMotionScheme else MotionScheme.standard(),
+            motionScheme = if (reduceMotion) ReducedMotionScheme else MotionScheme.expressive(),
+            shapes = expressiveShapes,
+            typography = expressiveTypography,
         ) {
             content(effectiveFontScale)
         }
