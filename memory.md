@@ -1,6 +1,7 @@
 # BJTUselfService 实时工作记忆
 
 > - **当前状态（2026-12-05）**
+> - **当前迭代**：底栏透镜材质与拖动手感补修、教室人数索引 iOS 编译修复纳入 `t3/material-expressive-redesign`，交由新一轮四端打包验证。上一轮 run 47534496410（`55ba62e4`）Android、macOS、Windows 成功，iOS 在 `:shared:compileKotlinIosArm64` 因 `Map.putIfAbsent` 无法解析失败。
 > - **当前开发分支**：`t3/material-expressive-redesign`，已完成 Wave A–E + `fix/library` + 真机反馈补修并提交推送至 `origin`，同时触发 `KMP package` 打包（不含 Release）；`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。
 > - **Wave E + 真机反馈补修（2026-12-05，已提交至本分支）**：
 >   - **FlClash `FloatingHeader` 非 iOS 顶栏渐隐（1:1 移植 `prism_ui/lib/sheet_header.dart` & `scaffold.dart`）**：新增 `FloatingTopBarHeader`（`FloatingHeaderAlpha = 0.9`、`FloatingHeaderFadeSteps = 8`、`Curves.easeInOut`、`FloatingHeaderOverhang = 16.dp` 向下无拦截溢出，`fadeStart = top / (top + toolbarHeight)`，`ReduceTransparency` 退实色）与 `CompactAppTopBar(floatingFade = true)`；`ShellPageScaffold` 仅在非 iOS（Android / macOS / Windows）可滚页启用浮层渐隐，**iOS 原生 UIKit 液态玻璃导航栏完全不动**；同步补齐宽屏分栏页（聚合/普通作业、成绩、考试、教室/教室占用、图书馆加载态、其他功能）的 `LocalTopBarClearance`，防止平板/桌面分栏被顶栏遮挡。
@@ -26,6 +27,11 @@
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
 ## 进行中 / 待处理（详见看板）
+
+- **紧凑底栏透镜补修（待远端打包、真机验收）**：Compose 壳层在透镜抬起时以 `GraphicsLayer` 采样当前页面并局部放大，外框降低底色和阴影强度。透镜抬起时宽高各增 24.dp，再按拖动速度轻微改变比例。位置直接跟随拖动，放手继承横向速度进入弹簧。减少透明度和增强对比度回到实色，减少动效跳过采样与形变。
+  - 验证：Java 21 下 `:shared:desktopTest` 四套定向回归共 25 项通过，含浅色和 OLED 的实时背景采样像素断言，`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`BJTU_ANDROID_ABIS=arm64-v8a,x86_64 :androidApp:assembleDebug` 通过。渲染图在 `.artifacts/wave-e/rendered/bottom-lens-raised-*.png`。
+  - 未验证：Android 手机模拟器 `emulator-5556` 在刷新本线程的 Device 面板连接后仍报 `DEVICE_IN_USE`，未安装探针或目视动画；本机不能构建 iOS，macOS / Windows 桌面实例未启动。
+- **教室人数索引 iOS 编译修复（待远端验证）**：`ClassroomPeople.kt` 用 Kotlin 共享 API 保留首个同名记录，`ClassroomPeopleTest.kt` 覆盖同名记录及房号兜底。`:shared:compileCommonMainKotlinMetadata` 已无 `putIfAbsent` 的诊断，仍有 `ShellPageScaffold.kt` 的四条已知 `navigationevent.compose` 元数据错误。iOS 原生编译由本轮 KMP package 验证。
 
 - **Wave E：真机体验与性能打磨（未提交，全部改动都在本工作树）**
   - 问题 1 首页大卡粘连：`HomeScreen.kt` 的 `gap()` 改为在 `LazyListScope` 构建期逐段取定（`failureGap`/`anchorGap`/`discountGap`/`dueSoonGap`/`changesGap`/`weekGap`/`servicesGap`），首块 0.dp、其后每块 12.dp；`HomeWeekAgendaLayoutTest` 只断言间距行为，间距数值由渲染测试按像素核对。

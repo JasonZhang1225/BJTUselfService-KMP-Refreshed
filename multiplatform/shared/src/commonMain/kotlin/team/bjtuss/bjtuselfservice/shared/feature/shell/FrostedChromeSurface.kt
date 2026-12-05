@@ -23,9 +23,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
@@ -33,6 +35,9 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.withSaveLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,7 +80,7 @@ internal enum class FrostedChromeRole {
     /** 浮动胶囊操作条。 */
     FLOATING_PILL,
 
-    /** 悬浮紧凑底栏：阴影最重。 */
+    /** 悬浮紧凑底栏：透出后方内容，抬起的选中胶囊单独采样。 */
     FLOATING_BAR,
 }
 
@@ -175,8 +180,20 @@ internal fun FrostedChromeSurface(
     val reduceTransparency = LocalReduceTransparency.current
     val increasedContrast = rememberPlatformIncreasedContrast()
     val dark = colors.isDarkSurface
-    val spec = remember(dark, reduceTransparency, increasedContrast) {
-        frostedChromeSpec(dark, reduceTransparency, increasedContrast)
+    val spec = remember(dark, reduceTransparency, increasedContrast, role) {
+        val default = frostedChromeSpec(dark, reduceTransparency, increasedContrast)
+        if (role == FrostedChromeRole.FLOATING_BAR && !default.solid) {
+            default.copy(
+                alpha = if (dark) 0.70f else 0.56f,
+                rimAlpha = if (dark) 0.2f else 0.46f,
+                rimWidth = 1.dp,
+                hairlineAlpha = if (dark) 0.1f else 0.08f,
+                sheenAlpha = if (dark) 0.10f else 0.15f,
+                shadowAlpha = 0.045f,
+            )
+        } else {
+            default
+        }
     }
     val base = if (dark) colors.surfaceContainerHigh else colors.contentCard
     val tint = base.copy(alpha = spec.alpha)
@@ -329,69 +346,68 @@ private fun DrawScope.drawOutsideOnlyShadow(shape: Shape, color: Color) {
     }
 }
 
-/**
- * 液态玻璃透镜：底栏选中项抬起 / 滑动时的那一块（FlClash `LiquidGlassStyle.lens`：
- * `tint` 透明、`rim` 浅色 0.6 / 深色 0.3、`rimWidth` 1.1、`endShade` 0.045、`hairline` 0.42）。
- *
- * 它不画阴影以外的任何内圈：静止时干净通透，抬起时才出现镜面高光与底部暗角。
- * 减少透明度或增强对比度时退成一枚高对比实色胶囊。
- */
-@Composable
-internal fun GlassLensSurface(modifier: Modifier, shape: Shape, lift: Float) {
-    val colors = MaterialTheme.colorScheme
-    val reduceTransparency = LocalReduceTransparency.current
-    val increasedContrast = rememberPlatformIncreasedContrast()
-    val amount = lift.coerceIn(0f, 1f)
-    if (amount <= 0f) return
-    val solid = frostedChromeIsSolid(reduceTransparency, increasedContrast)
-    val dark = colors.isDarkSurface
-    if (solid) {
-        Box(
-            modifier.glassPane(
-                shape = shape,
-                tint = colors.secondaryContainer,
-                rim = null,
-                rimWidth = FrostedChromeHairlineWidth,
-                hairline = colors.outlineVariant,
-                hairlineWidth = 0.75.dp,
-                sheen = null,
-                shadow = null,
-            ),
+/** Sample the live page beneath the raised lens. Foreground labels are drawn separately. */
+internal fun DrawScope.drawDockLens(
+    bounds: Rect,
+    clip: Path,
+    samplePaint: Paint,
+    backdrop: CompactDockBackdrop?,
+    barOrigin: Offset,
+    tint: Color,
+    dark: Boolean,
+    lift: Float,
+) {
+    val radius = CornerRadius(minOf(bounds.height, bounds.width) / 2f)
+    clip.rewind()
+    clip.addRoundRect(RoundRect(bounds, radius))
+    clipPath(clip) {
+        val hasSample = backdrop != null && backdrop.layer.size.width > 0
+        if (hasSample && backdrop != null) {
+            val zoom = 1f + 0.22f * lift
+            val offset = backdrop.origin - barOrigin
+            samplePaint.alpha = lift
+            drawContext.canvas.withSaveLayer(bounds, samplePaint) {
+                withTransform({
+                    scale(zoom, zoom, pivot = bounds.center)
+                    translate(offset.x, offset.y)
+                }) {
+                    drawLayer(backdrop.layer)
+                }
+            }
+        }
+        drawRoundRect(
+            color = tint,
+            topLeft = bounds.topLeft,
+            size = bounds.size,
+            cornerRadius = radius,
+            alpha = when {
+                !hasSample -> 0.14f
+                dark -> 0.66f
+                else -> 0.56f
+            } * lift,
         )
-        return
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (dark) 0.46f else 0.84f),
+                0.36f to Color.White.copy(alpha = 0.07f),
+                0.70f to Color.White.copy(alpha = 0.03f),
+                1f to Color.White.copy(alpha = if (dark) 0.36f else 0.64f),
+                start = bounds.topLeft,
+                end = bounds.bottomRight,
+            ),
+            topLeft = bounds.topLeft,
+            size = bounds.size,
+            cornerRadius = radius,
+            alpha = lift,
+            style = Stroke(2.2.dp.toPx()),
+        )
+        drawRoundRect(
+            color = if (dark) Color.White else Color.Black,
+            topLeft = bounds.topLeft,
+            size = bounds.size,
+            cornerRadius = radius,
+            alpha = 0.13f * lift,
+            style = Stroke(1.34.dp.toPx()),
+        )
     }
-    val tint = if (dark) Color.White.copy(alpha = 0.08f * amount) else Color.White.copy(alpha = 0.14f * amount)
-    val rimPeak = (if (dark) 0.58f else 0.94f) * amount
-    val rimSide = (if (dark) 0.14f else 0.24f) * amount
-    val rimOpposite = (if (dark) 0.42f else 0.72f) * amount
-    // 凸面液态玻璃折射配方（对照 FlClash `LiquidGlassStyle.lens`: bevel=5.5, dispersion=6.5, rim=0.6）：
-    // 1. 外圈偏下柔和浮空阴影（绝不穿透玻璃内部）
-    // 2. 顶部弯曲液面反光 + 底部边缘折射暗角 + 极轻冷暖色散微光
-    // 3. 左上强高光 → 两侧透明折射 → 右下回光的 1.6.dp 凸面斜边亮环 + 0.67.dp 清晰玻璃折边
-    val sheen = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = (if (dark) 0.26f else 0.46f) * amount),
-        0.34f to Color.White.copy(alpha = (if (dark) 0.06f else 0.12f) * amount),
-        0.55f to Color.Transparent,
-        0.86f to Color.Black.copy(alpha = (if (dark) 0.10f else 0.045f) * amount),
-        1f to Color.White.copy(alpha = (if (dark) 0.16f else 0.28f) * amount),
-    )
-    val dispersionRim = Brush.linearGradient(
-        0f to Color(0xFFFFFFFF).copy(alpha = rimPeak),
-        0.22f to Color(0xFFD8F3FF).copy(alpha = rimPeak * 0.62f),
-        0.50f to Color.White.copy(alpha = rimSide),
-        0.78f to Color(0xFFFFE4EE).copy(alpha = rimOpposite * 0.65f),
-        1f to Color.White.copy(alpha = rimOpposite),
-    )
-    Box(
-        modifier.glassPane(
-            shape = shape,
-            tint = tint,
-            rim = dispersionRim,
-            rimWidth = 1.6.dp,
-            hairline = (if (dark) Color.White.copy(alpha = 0.22f * amount) else Color.Black.copy(alpha = 0.16f * amount)),
-            hairlineWidth = 0.67.dp,
-            sheen = sheen,
-            shadow = Color.Black.copy(alpha = (if (dark) 0.30f else 0.15f) * amount),
-        ),
-    )
 }

@@ -3,8 +3,6 @@ package team.bjtuss.bjtuselfservice.shared.feature.shell
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,28 +37,40 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
 import team.bjtuss.bjtuselfservice.shared.feature.common.ElasticPressTokens
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
 import team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast
 import kotlin.math.PI
 import kotlin.math.abs
@@ -109,71 +118,17 @@ internal fun compactBottomBarWidth(available: Dp, count: Int): Dp {
     return minOf(available, CompactBottomBarMaxWidth)
 }
 
-/**
- * 底栏动效参数，逐项对齐 FlClash `plugins/prism_ui/lib/navigation_dock.dart`：
- *
- * - `_pressSpring`(stiffness 311 / ratio 0.593) ——按下的柔润弹力；
- * - `_followSpring`(stiffness 1024 / ratio 0.9) ——透镜跟手滑移；
- * - `_travelSpring`(400ms, bounce 0.15) ——点击切换时透镜的落定；
- * - `_liftSpring`(250ms) ——按下时透镜抬起；
- * - `_jellySpring`(stiffness 100 / ratio 0.4) ——滑动时的果冻拉伸 / 挤压；
- * - `_settleSpring`(500ms, bounce 0.32) ——松手后兜住过冲；
- * - `_pressGrowth`、`_lensGrowth = 8`、`_lensMagnify = 0.16`、`_jellyStretch = 0.2`、`_jellySquash = 0.15`、
- *   `_jellyAspect = 1.4`、`_overdrag = 0.35`。
- */
-internal object FloatingBarTokens {
-    /** `_pressSpring`。 */
-    val press: AnimationSpec<Float> = spring(dampingRatio = 0.593f, stiffness = 311f)
-
-    /** `_followSpring`：跟手但不晃。 */
-    val follow: AnimationSpec<Float> = spring(dampingRatio = 0.9f, stiffness = 1024f)
-
-    /** `_travelSpring`：落定，允许一点点回弹。 */
-    val travel: AnimationSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 320f)
-
-    /** `_liftSpring`：抬起。 */
-    val lift: AnimationSpec<Float> = spring(dampingRatio = 0.92f, stiffness = 620f)
-
-    /** `_jellySpring`。 */
-    val jelly: AnimationSpec<Float> = spring(dampingRatio = 0.4f, stiffness = 100f)
-
-    /** `_settleSpring`：松手兜住过冲。 */
-    val settle: AnimationSpec<Float> = spring(dampingRatio = 0.68f, stiffness = 260f)
-
-    /** `_lensGrowth * 2`：透镜抬起时的最大膨胀（FlClash 为 16.dp，本仓胶囊更矮取 8.dp）。 */
-    val lensGrowth: Dp = 8.dp
-
-    /** `_jellyAspect`。 */
-    const val jellyAspect: Float = 1.4f
-
-    /** `_jellyStretch / _jellySquash` 的合成上限。 */
-    const val jellyStretch: Float = 0.2f
-
-    /** `_overdrag`：拖出边界时透镜的橡胶位移（以「一个入口」为单位）。 */
-    const val overdrag: Float = 0.35f
-
-    /** 一次拖动里每 px 位移折算成多少果冻形变。 */
-    fun jellyOf(deltaX: Float, cellPx: Float): Float {
-        if (cellPx <= 0f) return 0f
-        return (deltaX / cellPx).coerceIn(-0.6f, 0.6f) * jellyStretch
-    }
+private object FloatingBarTokens {
+    val press: AnimationSpec<Float> = spring(dampingRatio = 0.62f, stiffness = 360f)
+    val travel: AnimationSpec<Float> = spring(dampingRatio = 0.83f, stiffness = 420f)
+    val lift: AnimationSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 780f)
+    val settle: AnimationSpec<Float> = spring(dampingRatio = 0.74f, stiffness = 460f)
+    val lensExpansion = 24.dp
+    const val labelMagnification = 0.18f
+    const val overdrag = 0.22f
 }
 
-/**
- * 紧凑底栏：可滑动的液态玻璃胶囊，机制照抄 FlClash `plugins/prism_ui/lib/navigation_dock.dart`。
- *
- * - 外层是可交互的滑动玻璃透镜：按住即膨胀抬起（`_pressSpring` + `_lensGrowth`），
- *   左右拖动时透镜实时跟手滑移（`_followSpring`）、按速度产生果冻拉伸 / 挤压（`_jellySpring`），
- *   拖过边界时按 `_rubberBand(overshoot, _overdrag)` 阻尼收敛；松手按 `_travelSpring` 落定并切 Tab；
- * - 静止时透镜是一枚干净的高透玻璃（顶部镜面高光 + 0.67.dp 折边 + 底部 4.5% 暗角），
- *   不再是扁平紫色块；外层胶囊同样只画外部柔和环境影，阴影绝不透进半透明内部；
- * - 2–3 个入口时胶囊自然收束居中（单入口 ≤ [CompactBottomBarMaxItemExtent]），4 个以上铺满宽度；
- * - 每个入口固定 ≥48.dp 触区，单击仍由 `selectable` 负责（拖拽时消费手势，不会误触）；
- * - 「减少透明度 / 增强对比度」退实色；「减少动态效果」关闭果冻与过冲、直接切换；
- * - 量到的高度包含系统导航栏安全区与悬浮间距，作为壳层唯一的底栏净空来源。
- *
- * iOS 紧凑分支不使用本组件（系统 `UITabBar` 负责），也绝不调用磨砂壳。
- */
+/** The dock and its lifted selection share the same hit targets and bottom clearance. */
 @Composable
 internal fun CompactBottomNavigation(
     section: AppSection,
@@ -181,6 +136,7 @@ internal fun CompactBottomNavigation(
     onSectionSelected: (AppSection) -> Unit,
     modifier: Modifier = Modifier,
     onMeasuredHeight: (Dp) -> Unit = {},
+    backdrop: CompactDockBackdrop? = null,
 ) {
     val density = LocalDensity.current
     val selectedIndex = sections.indexOfFirst { item ->
@@ -207,6 +163,7 @@ internal fun CompactBottomNavigation(
                     selectedIndex = selectedIndex,
                     barWidth = barWidth,
                     contentHeight = CompactBottomBarContentHeight,
+                    backdrop = backdrop,
                     onSelected = { index -> sections.getOrNull(index)?.let(onSectionSelected) },
                 )
             }
@@ -220,199 +177,166 @@ private fun FloatingGlassBar(
     selectedIndex: Int,
     barWidth: Dp,
     contentHeight: Dp,
+    backdrop: CompactDockBackdrop?,
     onSelected: (Int) -> Unit,
 ) {
     val density = LocalDensity.current
     val reduceMotion = LocalReduceMotion.current
-    val reduceTransparency = LocalReduceTransparency.current
-    val increasedContrast = rememberPlatformIncreasedContrast()
-    val solidLens = frostedChromeIsSolid(reduceTransparency, increasedContrast)
+    val solidLens = frostedChromeIsSolid(LocalReduceTransparency.current, rememberPlatformIncreasedContrast())
     val colors = MaterialTheme.colorScheme
+    val dark = colors.isDarkSurface
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     val count = sections.size
     val innerPad = CompactBottomBarInnerPadding
     val innerPadPx = with(density) { innerPad.toPx() }
-    val trackWidth = (barWidth - innerPad * 2).coerceAtLeast(0.dp)
-    val lensHeight = (contentHeight - innerPad * 2).coerceAtLeast(48.dp)
-    val cellWidth = if (count > 0) trackWidth * (1f / count) else trackWidth
-    val cellWidthPx = with(density) { cellWidth.toPx() }
+    val cellWidthPx = with(density) { ((barWidth - innerPad * 2).coerceAtLeast(0.dp) / count).toPx() }
+    val contentHeightPx = with(density) { contentHeight.toPx() }
+    val barWidthPx = with(density) { barWidth.toPx() }
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentOnSelected by rememberUpdatedState(onSelected)
-    val contentHeightPx = with(density) { contentHeight.toPx() }
-    val dockMaxPullXPx = with(density) { 6.dp.toPx() }
-    val dockMaxPullYPx = with(density) { 4.dp.toPx() }
-    // 透镜位置以「入口序号」为单位，动画值只在绘制/布局阶段读，不触发内容重组。
     val position = remember { Animatable(selectedIndex.toFloat()) }
-    val lift = remember { Animatable(0f) }
-    val jelly = remember { Animatable(0f) }
-    // 整个背景底栏本体的 Q 弹膨胀与阻尼偏移（对齐 FlClash `ElasticPress` / `_PressTransform`）。
+    val localLift = remember { Animatable(0f) }
+    val lift = backdrop?.lift ?: localLift
     val dockSwell = remember { Animatable(0f) }
-    val dockPullX = remember { Animatable(0f) }
-    val dockPullY = remember { Animatable(0f) }
+    val stretch = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    var activeIndex by remember { mutableStateOf(selectedIndex) }
-    // 普通点击 / 键盘切换：透镜顺滑移向目标，不再在原地把它压扁成椭圆。
+    var barOrigin by remember { mutableStateOf(Offset.Zero) }
+    var dragPosition by remember { mutableStateOf<Float?>(null) }
+    var previewIndex by remember { mutableStateOf<Int?>(null) }
+
     LaunchedEffect(selectedIndex, reduceMotion) {
-        activeIndex = selectedIndex
         if (reduceMotion) position.snapTo(selectedIndex.toFloat())
-        else position.animateTo(selectedIndex.toFloat(), FloatingBarTokens.travel)
+        else if (previewIndex == null && position.targetValue != selectedIndex.toFloat()) {
+            position.animateTo(selectedIndex.toFloat(), FloatingBarTokens.travel)
+        }
     }
 
     fun positionOf(xPx: Float): Float {
-        if (cellWidthPx <= 0f || count <= 0) return 0f
-        val raw = (xPx - innerPadPx) / cellWidthPx - 0.5f
-        val last = (count - 1).toFloat()
-        return when {
-            raw < 0f -> ElasticPressTokens.rubberBand(raw, FloatingBarTokens.overdrag)
-            raw > last -> last + ElasticPressTokens.rubberBand(raw - last, FloatingBarTokens.overdrag)
-            else -> raw
-        }
+        val fromStart = if (direction > 0f) xPx else barWidthPx - xPx
+        return (fromStart - innerPadPx) / cellWidthPx - 0.5f
     }
 
     fun indexOf(p: Float): Int = p.roundToInt().coerceIn(0, count - 1)
 
-    val gesture = Modifier.pointerInput(count, cellWidthPx, innerPadPx, reduceMotion) {
-        if (count <= 0 || cellWidthPx <= 0f) return@pointerInput
+    val gesture = Modifier.pointerInput(count, cellWidthPx, innerPadPx, direction, reduceMotion, lift) {
+        if (cellWidthPx <= 0f) return@pointerInput
         awaitEachGesture {
-            // Initial 通道：统一接管拖拽与点击，始终读取最新的 currentSelectedIndex / currentOnSelected，
-            // 彻底根治旧闭包导致「拖到最右不切页」和「有时点不动」的问题；selectable 仍保留给读屏与键盘焦点。
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val pressedIndex = indexOf(positionOf(down.position.x))
-            activeIndex = pressedIndex
-            if (reduceMotion) {
-                scope.launch { position.snapTo(pressedIndex.toFloat()) }
-            } else {
+            val displayed = dragPosition ?: position.value
+            val grabbingLens = indexOf(displayed) == pressedIndex
+            val grabPosition = if (grabbingLens) displayed else pressedIndex.toFloat()
+            previewIndex = pressedIndex
+            val pressTravel = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                if (grabbingLens || reduceMotion) position.snapTo(grabPosition)
+                else position.animateTo(grabPosition, FloatingBarTokens.travel)
+            }
+            dragPosition = null
+            if (!reduceMotion) {
                 scope.launch { dockSwell.animateTo(1f, FloatingBarTokens.press) }
                 scope.launch { lift.animateTo(1f, FloatingBarTokens.lift) }
-                scope.launch { position.animateTo(pressedIndex.toFloat(), FloatingBarTokens.travel) }
             }
+            val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
             var dragging = false
-            var releasedCleanly = false
-            var lastX = down.position.x
+            var released = false
             var lastY = down.position.y
+            var releaseSpeed = 0f
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                lastX = change.position.x
                 lastY = change.position.y
                 if (!change.pressed) {
-                    releasedCleanly = true
-                    // 消费抬起事件，由本手势统一触发一次切换，避免既可能被吞又可能双触发。
+                    released = !change.isConsumed
                     change.consume()
                     break
                 }
-                val totalDx = change.position.x - down.position.x
-                val totalDy = change.position.y - down.position.y
-                if (!dragging && abs(totalDx) > viewConfiguration.touchSlop) {
+                val delta = change.position.x - down.position.x
+                if (!dragging && abs(delta) > viewConfiguration.touchSlop) {
                     dragging = true
-                }
-                if (!reduceMotion) {
-                    scope.launch { dockPullX.snapTo(ElasticPressTokens.rubberBand(totalDx * 0.25f, dockMaxPullXPx)) }
-                    scope.launch { dockPullY.snapTo(ElasticPressTokens.rubberBand(totalDy * 0.25f, dockMaxPullYPx)) }
+                    pressTravel.cancel()
                 }
                 if (dragging) {
                     change.consume()
-                    val target = positionOf(change.position.x)
-                    val index = indexOf(target)
-                    if (index != activeIndex) activeIndex = index
-                    if (reduceMotion) {
-                        scope.launch { position.snapTo(target) }
-                    } else {
-                        scope.launch { position.animateTo(target, FloatingBarTokens.follow) }
-                        scope.launch {
-                            jelly.animateTo(
-                                (FloatingBarTokens.jellyOf(change.position.x - change.previousPosition.x, cellWidthPx))
-                                    .coerceIn(-0.035f, 0.035f),
-                                FloatingBarTokens.jelly,
-                            )
+                    velocity.addPosition(change.uptimeMillis, change.position)
+                    releaseSpeed = (velocity.calculateVelocity().x * direction / cellWidthPx).coerceIn(-6f, 6f)
+                    val raw = grabPosition + delta * direction / cellWidthPx
+                    val limit = raw.coerceIn(0f, (count - 1).toFloat())
+                    val target = limit + ElasticPressTokens.rubberBand(raw - limit, FloatingBarTokens.overdrag)
+                    dragPosition = target
+                    previewIndex = indexOf(target)
+                    if (!reduceMotion) {
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            stretch.snapTo((abs(releaseSpeed) / 70f).coerceAtMost(0.065f))
                         }
                     }
                 }
             }
-            val insideVertically = abs(lastY - down.position.y) < contentHeightPx * 1.8f
-            val finalIndex = when {
-                dragging -> indexOf(positionOf(lastX))
-                releasedCleanly && insideVertically -> pressedIndex
-                else -> currentSelectedIndex
+
+            val commit = released && (dragging || abs(lastY - down.position.y) < contentHeightPx * 1.8f)
+            val target = if (commit) previewIndex ?: pressedIndex else currentSelectedIndex
+            previewIndex = null
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                dragPosition?.let { position.snapTo(it) }
+                dragPosition = null
+                if (reduceMotion) position.snapTo(target.toFloat())
+                else position.animateTo(target.toFloat(), FloatingBarTokens.travel, initialVelocity = releaseSpeed)
             }
-            activeIndex = finalIndex
-            if (releasedCleanly && (dragging || insideVertically) && finalIndex != currentSelectedIndex) {
-                currentOnSelected(finalIndex)
-            }
+            if (commit && target != currentSelectedIndex) currentOnSelected(target)
             if (!reduceMotion) {
-                scope.launch {
-                    if (dockSwell.value < 0.55f) {
-                        dockSwell.animateTo(0.88f, androidx.compose.animation.core.tween(48))
-                    }
-                    dockSwell.animateTo(0f, FloatingBarTokens.settle)
-                }
-                scope.launch { dockPullX.animateTo(0f, FloatingBarTokens.settle) }
-                scope.launch { dockPullY.animateTo(0f, FloatingBarTokens.settle) }
+                scope.launch { dockSwell.animateTo(0f, FloatingBarTokens.settle) }
                 scope.launch { lift.animateTo(0f, FloatingBarTokens.settle) }
-                scope.launch { jelly.animateTo(0f, FloatingBarTokens.jelly) }
-                scope.launch {
-                    position.animateTo(finalIndex.toFloat(), FloatingBarTokens.travel)
-                }
-            } else {
-                scope.launch { position.snapTo(finalIndex.toFloat()) }
+                scope.launch { stretch.animateTo(0f, FloatingBarTokens.settle) }
             }
         }
     }
 
+    val platterColor = if (solidLens) colors.secondaryContainer else lerp(colors.controlSurface, colors.secondaryContainer, 0.4f)
     Box(
-        modifier = Modifier
-            .width(barWidth)
-            .height(contentHeight)
-            .graphicsLayer {
-                if (!reduceMotion) {
-                    // 整条背景底栏随按压/拖拽明显 Q 弹膨胀（+4.5%）并轻跟手偏移。
-                    val dockScale = 1f + 0.045f * dockSwell.value
-                    scaleX = dockScale
-                    scaleY = dockScale
-                    translationX = dockPullX.value
-                    translationY = dockPullY.value
-                }
-            },
+        Modifier.width(barWidth).height(contentHeight)
+            .onGloballyPositioned { barOrigin = it.positionInRoot() },
     ) {
-        // 1. 底部胶囊：类液态玻璃，阴影只在外圈；点击与拖动时随整个底栏一起 Q 弹微涨。
         FrostedChromeSurface(
             role = FrostedChromeRole.FLOATING_BAR,
             shape = ExpressiveCorners.capsule,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val swell = if (reduceMotion) 0f else dockSwell.value.coerceIn(0f, 1f)
+                scaleX = 1f + 0.022f * swell
+                scaleY = 1f + 0.042f * swell
+            },
         ) {}
-        // 2. 选中透镜：四周留 4.dp 内距；按住/拖拽时明显膨胀抬起（等比放大至 ~1.24x，肉眼可见越出底栏上下缘，
-        //    复刻 FlClash `_lensGrowth = 8` 每侧 +8.dp 的凸面玻璃泡泡），绝不压扁成椭圆。
-        Box(
-            Modifier
-                .align(Alignment.CenterStart)
-                .width(cellWidth)
-                .height(lensHeight)
-                .graphicsLayer {
-                    translationX = innerPadPx + (position.value + 0.5f) * cellWidthPx - size.width / 2f
-                    val liftValue = lift.value.coerceIn(0f, 1.15f)
-                    val magnify = 1f + 0.24f * liftValue
-                    val vBias = if (reduceMotion) 0f else abs(jelly.value).coerceIn(0f, 0.035f)
-                    scaleX = magnify * (1f + vBias)
-                    scaleY = magnify * (1f - vBias * 0.25f)
-                },
-        ) {
-            // 静止时是一枚干净的二调内衬（选中项必须一眼可辨），按住/拖动时它让位给高透液态玻璃透镜，
-            // 与 FlClash `_Lens` 的 platter 随 lift 淡出、`_GlassLens` 随 lift 亮起是同一套交接。
-            val liftValue = if (reduceMotion) 0f else lift.value.coerceIn(0f, 1f)
-            Box(
-                Modifier.fillMaxSize().background(
-                    colors.secondaryContainer.copy(alpha = 0.92f * (1f - liftValue)),
-                    ExpressiveCorners.capsule,
-                ),
-            )
-            if (!solidLens) {
-                GlassLensSurface(
-                    modifier = Modifier.fillMaxSize(),
-                    shape = ExpressiveCorners.capsule,
-                    lift = liftValue,
+
+        Box(Modifier.fillMaxSize().drawWithCache {
+            val clip = Path()
+            val samplePaint = Paint()
+            val lensHeight = (size.height - innerPadPx * 2).coerceAtLeast(0f)
+            val growth = FloatingBarTokens.lensExpansion.toPx()
+            onDrawBehind {
+                val amount = if (reduceMotion) 0f else lift.value.coerceIn(0f, 1f)
+                val deformation = stretch.value * amount
+                val width = (cellWidthPx + growth * amount) * (1f + deformation)
+                val height = (lensHeight + growth * amount) * (1f - deformation)
+                val slotCenter = innerPadPx + (0.5f + (dragPosition ?: position.value)) * cellWidthPx
+                val centerX = if (direction > 0f) slotCenter else size.width - slotCenter
+                val bounds = Rect(
+                    centerX - width / 2f,
+                    center.y - height / 2f,
+                    centerX + width / 2f,
+                    center.y + height / 2f,
                 )
+                val radius = CornerRadius(minOf(width, height) / 2f)
+                drawRoundRect(
+                    color = platterColor,
+                    topLeft = bounds.topLeft,
+                    size = bounds.size,
+                    cornerRadius = radius,
+                    alpha = if (solidLens) 1f else 0.78f * (1f - amount),
+                )
+                if (!solidLens && amount > 0f) {
+                    drawDockLens(bounds, clip, samplePaint, backdrop, barOrigin, colors.contentCard, dark, amount)
+                }
             }
-        }
-        // 3. 入口：水平内缩 4.dp 与透镜轨道严格对齐；玻璃透镜滑过时图标与文字同步轻微光学放大（_lensMagnify）。
+        })
+
         Row(
             Modifier.fillMaxSize().then(gesture).padding(horizontal = innerPad),
             verticalAlignment = Alignment.CenterVertically,
@@ -421,11 +345,10 @@ private fun FloatingGlassBar(
                 CompactBottomBarItem(
                     item = item,
                     index = index,
-                    position = position,
+                    position = { dragPosition ?: position.value },
                     lift = lift,
                     reduceMotion = reduceMotion,
-                    selected = index == activeIndex,
-                    enabled = true,
+                    selected = index == (previewIndex ?: selectedIndex),
                     solidLens = solidLens,
                     onClick = { currentOnSelected(index) },
                 )
@@ -438,29 +361,22 @@ private fun FloatingGlassBar(
 private fun RowScope.CompactBottomBarItem(
     item: AppSection,
     index: Int,
-    position: Animatable<Float, *>,
+    position: () -> Float,
     lift: Animatable<Float, *>,
     reduceMotion: Boolean,
     selected: Boolean,
-    enabled: Boolean,
     solidLens: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    val ink = when {
-        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
-        selected && solidLens -> colors.onSecondaryContainer
-        selected -> colors.onSurface
-        else -> colors.onSurfaceVariant
-    }
+    val ink = if (selected && solidLens) colors.onSecondaryContainer else colors.onSurface
     Box(
         modifier = Modifier.weight(1f).fillMaxHeight()
             .selectable(
                 selected = selected,
                 interactionSource = interaction,
                 indication = null,
-                enabled = enabled,
                 role = Role.Tab,
                 onClick = onClick,
             ),
@@ -471,8 +387,8 @@ private fun RowScope.CompactBottomBarItem(
                 .fillMaxWidth()
                 .graphicsLayer {
                     if (!reduceMotion) {
-                        val proximity = (1f - abs(position.value - index)).coerceIn(0f, 1f)
-                        val lensScale = 1f + 0.14f * lift.value.coerceIn(0f, 1f) * proximity
+                        val proximity = (1f - abs(position() - index)).coerceIn(0f, 1f)
+                        val lensScale = 1f + FloatingBarTokens.labelMagnification * lift.value.coerceIn(0f, 1f) * proximity
                         scaleX = lensScale
                         scaleY = lensScale
                     }

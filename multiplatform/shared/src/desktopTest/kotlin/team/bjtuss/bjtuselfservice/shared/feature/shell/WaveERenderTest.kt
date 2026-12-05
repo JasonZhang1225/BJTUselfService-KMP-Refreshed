@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -553,6 +555,56 @@ class WaveERenderTest {
     }
 
     // ----------------------------------------- 5 · 教室占用 / 教室人数
+    @Test fun liftedBottomLensMovesLivePagePixelsAndExtendsAboveTheDock() = SwingUtilities.invokeAndWait {
+        val tabs = listOf(AppSection.HOME, AppSection.GRADES, AppSection.MORE)
+        for (variant in variants) {
+            val scene = ImageComposeScene(390, 260, Density(1f), coroutineContext = Dispatchers.Unconfined) {
+                PlatformAppTheme(variant.dark, false, variant.paletteId, pureBlack = variant.pureBlack) {
+                    val backdrop = rememberCompactDockBackdrop()
+                    Box(Modifier.fillMaxSize()) {
+                        Canvas(Modifier.fillMaxSize().captureCompactDockBackdrop(backdrop)) {
+                            drawRect(Color(0xFFA75940))
+                            drawRect(Color(0xFF145ACC), Offset(213f, 180f), Size(4f, 80f))
+                        }
+                        CompactBottomNavigation(
+                            section = AppSection.GRADES,
+                            sections = tabs,
+                            onSectionSelected = {},
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            backdrop = backdrop,
+                        )
+                    }
+                }
+            }
+            try {
+                var time = 1_000_000_000L
+                fun renderFrame(): BufferedImage {
+                    val frame = scene.render(time).use { it.encodeToData(EncodedImageFormat.PNG)!!.bytes }
+                    time += 16_000_000L
+                    return ImageIO.read(frame.inputStream())
+                }
+                fun blueBias(argb: Int) = (argb and 0xFF) - ((argb shr 16) and 0xFF)
+                val rest = renderFrame()
+                scene.sendPointerEvent(PointerEventType.Press, Offset(195f, 223f))
+                repeat(30) { scene.render(time).close(); time += 16_000_000L }
+                val lifted = renderFrame()
+                // The source stripe at 213..216 moves to 217..221 after magnification, including above the dock.
+                val sampleX = 219
+                val sampleY = 191
+                assertTrue(
+                    blueBias(lifted.getRGB(sampleX, sampleY)) > blueBias(rest.getRGB(sampleX, sampleY)) + 55,
+                    "The lifted lens must sample the offset blue stripe above the dock (${variant.name})",
+                )
+                write(scene, "bottom-lens-raised-${variant.name}.png", lifted)
+                scene.sendPointerEvent(PointerEventType.Release, Offset(195f, 223f))
+                repeat(35) { scene.render(time).close(); time += 16_000_000L }
+                assertEquals(rest.getRGB(sampleX, sampleY), renderFrame().getRGB(sampleX, sampleY))
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun classroomPagesStayCheapAndClearOnScroll() = SwingUtilities.invokeAndWait {
         val building = OCCUPANCY_BUILDINGS.first()
         val rooms = (1..80).map { index ->

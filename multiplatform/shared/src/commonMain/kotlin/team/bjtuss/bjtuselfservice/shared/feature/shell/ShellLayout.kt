@@ -285,6 +285,7 @@ internal fun ShellLayout(ui: ShellUi) {
         // 紧凑端一级 tab 显示底栏；更多子页与详情路由隐藏。底栏在 NavDisplay 外，tab 切换不重建。
         // 是否出现只读壳层那一条判断，避免绘制与净空各判一次而错位。
         val showsCompactBottomBar = ui.showsCompactBottomBar
+        val dockBackdrop = rememberCompactDockBackdrop(showsCompactBottomBar && platform.family != PlatformFamily.IOS)
         // 紧凑端非 iOS 底栏一级 Tab 互切方向（+1 向右切页、-1 向左切页），对齐 FlClash `_HomePageView` 横向滑动。
         var compactTabSlideDir by remember { mutableStateOf(0) }
         LaunchedEffect(backStack.size) {
@@ -301,7 +302,10 @@ internal fun ShellLayout(ui: ShellUi) {
             NavDisplay(
                 backStack = backStack,
                 onBack = handleBack,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().then(
+                    if (dockBackdrop == null) Modifier
+                    else Modifier.captureCompactDockBackdrop(dockBackdrop).background(MaterialTheme.colorScheme.pageCanvas),
+                ),
                 transitionSpec = {
                     val isCompactTabSlide = !ui.navigator.nativeTabBarEnabled &&
                         platform.family != PlatformFamily.IOS &&
@@ -562,6 +566,7 @@ internal fun ShellLayout(ui: ShellUi) {
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                     onMeasuredHeight = ui.chrome.onCompactBottomBarMeasured,
+                    backdrop = dockBackdrop,
                 )
             }
         }
