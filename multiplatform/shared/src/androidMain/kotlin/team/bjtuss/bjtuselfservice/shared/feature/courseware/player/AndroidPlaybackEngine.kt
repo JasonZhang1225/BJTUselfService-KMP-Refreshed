@@ -260,7 +260,9 @@ internal class AndroidPlaybackEngine(
 
     private fun phase(): PlaybackPhase = when {
         tracks.isEmpty() -> PlaybackPhase.Idle
-        errorMessage != null || tracks.any { it.error != null } -> PlaybackPhase.Error
+        // 只有主路失败或所有路都失败才整页报错：从路（课件/教室）偶发失败时仍能看另一路，
+        // 错误文案由 [snapshot] 带出，不把整页变成错误页。
+        errorMessage != null || master?.error != null || (tracks.isNotEmpty() && tracks.all { it.error != null }) -> PlaybackPhase.Error
         tracks.any { !it.prepared } -> PlaybackPhase.Loading
         master?.completed == true -> PlaybackPhase.Ended
         wantPlaying -> if (tracks.any { it.buffering }) PlaybackPhase.Buffering else PlaybackPhase.Playing
@@ -431,9 +433,10 @@ internal class AndroidPlaybackTrack(
             media = MediaPlayer().apply {
                 setSurface(surface)
                 setVolume(0f, 0f)
-                setOnErrorListener { player, _, _ ->
+                setOnErrorListener { player, what, extra ->
                     if (player === media) {
-                        error = "画面加载失败，请检查网络后重新加载。"
+                        // 带上系统错误码，用户反馈时能区分“网络不可达”和“编解码器不支持”。
+                        error = "画面加载失败（$what/$extra），请检查网络后重试。"
                         prepared = false
                         buffering = false
                         pendingSeek?.complete(false)

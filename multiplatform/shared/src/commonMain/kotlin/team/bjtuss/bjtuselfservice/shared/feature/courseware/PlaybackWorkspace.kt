@@ -74,7 +74,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceEmptyState
 import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceLoadingState
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
-import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
@@ -202,31 +201,6 @@ fun PlaybackScreen(
             }
             // 紧凑布局只在任务页走到这里（上面已 return），课程列表见 PlaybackCompactList。
             else -> Unit
-        }
-    }
-
-    if (!expanded) {
-        state.selectedLesson?.takeIf { onOpenDetail == null }?.let { lesson ->
-            AppleSheet(
-                onDismissRequest = model::clearSelection,
-                title = "课程回放",
-                needsFullHeight = true,
-            ) {
-                val sheetScroll = rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (currentPlatform().family == PlatformFamily.IOS) Modifier else Modifier.heightIn(max = 720.dp))
-                        .sheetBodyScroll(sheetScroll)
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 28.dp),
-                ) {
-                    PlaybackDetailBody(state, lesson, course, model, fileGateway,
-                        onOpenTasks = { showTasks = true; model.clearSelection() },
-                        onRetryDetail = { course?.let { model.selectLesson(it, lesson.stableKey) } },
-                        onOpenPlayer = onOpenPlayer)
-                }
-            }
         }
     }
 }

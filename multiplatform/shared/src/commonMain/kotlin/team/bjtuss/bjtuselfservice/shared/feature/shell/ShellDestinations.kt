@@ -664,12 +664,14 @@ internal fun ShellDestination(
                     expanded = expanded,
                     onRefresh = refresh,
                     modifier = Modifier.fillMaxSize(),
-                    onOpenDetail = if (platform.family == PlatformFamily.IOS) {
+                    // 紧凑端课节详情一律走二级页面（Android 也是原生 Activity），
+                    // 只有宽屏用右侧详情窗格，不再用可下滑的 sheet。
+                    onOpenDetail = if (expanded) null else {
                         {
                             if (nativeNavigationEnabled) onOpenNativeRoute(PLAYBACK_DETAIL_ROUTE_ID)
                             else if (backStack.lastOrNull() != PlaybackDetailRoute) backStack.add(PlaybackDetailRoute)
                         }
-                    } else null,
+                    },
                     onOpenPlayer = { navigator.pushOrOpen(PlaybackPlayerRoute, PLAYBACK_PLAYER_ROUTE_ID) },
                 )
             }

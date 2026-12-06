@@ -74,7 +74,6 @@ import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
-import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
 
@@ -370,6 +369,11 @@ private fun PlaybackBottomOverlay(
                 .padding(horizontal = PlaybackPlayerTokens.edgeMargin, vertical = PlaybackPlayerTokens.gapMedium),
         ) {
             PlaybackProgressBar(controller = controller, state = state)
+            // 「更多」不再用 Popup（在 iOS 全屏里会卡住），直接展开在控制条上方。
+            if (menu == PlaybackMenu.More && state.hasSecondStream) {
+                Spacer(Modifier.height(PlaybackPlayerTokens.gapSmall))
+                PlaybackMorePanel(state = state, controller = controller, onInteract = onInteract)
+            }
             Spacer(Modifier.height(PlaybackPlayerTokens.gapSmall))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -405,15 +409,11 @@ private fun PlaybackBottomOverlay(
                 if (state.hasSecondStream) {
                     Spacer(Modifier.width(PlaybackPlayerTokens.gapSmall))
                     PlaybackMoreButton(
-                        state = state,
-                        controller = controller,
                         expanded = menu == PlaybackMenu.More,
                         onToggle = {
                             onInteract()
                             onMenuChange(if (menu == PlaybackMenu.More) null else PlaybackMenu.More)
                         },
-                        onDismiss = { onMenuChange(null) },
-                        onInteract = onInteract,
                     )
                 }
             }
@@ -561,53 +561,88 @@ private fun PlaybackRateButton(
 }
 
 @Composable
-private fun PlaybackMoreButton(
+private fun PlaybackMoreButton(expanded: Boolean, onToggle: () -> Unit) {
+    PlaybackChromeButton(
+        icon = PlaybackIcon.More,
+        description = if (expanded) "收起画面与声音" else "画面与声音",
+        onClick = onToggle,
+    )
+}
+
+/**
+ * 「更多」面板：画面与声音各一组，直接铺在控制条上方。
+ * 用普通行而不是 [ConnectedChoiceRow]：分段控件在弹层/浮层里测量不稳，
+ * iOS 全屏点开时曾直接卡住；这里每行 44.dp，标签完整，也顺便避免“并排/只看两路”
+ * 被误读成三路画面。
+ */
+@Composable
+private fun PlaybackMorePanel(
     state: PlaybackPlayerState,
     controller: PlaybackPlayerController,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    onDismiss: () -> Unit,
     onInteract: () -> Unit,
 ) {
-    Box {
-        PlaybackChromeButton(icon = PlaybackIcon.More, description = "画面与声音", onClick = onToggle)
-        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-            Column(Modifier.width(PlaybackPlayerTokens.menuWidth).padding(horizontal = PlaybackPlayerTokens.gapMedium, vertical = PlaybackPlayerTokens.gapSmall)) {
-                Text(
-                    text = "声音",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Spacer(Modifier.height(PlaybackPlayerTokens.gapSmall))
-                ConnectedChoiceRow(
-                    options = state.streamLabels.indices.toList(),
-                    selected = state.audioIndex,
-                    label = { state.streamLabels.getOrElse(it) { "第 ${it + 1} 路" } },
-                    onSelect = {
-                        onInteract()
-                        controller.selectAudio(it)
-                    },
-                )
-                Spacer(Modifier.height(PlaybackPlayerTokens.gapMedium))
-                Text(
-                    text = "画面",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Spacer(Modifier.height(PlaybackPlayerTokens.gapSmall))
-                ConnectedChoiceRow(
-                    options = playbackLayoutOptions(state.streamLabels.size),
-                    selected = state.layout,
-                    label = {
-                        if (it == PLAYBACK_LAYOUT_ALL) "并排"
-                        else state.streamLabels.getOrElse(it) { "第 ${it + 1} 路" }
-                    },
-                    onSelect = {
-                        onInteract()
-                        controller.selectLayout(it)
-                    },
-                )
-            }
+    Column(
+        Modifier.fillMaxWidth()
+            .background(PlaybackPlayerTokens.hudSurface, RoundedCornerShape(PlaybackPlayerTokens.hudRadius))
+            .padding(horizontal = PlaybackPlayerTokens.gapMedium, vertical = PlaybackPlayerTokens.gapSmall),
+    ) {
+        Text(
+            text = "画面",
+            color = PlaybackPlayerTokens.foregroundSecondary,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+        )
+        playbackLayoutOptions(state.streamLabels.size).forEach { option ->
+            PlaybackMenuRow(
+                label = when (option) {
+                    PLAYBACK_LAYOUT_ALL -> "两路并排"
+                    else -> "只看${state.streamLabels.getOrElse(option) { "第 ${option + 1} 路" }}"
+                },
+                selected = state.layout == option,
+                onClick = {
+                    onInteract()
+                    controller.selectLayout(option)
+                },
+            )
+        }
+        Spacer(Modifier.height(PlaybackPlayerTokens.gapSmall))
+        Text(
+            text = "声音",
+            color = PlaybackPlayerTokens.foregroundSecondary,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+        )
+        state.streamLabels.indices.forEach { index ->
+            PlaybackMenuRow(
+                label = state.streamLabels.getOrElse(index) { "第 ${index + 1} 路" },
+                selected = state.audioIndex == index,
+                onClick = {
+                    onInteract()
+                    controller.selectAudio(index)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaybackMenuRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(PlaybackPlayerTokens.gapSmall))
+            .clickable(onClick = onClick)
+            .padding(horizontal = PlaybackPlayerTokens.gapSmall, vertical = PlaybackPlayerTokens.gapSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) playbackAccent() else PlaybackPlayerTokens.foreground,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = PlaybackPlayerTokens.textSize),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            PlaybackIcon(PlaybackIcon.Check, tint = playbackAccent(), iconSize = PlaybackPlayerTokens.iconSize)
         }
     }
 }
