@@ -404,7 +404,12 @@ jobs:
     runs-on: xcode-27
     # Kotlin/Native 冷编译单任务就要 ~37 分钟（见 history_full 2026-12-05 条目），
     # 90 分钟在缓存未命中时不够，会把正常的慢构建误杀。
-    timeout-minutes: 150
+    #
+    # 2026-12-06 起把「Kotlin 框架链接」和「xcodebuild」拆成两步分别限时（75 + 65）。
+    # 之前两段挤在一个 120 分钟的步骤里，连续三次失败只留下
+    # 「Build unsigned iOS app timed out after 120 minutes」，无法判断卡在哪一层。
+    # 总预算与之前相当，但超时时能直接指认是 K/N 链接还是 Xcode 阶段。
+    timeout-minutes: 170
     defaults:
       run:
         working-directory: multiplatform
@@ -515,22 +520,47 @@ jobs:
             done
           done
 
-      - name: Build unsigned iOS app
-        timeout-minutes: 120
+      # 冷缓存和热缓存能差一小时以上，先记一行占用，失败时才能判断是不是没命中缓存。
+      - name: Report build caches
+        run: |
+          du -sh ~/.konan ~/.konan/dependencies ~/.gradle/caches 2>/dev/null || true
+          ls -d ~/.konan/kotlin-native-prebuilt-* 2>/dev/null || echo "no kotlin-native-prebuilt under ~/.konan"
+
+      # 单独跑一次框架链接：既让 xcodebuild 里的 embedAndSignAppleFrameworkForXcode
+      # 变成增量，又能在超时时明确区分「K/N 编译/链接慢」和「xcodebuild 阶段卡住」。
+      # 任务名随配置变化：linkDebugFrameworkIosArm64 / linkReleaseFrameworkIosArm64。
+      - name: Build Kotlin framework (iosArm64)
+        timeout-minutes: 75
         env:
           JAVA_HOME: ${{ env.JAVA_HOME }}
         run: |
           chmod +x ./gradlew
-          xcodebuild \
-            -project iosApp/iosApp.xcodeproj \
-            -scheme iosApp \
-            -configuration "$IOS_CONFIGURATION" \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath iosApp/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
+          cfg="${IOS_CONFIGURATION:-Release}"
+          task="link$(printf '%s' "${cfg:0:1}" | tr '[:lower:]' '[:upper:]')$(printf '%s' "${cfg:1}" | tr '[:upper:]' '[:lower:]')FrameworkIosArm64"
+          echo "linking :shared:$task (CONFIGURATION=$cfg)"
+          bash scripts/run-with-heartbeat.sh "gradle :shared:$task" \
+            ./gradlew ":shared:$task" --console=plain --no-configuration-cache --stacktrace
+
+      - name: Build unsigned iOS app
+        timeout-minutes: 65
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+        run: |
+          chmod +x ./gradlew
+          # 框架已在上一步链接完成，这里只做 Xcode 侧编译。
+          # -showBuildTimingSummary 会按 target/阶段输出耗时，配合心跳定位具体阶段。
+          bash scripts/run-with-heartbeat.sh "xcodebuild iosApp" \
+            xcodebuild \
+              -project iosApp/iosApp.xcodeproj \
+              -scheme iosApp \
+              -configuration "$IOS_CONFIGURATION" \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath iosApp/DerivedData \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
 
       - name: Package IPA
         id: artifact
