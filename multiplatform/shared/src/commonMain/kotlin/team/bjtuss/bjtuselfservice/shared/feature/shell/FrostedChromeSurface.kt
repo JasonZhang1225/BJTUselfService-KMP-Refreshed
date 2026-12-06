@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
@@ -515,7 +516,7 @@ internal fun TopBarGlassOverflowMenu(
             onDismissRequest = { expanded = false },
             offset = DpOffset(0.dp, 6.dp),
             containerColor = menuBg,
-            shape = RoundedCornerShape(20.dp),
+            shape = ExpressiveCorners.menuContainerShape,
             tonalElevation = 0.dp,
             shadowElevation = 12.dp,
             border = BorderStroke(FrostedChromeHairlineWidth, menuBorder),

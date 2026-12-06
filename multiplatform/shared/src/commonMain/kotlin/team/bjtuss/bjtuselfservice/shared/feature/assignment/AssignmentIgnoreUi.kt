@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import androidx.compose.ui.semantics.selected as selectedState
 import androidx.compose.ui.graphics.compositeOver
@@ -168,7 +169,11 @@ internal fun AssignmentCard(
             if (key != null) {
                 // Use the press location as the anchor for both the pointer and long-press menu.
                 Box(Modifier.offset { IntOffset(menuAnchor.x.roundToInt(), menuAnchor.y.roundToInt()) }.size(0.dp)) {
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        shape = ExpressiveCorners.menuContainerShape,
+                    ) {
                         DropdownMenuItem(
                             text = { Text(actionLabel) },
                             enabled = canToggle,
