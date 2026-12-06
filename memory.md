@@ -1,6 +1,8 @@
 # BJTUselfService 实时工作记忆
 
-> - **当前状态（2026-12-05）**
+> - **当前状态（2026-12-06）**
+> - **当前工作区**：在既有首页修复之上，增加 Android／桌面外观页液态玻璃开关；静默登录期间恢复首页课表、作业和考试缓存，并减少启动和同步期间的主线程开销。平板构建与采样保存在 `.artifacts/home-refresh-profile/`。
+> - **当前工作区**：首页 CITEL 折扣行补齐完成标记，修复切换到有重复课程记录的日期时的重复列表键崩溃，随本分支打包验证。
 > - **当前迭代**：底栏透镜材质与拖动手感补修、教室人数索引 iOS 编译修复纳入 `t3/material-expressive-redesign`，交由新一轮四端打包验证。上一轮 run 47534496410（`55ba62e4`）Android、macOS、Windows 成功，iOS 在 `:shared:compileKotlinIosArm64` 因 `Map.putIfAbsent` 无法解析失败。
 > - **当前开发分支**：`t3/material-expressive-redesign`，已完成 Wave A–E + `fix/library` + 真机反馈补修并提交推送至 `origin`，同时触发 `KMP package` 打包（不含 Release）；`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。
 > - **Wave E + 真机反馈补修（2026-12-05，已提交至本分支）**：
@@ -23,10 +25,24 @@
 > - **上一轮范围**：Wave 7 手动作业与时间选择器已实现，和 Wave 5 外观与配色（`3c18f8c3`）一起待实机验收。Wave 6 课程回放和空间扫描暂缓。
 > - **Wave 7 本地验证**：`./gradlew :shared:desktopTest` **1724 项、0 失败、1 跳过**（独立重跑确认），含 Compose 无窗口的作业表单、选择器与详情回归。Android `:androidApp:assembleDebug`、macOS `:desktopApp:compileKotlin`、Windows `:windowsApp:compileKotlinWindows`、iOS `:shared:compileKotlinIosArm64` 与 `:shared:compileKotlinIosSimulatorArm64` 均通过。arm64 签名 iOS 模拟器目标 `xcodebuild` 与 `codesign --verify` 通过。Site `npm test` **107/107**，`npm run build` 通过。未启动模拟器、真机或桌面实例，真实 Site 与多设备同步待验收。
 > - **Wave 7 打包**：已触发 `KMP package`，run [47383252976](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/47383252976)，构建提交 `c9784f68`；只出测试包，不建 Release。
-> - **测试包**：`KMP package`（`workflow_dispatch`，不建 Release）run `47359850300`：macOS DMG、Android arm64 APK、Windows MSI 已成功，iOS sideload IPA 打包中；用户自行下载验收，**macOS 已实测**。
+> - **测试包**：`KMP package`（`workflow_dispatch`，不建 Release）run `47359850300` 四端出包，iOS 耗时 47 分 32 秒；run `47383252976` 第二次运行 iOS 出包（产物 `15878702615`），用时 41 分 45 秒。**macOS 已实测**。
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
 ## 进行中 / 待处理（详见看板）
+
+- **外观开关与首页同步卡顿（在当前分支，待合入）**：
+  - 参考项目：PiliPlus `217fb54` 克隆到 `.artifacts/PiliPlus/`，平板实测其有「悬浮底栏」及「MD3样式底栏」；FlClash 0.9.5 的主题页实测有「液态玻璃」。新开关默认开启并保存在本机，关闭后 Compose 壳层改用实色且底栏停止采样和抬起。iOS 壳层继续使用 UIKit 的系统材质。
+  - 首页刷新直接在原页面进行，同步详情由状态胶囊打开。Android 移除重复的进度动画，同步期间日程更新不跑列表位置动画。日程行合并读屏文案并保留点击动作，滚动组件仅在有原生顶栏消费偏移时订阅和上报。未变更学校请求与会话恢复流程。
+  - 冷启动：登录中只读账号本地课表、作业和考试，登录完成后再联网；校历确认前标题显示「日程」，仍不显示未确认周次。Android 高对比配色按需计算，Monet 按实际读取的色阶求色值；会话过期及响应解码移到后台，首页按日期一次归档事件。
+  - 平板调试：第一次主线程 Simpleperf 的 571 个样本中，48.65% 经过 Compose 无障碍节点计算。实机确认开关关闭、重启保持关闭、重新开启，以及同步中可切到应用页。
+  - Release 对照：小米平板 8 Pro 同签名覆盖旧 CI 包（`1b6810fe`）与新包，各三次 force-stop → 启动即滑。Android 首屏中位数 528 → 293 ms，帧耗时 P95 中位数 20 → 9 ms，运行末尾 120 帧中最长帧由 25–34 ms 降至 10–13 ms。整个窗口仍有长帧，P99 中位数 85 → 109 ms。启动后立即点「应用」的单次对照 P95 57 → 16 ms，P99 250 → 105 ms；实机观察「登录中」时日程已可见。首轮同步状态下另测滑动 P95 9 ms / P99 11 ms。可复跑脚本和原始 `gfxinfo` 在 `.artifacts/home-refresh-profile/`。
+  - 构建与回归：Java 21 下 `:androidApp:assembleDebug :androidApp:assembleRelease :shared:desktopTest --tests '*AppRuntimeTest*' --tests '*Home*' --tests '*Monet*' --tests '*FrostedChromeAndSidebarTest*' --tests '*CacheStoreTest*' --tests '*TopScroll*' :windowsApp:compileKotlinWindows :desktopApp:compileKotlin` 成功，定向 341 项通过。额外扩大到独立作业滚动回顶的早期一轮 254 项中 1 项失败，干净 `1b6810fe` 同样为高度预期 48、实际 23。平板已覆盖安装最新 Release 本地包，Windows 主机未运行 iOS 原生编译。
+
+- **iOS IPA 打包排查（2026-12-06）**：包耗时增长集中在 Xcode 的共享 Kotlin/Native Release framework 步骤。2026-11-04 / 11-23 / 12-03 / 12-04 成功用时约 19 / 24 / 35 / 42–48 分钟，签名、封包与上传均在一分钟内。12-05 run `47516097896` 首次运行达 90 分钟限制，重跑命中 Gradle 依赖缓存仍在 `cinteropUikitSheetIosArm64` 因 runner 出网失败；run `47534496410` 因共享代码 `putIfAbsent` 在 Native 不存在而快速失败，`da57ff21` 已修。GitHub 12-04 01:00–02:30 UTC 的已知 Actions 事故早于本仓库相关运行，且上游同日的 runner 分配报告属于未取得机器的排队。缓存补丁已在 `9e4628a4`，当前排查未修改工作流。北京时间 01:05，最新 run `47537170498` 的三个其他平台均已出包，iOS 的 `Build unsigned iOS app` 已进行约 88 分钟，`Package IPA` 和 `Upload IPA` 等待中，GitHub 日志归档接口尚未提供该任务日志。
+
+- **首页周历完成状态与切日崩溃修复（在当前分支，待合入）**：CITEL 独立折扣事件沿用作业真实完成状态，已完成时在琥珀色「折扣开始」标签旁显示独立的绿勾与文字。课程行键区分北京时间发生日期与课表时段，完全重复的事件记录按出现次序使用不同的键。回归包含已提交与待提交的折扣行，以及同一门课同一天两时段、同一记录重复返回并连续切日。
+  - 验证：Java 21 下 `:shared:desktopTest` 的首页周历、完成状态与提醒定向用例共 54 项通过（含实际首页的 13 次快速日期切换），`:windowsApp:compileKotlinWindows`、`:desktopApp:compileKotlin`、`BJTU_ANDROID_ABIS=arm64-v8a,x86_64 :androidApp:assembleDebug` 通过。样例渲染在 `multiplatform/.artifacts/home-discount-reminders/ui/day-list-*.png`。
+  - 未验证：当前 Windows 安装版、真实账号与 iOS 原生编译。云端验证使用本次分支打包。
 
 - **紧凑底栏透镜补修（待远端打包、真机验收）**：Compose 壳层在透镜抬起时以 `GraphicsLayer` 采样当前页面并局部放大，外框降低底色和阴影强度。透镜抬起时宽高各增 24.dp，再按拖动速度轻微改变比例。位置直接跟随拖动，放手继承横向速度进入弹簧。减少透明度和增强对比度回到实色，减少动效跳过采样与形变。
   - 验证：Java 21 下 `:shared:desktopTest` 四套定向回归共 25 项通过，含浅色和 OLED 的实时背景采样像素断言，`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`BJTU_ANDROID_ABIS=arm64-v8a,x86_64 :androidApp:assembleDebug` 通过。渲染图在 `.artifacts/wave-e/rendered/bottom-lens-raised-*.png`。

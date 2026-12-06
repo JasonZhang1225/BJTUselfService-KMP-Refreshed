@@ -214,11 +214,8 @@ internal fun ShellDestination(
             onTopBarActionClick = { homeTodayRequest += 1 },
             expanded = expanded,
             refreshable = true,
-            refreshAction = {
-                homeSyncDialogVisible = true
-                refresh()
-            },
             isRefreshing = homeSyncInProgress,
+            inlineRefreshProgress = platform.family != PlatformFamily.Android,
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier,
             // 与成绩/课表一致：同步态并入顶栏右上胶囊，勿只留孤图标。
@@ -284,7 +281,7 @@ internal fun ShellDestination(
                     onOpenManual = { navigateToSection(if (data.settingsState.preferences.aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.HOMEWORK) },
                     currentWeek = courseState.currentWeek,
                     academicWeeks = courseState.homeAcademicWeeks,
-                    // 周数只在被校历确认后显示：确认前统一「日程加载中」，
+                    // 周数只在被校历确认后显示：确认前只显示「日程」，
                     // 拿到确切结果后一次显示最终值，不再出现中间值弹跳。
                     isWeekResolved = courseState.weekResolved,
                     now = homeworkState.now,
@@ -293,6 +290,7 @@ internal fun ShellDestination(
                     hasCachedAgenda = homeworkState.source != null || courseState.source != null || examState.source != null,
                     isAgendaLoading = homeworkState.isLoading || examState.isLoading ||
                         courseState.isLoading || (phyVlabEnabled && phyVlabState.isLoading) || citelState.refreshing,
+                    animateAgendaChanges = platform.family != PlatformFamily.Android || !homeSyncInProgress,
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
                     onOpenHomework = { navigateToSection(AppSection.HOMEWORK) },
                     onOpenHomeworkDetail = { homework ->

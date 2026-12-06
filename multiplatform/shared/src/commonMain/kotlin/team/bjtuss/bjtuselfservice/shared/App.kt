@@ -109,6 +109,7 @@ fun App(
         paletteId = appPreferences.paletteId,
         paletteVariant = appPreferences.paletteVariant,
         pureBlack = appPreferences.pureBlack,
+        liquidGlassEnabled = appPreferences.liquidGlassEnabled,
         themeMode = themeMode,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
@@ -178,6 +179,7 @@ fun AuthenticatedDestinationApp(
         paletteId = settingsState.preferences.paletteId,
         paletteVariant = settingsState.preferences.paletteVariant,
         pureBlack = settingsState.preferences.pureBlack,
+        liquidGlassEnabled = settingsState.preferences.liquidGlassEnabled,
         themeMode = themeMode,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
@@ -224,6 +226,7 @@ internal fun PlatformAppTheme(
     pureBlack: Boolean = false,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     paletteVariant: MonetVariant = MonetVariant.STANDARD,
+    liquidGlassEnabled: Boolean = true,
     content: @Composable (effectiveFontScale: Float) -> Unit,
 ) {
     val systemDensity = LocalDensity.current
@@ -249,6 +252,7 @@ internal fun PlatformAppTheme(
         LocalDensity provides Density(systemDensity.density, effectiveFontScale),
         LocalReduceMotion provides reduceMotion,
         LocalReduceTransparency provides reduceTransparency,
+        LocalLiquidGlassEnabled provides liquidGlassEnabled,
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

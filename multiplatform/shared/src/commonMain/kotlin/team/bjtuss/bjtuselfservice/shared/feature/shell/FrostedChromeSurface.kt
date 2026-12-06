@@ -43,7 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
+import team.bjtuss.bjtuselfservice.shared.solidChromeRequested
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
@@ -177,7 +177,7 @@ internal fun FrostedChromeSurface(
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val reduceTransparency = LocalReduceTransparency.current
+    val reduceTransparency = solidChromeRequested()
     val increasedContrast = rememberPlatformIncreasedContrast()
     val dark = colors.isDarkSurface
     val spec = remember(dark, reduceTransparency, increasedContrast, role) {

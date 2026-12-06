@@ -179,7 +179,7 @@ fun HomeWorkspace(
     phyVlabEvents: List<PhyVlabEvent> = emptyList(),
     currentWeek: Int,
     academicWeeks: List<OccupancyWeekDate> = emptyList(),
-    /** 周数是否已由本学期校历确认；未确认时首页显示「日程加载中」。 */
+    /** 周数是否已由本学期校历确认；未确认时只显示「日程」。 */
     isWeekResolved: Boolean = true,
     now: LocalDateTime,
     timeZone: TimeZone,
@@ -205,6 +205,7 @@ fun HomeWorkspace(
     manualAssignments: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment> = emptyList(),
     onOpenManual: () -> Unit = {},
     hasCachedAgenda: Boolean = false,
+    animateAgendaChanges: Boolean = true,
 ) {
     val state by model.state.collectAsState()
     val pageListState = rememberLazyListState()
@@ -448,6 +449,7 @@ fun HomeWorkspace(
                     exams = exams,
                     phyVlabEvents = phyVlabEvents,
                     isLoading = isAgendaLoading,
+                    animateEntries = animateAgendaChanges,
                     gapBefore = weekGap,
                     swipeThresholdPx = swipeThresholdPx,
                     weekScrollModifier = weekScrollModifier,
@@ -772,7 +774,7 @@ private fun rememberHomeAgendaHost(
     onTodaySelectedChanged: (Boolean) -> Unit,
 ): HomeAgendaHost {
     val today = now.date
-    // 校历确认之前不显示任何周数（含缓存值），统一显示「日程加载中」，
+    // 校历确认之前只显示「日程」，
     // 拿到确切结果后一次性显示最终周；这样卡片不会随中间值反复弹跳。
     val weekValueIsPending = !isWeekResolved
     val schoolToday = nowInstant.toLocalDateTime(SchoolTimeZone).date
@@ -1056,7 +1058,7 @@ internal fun HomeAgendaCalendarContent(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     when {
-                        isWeekPending -> "日程加载中"
+                        isWeekPending -> "日程"
                         weekSlot.isNonTeachingWeek -> "非教学周"
                         else -> "第 ${weekSlot.teachingWeek} 教学周"
                     },
@@ -1254,6 +1256,7 @@ internal fun homeDayEntries(
     val labs = homePhysicsLabOccurrencesOnLocalDate(schedule, date, timeZone)
     val courses = homeCourseOccurrencesOnLocalDate(schedule, date, timeZone)
     val entries = mutableListOf<HomeDayEntry>()
+    val keyCounts = mutableMapOf<String, Int>()
     var gap = 12.dp
     fun addGroup(label: String?, items: List<AgendaEventItem>) {
         if (items.isEmpty()) return
@@ -1262,8 +1265,12 @@ internal fun homeDayEntries(
             gap = 8.dp
         }
         items.forEachIndexed { index, item ->
+            val baseKey = agendaEntryKey(item.kind, date, item.id)
+            val occurrence = keyCounts[baseKey] ?: 0
+            keyCounts[baseKey] = occurrence + 1
             entries += HomeDayEntry(
-                key = agendaEntryKey(item.kind, date, item.id),
+                // 上游重复返回同一条记录时，保留每行并给重复项分配独立的键。
+                key = if (occurrence == 0) baseKey else "home-day-occurrence-$occurrence@$baseKey",
                 kind = HomeDayEntryKind.EVENT,
                 gap = gap,
                 event = item,
@@ -1304,7 +1311,7 @@ private fun HomeCourseOccurrence.agendaItem(
         listOf(time, team.bjtuss.bjtuselfservice.shared.domain.course.displayCoursePlace(course.coursePlace))
             .filter(String::isNotBlank).joinToString(" · "),
         courseAccent = team.bjtuss.bjtuselfservice.shared.presentation.course.courseCategoryAccent(category),
-        id = "course-${course.courseId}",
+        id = "$schoolDate/${course.courseLocationIndex}/course-${course.courseId}",
         open = { open(this) },
     )
 }
@@ -1361,6 +1368,7 @@ internal fun LazyListScope.homeAgendaItems(
     exams: List<ExamSchedule>,
     phyVlabEvents: List<PhyVlabEvent>,
     isLoading: Boolean,
+    animateEntries: Boolean,
     gapBefore: Dp,
     swipeThresholdPx: Float,
     weekScrollModifier: Modifier,
@@ -1394,7 +1402,8 @@ internal fun LazyListScope.homeAgendaItems(
         )
     }
     items(items = entries, key = { it.key }) { entry ->
-        Box(Modifier.animateItem()) {
+        // 数据源逐项回包时直接更新位置，避免一屏项目反复动画并重算无障碍边界。
+        Box(if (animateEntries) Modifier.animateItem() else Modifier) {
             HomeDayEntryItem(
                 entry = entry,
                 canNavigate = { host.selection.swipeTargetPage == null },
@@ -1726,7 +1735,7 @@ internal enum class AgendaEventKind(val label: String, val semanticRole: Semanti
 internal enum class AgendaEventStatus { ORDINARY, PENDING, COMPLETED }
 
 internal fun AgendaEventKind.status(completed: Boolean): AgendaEventStatus = when {
-    semanticRole != SemanticRole.DEADLINE -> AgendaEventStatus.ORDINARY
+    semanticRole != SemanticRole.DEADLINE && this != AgendaEventKind.CITEL_DISCOUNT -> AgendaEventStatus.ORDINARY
     completed -> AgendaEventStatus.COMPLETED
     else -> AgendaEventStatus.PENDING
 }
@@ -1753,11 +1762,23 @@ private fun AgendaEventRow(item: AgendaEventItem, position: GroupedCardPosition,
     // 日程条目已拆为外层 LazyColumn 直接落在 pageCanvas 上的独立行，使用明亮 contentCard 保持清晰层次。
     val background = colors.contentCard
     val typeTone = rememberSemanticTone(item.kind.semanticRole, background)
+    val completed = item.status == AgendaEventStatus.COMPLETED
+    val description = remember(item.kind, item.title, item.detail, completed) {
+        listOf(item.kind.label, if (completed) "已完成" else "", item.title, item.detail)
+            .filter(String::isNotBlank).joinToString("，")
+    }
     GroupedCardRow(
-        position, enabled = canNavigate(), color = background,
+        position,
+        modifier = Modifier.semantics { contentDescription = description },
+        enabled = canNavigate(),
+        color = background,
         onClick = { if (canNavigate()) item.open() },
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // 行本身保留完整读屏说明与点击动作，绘制用的标签无需各占一个无障碍节点。
+        Column(
+            Modifier.fillMaxWidth().clearAndSetSemantics {}.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1766,7 +1787,7 @@ private fun AgendaEventRow(item: AgendaEventItem, position: GroupedCardPosition,
                     if (item.kind == AgendaEventKind.COURSE) AgendaCourseIcon(item.courseAccent ?: typeTone.mark)
                     Text(item.kind.label, color = typeTone.text, style = MaterialTheme.typography.labelLargeEmphasized)
                 }
-                if (item.status == AgendaEventStatus.COMPLETED) {
+                if (completed) {
                     val tone = rememberSemanticTone(SemanticRole.SUBMITTED, background)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         AgendaCheck(tone.mark)

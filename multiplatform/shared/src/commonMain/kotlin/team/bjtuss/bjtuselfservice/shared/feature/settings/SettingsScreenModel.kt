@@ -182,6 +182,7 @@ class SettingsScreenModel(
     }
 
     fun setPaletteVariant(variant: MonetVariant) = updatePreferences { copy(paletteVariant = variant) }
+    fun setLiquidGlassEnabled(enabled: Boolean) = updatePreferences { copy(liquidGlassEnabled = enabled) }
 
     /** Android「壁纸取色」：回到平台默认配色并开启动态取色；其它平台设置页不展示这一档。 */
     fun setWallpaperColor() = updatePreferences {

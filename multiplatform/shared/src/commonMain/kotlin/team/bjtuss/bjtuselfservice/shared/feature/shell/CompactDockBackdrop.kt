@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
-import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
+import team.bjtuss.bjtuselfservice.shared.solidChromeRequested
 import team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast
 
 internal class CompactDockBackdrop(val layer: GraphicsLayer) {
@@ -28,7 +28,7 @@ internal class CompactDockBackdrop(val layer: GraphicsLayer) {
 @Composable
 internal fun rememberCompactDockBackdrop(enabled: Boolean = true): CompactDockBackdrop? {
     if (!enabled || LocalReduceMotion.current ||
-        frostedChromeIsSolid(LocalReduceTransparency.current, rememberPlatformIncreasedContrast())
+        frostedChromeIsSolid(solidChromeRequested(), rememberPlatformIncreasedContrast())
     ) return null
 
     val layer = rememberGraphicsLayer()

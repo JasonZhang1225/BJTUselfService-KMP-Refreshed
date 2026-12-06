@@ -6,6 +6,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.*
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
 import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSyncFailure
 import team.bjtuss.bjtuselfservice.shared.data.exam.ExamScheduleSyncFailure
@@ -46,6 +47,18 @@ internal class AccountSyncTasks(
         val homeworkModel = session.homeworkModel
         val mailboxModel = session.mailboxModel
         val phyVlabModel = session.phyVlabModel
+
+        // 静默登录期间先恢复首页离线内容，网络同步仍由登录完成触发。
+        if (entryLoggingIn) {
+            observe {
+                yield()
+                courseScheduleModel.initialize(refreshFromNetwork = false)
+                yield()
+                homeworkModel.initialize(refreshFromNetwork = false)
+                yield()
+                examScheduleModel.initialize(refreshFromNetwork = false)
+            }
+        }
 
         observe { session.phyVlabAccountModel?.initialize() }
 

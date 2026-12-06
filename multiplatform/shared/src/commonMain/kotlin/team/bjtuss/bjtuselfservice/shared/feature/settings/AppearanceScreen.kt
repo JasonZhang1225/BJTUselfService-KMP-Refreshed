@@ -63,6 +63,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveShapeMark
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveStatusIndicator
@@ -170,6 +172,14 @@ internal fun AppearanceScreen(
                         onWallpaper = model::setWallpaperColor,
                     )
                     ThemeControls(themeMode, preferences.pureBlack, dark, model::setThemeMode, model::setPureBlack)
+                    if (currentPlatform().family != PlatformFamily.IOS) {
+                        AppearanceSwitch(
+                            title = "液态玻璃",
+                            description = "关闭后，顶栏和底栏使用实色",
+                            checked = preferences.liquidGlassEnabled,
+                            onCheckedChange = model::setLiquidGlassEnabled,
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("配色风格", style = MaterialTheme.typography.titleSmall)
                         ConnectedChoiceRow(MonetVariant.entries, variant, MonetVariant::label, model::setPaletteVariant)
@@ -398,33 +408,41 @@ private fun ThemeControls(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("主题模式", style = MaterialTheme.typography.titleSmall)
         ConnectedChoiceRow(ThemeMode.entries, themeMode, { it.label }, onThemeMode)
-        GroupedCardRow(GroupedCardPosition.SINGLE) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = ExpressiveSpacing.touchTarget)
-                    // 状态层与所在 28.dp 分组卡同形，避免卡内出现一块半径更小的矩形按压面。
-                    .expressiveToggle(
-                        value = pureBlack,
-                        shape = groupedCardShape(
-                            GroupedCardPosition.SINGLE,
-                            groupedCardOuterRadius(GroupedCardPosition.SINGLE),
-                            ExpressiveCorners.connection,
-                        ),
-                        role = Role.Switch,
-                        onValueChange = onPureBlack,
-                    )
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("纯黑模式", style = MaterialTheme.typography.titleSmall)
-                    if (!dark) {
-                        Text("深色主题下生效", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+        AppearanceSwitch("纯黑模式", "深色主题下生效".takeUnless { dark }, pureBlack, onPureBlack)
+    }
+}
+
+@Composable
+private fun AppearanceSwitch(
+    title: String,
+    description: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    GroupedCardRow(GroupedCardPosition.SINGLE) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = ExpressiveSpacing.touchTarget)
+                .expressiveToggle(
+                    value = checked,
+                    shape = groupedCardShape(
+                        GroupedCardPosition.SINGLE,
+                        groupedCardOuterRadius(GroupedCardPosition.SINGLE),
+                        ExpressiveCorners.connection,
+                    ),
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                )
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                if (description != null) {
+                    Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = pureBlack, onCheckedChange = null)
             }
+            Switch(checked = checked, onCheckedChange = null)
         }
     }
 }

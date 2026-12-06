@@ -27,8 +27,10 @@ import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.data.home.*
+import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeStatus
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
+import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEventKind
 import team.bjtuss.bjtuselfservice.shared.feature.citel.citelAgendaEvents
 
 class HomeDiscountRemindersUiTest {
@@ -68,6 +70,55 @@ class HomeDiscountRemindersUiTest {
                 } finally { fixture.close() }
             }
         }
+    }
+
+    @Test fun dayListMarksOnlyTheCompletedDiscountAndKeepsBothEvents() = SwingUtilities.invokeAndWait {
+        val completed = f.discountTask.copy(title = "已提交的实验", submitted = true)
+        val pending = f.discountTask.copy(id = 22, title = "待提交的实验",
+            url = "${f.discountTask.url.substringBeforeLast('/')}/22", discountTime = f.seconds + 7200)
+        val events = citelAgendaEvents(listOf(completed, pending)).filter { it.kind == PhyVlabEventKind.DISCOUNT }
+        val fixture = Fixture(events, 1000, 1f, true)
+        try {
+            fixture.pump()
+            fixture.assertCategories(discount = true, deadline = false)
+            val texts = fixture.texts()
+            val labels = texts.filter { it.text == "折扣开始" }.sortedBy { it.node.boundsInRoot.top }
+            assertEquals(2, labels.size)
+            fun hasCompletedBadge(label: TextNode): Boolean {
+                val bounds = label.node.boundsInRoot
+                return texts.any {
+                    it.text == "已完成" && it.node.boundsInRoot.left >= bounds.right &&
+                        it.node.boundsInRoot.center.y in bounds.top..bounds.bottom
+                }
+            }
+            assertTrue(hasCompletedBadge(labels[0]), "已提交实验的折扣行应显示已完成")
+            assertFalse(hasCompletedBadge(labels[1]), "待提交实验的折扣行不显示已完成")
+            fixture.capture("day-list-completed-discount")
+        } finally { fixture.close() }
+    }
+
+    @Test fun rapidDateSwitchesKeepEveryOccurrenceOfTheSameCourse() = SwingUtilities.invokeAndWait {
+        val early = Course(
+            courseId = "same-course", courseName = "重复排课示例", courseTeacher = "",
+            courseLocationIndex = 4, courseTime = "第1周", coursePlace = "示例教室",
+            isCurrentSemester = false,
+        )
+        val late = early.copy(courseLocationIndex = 12)
+        val schedule = HomeSchedulePresentation(courses = listOf(early, early, late), today = f.now.date, currentWeek = 1)
+        val fixture = Fixture(emptyList(), 1000, 1f, true, schedule = schedule)
+        try {
+            fixture.pump()
+            repeat(6) {
+                fixture.selectDay("10月29日星期四")
+                fixture.selectDay("10月30日星期五")
+            }
+            fixture.selectDay("10月29日星期四")
+            fixture.pump()
+            val texts = fixture.texts().map { it.text }
+            assertEquals(3, texts.count { it == early.courseName })
+            assertEquals(2, texts.filter { it.endsWith("示例教室") }.distinct().size, "同一门课的两个时段都保留")
+            fixture.capture("day-list-after-rapid-switches")
+        } finally { fixture.close() }
     }
 
     @Test fun bothViewHomeworkButtonsOpenTheExistingHomeworkDestination() = SwingUtilities.invokeAndWait {
@@ -133,7 +184,8 @@ class HomeDiscountRemindersUiTest {
     private data class TextNode(val text: String, val node: SemanticsNode)
 
     private inner class Fixture(events: List<PhyVlabEvent>, val width: Int, scale: Float, dark: Boolean, mode: String = "normal",
-        initialInstant: kotlin.time.Instant? = null, zone: kotlinx.datetime.TimeZone? = null) {
+        initialInstant: kotlin.time.Instant? = null, zone: kotlinx.datetime.TimeZone? = null,
+        schedule: HomeSchedulePresentation = HomeSchedulePresentation()) {
         var instant by mutableStateOf(initialInstant)
         private val displayZone = zone ?: f.zone
         var opened = 0
@@ -147,7 +199,7 @@ class HomeDiscountRemindersUiTest {
         val scene = ImageComposeScene(width, if (scale > 1f) 2400 else 1700,
             density = density, coroutineContext = Dispatchers.Unconfined) {
             PlatformAppTheme(dark, false) {
-                CompositionLocalProvider(LocalDensity provides density) {
+                CompositionLocalProvider(LocalDensity provides density, LocalHomeSchedule provides schedule) {
                     Surface(Modifier.fillMaxSize()) {
                         HomeWorkspace(model, PlatformInfo(PlatformFamily.MacOS, "fixture", isWindows = true),
                             expanded = width >= 800, homework = emptyList(), exams = emptyList(),
@@ -161,12 +213,23 @@ class HomeDiscountRemindersUiTest {
             }
         }
         fun pump() { repeat(5) { scene.render(System.nanoTime()).close(); Thread.sleep(10) } }
-        fun texts(): List<TextNode> {
-            fun collect(node: SemanticsNode): List<TextNode> {
-                val own = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }
-                return listOfNotNull(own?.let { TextNode(it, node) }) + node.children.flatMap(::collect)
-            }
+        private fun nodes(): List<SemanticsNode> {
+            fun collect(node: SemanticsNode): List<SemanticsNode> =
+                listOf(node) + node.children.flatMap(::collect)
             return scene.semanticsOwners.flatMap { collect(it.unmergedRootSemanticsNode) }
+        }
+        fun texts(): List<TextNode> = nodes().mapNotNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }?.let {
+                TextNode(it, node)
+            }
+        }
+        fun selectDay(label: String) {
+            val target = nodes().single { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith(label) }
+            }.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, target)
+            scene.sendPointerEvent(PointerEventType.Release, target)
+            scene.render(System.nanoTime()).close()
         }
         fun buttons() = texts().filter { it.text == "查看作业" }.sortedBy { it.node.boundsInRoot.top }
         fun assertCategories(discount: Boolean, deadline: Boolean) {

@@ -328,20 +328,14 @@ internal fun hctFromArgb(argb: Int): Hct {
     return Hct(hue = cam[0], chroma = cam[1], tone = lstarFromArgb(argb))
 }
 
-/** 一条色调（tonal palette）：固定色相与彩度，按明度取色。 */
-internal class TonalPalette(val hue: Double, val chroma: Double) {
-    private val cache = HashMap<Int, Int>()
+/** 固定色相和彩度，共用各明度的按需缓存。浅色、深色和纯黑可以并发读取。 */
+internal class ToneTable(hue: Double, chroma: Double, tones: Iterable<Int>) {
+    private val values = tones.associateWith { tone ->
+        lazy { argbFromHct(hue, chroma, tone.toDouble()) }
+    }
 
-    fun tone(tone: Int): Int = cache.getOrPut(tone) { argbFromHct(hue, chroma, tone.toDouble()) }
-
-    /** 预先算好一组明度，之后的读取全部只读（多线程安全）。 */
-    fun snapshot(tones: Iterable<Int>): Map<Int, Int> = tones.associateWith { tone(it) }
-}
-
-/** 只读色调表：色卡生成后不再变化，浅色 / 深色 / 纯黑三套配色共用。 */
-internal class ToneTable(private val tones: Map<Int, Int>) {
-    fun tone(tone: Int): Int = tones.getValue(tone)
-    fun color(tone: Int): Color = Color(tones.getValue(tone))
+    fun tone(tone: Int): Int = values.getValue(tone).value
+    fun color(tone: Int): Color = Color(tone(tone))
 }
 
 // ////////////////////////////////////////////////////////////////

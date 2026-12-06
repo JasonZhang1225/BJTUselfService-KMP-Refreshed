@@ -107,6 +107,8 @@ internal fun DestinationPage(
      * 顶栏右侧同步状态照常进原生栏；与其他页互不影响，逐页开关。
      */
     staticTopBar: Boolean = false,
+    /** Pages with a sufficient status capsule can skip the second, continuously animated progress bar. */
+    inlineRefreshProgress: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val ui = LocalShellUi.current
@@ -390,7 +392,7 @@ internal fun DestinationPage(
                     LocalBottomBarClearance provides if (usesBottomUnderlap) bottomContentClearance else 0.dp,
                     team.bjtuss.bjtuselfservice.shared.feature.assignment.LocalAssignmentCompletionStore provides session.assignmentCompletionStore,
                     LocalTopBarClearance provides topBarClearance,
-                    LocalReportTopScroll provides reportTopScroll,
+                    LocalReportTopScroll provides reportTopScroll.takeIf { useTopUnderlap },
                     LocalNativeScrollControllerReporter provides reportNativeScrollController.takeIf { nativeScrollingEnabled },
                     team.bjtuss.bjtuselfservice.shared.feature.course.LocalStaggeredClassTimes provides staggeredClassTimes,
                 ) {
@@ -407,7 +409,7 @@ internal fun DestinationPage(
                 // busy indicator. Keep the Compose progress line only for
                 // fallback/self-drawn top bars; otherwise it duplicates the
                 // native spinner and makes the page look like a KMP overlay.
-                if (showInlineProgress &&
+                if (inlineRefreshProgress && showInlineProgress &&
                     (isRefreshing || sessionRecoveryInProgress) &&
                     !(nativeTitleBarActive && !keepsComposeTopBar)
                 ) {
@@ -428,7 +430,7 @@ internal fun DestinationPage(
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         renderComposeTopBar(true)
-                        if (isRefreshing || sessionRecoveryInProgress) {
+                        if (inlineRefreshProgress && (isRefreshing || sessionRecoveryInProgress)) {
                             LinearProgressIndicator(
                                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
                             )

@@ -9,7 +9,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 internal val LocalReduceTransparency = staticCompositionLocalOf { false }
+internal val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
 internal val LocalReduceMotion = staticCompositionLocalOf { false }
+
+@Composable
+internal fun solidChromeRequested(): Boolean = LocalReduceTransparency.current || !LocalLiquidGlassEnabled.current
 
 @Composable
 internal fun Color.accessibleAlpha(normalAlpha: Float): Color =

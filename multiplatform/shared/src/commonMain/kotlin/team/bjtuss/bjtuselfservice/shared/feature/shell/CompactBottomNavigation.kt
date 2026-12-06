@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
-import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
+import team.bjtuss.bjtuselfservice.shared.solidChromeRequested
 import team.bjtuss.bjtuselfservice.shared.feature.common.ElasticPressTokens
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
@@ -182,7 +182,8 @@ private fun FloatingGlassBar(
 ) {
     val density = LocalDensity.current
     val reduceMotion = LocalReduceMotion.current
-    val solidLens = frostedChromeIsSolid(LocalReduceTransparency.current, rememberPlatformIncreasedContrast())
+    val solidLens = frostedChromeIsSolid(solidChromeRequested(), rememberPlatformIncreasedContrast())
+    val liftEnabled = !reduceMotion && !solidLens
     val colors = MaterialTheme.colorScheme
     val dark = colors.isDarkSurface
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
@@ -218,7 +219,7 @@ private fun FloatingGlassBar(
 
     fun indexOf(p: Float): Int = p.roundToInt().coerceIn(0, count - 1)
 
-    val gesture = Modifier.pointerInput(count, cellWidthPx, innerPadPx, direction, reduceMotion, lift) {
+    val gesture = Modifier.pointerInput(count, cellWidthPx, innerPadPx, direction, reduceMotion, liftEnabled, lift) {
         if (cellWidthPx <= 0f) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -232,7 +233,7 @@ private fun FloatingGlassBar(
                 else position.animateTo(grabPosition, FloatingBarTokens.travel)
             }
             dragPosition = null
-            if (!reduceMotion) {
+            if (liftEnabled) {
                 scope.launch { dockSwell.animateTo(1f, FloatingBarTokens.press) }
                 scope.launch { lift.animateTo(1f, FloatingBarTokens.lift) }
             }
@@ -264,7 +265,7 @@ private fun FloatingGlassBar(
                     val target = limit + ElasticPressTokens.rubberBand(raw - limit, FloatingBarTokens.overdrag)
                     dragPosition = target
                     previewIndex = indexOf(target)
-                    if (!reduceMotion) {
+                    if (liftEnabled) {
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             stretch.snapTo((abs(releaseSpeed) / 70f).coerceAtMost(0.065f))
                         }
@@ -282,7 +283,7 @@ private fun FloatingGlassBar(
                 else position.animateTo(target.toFloat(), FloatingBarTokens.travel, initialVelocity = releaseSpeed)
             }
             if (commit && target != currentSelectedIndex) currentOnSelected(target)
-            if (!reduceMotion) {
+            if (liftEnabled) {
                 scope.launch { dockSwell.animateTo(0f, FloatingBarTokens.settle) }
                 scope.launch { lift.animateTo(0f, FloatingBarTokens.settle) }
                 scope.launch { stretch.animateTo(0f, FloatingBarTokens.settle) }
@@ -299,7 +300,7 @@ private fun FloatingGlassBar(
             role = FrostedChromeRole.FLOATING_BAR,
             shape = ExpressiveCorners.capsule,
             modifier = Modifier.fillMaxSize().graphicsLayer {
-                val swell = if (reduceMotion) 0f else dockSwell.value.coerceIn(0f, 1f)
+                val swell = if (liftEnabled) dockSwell.value.coerceIn(0f, 1f) else 0f
                 scaleX = 1f + 0.022f * swell
                 scaleY = 1f + 0.042f * swell
             },
@@ -311,7 +312,7 @@ private fun FloatingGlassBar(
             val lensHeight = (size.height - innerPadPx * 2).coerceAtLeast(0f)
             val growth = FloatingBarTokens.lensExpansion.toPx()
             onDrawBehind {
-                val amount = if (reduceMotion) 0f else lift.value.coerceIn(0f, 1f)
+                val amount = if (liftEnabled) lift.value.coerceIn(0f, 1f) else 0f
                 val deformation = stretch.value * amount
                 val width = (cellWidthPx + growth * amount) * (1f + deformation)
                 val height = (lensHeight + growth * amount) * (1f - deformation)
@@ -386,7 +387,7 @@ private fun RowScope.CompactBottomBarItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    if (!reduceMotion) {
+                    if (!reduceMotion && !solidLens) {
                         val proximity = (1f - abs(position() - index)).coerceIn(0f, 1f)
                         val lensScale = 1f + FloatingBarTokens.labelMagnification * lift.value.coerceIn(0f, 1f) * proximity
                         scaleX = lensScale

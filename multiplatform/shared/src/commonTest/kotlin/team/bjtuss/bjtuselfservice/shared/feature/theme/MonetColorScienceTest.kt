@@ -56,13 +56,16 @@ class MonetColorScienceTest {
         assertEquals(0.53709, okLabDistance(Color.Red, Color.Blue), 0.0001)
     }
 
-    @Test fun tonalPaletteSnapshotIsStable() {
-        val palette = TonalPalette(250.0, 48.0)
-        val first = palette.snapshot(listOf(40, 80, 90))
-        assertEquals(first, palette.snapshot(listOf(40, 80, 90)))
-        val table = ToneTable(first)
-        assertEquals(first.getValue(40), table.tone(40))
-        assertEquals(Color(first.getValue(90)), table.color(90))
+    @Test fun toneTableKeepsTheSolverColorsOnRepeatedReads() {
+        val tones = listOf(40, 80, 90)
+        val table = ToneTable(250.0, 48.0, tones)
+        repeat(2) {
+            for (tone in tones) {
+                val expected = argbFromHct(250.0, 48.0, tone.toDouble())
+                assertEquals(expected, table.tone(tone))
+                assertEquals(Color(expected), table.color(tone))
+            }
+        }
     }
 
     private fun assertClose(actual: Double, expected: Double, tolerance: Double, what: String) {

@@ -175,6 +175,7 @@ class CacheStoreTest {
     fun roundTripIsAccountScopedAndClearAccountKeepsGlobalPreferences() {
         val store = inMemoryStore()
         try {
+            assertTrue(store.preferences().liquidGlassEnabled)
             store.replaceGrades("student-a", listOf(sampleGrade("A")))
             store.replaceCourses("student-a", listOf(sampleCourse("A")))
             store.replaceExams("student-a", listOf(sampleExam("A")))
@@ -192,6 +193,7 @@ class CacheStoreTest {
                     checkUpdate = false,
                     updatePostponedUntilMillis = 123456789L,
                     dynamicColor = false,
+                    liquidGlassEnabled = false,
                     theme = "Dark",
                 ),
             )
@@ -212,6 +214,7 @@ class CacheStoreTest {
             assertFalse(preferences.checkUpdate)
             assertEquals(123456789L, preferences.updatePostponedUntilMillis)
             assertFalse(preferences.dynamicColor)
+            assertFalse(preferences.liquidGlassEnabled)
             assertEquals("Dark", preferences.theme)
 
             store.clearAccount("student-a")

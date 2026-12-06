@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsNode
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
+import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 
 /**
@@ -32,6 +34,20 @@ import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
  * 覆盖：减少透明度回退实色、减少动效直接切换、折叠/展开无障碍标签、展开态与图标轨的像素对照。
  */
 class FrostedChromeAndSidebarTest {
+    @Test fun disablingGlassStopsTheDockBackdropCapture() = SwingUtilities.invokeAndWait {
+        val scene = ImageComposeScene(200, 200, coroutineContext = Dispatchers.Unconfined) {
+            PlatformAppTheme(false, false, liquidGlassEnabled = false) {
+                val backdrop = rememberCompactDockBackdrop()
+                SideEffect { assertEquals(null, backdrop) }
+            }
+        }
+        try {
+            scene.render().close()
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun reduceTransparencyFallsBackToSolidTint() {
         // 减少透明度时 alpha 必须回到 1f（实色），否则半透明壳层会与正文抢对比度。
         assertTrue(frostedChromeIsSolid(reduceTransparency = true))

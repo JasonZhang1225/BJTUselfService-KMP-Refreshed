@@ -47,6 +47,9 @@ import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.calendar.UnavailableSystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.data.courseware.HlsRecordingDownloader
+import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTaskManager
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTaskStore
@@ -1013,6 +1016,18 @@ class AppRuntimeTest {
 
     @Test
     fun automaticStartupWaitsForLoginAndRunsWithoutAnyPageHost() = withFixture { runBlocking {
+        cache.replaceCourseSnapshot("fixture-a", listOf(Course(
+            courseId = "cached-course", courseName = "Cached course", courseTeacher = "",
+            courseLocationIndex = 0, courseTime = "第1周", coursePlace = "", isCurrentSemester = true,
+        )), currentWeek = 1)
+        cache.replaceExams("fixture-a", listOf(ExamSchedule(
+            examType = "期末", courseName = "Cached exam", examTimeAndPlace = "", examStatus = "", detail = "",
+        )))
+        cache.replaceHomework("fixture-a", listOf(Homework(
+            upId = 1, idSnId = null, score = "", userId = 1, courseId = 1, courseName = "Cached course",
+            title = "Cached homework", content = "", createDate = "", endTime = "", openDate = "",
+            status = 0, submitCount = 0, allCount = 0, subStatus = "", scoreId = 0, homeworkType = 0,
+        )))
         val requested = CompletableDeferred<Unit>()
         var calls = 0
         var cancelled = 0
@@ -1022,8 +1037,15 @@ class AppRuntimeTest {
             try { awaitCancellation() } finally { cancelled++ }
         }
         val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) {
+            session.courseScheduleModel.state.first { it.courses.any { course -> course.courseId == "cached-course" } }
+            session.examScheduleModel.state.first { it.exams.any { exam -> exam.courseName == "Cached exam" } }
+            session.homeworkModel.state.first { it.homework.any { homework -> homework.title == "Cached homework" } }
+        }
+        assertTrue(session.entryLoggingIn)
         assertEquals(0, calls)
-        account.presentation.entryLoggingIn = false
+        session.entryLoggingIn = false
         withTimeout(5000) { requested.await() }
         val before = calls
         account.syncTasks.start()

@@ -103,7 +103,7 @@ internal class MonetPalette(
 
     private inner class Schemes(private val recipe: MonetRecipe, private val variant: MonetVariant) {
         private fun table(hue: Double, chroma: Double): ToneTable =
-            ToneTable(TonalPalette(hue, chroma).snapshot(SCHEME_TONES))
+            ToneTable(hue, chroma, SCHEME_TONES)
 
         /**
          * 画布容器彩度：标准档克制自然（5.5–8.5），浓郁档再抬一档。
@@ -255,7 +255,7 @@ internal class MonetPalette(
 
 internal const val ERROR_HUE = 25.0
 internal const val ERROR_CHROMA = 84.0
-private val errorTones by lazy { ToneTable(TonalPalette(ERROR_HUE, ERROR_CHROMA).snapshot(SCHEME_TONES)) }
+private val errorTones by lazy { ToneTable(ERROR_HUE, ERROR_CHROMA, SCHEME_TONES) }
 
 /** Stable IDs are stored in preferences. The first palette also supplies the platform brand theme. */
 internal object MonetPalettes {

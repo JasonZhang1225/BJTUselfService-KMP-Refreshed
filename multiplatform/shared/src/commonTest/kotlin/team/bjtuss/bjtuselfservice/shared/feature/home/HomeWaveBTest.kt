@@ -15,7 +15,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
 
 /**
  * Wave B 首页：首屏倒计时文案、无课时 48 小时锚点降级、周历计数，
- * 以及事件行语义解耦——已提交只能让「截止」变绿，绝不能把「开始 / 折扣开始」染绿。
+ * 以及事件类型色与独立完成状态是否正确。
  */
 class HomeWaveBTest {
     private val fixture = HomeReminderFixture()
@@ -48,17 +48,20 @@ class HomeWaveBTest {
         assertEquals(HomeAnchor.EMPTY, homeAnchor(hasSession = false, deadlineCount = 0))
     }
 
-    @Test fun submittedNeverTurnsStartOrDiscountGreen() {
+    @Test fun agendaKeepsTypeColorsSeparateFromCompletion() {
         listOf(
             AgendaEventKind.HOMEWORK_START,
             AgendaEventKind.CITEL_START,
-            AgendaEventKind.CITEL_DISCOUNT,
             AgendaEventKind.PHYSICS_START,
         ).forEach { kind ->
             assertEquals(AgendaEventStatus.ORDINARY, kind.status(completed = true), kind.name)
             assertEquals(AgendaEventStatus.ORDINARY, kind.status(completed = false), kind.name)
             assertEquals(SemanticRole.STARTING, kind.semanticRole, kind.name)
         }
+        val discount = AgendaEventKind.CITEL_DISCOUNT
+        assertEquals(SemanticRole.STARTING, discount.semanticRole)
+        assertEquals(AgendaEventStatus.COMPLETED, discount.status(completed = true))
+        assertEquals(AgendaEventStatus.PENDING, discount.status(completed = false))
         listOf(
             AgendaEventKind.HOMEWORK_DEADLINE,
             AgendaEventKind.MANUAL_DEADLINE,

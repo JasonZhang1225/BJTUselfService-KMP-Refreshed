@@ -74,19 +74,23 @@ fun buildHomeAgenda(
 ): HomeAgenda {
     val activeManual = manualAssignments.filterNot { it.deleted }.sortedBy { it.dueEpoch }
     val manualByDate = activeManual.groupBy { deadlineDate(it.dueEpoch, SchoolTimeZone) }
+    val homeworkStartsByDate = homework.groupBy { homeworkStartDate(it, timeZone) }
+    val homeworkDueByDate = homework.groupBy { homeworkDueDate(it, timeZone) }
+    val examsByDate = exams.groupBy { examDate(it, timeZone) }
+    val eventsByDate = phyVlabEvents.groupBy { phyVlabEventDate(it, timeZone) }
     val monday = weekStartDate ?: today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
     val days = (0..6).map { offset ->
         val date = monday.plus(offset, DateTimeUnit.DAY)
         HomeAgendaDay(
             date = date,
-            homeworkStarting = homework.filter { homeworkStartDate(it, timeZone) == date }
+            homeworkStarting = homeworkStartsByDate[date].orEmpty()
                 .sortedWith(compareBy(Homework::courseName, Homework::title)),
-            homeworkDue = homework.filter { homeworkDueDate(it, timeZone) == date }
+            homeworkDue = homeworkDueByDate[date].orEmpty()
                 .sortedBy(Homework::endTime),
             manualDue = manualByDate[date].orEmpty(),
-            exams = exams.filter { examDate(it, timeZone) == date }
+            exams = examsByDate[date].orEmpty()
                 .sortedBy(ExamSchedule::examTimeAndPlace),
-            phyVlabEvents = phyVlabEvents.filter { phyVlabEventDate(it, timeZone) == date }
+            phyVlabEvents = eventsByDate[date].orEmpty()
                 .sortedWith(compareBy<PhyVlabEvent> { it.dayTimestamp }.thenBy { it.title }),
         )
     }

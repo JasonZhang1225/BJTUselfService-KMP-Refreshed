@@ -136,29 +136,31 @@ private fun VisualTopScrollContainer(
     content: @Composable (Modifier, OverscrollEffect?) -> Unit,
 ) {
     val effect = if (LocalNativeScrollControllerReporter.current == null) rememberOverscrollEffect() else null
-    val report = LocalReportTopScroll.current
+    val report = LocalReportTopScroll.current.takeIf { enabled }
     val currentOffset by rememberUpdatedState(logicalOffset)
-    val tracksPlacement = enabled && LocalTopBarClearance.current > 0.dp
+    val wrapsOverscroll = enabled && LocalTopBarClearance.current > 0.dp
     var viewportTop by remember { mutableStateOf<Float?>(null) }
     var contentTop by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(report, enabled, tracksPlacement) {
-        if (enabled) {
+    if (report != null) {
+        LaunchedEffect(report, wrapsOverscroll) {
             snapshotFlow {
                 resolveVisualTopScrollOffset(
                     currentOffset(),
-                    viewportTop.takeIf { tracksPlacement },
-                    contentTop.takeIf { tracksPlacement },
+                    viewportTop.takeIf { wrapsOverscroll },
+                    contentTop.takeIf { wrapsOverscroll },
                 )
             }.collect { report(it) }
         }
     }
-    if (tracksPlacement) {
-        Box(modifier.onGloballyPositioned { viewportTop = it.positionInRoot().y }) {
-            content(
-                Modifier.fillMaxSize().overscroll(effect)
-                    .onGloballyPositioned { contentTop = it.positionInRoot().y },
-                effect?.withoutVisualEffect(),
-            )
+    if (wrapsOverscroll) {
+        // Preserve the viewport layout and overscroll layer even when no host reads offsets.
+        val viewport = if (report != null) modifier.onGloballyPositioned { viewportTop = it.positionInRoot().y } else modifier
+        val scrollContent = Modifier.fillMaxSize().overscroll(effect)
+        val measuredContent = if (report != null) {
+            scrollContent.onGloballyPositioned { contentTop = it.positionInRoot().y }
+        } else scrollContent
+        Box(viewport) {
+            content(measuredContent, effect?.withoutVisualEffect())
         }
     } else {
         content(modifier, effect)

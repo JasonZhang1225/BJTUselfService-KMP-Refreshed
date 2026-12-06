@@ -22,25 +22,29 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.relativeLuminance
 private val LightColors: ColorScheme get() = MonetPalettes.brand.light
 private val DarkColors: ColorScheme get() = MonetPalettes.brand.dark
 
-private val HighContrastLightColors = LightColors.copy(
-    primary = Color(0xFF00407A),
-    onPrimary = Color.White,
-    onBackground = Color.Black,
-    onSurface = Color.Black,
-    onSurfaceVariant = Color(0xFF20242A),
-    outline = Color(0xFF3B424C),
-    outlineVariant = Color(0xFF626A76),
-)
+private val HighContrastLightColors by lazy {
+    LightColors.copy(
+        primary = Color(0xFF00407A),
+        onPrimary = Color.White,
+        onBackground = Color.Black,
+        onSurface = Color.Black,
+        onSurfaceVariant = Color(0xFF20242A),
+        outline = Color(0xFF3B424C),
+        outlineVariant = Color(0xFF626A76),
+    )
+}
 
-private val HighContrastDarkColors = DarkColors.copy(
-    primary = Color(0xFFCFDFEF),
-    onPrimary = Color(0xFF001D3A),
-    onBackground = Color.White,
-    onSurface = Color.White,
-    onSurfaceVariant = Color(0xFFE1E3E8),
-    outline = Color(0xFFC6CAD2),
-    outlineVariant = Color(0xFF969CA7),
-)
+private val HighContrastDarkColors by lazy {
+    DarkColors.copy(
+        primary = Color(0xFFCFDFEF),
+        onPrimary = Color(0xFF001D3A),
+        onBackground = Color.White,
+        onSurface = Color.White,
+        onSurfaceVariant = Color(0xFFE1E3E8),
+        outline = Color(0xFFC6CAD2),
+        outlineVariant = Color(0xFF969CA7),
+    )
+}
 
 @Composable
 internal actual fun platformColorScheme(

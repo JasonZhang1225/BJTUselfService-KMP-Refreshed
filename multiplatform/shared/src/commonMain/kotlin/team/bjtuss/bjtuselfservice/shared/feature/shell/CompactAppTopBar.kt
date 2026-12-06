@@ -92,7 +92,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
-import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
+import team.bjtuss.bjtuselfservice.shared.solidChromeRequested
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -233,7 +233,7 @@ internal fun FloatingTopBarHeader(
     overhang: Dp = FloatingHeaderOverhang,
     content: @Composable () -> Unit,
 ) {
-    val reduceTransparency = LocalReduceTransparency.current
+    val reduceTransparency = solidChromeRequested()
     Box(
         modifier = modifier
             .fillMaxWidth()

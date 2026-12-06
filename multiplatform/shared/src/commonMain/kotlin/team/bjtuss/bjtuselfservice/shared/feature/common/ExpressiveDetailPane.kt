@@ -50,7 +50,7 @@ internal fun ExpressiveDetailPane(modifier: Modifier = Modifier, content: @Compo
         CompositionLocalProvider(
             LocalExpressiveDetailPane provides true,
             LocalNativeScrollControllerReporter provides null,
-            LocalReportTopScroll provides {},
+            LocalReportTopScroll provides null,
         ) {
             Box(Modifier.fillMaxSize(), content = content)
         }
