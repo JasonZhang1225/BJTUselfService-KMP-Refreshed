@@ -13,20 +13,6 @@ import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
  * iOS WKWebView、Safari 与 Chrome/Edge 使用此页；Android 使用独立的系统 MediaPlayer。
  */
 fun buildPlaybackPlayerHtml(detail: PlaybackDetail, streams: List<PlaybackStream> = detail.defaultStreams): String {
-    return renderPlaybackPlayerHtml(detail, streams, null)
-}
-
-internal fun buildInAppPlaybackPlayerHtml(
-    detail: PlaybackDetail,
-    streams: List<PlaybackStream>,
-    session: PlaybackPlayerSession,
-): String = renderPlaybackPlayerHtml(detail, streams, session)
-
-private fun renderPlaybackPlayerHtml(
-    detail: PlaybackDetail,
-    streams: List<PlaybackStream>,
-    session: PlaybackPlayerSession?,
-): String {
     val safeStreams = streams.filter { isSchoolPlaybackStreamUrl(it.hlsUrl) }.take(2)
     val title = detail.lesson.title.ifBlank { "课程回放" }
     val sources = safeStreams.joinToString(",", prefix = "[", postfix = "]") { stream ->
@@ -37,10 +23,7 @@ private fun renderPlaybackPlayerHtml(
         "SUBTITLE_HTML" to htmlEscape(listOf(detail.lesson.timeRange, detail.lesson.classroom).filter(String::isNotBlank).joinToString(" · ")),
         "SOURCES" to sources,
         "STEP" to (PlaybackTuning.seekStep / 1000.0).toString(),
-        "MOBILE" to if (session?.enhanced == true) playbackMobileScript(session) else "",
-        "MOBILE_STYLE" to if (session?.enhanced == true) playbackMobileStyle else "",
-        "KEYBOARD" to if (session == null) playbackDesktopKeys else playbackLegacyKeys,
-        "HOST_MODE" to (session?.enhanced == true).toString(),
+        "KEYBOARD" to playbackDesktopKeys,
     )
     return Regex("__([A-Z_]+)__").replace(PLAYER_TEMPLATE) { fields.getValue(it.groupValues[1]) }
 }
@@ -164,7 +147,6 @@ private val PLAYER_TEMPLATE = """
   #play { min-width: 64px; background: #0a84ff; color: #fff; font-weight: 600; }
   #time { font-variant-numeric: tabular-nums; color: #d1d1d6; font-size: 13px; }
   #status { color: #ff9f0a; font-size: 13px; }
-  __MOBILE_STYLE__
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -185,8 +167,6 @@ private val PLAYER_TEMPLATE = """
       <option value="1.5">1.5×</option><option value="2">2×</option></select></label>
     <label id="audioWrap">声音 <select id="audio" aria-label="声音来源"></select></label>
     <label id="layoutWrap">画面 <select id="layout" aria-label="画面布局"></select></label>
-    <button id="back" aria-label="后退 15 秒">−15 秒</button>
-    <button id="fwd" aria-label="前进 15 秒">+15 秒</button>
     <span id="status" role="status"></span>
   </div>
 </div>
@@ -194,7 +174,7 @@ private val PLAYER_TEMPLATE = """
 <script>
 (function () {
   var sources = __SOURCES__;
-  var mobile = __HOST_MODE__, step = __STEP__;
+  var step = __STEP__;
   var resetInteraction = function () {};
   var resetBrightness = function () {};
   var stage = document.getElementById('stage');
@@ -274,8 +254,6 @@ private val PLAYER_TEMPLATE = """
     var m = master();
     seekTo(Math.max(0, Math.min(isFinite(m.duration) ? m.duration : Infinity, jumpAnchor() + delta)));
   }
-  document.getElementById('back').onclick = function () { jump(-step); };
-  document.getElementById('fwd').onclick = function () { jump(step); };
   rate.onchange = function () { each(function (v) { v.playbackRate = parseFloat(rate.value); }); };
   sources.forEach(function (s, i) { var o = document.createElement('option'); o.value = i; o.textContent = s.label; audio.appendChild(o); });
   audio.onchange = function () { audioIndex = parseInt(audio.value, 10);
@@ -291,8 +269,7 @@ private val PLAYER_TEMPLATE = """
     stage.className = (v === 'all' && window.innerHeight > window.innerWidth * 1.1) ? 'stack' : '';
   }
   layout.onchange = applyLayout; window.addEventListener('resize', applyLayout); applyLayout();
-  __MOBILE__
-  if (!mobile) setInterval(function () {
+  setInterval(function () {
     var m = master(), d = m.duration;
     if (!dragging) { showTime(m.currentTime, d); if (isFinite(d) && d > 0) seek.value = Math.round(m.currentTime / d * 1000); }
     for (var i = 1; i < videos.length; i++) {

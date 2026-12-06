@@ -45,12 +45,6 @@ import team.bjtuss.bjtuselfservice.shared.network.createSchoolHttpTransport
 actual val playbackPlaysInApp: Boolean = false
 actual val playbackRecordingDownloadAvailable: Boolean = true
 
-/** 桌面端不内嵌浏览器内核（见 SchoolWebView.desktop），只在调用方误用时占位。 */
-@Composable
-actual fun PlaybackPlayerView(html: String, baseUrl: String, modifier: Modifier, streams: List<team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream>, session: PlaybackPlayerSession) {
-    Box(modifier)
-}
-
 /**
  * 写入当前用户的系统临时目录后交给默认浏览器（Safari、Chrome、Edge 均原生支持 HLS）。
  * 每次打开前清掉上一份，进程退出时再删一次；页面里没有账号信息，只有公开的录播地址。

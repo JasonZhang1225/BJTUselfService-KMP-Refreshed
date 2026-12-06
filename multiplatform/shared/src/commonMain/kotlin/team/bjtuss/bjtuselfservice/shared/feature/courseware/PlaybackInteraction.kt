@@ -82,15 +82,6 @@ internal class PlaybackSeekGeneration {
     fun invalidate() { generation++ }
 }
 
-/** Transient player configuration. The callback accepts only confirmed media time (zero on completion). */
-data class PlaybackPlayerSession(
-    val gestures: Boolean = true,
-    val enhanced: Boolean = true,
-    val boost: Float = PlaybackTuning.defaultBoost,
-    val resumeMillis: Int = 0,
-    val onConfirmedPosition: (Int) -> Unit = {},
-)
-
 internal const val PLAYBACK_RESUME_METADATA_PREFIX = "playback.resume."
 
 class PlaybackPositionStore(private val cache: CacheStore, private val accountScope: String) {

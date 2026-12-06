@@ -26,11 +26,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import team.bjtuss.bjtuselfservice.shared.data.homework.isSchoolPlaybackStreamUrl
-import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
-import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.PlaybackPlayerController
-import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.PlaybackPlayerState
-import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.PlaybackVideoSurface
-import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.rememberPlaybackEngine
 
 /**
  * Android 端 App 内播放（Wave 6）。
@@ -41,28 +36,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.rememberPlay
 actual val playbackPlaysInApp: Boolean = true
 actual val playbackRecordingDownloadAvailable: Boolean = false
 actual fun openPlaybackInSystemBrowser(html: String): Boolean = false
-
-/**
- * 旧的内嵌播放容器（桌面/iOS 仍用 HTML）。Android 已没有页面调用它，
- * 但 `androidApp` 的调试用播放视觉页仍按这个签名构建，因此保留为独立播放页同一套引擎的最小适配。
- */
-@Composable
-actual fun PlaybackPlayerView(
-    html: String,
-    baseUrl: String,
-    modifier: Modifier,
-    streams: List<PlaybackStream>,
-    session: PlaybackPlayerSession,
-) {
-    val engine = rememberPlaybackEngine(streams, session.resumeMillis, session.onConfirmedPosition)
-    val controller = remember(engine) {
-        PlaybackPlayerController(engine, PlaybackPlayerState(streamLabels = streams.map { it.kind.label }))
-    }
-    DisposableEffect(controller) {
-        onDispose { controller.release() }
-    }
-    PlaybackVideoSurface(controller, modifier)
-}
 
 @Composable
 actual fun PlaybackFramePreview(url: String, fallbackLabel: String, modifier: Modifier) {
