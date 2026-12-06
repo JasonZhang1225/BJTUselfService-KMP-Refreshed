@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.widget.widgetClock
 
 /** 宿主（androidApp 的 CourseLiveUpdateCoordinator）发布的状态。 */
@@ -114,7 +115,11 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
                     onClickLabel = "打开实时动态菜单",
                 ) { expanded = true },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = ExpressiveCorners.menuContainerShape,
+        ) {
             fun close(action: () -> Unit) {
                 expanded = false
                 action()

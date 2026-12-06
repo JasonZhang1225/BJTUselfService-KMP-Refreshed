@@ -90,20 +90,6 @@ class SettingsScreenModel(
     private var storageScanGeneration = 0L
     val storageMaintenanceAvailable: Boolean get() = storageMaintenance != null
 
-    /** 1.8.3 合并弹窗覆盖新版导航、CITEL、作业聚合三项，确认一次即全部记为已读。 */
-    /** 1.8.6 合并说明确认后，旧的四个启动弹窗一并视为已读，不会再补弹。 */
-    fun acknowledgeRelease186Guide() = updatePreferences {
-        copy(
-            release186GuideAcknowledged = true,
-            redesignGuideAcknowledged = true,
-            citelGuideAcknowledged = true,
-            assignmentAggregateGuideAcknowledged = true,
-            release184GuideAcknowledged = true,
-            emergencyFix185NoticeAcknowledged = true,
-            phyVlabAccountNoticePending = false,
-        )
-    }
-
     fun setBottomNavigationItem(routeId: String, enabled: Boolean) {
         val current = mutableState.value.preferences
         val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(current.isPhyVlabEnabled, current.isPhysicsLabEnabled, current.isCitelEnabled, current.aggregateAssignments)

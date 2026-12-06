@@ -35,14 +35,17 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.toPath
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +63,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -67,6 +72,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -1052,19 +1058,82 @@ private fun LoginIntroduction(
             vertical = if (compact) 8.dp else 16.dp,
         ),
     ) {
-        Text(
-            "交大自由行",
-            fontSize = if (compact) 34.sp else 44.sp,
-            lineHeight = if (compact) 40.sp else 52.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading() },
-        )
+        if (compact) {
+            // 窄屏：图案贴在标题右侧，填补标题右边的空白。
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "交大自由行",
+                    fontSize = 34.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                Spacer(Modifier.width(8.dp))
+                LoginExpressiveMark(Modifier.size(width = 80.dp, height = 64.dp))
+            }
+        } else {
+            // 先 padding 后 size：保证画布坐标与 80×64 设计稿一致，贴纸不因底部留白而错位。
+            LoginExpressiveMark(Modifier.padding(bottom = 10.dp).size(width = 80.dp, height = 64.dp))
+            Text(
+                "交大自由行",
+                fontSize = 44.sp,
+                lineHeight = 52.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             "KMP Refreshed",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 登录页的 MD3 Expressive 形状标识（参考 `ExpressiveDetailPane.EmptyStateMark` 的克制画法）：
+ * 一枚大的 `Cookie12Sided` 饼干纸片为主体，右上叠一枚 `Sunny` 贴纸、右下叠一枚 `Clover4Leaf`
+ * 贴纸，右侧再配两粒小圆点。
+ *
+ * - 纯装饰：`clearAndSetSemantics` 对读屏隐藏，也不拦截任何点按，不影响登录功能；
+ * - 配色全部来自当前色卡（交大蓝 / 莫奈壁纸取色 / 纯黑 OLED），登录页由此接入「外观」配色。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LoginExpressiveMark(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val cookie = MaterialShapes.Cookie12Sided.toPath()
+    val sunny = MaterialShapes.Sunny.toPath()
+    val clover = MaterialShapes.Clover4Leaf.toPath()
+    Canvas(modifier.clearAndSetSemantics {}) {
+        val cookieEdge = 60.dp.toPx()
+        val stickerEdge = 22.dp.toPx()
+        val cloverEdge = 16.dp.toPx()
+        val cookieTop = 4.dp.toPx()
+        // 主纸片：饼干形，占图案主体。
+        translate(0f, cookieTop) {
+            scale(cookieEdge, cookieEdge, pivot = Offset.Zero) { drawPath(cookie, colors.primaryContainer) }
+        }
+        // Sunny 贴纸右上，轻微叠在饼干右上角，像贴上去的。
+        translate(cookieEdge - stickerEdge * 0.3f, 0f) {
+            scale(stickerEdge, stickerEdge, pivot = Offset.Zero) { drawPath(sunny, colors.secondaryContainer) }
+        }
+        // Clover 贴纸右下，轻叠饼干右下角。
+        translate(cookieEdge - cloverEdge * 0.15f, size.height - cloverEdge - 2.dp.toPx()) {
+            scale(cloverEdge, cloverEdge, pivot = Offset.Zero) { drawPath(clover, colors.tertiaryContainer) }
+        }
+        drawCircle(
+            colors.primary.copy(alpha = 0.55f),
+            radius = 2.dp.toPx(),
+            center = Offset(size.width - 3.dp.toPx(), stickerEdge + 8.dp.toPx()),
+        )
+        drawCircle(
+            colors.primary.copy(alpha = 0.35f),
+            radius = 1.6.dp.toPx(),
+            center = Offset(size.width - 9.dp.toPx(), stickerEdge + 16.dp.toPx()),
         )
     }
 }

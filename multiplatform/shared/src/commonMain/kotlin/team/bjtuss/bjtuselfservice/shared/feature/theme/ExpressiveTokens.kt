@@ -44,6 +44,9 @@ internal object ExpressiveCorners {
     val agendaDay = 16.dp
     val agendaDaySelected = 20.dp
     val agendaDayPressed = 14.dp
+    /** 非 iOS 下拉选单容器：Material 默认落到 4.dp 近直角，这里对齐顶栏玻璃选单的 20.dp。 */
+    val menuContainer = 20.dp
+    val menuContainerShape = RoundedCornerShape(menuContainer)
     val capsule = RoundedCornerShape(percent = 50)
 }
 

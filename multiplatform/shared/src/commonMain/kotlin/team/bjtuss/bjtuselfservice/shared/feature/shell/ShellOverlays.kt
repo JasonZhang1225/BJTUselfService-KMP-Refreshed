@@ -60,26 +60,18 @@ internal fun ShellOverlays(
     // 「前往下载」，不依赖用户停留在设置页（设置页内按钮触发的结果也走同一弹窗）。
     val showGuideOnThisHost = !entryLoggingIn &&
         (forcedRouteId == null || forcedRouteId == AppSection.HOME.name)
-    // 启动弹窗最多两个：1.8.6 版本说明（新装与升级都只看一次）→ Android 通知权限说明，
-    // 之后才是发现新版本时的更新提示。旧的 1.8.3/1.8.4/1.8.5/物理在线说明已并入 1.8.6 说明。
-    val showRelease186Guide = showGuideOnThisHost && !settingsState.preferences.release186GuideAcknowledged
-    val blockingGuideVisible = showRelease186Guide
-    // 实时活动的通知权限说明（只有 Android 有）：版本说明都确认后再问，排在更新提示前，一次只弹一个。
-    val liveActivityPermissionIntro = if (showGuideOnThisHost && !blockingGuideVisible) {
+    // 1.8.6 启动版本说明弹窗已按用户要求移除；实时活动的通知权限说明（只有 Android 有）
+    // 排在更新提示前，一次只弹一个。
+    val liveActivityPermissionIntro = if (showGuideOnThisHost) {
         rememberLiveActivityPermissionIntro()
     } else {
         null
     }
     when {
-        showRelease186Guide -> Release186GuideDialog(
-            phyVlabDisabledOnUpgrade = settingsState.preferences.phyVlabAccountNoticePending,
-            saveFailed = settingsState.saveFailed,
-            onConfirm = settingsModel::acknowledgeRelease186Guide,
-        )
         liveActivityPermissionIntro != null -> LiveActivityPermissionIntroDialog(liveActivityPermissionIntro)
         else -> AppUpdateResultDialog(settingsState.updateCheck, settingsModel::dismissUpdateCheck, settingsModel::postponeUpdate)
     }
-    partialSyncFailureDialogItems?.takeUnless { blockingGuideVisible }?.let { items ->
+    partialSyncFailureDialogItems?.let { items ->
         PartialSyncFailureDialog(
             failedItems = items,
             onRetry = {
@@ -89,7 +81,7 @@ internal fun ShellOverlays(
             onDismiss = { partialSyncFailureDialogItems = null },
         )
     }
-    if (homeSyncDialogVisible && !blockingGuideVisible) {
+    if (homeSyncDialogVisible) {
         HomeSyncDetailsDialog(
             title = homeSyncDialogTitle(
                 isLoggingIn = entryLoggingIn,
@@ -106,7 +98,7 @@ internal fun ShellOverlays(
             onEnterCaptcha = { openPhyVlabCaptcha(false) },
         )
     }
-    if (!blockingGuideVisible) phyVlabCaptchaAccount?.let { account ->
+    phyVlabCaptchaAccount?.let { account ->
         PhyVlabCaptchaSheet(
             account = account,
             prepare = phyVlabModel::prepareManualLogin,
@@ -126,7 +118,7 @@ internal fun ShellOverlays(
             onDismiss = closePhyVlabCaptcha,
         )
     }
-    gradeState.pendingChangeNotice?.takeUnless { blockingGuideVisible }?.let { notice ->
+    gradeState.pendingChangeNotice?.let { notice ->
         GradeChangeNoticeDialog(
             changes = notice,
             onDismiss = gradeModel::dismissChangeNotice,

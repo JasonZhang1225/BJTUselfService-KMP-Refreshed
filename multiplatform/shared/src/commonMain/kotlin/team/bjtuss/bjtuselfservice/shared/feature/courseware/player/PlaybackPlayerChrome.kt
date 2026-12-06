@@ -74,6 +74,7 @@ import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
 
@@ -538,7 +539,11 @@ private fun PlaybackRateButton(
             description = "倍速",
             onClick = onToggle,
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            shape = ExpressiveCorners.menuContainerShape,
+        ) {
             playbackRateOptions.forEach { rate ->
                 DropdownMenuItem(
                     text = {
