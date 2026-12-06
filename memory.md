@@ -1,5 +1,13 @@
 # BJTUselfService 实时工作记忆
 
+> - **Wave 6（2026-12-06，本地分支 `t3/6b0b1d74`，未 push / 未开 PR）**：课程回放播放器重做 + 空间占用二级页已合并。四个工作树分支（`feat/wave6-player-chrome`、`feat/wave6-player-android`、`feat/wave6-player-ios`、`feat/wave6-storage-usage`）以 cherry-pick 合入；另合入 `ci/ios-build-timing`（`7aa20fd9`）并修掉 `HomeManualAssignmentTest` 的 JVM-only `String.format`（iOS 测试此前一直编不过）。
+>   - **选型**：不引入 ijkplayer / flv.js。源码无预编译产物、需 NDK r10e、master 停更 5.5 年、只支持 GLES2；体积只 +4.44MB APK / +1.4–2.7MB IPA，没有能力缺口。解码保持系统能力（Android MediaPlayer、iOS 双 AVPlayer、桌面浏览器），前端整套重写。
+>   - **前端**：`PlaybackPlayerContract`（引擎接口 + 纯 Kotlin 控制器）、`PlaybackPlayerChrome`（tokens/icons/手势仲裁/进度条/HUD/锁屏/倍速）、7 块最小前端；旧 HTML 控制条、±15 秒、`PlaybackOption`、内嵌 360dp 小窗全删。
+>   - **播放页**：新路由 `PLAYBACK_PLAYER`（独立页、`staticTopBar`、全屏同 Activity 布局切换）；Android 双 `MediaPlayer`+`TextureView`；iOS 双 `AVPlayer`+`AVPlayerLayer`（`IosPlaybackEngineRegistry`）。
+>   - **空间占用**：`STORAGE_USAGE` 二级页替换 sheet；三段互斥口径（应用本体/数据/缓存）+ 系统对照（Android `StorageStatsManager`、iOS bundle+container、桌面安装目录+Support/Caches/Logs）；10 分类；1000 进位。
+>   - **验证**：Mac（SSH `100.114.114.114`，副本 `~/bjtuss-wave6`）`:shared:compileKotlinIosArm64`+`:shared:iosSimulatorArm64Test` **1094 项 0 失败**；Windows `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、x86_64 `:androidApp:assembleDebug` 通过；桌面定向 198 项仅已知软链接 1 失败。
+>   - **未验证**：真实学校流双路播放/同步/续播/倍速、读屏门控、iOS 真机、Android 模拟器（进程中途掉线，页面只在子代理探针里目视过）、macOS/Windows 实例目视；**IPA 打包等用户发话后在 Mac 跑**（CI 坏了）。后台播放/锁屏/画中画判定为下轮。
+
 > - **当前状态（2026-12-06）**
 > - **当前开发分支**：主工作目录 `feat/2.0.4-dev`（已合入 FlClash 1:1 液态玻璃底栏/拖拽性能/通透度修复、顶栏胶囊分组与顶部刷新横条、外观页 4×4 / 3×5 色卡网格，并推送 `origin` 触发 `KMP package` 四端打包）。**Wave 5（外观与配色）与 Wave 7（手动作业）已标记基本完成**；`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。额外 Git 工作树和其他本地分支已清理，原清理备份于 `.artifacts/local-cleanup-20261206-095846/`。
 > - **分支打包**：首屏缓存优化在 `t3/material-expressive-redesign`，通过指向同一提交的 `ci/2.0.4-home-cache-*` 分支触发四端测试打包。上一版 `9616d38d` 的 [KMP package #47587587503](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/47587587503) 继续独立运行。
