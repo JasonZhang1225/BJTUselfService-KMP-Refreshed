@@ -58,6 +58,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopPagerWheel
+import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopPagerWheelEnabled
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -1695,9 +1699,16 @@ private fun CompactDayPager(
     LaunchedEffect(selectedDay) {
         if (selectedDay != pagerState.currentPage) pagerState.scrollToPage(selectedDay)
     }
+    // 桌面触控板一次滑动只切一天；移动端保留原生 pager 手势。
+    val scope = rememberCoroutineScope()
+    val desktopWheel = desktopPagerWheelEnabled()
     HorizontalPager(
         state = pagerState,
-        modifier = modifier,
+        modifier = modifier.desktopPagerWheel(desktopWheel) { step ->
+            val target = (pagerState.currentPage + step).coerceIn(0, 6)
+            if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+        },
+        userScrollEnabled = !desktopWheel,
         beyondViewportPageCount = 1,
         pageSpacing = 12.dp,
     ) { day ->
@@ -1781,9 +1792,16 @@ private fun ExpandedWeekPager(
             if (pagerState.settledPage == selectedPage) programmaticTargetPage = null
         }
     }
+    // 桌面触控板一次滑动只切一周，避免一次两指滑动跨过好几周。
+    val scope = rememberCoroutineScope()
+    val desktopWheel = desktopPagerWheelEnabled()
     HorizontalPager(
         state = pagerState,
-        modifier = modifier,
+        modifier = modifier.desktopPagerWheel(desktopWheel) { step ->
+            val target = (pagerState.currentPage + step).coerceIn(0, pages.lastIndex.coerceAtLeast(0))
+            if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+        },
+        userScrollEnabled = !desktopWheel,
         beyondViewportPageCount = 1,
         pageSpacing = 8.dp,
     ) { page ->
@@ -1886,9 +1904,15 @@ private fun CompactWeekPager(
                 maxLines = 1,
             )
         }
+        val scope = rememberCoroutineScope()
+        val desktopWheel = desktopPagerWheelEnabled()
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().desktopPagerWheel(desktopWheel) { step ->
+                val target = (pagerState.currentPage + step).coerceIn(0, pages.lastIndex.coerceAtLeast(0))
+                if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+            },
+            userScrollEnabled = !desktopWheel,
             beyondViewportPageCount = 1,
             pageSpacing = 12.dp,
         ) { page ->
