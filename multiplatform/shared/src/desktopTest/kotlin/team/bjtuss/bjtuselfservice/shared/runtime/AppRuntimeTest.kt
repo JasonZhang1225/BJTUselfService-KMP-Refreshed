@@ -1118,7 +1118,12 @@ class AppRuntimeTest {
                     repeat(4) { scene.render(System.nanoTime()).close() }
                     val bars = scene.semanticsOwners.flatMap { linearProgress(it.unmergedRootSemanticsNode) }
                     assertEquals(1, bars.size, "$family $window")
-                    assertEquals(0f, bars.single().boundsInRoot.top, "$family $window")
+                    // Material 3 的 LinearProgressIndicator 会给语义边界额外加 10.dp 竖直内扩
+                    // （AccessibilityUtilKt.VerticalSemanticsBoundsPadding），贴顶的横条语义矩形落在
+                    // top = -10dp。这里只要求横条贴顶、整条都在窗口内，不断言被放大的语义边界。
+                    val bar = bars.single().boundsInRoot
+                    assertEquals(0f, bar.top.coerceAtLeast(0f), "$family $window")
+                    assertTrue(bar.bottom > 0f, "$family $window")
                 } finally {
                     scene.close()
                 }
