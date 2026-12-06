@@ -285,6 +285,7 @@ fun SettingsWorkspace(
     onAgentPluginEnabled: (Boolean) -> Unit = model::setAgentPluginEnabled,
     onOpenAppearance: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
+    onOpenStorageUsage: () -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -552,13 +553,11 @@ fun SettingsWorkspace(
         SettingsGroup(
             buildList {
                 if (model.storageMaintenanceAvailable) {
-                    add(SettingsRow("settings-storage") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            StorageMaintenanceSection(model, state)
-                        }
+                    add(SettingsRow("settings-storage-usage", onClick = onOpenStorageUsage) {
+                        SettingsActionContent(
+                            title = "空间占用",
+                            detail = "查看应用本体、数据与缓存的实际占用，并按分类清理。",
+                        )
                     })
                 }
                 add(SettingsRow("settings-clear-cache", onClick = { confirmClear = true }) {

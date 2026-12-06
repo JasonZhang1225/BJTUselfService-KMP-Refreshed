@@ -874,6 +874,9 @@ internal fun ShellDestination(
                 onOpenAppearance = {
                     navigator.pushOrOpen(AppearanceRoute, APPEARANCE_ROUTE_ID)
                 },
+                onOpenStorageUsage = {
+                    navigator.pushOrOpen(StorageUsageRoute, STORAGE_USAGE_ROUTE_ID)
+                },
                 // 更新日志仍按「更多」子页处理：返回一定回到更多目录，不会把设置挤成两级。
                 onOpenChangelog = { navigateToSection(AppSection.CHANGELOG) },
             )
@@ -1041,6 +1044,23 @@ internal fun ShellDestination(
                 model = settingsModel,
                 wallpaperColorAvailable = team.bjtuss.bjtuselfservice.shared.platformSupportsDynamicColor(),
                 increasedContrast = team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast(),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        StorageUsageRoute -> DestinationPage(
+            title = nativeRouteTitle(STORAGE_USAGE_ROUTE_ID),
+            expanded = expanded,
+            // 顶栏只放刷新：清理是批量业务动作，按 DESIGN 4.3/6 落在底部浮动胶囊。
+            refreshable = true,
+            refreshAction = { settingsModel.scanStorageMaintenance() },
+            isRefreshing = data.settingsState.storage.scanning,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            team.bjtuss.bjtuselfservice.shared.feature.settings.StorageUsageScreen(
+                model = settingsModel,
+                expanded = expanded,
                 modifier = Modifier.fillMaxSize(),
             )
         }

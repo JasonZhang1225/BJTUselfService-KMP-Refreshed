@@ -44,7 +44,6 @@ sealed interface UpdateCheckState {
 }
 
 data class StorageMaintenanceState(
-    val visible: Boolean = false,
     val scanning: Boolean = false,
     val progress: Float = 0f,
     val scan: StorageScanResult? = null,
@@ -240,18 +239,18 @@ class SettingsScreenModel(
         )
     }
 
-    fun openStorageMaintenance() {
-        val shouldScan = mutableState.value.storage.scan == null
-        mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(visible = true))
-        if (shouldScan) scanStorageMaintenance()
+    /** 进入「空间占用」二级页：没有结果时自动开扫，已有结果保留不重扫。 */
+    fun enterStorageUsage() {
+        if (mutableState.value.storage.scan == null && !mutableState.value.storage.scanning) scanStorageMaintenance()
     }
 
-    fun closeStorageMaintenance() {
+    /** 离开页面：只取消正在跑的扫描，已得到的结果与提示保留给下次进入。 */
+    fun leaveStorageUsage() {
         storageScanGeneration++
         storageScanJob?.cancel()
         storageScanJob = null
         mutableState.value = mutableState.value.copy(
-            storage = mutableState.value.storage.copy(visible = false, scanning = false, progress = 0f),
+            storage = mutableState.value.storage.copy(scanning = false, progress = 0f),
         )
     }
 
@@ -390,17 +389,20 @@ class SettingsScreenModel(
     }
 }
 
+/**
+ * 与系统显示一致按 1000 进位、固定一位小数（`1.0 KB`、`54.4 MB`）。
+ * 系统「应用存储」用十进制单位，旧的 1024 进位会让同字节数偏大约 4.9%。
+ */
 internal fun formatStorageBytes(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes B"
+    if (bytes < 1000L) return "$bytes B"
     val units = listOf("KB", "MB", "GB", "TB")
-    var value = bytes.toDouble() / 1024.0
+    var value = bytes.toDouble() / 1000.0
     var unit = 0
-    while (value >= 1024.0 && unit < units.lastIndex) {
-        value /= 1024.0
+    // 进位前先按四舍五入判断，避免出现「1000.0 KB」这种该升单位的写法。
+    while (unit < units.lastIndex && value >= 999.95) {
+        value /= 1000.0
         unit++
     }
-    return if (value >= 100.0) "${value.toInt()} ${units[unit]}" else {
-        val tenths = (value * 10.0).roundToInt()
-        "${tenths / 10}.${tenths % 10} ${units[unit]}"
-    }
+    val tenths = (value * 10.0).roundToInt()
+    return "${tenths / 10}.${tenths % 10} ${units[unit]}"
 }

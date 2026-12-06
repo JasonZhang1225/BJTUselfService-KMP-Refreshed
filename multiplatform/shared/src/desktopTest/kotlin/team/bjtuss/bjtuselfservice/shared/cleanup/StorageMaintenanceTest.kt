@@ -37,7 +37,7 @@ class StorageMaintenanceTest {
     fun scanClassifiesCurrentOtherPlaybackTemporaryWidgetAndReadOnlyData() = runBlocking {
         val root = Files.createTempDirectory("storage-scan-fixture-").toFile()
         try {
-            val database = root.resolve("cache.db").apply { writeText("database") }
+            val database = root.resolve("cache.db").apply { writeText("x".repeat(5000)) }
             val preview = root.resolve("bjtu-preview-one").apply { mkdirs() }.resolve("preview.bin").apply { writeText("12345") }
             val widget = root.resolve("course-widget.json").apply { writeText("abc") }
             val currentPlayback = root.resolve("current/work").apply { mkdirs() }.resolve("segment").apply { writeText("1234567") }
@@ -70,8 +70,9 @@ class StorageMaintenanceTest {
 
                 val result = service.scan()
                 val reports = result.categories.associateBy { it.category }
-                assertEquals(snapshot.accounts.getValue(CURRENT).bytes, reports.getValue(StorageCategory.CURRENT_ACCOUNT_DATABASE).bytes)
-                assertEquals(snapshot.accounts.getValue(CURRENT).assignmentDetailBytes, reports.getValue(StorageCategory.ASSIGNMENT_DETAILS).bytes)
+                // 数据库文件与离线记录合成一类：字节按 db 实测，记录内容只在 detail 里说明。
+                assertEquals(database.length() - otherRecordBytes(reports, snapshot), reports.getValue(StorageCategory.DATABASE_AND_RECORDS).bytes)
+                assertTrue(reports.getValue(StorageCategory.DATABASE_AND_RECORDS).detail.contains("条记录"))
                 assertEquals(
                     snapshot.accounts.getValue(OTHER).bytes + snapshot.accounts.getValue(OTHER).assignmentDetailBytes + 13L,
                     reports.getValue(StorageCategory.OTHER_ACCOUNTS).bytes,
@@ -85,10 +86,24 @@ class StorageMaintenanceTest {
                 assertTrue(reports.getValue(StorageCategory.REMOTE_AGENT).readOnly)
                 assertTrue(reports.getValue(StorageCategory.REMOTE_AGENT).detail.contains("已配对"))
                 assertEquals(database.length(), result.databaseFileBytes)
-                assertEquals(8, result.categories.size)
+                assertEquals(10, result.categories.size)
+                // 三段互斥可加总：合计 = 应用 + 数据 + 缓存 = 各分类之和。
+                assertEquals(result.appBytes + result.dataBytes + result.cacheBytes, result.totalBytes)
+                assertEquals(result.categories.sumOf { it.bytes }, result.totalBytes)
+                assertEquals(result.bytesIn(StorageSection.APP), result.appBytes)
+                assertEquals(result.bytesIn(StorageSection.DATA), result.dataBytes)
+                assertEquals(result.bytesIn(StorageSection.CACHE), result.cacheBytes)
+                assertTrue(result.unaccountedBytes >= 0L)
+                assertTrue(reports.getValue(StorageCategory.APP_BUNDLE).readOnly)
+                assertTrue(reports.getValue(StorageCategory.SYSTEM_CACHE).readOnly)
+                assertTrue(reports.getValue(StorageCategory.OTHER_APP_DATA).readOnly)
                 assertFalse(StorageCategory.OTHER_ACCOUNTS in result.defaultCleanupCategories)
                 assertFalse(StorageCategory.SAVED_PLAYBACK in result.defaultCleanupCategories)
                 assertFalse(StorageCategory.REMOTE_AGENT in result.defaultCleanupCategories)
+                assertFalse(StorageCategory.APP_BUNDLE in result.defaultCleanupCategories)
+                assertFalse(StorageCategory.SYSTEM_CACHE in result.defaultCleanupCategories)
+                assertFalse(StorageCategory.OTHER_APP_DATA in result.defaultCleanupCategories)
+                assertTrue(StorageCategory.PREVIEWS_TEMP in result.defaultCleanupCategories)
                 assertTrue(exported.isFile)
                 assertTrue(preview.isFile)
             }
@@ -243,28 +258,113 @@ class StorageMaintenanceTest {
                 BEGIN SELECT RAISE(ABORT, 'fixture storage deletion failure'); END;
             """.trimIndent(), 0).value
             val service = service(cache, StoragePaths())
-            val result = service.clear(setOf(StorageCategory.CURRENT_ACCOUNT_DATABASE))
+            val result = service.clear(setOf(StorageCategory.DATABASE_AND_RECORDS))
             assertFalse(result.succeeded)
-            assertEquals(setOf(StorageCategory.CURRENT_ACCOUNT_DATABASE), result.failedCategories)
+            assertEquals(setOf(StorageCategory.DATABASE_AND_RECORDS), result.failedCategories)
             assertEquals(before, cache.grades(CURRENT))
         }
     }
 
     @Test
-    fun detailsOnlyCleanupPreservesCurrentGradesAndOtherAccountDetails() = runBlocking {
+    fun mergedDatabaseCategoryClearsRecordsAndDetailsTogetherAndKeepsOtherAccounts() = runBlocking {
         withCache { cache, _ ->
             cache.replaceGrades(CURRENT, listOf(grade("current")))
             cache.putMetadata(CURRENT, "agent.assignment_details.v1", "current-detail")
             cache.putMetadata(CURRENT, "homework_filter_courses", "retained")
             cache.putMetadata(OTHER, "agent.assignment_details.v1", "other-detail")
             val service = service(cache, StoragePaths())
-            assertTrue(service.clear(setOf(StorageCategory.ASSIGNMENT_DETAILS)).succeeded)
-            assertEquals(1, cache.grades(CURRENT).size)
+            // 文件与记录已合成一类：清理它等于整份当前账号离线缓存，其他账号仍需单独选择。
+            assertTrue(service.clear(setOf(StorageCategory.DATABASE_AND_RECORDS)).succeeded)
+            assertTrue(cache.grades(CURRENT).isEmpty())
             assertEquals("retained", cache.metadata(CURRENT, "homework_filter_courses"))
             assertNull(cache.metadata(CURRENT, "agent.assignment_details.v1"))
             assertEquals("other-detail", cache.metadata(OTHER, "agent.assignment_details.v1"))
         }
     }
+
+    @Test
+    fun readOnlyCategoriesNeverEnterCleanup() = runBlocking {
+        withCache { cache, _ ->
+            cache.replaceGrades(CURRENT, listOf(grade("current")))
+            val service = service(cache, StoragePaths())
+            val readOnly = StorageCategory.entries.filter { it.readOnlyCategory }.toSet()
+            assertTrue(readOnly.containsAll(setOf(
+                StorageCategory.APP_BUNDLE,
+                StorageCategory.SAVED_PLAYBACK,
+                StorageCategory.REMOTE_AGENT,
+                StorageCategory.SYSTEM_CACHE,
+                StorageCategory.OTHER_APP_DATA,
+            )))
+            assertTrue(service.clear(readOnly).succeeded)
+            assertEquals(1, cache.grades(CURRENT).size)
+        }
+    }
+
+    @Test
+    fun sectionTotalsAreMutuallyExclusiveAndUnaccountedStaysNonNegative() = runBlocking {
+        val root = Files.createTempDirectory("storage-sections-fixture-").toFile()
+        try {
+            val app = root.resolve("app").apply { mkdirs() }.resolve("bundle.bin").apply { writeText("a".repeat(1000)) }
+            val data = root.resolve("data").apply { mkdirs() }
+            val database = data.resolve("cache.db").apply { writeText("d".repeat(200)) }
+            data.resolve("other.bin").apply { writeText("o".repeat(300)) }
+            val cache = root.resolve("cache").apply { mkdirs() }
+            cache.resolve("webview.bin").apply { writeText("c".repeat(50)) }
+            withCache { cacheStore, _ ->
+                val service = StorageMaintenanceService(
+                    cache = cacheStore,
+                    currentAccountScope = CURRENT,
+                    platform = noOpPlatform,
+                    pathsProvider = { StoragePaths(databaseFiles = listOf(Path(database.absolutePath))) },
+                    containersProvider = {
+                        StorageContainers(
+                            appRoots = listOf(Path(app.parentFile.absolutePath)),
+                            dataRoots = listOf(Path(data.absolutePath)),
+                            cacheRoots = listOf(Path(cache.absolutePath)),
+                            source = StorageMeasureSource.FILE_MEASURED,
+                        )
+                    },
+                    nowMillis = { 1_700_000_000_000L },
+                )
+                val result = service.scan()
+                val reports = result.categories.associateBy { it.category }
+                assertEquals(1000L, result.appBytes)
+                assertEquals(500L, result.dataBytes)
+                assertEquals(50L, result.cacheBytes)
+                assertEquals(200L, reports.getValue(StorageCategory.DATABASE_AND_RECORDS).bytes)
+                assertEquals(300L, reports.getValue(StorageCategory.OTHER_APP_DATA).bytes)
+                assertEquals(50L, reports.getValue(StorageCategory.SYSTEM_CACHE).bytes)
+                assertEquals(1550L, result.totalBytes)
+                assertEquals(result.categories.sumOf { it.bytes }, result.totalBytes)
+                assertEquals(0L, result.unaccountedBytes)
+            }
+
+            // 量不到容器时也不能出现负的「未归类」，分类之和仍等于合计。
+            withCache { cacheStore, _ ->
+                val service = StorageMaintenanceService(
+                    cache = cacheStore,
+                    currentAccountScope = CURRENT,
+                    platform = noOpPlatform,
+                    pathsProvider = { StoragePaths(databaseFiles = listOf(Path(database.absolutePath))) },
+                    containersProvider = { StorageContainers() },
+                    nowMillis = { 1_700_000_000_000L },
+                )
+                val result = service.scan()
+                assertEquals(200L, result.dataBytes)
+                assertEquals(0L, result.categories.single { it.category == StorageCategory.OTHER_APP_DATA }.bytes)
+                assertTrue(result.unaccountedBytes >= 0L)
+                assertEquals(result.categories.sumOf { it.bytes }, result.totalBytes)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun otherRecordBytes(
+        reports: Map<StorageCategory, StorageCategoryReport>,
+        snapshot: team.bjtuss.bjtuselfservice.shared.cache.CacheStorageSnapshot,
+    ): Long = snapshot.accounts.getValue(OTHER).bytes + snapshot.accounts.getValue(OTHER).assignmentDetailBytes
+
 
     private fun service(
         cache: CacheStore,

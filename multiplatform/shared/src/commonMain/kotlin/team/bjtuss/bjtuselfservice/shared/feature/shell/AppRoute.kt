@@ -312,6 +312,10 @@ const val AI_ASSISTANT_SETTINGS_ROUTE_ID = "AI_ASSISTANT_SETTINGS"
 internal data object AppearanceRoute : AppRoute
 const val APPEARANCE_ROUTE_ID = "APPEARANCE"
 
+/** 空间占用：从设置页「本地数据与会话」进入，展示四端口径与分类清理。 */
+internal data object StorageUsageRoute : AppRoute
+const val STORAGE_USAGE_ROUTE_ID = "STORAGE_USAGE"
+
 /** Google predictive-back full-screen surface 的 SystemUI 插值。 */
 internal val androidPredictiveEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
@@ -352,6 +356,8 @@ internal fun String.toAppRoute(): AppRoute? =
         PhyVlabSettingsRoute
     } else if (this == APPEARANCE_ROUTE_ID) {
         AppearanceRoute
+    } else if (this == STORAGE_USAGE_ROUTE_ID) {
+        StorageUsageRoute
     } else {
         AppSection.entries.firstOrNull { it.name == this }
     }

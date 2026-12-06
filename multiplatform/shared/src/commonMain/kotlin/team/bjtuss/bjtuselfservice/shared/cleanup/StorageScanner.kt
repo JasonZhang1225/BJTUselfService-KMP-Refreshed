@@ -47,15 +47,63 @@ internal expect suspend fun deleteStorageTree(path: Path): Boolean
 
 internal expect fun platformStoragePaths(currentAccountScope: String, knownAccountScopes: Set<String>): StoragePaths
 
-enum class StorageCategory(val title: String) {
-    CURRENT_ACCOUNT_DATABASE("当前账号缓存数据库"),
-    ASSIGNMENT_DETAILS("作业详情与附件元数据"),
-    OTHER_ACCOUNTS("其他账号"),
-    PLAYBACK_WORK("回放工作目录与未完成分片"),
-    SAVED_PLAYBACK("已保存的回放"),
-    PREVIEWS_TEMP("预览与临时文件"),
-    WIDGET("小组件快照与实时活动"),
-    REMOTE_AGENT("远程 Agent 配置与设备绑定"),
+/** 本页数字的来源：系统存储统计、文件遍历实测，或两者都拿不到。 */
+enum class StorageMeasureSource(val title: String) {
+    ANDROID_STORAGE_STATS("Android 存储统计"),
+    FILE_MEASURED("文件遍历实测"),
+    NONE("无对照"),
+}
+
+/**
+ * 应用本体、数据、缓存的容器根目录，以及（Android）系统存储统计给出的同一批数字。
+ *
+ * [appBytes]/[dataBytes]/[cacheBytes] 三段互斥：`dataBytes` 已扣除缓存，三者相加即可与
+ * 系统显示的总占用对齐；为 null 表示该平台只能逐目录遍历。
+ */
+internal data class StorageContainers(
+    val appRoots: List<Path> = emptyList(),
+    val dataRoots: List<Path> = emptyList(),
+    val cacheRoots: List<Path> = emptyList(),
+    val appBytes: Long? = null,
+    val dataBytes: Long? = null,
+    val cacheBytes: Long? = null,
+    val systemTotalBytes: Long? = null,
+    val source: StorageMeasureSource = StorageMeasureSource.NONE,
+    val estimated: Boolean = false,
+)
+
+/** 平台侧量一次容器：Android 用 `StorageStatsManager`，其余平台返回可遍历的根目录。 */
+internal expect suspend fun measureStorageContainers(): StorageContainers
+
+enum class StorageSection(val title: String) {
+    APP("应用本体"),
+    DATA("数据"),
+    CACHE("缓存"),
+}
+
+/**
+ * 互斥、可加总的分类：同一份字节只会落在一个分类里。
+ *
+ * 数据库文件与离线记录合成 [DATABASE_AND_RECORDS]（按 db/WAL/SHM 实测，记录内容不另外加总）；
+ * [OTHER_ACCOUNTS] 的离线记录从该文件里按账号切出来单列，避免同一字节被计两次。
+ */
+enum class StorageCategory(val title: String, val section: StorageSection) {
+    APP_BUNDLE("应用本体", StorageSection.APP),
+    DATABASE_AND_RECORDS("数据库与离线记录", StorageSection.DATA),
+    OTHER_ACCOUNTS("其他账号", StorageSection.DATA),
+    PLAYBACK_WORK("回放工作目录与未完成分片", StorageSection.DATA),
+    SAVED_PLAYBACK("已保存的回放", StorageSection.DATA),
+    WIDGET("小组件快照与实时活动", StorageSection.DATA),
+    REMOTE_AGENT("远程 Agent 配置与设备绑定", StorageSection.DATA),
+    PREVIEWS_TEMP("预览与临时文件", StorageSection.CACHE),
+    SYSTEM_CACHE("系统缓存与网页缓存", StorageSection.CACHE),
+    OTHER_APP_DATA("其他应用数据", StorageSection.DATA),
+    ;
+
+    /** 只读分类：只能查看，不进入默认选择，也不进入任何清理集合。 */
+    val readOnlyCategory: Boolean
+        get() = this == APP_BUNDLE || this == SAVED_PLAYBACK || this == REMOTE_AGENT ||
+            this == SYSTEM_CACHE || this == OTHER_APP_DATA
 }
 
 data class StorageCategoryReport(
@@ -66,6 +114,10 @@ data class StorageCategoryReport(
     val detail: String,
     val readOnly: Boolean,
     val failed: Boolean = false,
+    /** 归属到哪一段合计；默认取分类自身的段，保留默认值以便旧构造继续编译。 */
+    val section: StorageSection = category.section,
+    /** 是否真的量到了字节；false 表示平台不给权限或路径不存在。 */
+    val measured: Boolean = true,
 )
 
 data class StorageScanResult(
@@ -73,13 +125,30 @@ data class StorageScanResult(
     val categories: List<StorageCategoryReport>,
     val databaseFileBytes: Long,
     val livePlaybackTaskCount: Int,
+    val appBytes: Long = 0L,
+    val dataBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
+    /** 平台侧量到的容器总量，用来算「未归类」；0 表示量不到。 */
+    val measuredContainerBytes: Long = 0L,
+    val systemTotalBytes: Long? = null,
+    val systemSource: StorageMeasureSource = StorageMeasureSource.NONE,
+    /** 数字来自文件遍历估算（Android 未取得系统存储统计时为 true）。 */
+    val estimated: Boolean = false,
 ) {
-    val totalBytes: Long get() = categories.sumOf { it.bytes }
+    /** 三段之和，且恒等于各分类之和。 */
+    val totalBytes: Long get() = appBytes + dataBytes + cacheBytes
     val clearableBytes: Long get() = categories.sumOf { it.clearableBytes }
     val hasFailures: Boolean get() = categories.any { it.failed }
+    /** 容器里量到、但没有归入任何分类的字节；失败或口径重叠时按 0 处理。 */
+    val unaccountedBytes: Long get() = (measuredContainerBytes - totalBytes).coerceAtLeast(0L)
+    /** 系统显示与本页合计的差值；没有系统数字时为 null。 */
+    val systemDifferenceBytes: Long? get() = systemTotalBytes?.let { it - totalBytes }
     val defaultCleanupCategories: Set<StorageCategory>
-        get() = categories.filter { !it.readOnly && it.clearableBytes > 0L && it.category != StorageCategory.OTHER_ACCOUNTS }
+        get() = categories
+            .filter { !it.readOnly && !it.category.readOnlyCategory && it.clearableBytes > 0L && it.category != StorageCategory.OTHER_ACCOUNTS }
             .map { it.category }.toSet()
+
+    fun bytesIn(section: StorageSection): Long = categories.filter { it.section == section }.sumOf { it.bytes }
 }
 
 data class StorageCleanupResult(
@@ -109,21 +178,33 @@ internal class StorageMaintenanceService(
         val known = cache.accountScopes() + currentAccountScope + playbackRecovery?.knownAccountScopes().orEmpty()
         platformStoragePaths(currentAccountScope, known)
     },
+    private val containersProvider: suspend () -> StorageContainers = {
+        runCatching { measureStorageContainers() }.getOrNull() ?: StorageContainers()
+    },
     private val deleteTemporaryCandidate: suspend (Path) -> Boolean = ::deleteStorageTree,
     private val nowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
 ) : StorageMaintenance {
-    private data class Size(
+    private class Size(
         var bytes: Long = 0L,
         var count: Int = 0,
         var failed: Boolean = false,
         var clearableBytes: Long = 0L,
-    )
+    ) {
+        fun add(scan: StorageDirectoryScan) {
+            bytes += scan.bytes
+            count += scan.fileCount
+            failed = failed || scan.failed
+        }
+    }
 
     override suspend fun scan(onProgress: (Float) -> Unit): StorageScanResult = withContext(Dispatchers.IO) {
         val paths = pathsProvider()
+        val containers = containersProvider()
+        val systemMode = containers.appBytes != null && containers.dataBytes != null && containers.cacheBytes != null
         val liveIds = livePlaybackTaskIds()
         val cacheSnapshot = runCatching { cache.storageSnapshot() }.getOrNull()
         val remoteConfig = runCatching { RemoteAgentStore(cache).loadConfig() }.getOrNull()
+        val recordCount = runCatching { cache.rowCount() }.getOrNull()
         val current = cacheSnapshot?.accounts.orEmpty()[currentAccountScope] ?: CacheStorageAccount(currentAccountScope, 0L, 0L, 0L)
         val otherAccounts = cacheSnapshot?.accounts.orEmpty()
             .filterKeys { it != currentAccountScope }
@@ -137,7 +218,19 @@ internal class StorageMaintenanceService(
         val temporary = Size()
         val widgets = Size()
         val database = Size()
-        val steps = paths.databaseFiles.size + paths.playbackRoots.size + paths.temporaryRoots.size + paths.widgetFiles.size
+        // 已量到的目录树（路径 -> 字节），用来把容器总量切成互斥的分类。
+        val dataTrees = mutableListOf<Pair<Path, Long>>()
+        val temporaryTrees = mutableListOf<Pair<Path, Long>>()
+        val treeApp = Size()
+        val treeData = Size()
+        val treeCache = Size()
+        val cacheTrees = mutableListOf<Pair<Path, Long>>()
+
+        val containerSteps = if (systemMode) 0 else {
+            containers.appRoots.size + containers.dataRoots.size + containers.cacheRoots.size
+        }
+        val steps = containerSteps + paths.databaseFiles.size + paths.playbackRoots.size +
+            paths.temporaryRoots.size + paths.widgetFiles.size
         var completed = 0
         suspend fun step(block: suspend () -> Unit) {
             block()
@@ -146,19 +239,28 @@ internal class StorageMaintenanceService(
         }
         if (steps == 0) onProgress(1f)
 
+        // 先量三段容器（应用本体 / 数据 / 缓存），再逐类量细节。
+        if (!systemMode) {
+            for (root in containers.appRoots) step { treeApp.add(scanStorageDirectory(root)) }
+            for (root in containers.dataRoots) step { treeData.add(scanStorageDirectory(root)) }
+            for (root in containers.cacheRoots) step {
+                val scanned = scanStorageDirectory(root)
+                treeCache.add(scanned)
+                cacheTrees += root to scanned.bytes
+            }
+        }
+
         for (file in paths.databaseFiles) step {
             val scanned = scanStorageDirectory(file)
-            database.bytes += scanned.bytes
-            database.count += scanned.fileCount
-            database.failed = database.failed || scanned.failed
+            database.add(scanned)
+            dataTrees += file to scanned.bytes
         }
         for (root in paths.playbackRoots) step {
             val scanned = scanStorageDirectory(root.path)
             val target = if (root.accountScope == null || root.accountScope == currentAccountScope) playback else otherPlayback
-            target.bytes += scanned.bytes
-            target.count += scanned.fileCount
-            target.failed = target.failed || scanned.failed
+            target.add(scanned)
             if (root.persistent && root.accountScope != null) target.clearableBytes += scanned.bytes
+            dataTrees += root.path to scanned.bytes
         }
         for (temporaryRoot in paths.temporaryRoots) step {
             val children = listStorageChildren(temporaryRoot.root)
@@ -166,47 +268,77 @@ internal class StorageMaintenanceService(
                 temporary.failed = true
             } else if (temporaryRoot.prefixes.isEmpty()) {
                 val scanned = scanStorageDirectory(temporaryRoot.root)
-                temporary.bytes += scanned.bytes
-                temporary.count += scanned.fileCount
-                temporary.failed = temporary.failed || scanned.failed
+                temporary.add(scanned)
+                temporaryTrees += temporaryRoot.root to scanned.bytes
             } else {
                 for (child in children.filter { storageFileName(it) in temporaryRoot.prefixes || temporaryRoot.prefixes.any(storageFileName(it)::startsWith) }) {
                     val scanned = scanStorageDirectory(child)
-                    temporary.bytes += scanned.bytes
-                    temporary.count += scanned.fileCount
-                    temporary.failed = temporary.failed || scanned.failed
+                    temporary.add(scanned)
+                    temporaryTrees += child to scanned.bytes
                 }
             }
         }
         for (file in paths.widgetFiles) step {
             val scanned = scanStorageDirectory(file)
-            widgets.bytes += scanned.bytes
-            widgets.count += scanned.fileCount
-            widgets.failed = widgets.failed || scanned.failed
+            widgets.add(scanned)
+            dataTrees += file to scanned.bytes
         }
+
+        // 容器总量切成互斥三段：数据段扣除落在其中的缓存目录与预览子树，
+        // 缓存段扣除已单列的预览；剩下的才是「其他应用数据 / 系统缓存」。
+        val appBytes = containers.appBytes ?: treeApp.bytes
+        val dataExclusive = containers.dataBytes
+            ?: (treeData.bytes - overlappingBytes(containers.dataRoots, cacheTrees)).coerceAtLeast(0)
+        val cacheBase = containers.cacheBytes ?: treeCache.bytes
+        val knownDataInData = overlappingBytes(containers.dataRoots, dataTrees)
+        val previewInCache = if (systemMode) temporary.bytes else overlappingBytes(containers.cacheRoots, temporaryTrees)
+        val previewInData = if (systemMode) 0L else overlappingBytes(containers.dataRoots, temporaryTrees)
+        val otherAppDataBytes = (dataExclusive - knownDataInData - previewInData).coerceAtLeast(0)
+        val systemCacheBytes = (cacheBase - previewInCache).coerceAtLeast(0)
+        val measuredContainerBytes = containers.systemTotalBytes
+            ?: (treeApp.bytes + treeData.bytes + treeCache.bytes).takeIf { it > 0L } ?: 0L
+
+        val appMeasured = appBytes > 0L
+        val dataMeasured = systemMode || containers.dataRoots.isNotEmpty()
+        val cacheMeasured = systemMode || containers.cacheRoots.isNotEmpty()
+        val clearableDatabase = minOf(database.bytes, current.clearableBytes + current.assignmentDetailBytes)
+        // 同一个数据库文件按账号切分：其他账号的记录先单列，剩下的归当前账号这一类。
+        val otherRecordsBytes = minOf(otherDatabaseBytes, database.bytes)
+        val databaseBytes = (database.bytes - otherRecordsBytes).coerceAtLeast(0L)
+        val otherAccountsBytes = otherRecordsBytes + otherPlayback.bytes
+        // 三段必须等于各分类之和：容器里量不到的目录（App Group 小组件等）也计入数据段。
+        val dataBytes = databaseBytes + otherAccountsBytes + playback.bytes + widgets.bytes + otherAppDataBytes
+        val cacheBytes = temporary.bytes + systemCacheBytes
 
         val reports = listOf(
             StorageCategoryReport(
-                StorageCategory.CURRENT_ACCOUNT_DATABASE,
-                current.bytes,
-                current.clearableBytes,
-                if (current.bytes > 0L) 1 else 0,
-                "成绩、课表、考试和作业等可重新下载的数据；本地选择、完成标记与筛选会保留。",
-                readOnly = false,
-                failed = cacheSnapshot == null,
+                StorageCategory.APP_BUNDLE,
+                appBytes,
+                0L,
+                0,
+                if (appMeasured) "应用安装包本体（含资源与签名），随安装包更新，不能在这里清理。"
+                else "未识别应用安装位置，无法实测应用本体大小；系统对照见页面顶部。",
+                readOnly = true,
+                measured = appMeasured,
             ),
             StorageCategoryReport(
-                StorageCategory.ASSIGNMENT_DETAILS,
-                current.assignmentDetailBytes,
-                current.assignmentDetailBytes,
-                if (current.assignmentDetailBytes > 0L) 1 else 0,
-                "数据库中的作业详情与附件元数据；不会删除已保存到所选位置的附件。",
+                StorageCategory.DATABASE_AND_RECORDS,
+                databaseBytes,
+                clearableDatabase,
+                database.count,
+                buildString {
+                    append("成绩、课表、考试、作业等离线记录；按数据库文件（含 WAL/SHM）实测")
+                    append("（共 ${recordCount ?: 0} 条记录），记录内容不再另外加总。")
+                    if (otherRecordsBytes > 0L) append("其他账号的记录已切到「其他账号」单列。")
+                    append("清理通过应用内事务完成，不会直接删除数据库文件。")
+                },
                 readOnly = false,
                 failed = cacheSnapshot == null,
+                measured = database.count > 0,
             ),
             StorageCategoryReport(
                 StorageCategory.OTHER_ACCOUNTS,
-                otherDatabaseBytes + otherPlayback.bytes,
+                otherAccountsBytes,
                 otherDatabaseClearable + otherPlayback.clearableBytes,
                 otherDatabaseItems + otherPlayback.count,
                 "其他账号的离线记录与可确认归属的回放工作目录；需要单独选择，导出文件不受影响。",
@@ -231,15 +363,6 @@ internal class StorageMaintenanceService(
                 readOnly = true,
             ),
             StorageCategoryReport(
-                StorageCategory.PREVIEWS_TEMP,
-                temporary.bytes,
-                if (temporary.failed) 0L else temporary.bytes,
-                temporary.count,
-                "附件预览和 App 创建的临时文件；不匹配 App 前缀的目录不会触碰。",
-                readOnly = false,
-                failed = temporary.failed,
-            ),
-            StorageCategoryReport(
                 StorageCategory.WIDGET,
                 widgets.bytes,
                 if (widgets.failed) 0L else widgets.bytes,
@@ -250,28 +373,64 @@ internal class StorageMaintenanceService(
             ),
             StorageCategoryReport(
                 StorageCategory.REMOTE_AGENT,
-                cacheSnapshot?.remoteAgentBytes ?: 0L,
+                0L,
                 0L,
                 cacheSnapshot?.remoteAgentEntries ?: 0,
-                if (remoteConfig?.paired == true) "已配对；配置与设备绑定仅展示，清理会使当前设备掉线。" else "未配对；配置与设备绑定仅展示，不作为可清理项。",
+                if (remoteConfig?.paired == true) "已配对；配置与设备绑定存在同一个数据库文件里，不重复计字节；清理会使当前设备掉线。" else "未配对；配置与设备绑定存在同一个数据库文件里，仅展示。",
                 readOnly = true,
                 failed = cacheSnapshot == null || remoteConfig == null,
             ),
+            StorageCategoryReport(
+                StorageCategory.PREVIEWS_TEMP,
+                temporary.bytes,
+                if (temporary.failed) 0L else temporary.bytes,
+                temporary.count,
+                "附件预览和 App 创建的临时文件；不匹配 App 前缀的目录不会触碰。",
+                readOnly = false,
+                failed = temporary.failed,
+            ),
+            StorageCategoryReport(
+                StorageCategory.SYSTEM_CACHE,
+                systemCacheBytes,
+                0L,
+                0,
+                "系统缓存、网页（WebView）缓存与日志等；交给系统回收，本页不清理。",
+                readOnly = true,
+                measured = cacheMeasured,
+            ),
+            StorageCategoryReport(
+                StorageCategory.OTHER_APP_DATA,
+                otherAppDataBytes,
+                0L,
+                0,
+                "容器里已量到但未归入上面分类的字节，含 WebView、共享库数据等；只读展示。",
+                readOnly = true,
+                measured = dataMeasured,
+            ),
         )
-        StorageScanResult(nowMillis(), reports, database.bytes, liveIds.size)
+        StorageScanResult(
+            scannedAtEpochMillis = nowMillis(),
+            categories = reports,
+            databaseFileBytes = database.bytes,
+            livePlaybackTaskCount = liveIds.size,
+            appBytes = appBytes,
+            dataBytes = dataBytes,
+            cacheBytes = cacheBytes,
+            measuredContainerBytes = measuredContainerBytes,
+            systemTotalBytes = containers.systemTotalBytes,
+            systemSource = containers.source,
+            estimated = containers.estimated,
+        )
     }
 
     override suspend fun clear(categories: Set<StorageCategory>): StorageCleanupResult = withContext(Dispatchers.IO) {
-        val selected = categories.filter { it != StorageCategory.SAVED_PLAYBACK && it != StorageCategory.REMOTE_AGENT }.toSet()
+        val selected = categories.filterNot { it.readOnlyCategory }.toSet()
         val paths = pathsProvider()
         val liveIds = livePlaybackTaskIds()
         val failed = mutableSetOf<StorageCategory>()
 
-        if (StorageCategory.CURRENT_ACCOUNT_DATABASE in selected) {
-            if (!attempt { clearCurrentAccountCache() }) failed += StorageCategory.CURRENT_ACCOUNT_DATABASE
-        }
-        if (StorageCategory.ASSIGNMENT_DETAILS in selected && StorageCategory.CURRENT_ACCOUNT_DATABASE !in selected) {
-            if (!attempt { cache.clearAssignmentDetailCache(currentAccountScope) }) failed += StorageCategory.ASSIGNMENT_DETAILS
+        if (StorageCategory.DATABASE_AND_RECORDS in selected) {
+            if (!attempt { clearCurrentAccountCache() }) failed += StorageCategory.DATABASE_AND_RECORDS
         }
         if (StorageCategory.OTHER_ACCOUNTS in selected) {
             val otherScopes = runCatching { cache.accountScopes() - currentAccountScope }.getOrDefault(emptySet())
@@ -339,3 +498,13 @@ internal class StorageMaintenanceService(
 }
 
 private fun storageFileName(path: Path): String = path.toString().replace('\\', '/').substringAfterLast('/')
+
+/** 路径包含判断：只在同一平台路径字符串上比较，不解析符号链接（扫描本身也不跟随）。 */
+private fun storagePathContains(root: Path, child: Path): Boolean {
+    val rootText = root.toString().replace('\\', '/').trimEnd('/')
+    val childText = child.toString().replace('\\', '/').trimEnd('/')
+    return childText == rootText || childText.startsWith("$rootText/")
+}
+
+private fun overlappingBytes(roots: List<Path>, measured: List<Pair<Path, Long>>): Long =
+    if (roots.isEmpty()) 0L else measured.filter { (path, _) -> roots.any { storagePathContains(it, path) } }.sumOf { it.second }
