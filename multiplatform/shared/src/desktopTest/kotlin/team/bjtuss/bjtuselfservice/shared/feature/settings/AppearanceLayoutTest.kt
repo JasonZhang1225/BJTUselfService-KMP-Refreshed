@@ -56,12 +56,38 @@ class AppearanceLayoutTest {
             assertTrue(selected.config[SemanticsProperties.Focused])
             assertEquals(stageBounds, scene.node("appearance-preview").boundsInRoot)
             assertEquals(railBounds, scene.node("appearance-palette-rail").boundsInRoot)
+
+            // 15 palettes without wallpaper dynamic color => 3 rows x 5 columns, no horizontal scroll
+            val tiles = scene.nodes().filter {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("appearance-palette-") == true &&
+                    it.config.getOrNull(SemanticsProperties.TestTag) != "appearance-palette-rail"
+            }
+            assertEquals(15, tiles.size)
+            val distinctRows = tiles.map { kotlin.math.round(it.boundsInRoot.top) }.distinct()
+            val distinctCols = tiles.map { kotlin.math.round(it.boundsInRoot.left) }.distinct()
+            assertEquals(3, distinctRows.size, "无壁纸取色时应排成 3 横行：$distinctRows")
+            assertEquals(5, distinctCols.size, "无壁纸取色时应排成 5 纵列：$distinctCols")
         }
     }
 
-    @Test fun wideRailSharesHeightWithTheStageAndLargeTextCanScroll() = onUiThread {
+    @Test fun widePlacesPaletteGridUnderPreviewAndSupports4x4WithWallpaper() = onUiThread {
         withAppearance(width = 980, height = 610) { scene, _ ->
-            assertTrue(scene.node("appearance-preview").boundsInRoot.right <= scene.node("appearance-palette-rail").boundsInRoot.left)
+            val preview = scene.node("appearance-preview").boundsInRoot
+            val grid = scene.node("appearance-palette-rail").boundsInRoot
+            val themeMode = scene.textNode("跟随系统").boundsInRoot
+            assertTrue(preview.bottom <= grid.top, "宽屏取色网格必须放在左侧预览下方：$preview vs $grid")
+            assertTrue(grid.right <= themeMode.left, "宽屏取色网格留在左栏，控件留在右栏：$grid vs $themeMode")
+        }
+        withAppearance(width = 390, height = 844, wallpaperAvailable = true) { scene, _ ->
+            val tiles = scene.nodes().filter {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("appearance-palette-") == true &&
+                    it.config.getOrNull(SemanticsProperties.TestTag) != "appearance-palette-rail"
+            }
+            assertEquals(16, tiles.size, "开启壁纸取色时共 16 个磁贴")
+            val distinctRows = tiles.map { kotlin.math.round(it.boundsInRoot.top) }.distinct()
+            val distinctCols = tiles.map { kotlin.math.round(it.boundsInRoot.left) }.distinct()
+            assertEquals(4, distinctRows.size, "含壁纸取色时应排成 4 行：$distinctRows")
+            assertEquals(4, distinctCols.size, "含壁纸取色时应排成 4 列：$distinctCols")
         }
         withAppearance(width = 340, height = 520, fontScale = 1.5f) { scene, _ ->
             val initialTop = scene.node("appearance-preview").boundsInRoot.top
@@ -97,10 +123,11 @@ class AppearanceLayoutTest {
         height: Int,
         fontScale: Float = 1f,
         reduced: Boolean = false,
+        wallpaperAvailable: Boolean = false,
         assertions: (ImageComposeScene, SettingsScreenModel) -> Unit,
     ) {
         val model = SettingsScreenModel(
-            initialPreferences = AppPreferences(theme = "Light", dynamicColor = false),
+            initialPreferences = AppPreferences(theme = "Light", dynamicColor = wallpaperAvailable),
             persistPreferences = { true },
             clearAccountCache = { true },
             wipeAllLocalData = { true },
@@ -115,7 +142,7 @@ class AppearanceLayoutTest {
                     LocalReduceMotion provides reduced,
                 ) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        AppearanceScreen(model, wallpaperColorAvailable = false, increasedContrast = false)
+                        AppearanceScreen(model, wallpaperColorAvailable = wallpaperAvailable, increasedContrast = false)
                     }
                 }
             }

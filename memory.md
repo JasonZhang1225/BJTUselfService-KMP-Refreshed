@@ -1,6 +1,7 @@
 # BJTUselfService 实时工作记忆
 
 > - **当前状态（2026-12-06）**
+> - **当前开发分支**：主工作目录 `feat/2.0.4-dev`（已合入 FlClash 1:1 液态玻璃底栏/拖拽性能/通透度修复、顶栏胶囊分组与顶部刷新横条、外观页 4×4 / 3×5 色卡网格，并推送 `origin` 触发 `KMP package` 四端打包）。**Wave 5（外观与配色）与 Wave 7（手动作业）已标记基本完成**；`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。额外 Git 工作树和其他本地分支已清理，原清理备份于 `.artifacts/local-cleanup-20261206-095846/`。
 > - **分支打包**：首屏缓存优化在 `t3/material-expressive-redesign`，通过指向同一提交的 `ci/2.0.4-home-cache-*` 分支触发四端测试打包。上一版 `9616d38d` 的 [KMP package #47587587503](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/47587587503) 继续独立运行。
 > - **当前工作区**：在既有首页修复之上，增加 Android／桌面外观页液态玻璃开关；静默登录期间恢复首页课表、作业和考试缓存，并减少启动和同步期间的主线程开销。平板构建与采样保存在 `.artifacts/home-refresh-profile/`。
 > - **当前工作区**：首页 CITEL 折扣行补齐完成标记，修复切换到有重复课程记录的日期时的重复列表键崩溃，随本分支打包验证。
@@ -30,6 +31,22 @@
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
 ## 进行中 / 待处理（详见看板）
+
+- **FlClash 1:1 液态玻璃底栏、顶栏分组与外观页网格改版（在当前分支 `t3/flclash-glass-replica`，未提交）**：
+  - **改动（第 1 + 2 轮 + 拖拽/通透度/顶栏进度条补修）**：
+    - **底栏与液态玻璃管线**：新增/更新 `LiquidGlassStyle.kt`、`LiquidGlassPane.kt`、`LiquidGlassPlatform*.kt`、`DockPhysics.kt`、`CompactDockBackdrop.kt`、`CompactBottomNavigation.kt`。保留两档开关（关 / 开，开启即 FlClash `ultra` 级实时取样、散焦与 AGSL/SkSL 折射色散，关闭与减弱透明度/高对比度退回零采样纯色 + `dockShadows`）；实装 11 根连续解析弹簧、按压/拖拽 `_PressTransform` 整栏 Q 弹肿胀与透镜内 `1.16×` 主色图标同步放大、`EvenOdd` 遮罩消除双影、`DockSlotsLayout` 精确消除槽位像素误差、以及仅键盘导航触发的圆角焦点胶囊。
+    - **拖拽卡顿/无法拖动根治与通透度调整**：
+      - 将 `FloatingDockController` 帧驱动从 `LaunchedEffect(controller.wakeEpoch)` 改为单一持久化 `LaunchedEffect(controller)` + `Channel.CONFLATED` 唤醒，根治每次 `onDragMove` 反复取消重启协程导致 `withFrameNanos` 饿死、滑块拖不动且爆卡的问题；
+      - 将 `controller.*` 与 `backdrop?.revision` 读操作全部延迟到 `graphicsLayer` / `drawBehind` / `drawWithContent` 绘制阶段，拖拽期间零重组；提高惯性甩动阈值至 `pitchPx * 6f`，避免停稳松手时被 `VelocityTracker` 二次拟合回弹误切上一页；
+      - 下调 `LiquidGlassStyle.pill` 遮罩与模糊（浅色 `tint = 0x52F6F6F6`、`haze = 0.22`、`hazeBlur = 6.0dp`、`contrast = 0.18`；深色 `tint.alpha = 0.30`、`contrast = -0.18`；静止态 `dockRestingPlatterColor` 降至 `0.58 / 0.52`），修复 Android `createGaussianBlurRenderEffect` 半径多放大 `1/0.57735` 倍并增加缓存，`sampleFrosted` 收敛至最多 32 采样点（`sigma <= 3.5` 用 16 点），让底栏更通透顺滑。
+    - **顶栏图标、胶囊分组、溢出选单与顶部进度条**：新增 `FlClashGlyphs.kt`，更新 `FrostedChromeSurface.kt`、`CompactAppTopBar.kt`、`ShellPageScaffold.kt`、`ShellDestinations.kt`、`NativeShell.kt` 与 iOS `NativeChromeBar.swift`。将非 iOS 渐隐顶栏（`FloatingTopBarHeader`）中的刷新横条 `LinearProgressIndicator` 从顶栏底边（`Alignment.BottomStart`）移至顶栏顶部（`Alignment.TopStart` + `windowInsetsPadding(WindowInsets.topSystemBars)` + `2.5.dp`），不再斩断顶栏下方渐变。
+    - **外观页配色网格**：更新 `AppearanceScreen.kt`，取消横向滑动 `LazyRow`，在宽屏与窄屏统一将色卡列表置于 `PreviewStage` 下方；支持壁纸动态取色时按 4×4（16 项）排列，不支持时按 3 行 × 5 列（15 项）自适应列宽展示。
+  - **已验证**：
+    - Java 21 下 `:shared:desktopTest --tests "*FlClashDock*" --tests "*WaveE*" --tests "*AppRuntimeTest.homeShowsTheInlineSyncBarInTabletAndMacLayouts*" --console=plain` **26/26 全通过**（含新增的连续逐帧拖拽提交回归与透明液态玻璃渲染图核对 `.artifacts/flclash-glass/dock-*.png`）。
+    - `BJTU_ANDROID_ABIS=arm64-v8a` 下 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 全部通过，并将产物复制到 `C:\Users\zjg\Downloads\BJTUselfService-2.0.4-Alpha-flclash-glass-arm64-v8a-debug.apk` 供真机自测。
+  - **未验证与阻塞**：
+    - 真机 `arm64-v8a` 交互手感、底栏通透度与顶部加载横条效果待用户实机验看（已按用户要求跳过模拟器测试）。
+    - iOS 原生 Swift 编译（`NativeChromeBar.swift`）与 iOS 模拟器液态玻璃效果无法在 Windows 宿主完成，待 macOS / PR CI 验证。
 
 - **Android 平板首页同步进度条（本地提交，待合入）**：中等和宽窗口首页在同步或恢复会话时复用桌面首页顶栏底部的进度条，覆盖绘制避免把列表往下推。紧凑 Android 首页沿用顶部状态胶囊。
   - 验证：Java 21 下 `:androidApp:assembleDebug :shared:desktopTest --tests '*AppRuntimeTest*' :windowsApp:compileKotlinWindows :desktopApp:compileKotlin` 成功，49 项通过；新增 Compose 布局回归检查 Android 中等、宽、紧凑窗口和 macOS 宽窗口。未在实际平板验收。
@@ -96,7 +113,7 @@
   - 板块 4：新增 `MonetVariantTest`（含 15 色卡 × 3 风格 × 浅/深/纯黑对比度）、`HomeWaveBTest`、`CourseWeekNavigationGroupTest`；`HomeDiscountRemindersUiTest` 按新的无课锚点文案与顺序更新（原断言写死旧文案与「折扣在截止上方」）。
   - 未验证：iOS（Windows 主机不能构建 Xcode / 模拟器）、macOS 实例、真实账号登录后的导航与真实课表数据、真实服务器同步。`DESIGN.md` / `AGENTS.md` 本轮未被代理改动（`DESIGN.md` 的改动是本任务开始前就在工作树里的）。
 
-- **外观与配色（Wave 5，已提交为 `3c18f8c3`）**：
+- **外观与配色（Wave 5，基本完成，原实现提交 `3c18f8c3`，本轮已补齐 FlClash 液态玻璃底栏、顶栏分组与外观网格）**：
   - 配色引擎从手写 `ColorScheme` 改为 **HCT 运行时生成**（`MonetColorScience.kt`，零依赖移植 material-color-utilities，黄金测试逐值对齐官方库）；色卡扩到 **15 组**（保留原 8 个 id，新增埃特勒塔 / 威尼斯礁湖 / 吉维尼草甸 / 向阳金 / 圣乔治马焦雷 / 山茶粉紫 / 鸢尾花）。
   - **交大蓝重取色**：`0xFF385885` → 种子 `#0068B7`，并把各端平台默认配色改成同一份，「不选色卡」与「选中交大蓝」仍等价。
   - 新增**纯黑模式**（FlClash 式：底色纯黑、容器层整体下移保留层级）与**主题模式**（跟随系统 / 浅色 / 深色，偏好 `theme` 之前存着但从未接线，这次接上）；两个新偏好：`pureBlack`、`theme` 生效。
@@ -105,7 +122,7 @@
   - 未验证：iOS 模拟器 / 真机 / macOS 实例目视（顶栏玻璃、横向滑动手感、读屏）；色卡生成耗时未在真机测。
   - 与调研结论的差异：调研推荐引入 `material-kolor:5.0.1`，实际采用**零依赖自研引擎**（已逐值对齐官方，避免依赖与版本陷阱）。
 - **课程回放：播放器与播放页（Wave 6）**：关闭按钮挡内容、长按选中文字、旋转后内容丢失、±15 秒可去掉；重新评估原生 `AVPlayer`（双路画面不能静默丢）；手势本身未实机验证。
-- **作业（Wave 7，已实现，待实机验收）**：Android 和桌面使用日历、钟面选择，iOS 保留 UIKit 选择器，各端按北京时间选取。次日 `00:00` 和前一日 `24:00` 写成相同 epoch，按学校口径回显。课程选择保留标题与正文，列表卡片显示来源、完成标签，详情展示完整正文和操作。完成状态按 revision 同步，旧数据库增量迁移，墓碑继续保留。已完成从首页 48 小时提醒移除，仍可在作业列表、搜索及日程中查看。忽略在本机保存。
+- **作业（Wave 7，基本完成）**：Android 和桌面使用日历、钟面选择，iOS 保留 UIKit 选择器，各端按北京时间选取。次日 `00:00` 和前一日 `24:00` 写成相同 epoch，按学校口径回显。课程选择保留标题与正文，列表卡片显示来源、完成标签，详情展示完整正文和操作。完成状态按 revision 同步，旧数据库增量迁移，墓碑继续保留。已完成从首页 48 小时提醒移除，仍可在作业列表、搜索及日程中查看。忽略在本机保存。
 - **空间扫描（本轮范围外）**：App 内合计 2.8 MB 与系统「文稿与数据」11.5 MB 对不上。
 - **打包与发版**：测试包验收（macOS 已实测，其余端待用户验收）；发版形态（`v2.0.4-KMP` 还是继续 Alpha）待定。
 

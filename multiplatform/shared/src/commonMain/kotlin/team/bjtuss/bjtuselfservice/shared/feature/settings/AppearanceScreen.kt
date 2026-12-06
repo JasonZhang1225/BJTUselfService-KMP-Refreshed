@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,9 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -61,6 +59,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
@@ -155,14 +155,12 @@ internal fun AppearanceScreen(
             ),
         ) {
             val stage: @Composable () -> Unit = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ConnectedChoiceRow(PreviewPage.entries, page, PreviewPage::label, { page = it })
-                    PreviewStage(page, previewScheme)
-                }
-            }
-            val controls: @Composable () -> Unit = {
-                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.group)) {
-                    PaletteRail(
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ConnectedChoiceRow(PreviewPage.entries, page, PreviewPage::label, { page = it })
+                        PreviewStage(page, previewScheme)
+                    }
+                    PaletteGrid(
                         selectedId = selectedId,
                         dark = dark,
                         pureBlack = preferences.pureBlack,
@@ -171,6 +169,10 @@ internal fun AppearanceScreen(
                         onPalette = model::setPalette,
                         onWallpaper = model::setWallpaperColor,
                     )
+                }
+            }
+            val controls: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.group)) {
                     ThemeControls(themeMode, preferences.pureBlack, dark, model::setThemeMode, model::setPureBlack)
                     if (currentPlatform().family != PlatformFamily.IOS) {
                         AppearanceSwitch(
@@ -325,8 +327,18 @@ private fun PreviewEvent(position: GroupedCardPosition, title: String, detail: S
     }
 }
 
+private data class PaletteGridEntry(
+    val key: String,
+    val tag: String,
+    val name: String,
+    val family: MonetShapeFamily,
+    val scheme: ColorScheme,
+    val selected: Boolean,
+    val onClick: () -> Unit,
+)
+
 @Composable
-private fun PaletteRail(
+private fun PaletteGrid(
     selectedId: String?,
     dark: Boolean,
     pureBlack: Boolean,
@@ -336,33 +348,86 @@ private fun PaletteRail(
     onWallpaper: () -> Unit,
 ) {
     val selected = MonetPalettes.byId(selectedId)
-    val paletteIndex = MonetPalettes.all.indexOf(selected)
-    val wallpaperOffset = if (wallpaperScheme != null) 1 else 0
-    val state = rememberLazyListState((paletteIndex + wallpaperOffset - 1).coerceAtLeast(0))
-    Column(Modifier.fillMaxWidth().testTag("appearance-palette-rail")) {
-        LazyRow(
-            state = state,
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
+    val entries = buildList {
+        if (wallpaperScheme != null) {
+            add(
+                PaletteGridEntry(
+                    key = "wallpaper",
+                    tag = "appearance-palette-wallpaper",
+                    name = "壁纸取色",
+                    family = MonetShapeFamily.BURST,
+                    scheme = wallpaperScheme,
+                    selected = selectedId == null,
+                    onClick = onWallpaper,
+                ),
+            )
+        }
+        MonetPalettes.all.forEach { palette ->
+            add(
+                PaletteGridEntry(
+                    key = palette.id,
+                    tag = "appearance-palette-${palette.id}",
+                    name = palette.name,
+                    family = palette.family,
+                    scheme = palette.scheme(dark, pureBlack, variant),
+                    selected = palette.id == selectedId,
+                    onClick = { onPalette(palette.id) },
+                ),
+            )
+        }
+    }
+    // 16 项（含壁纸取色）排 4×4；15 项（无壁纸取色）排 3 横行 × 5 纵列。
+    val columns = if (wallpaperScheme != null) 4 else 5
+
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("appearance-palette-rail"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (wallpaperScheme != null) {
-                item(key = "wallpaper") {
-                    PaletteTile("壁纸取色", MonetShapeFamily.BURST, wallpaperScheme, selectedId == null, onWallpaper)
+            Text("主题配色", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(
+                text = selected?.name ?: "壁纸取色",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+            val gap = if (maxWidth >= 380.dp) 8.dp else 6.dp
+            val tileWidth = (maxWidth - gap * (columns - 1)) / columns
+            val compactTile = tileWidth < 66.dp
+            val tileHeight = if (tileWidth >= 82.dp) 54.dp else 50.dp
+            val rows = entries.chunked(columns)
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                rows.forEach { rowEntries ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        rowEntries.forEach { entry ->
+                            key(entry.key) {
+                                PaletteTile(
+                                    name = entry.name,
+                                    family = entry.family,
+                                    scheme = entry.scheme,
+                                    selected = entry.selected,
+                                    compact = compactTile,
+                                    tileHeight = tileHeight,
+                                    onClick = entry.onClick,
+                                    modifier = Modifier.weight(1f).testTag(entry.tag),
+                                )
+                            }
+                        }
+                        repeat(columns - rowEntries.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
-            items(MonetPalettes.all, key = { it.id }) { palette ->
-                PaletteTile(
-                    palette.name, palette.family, palette.scheme(dark, pureBlack, variant), palette.id == selectedId,
-                    onClick = { onPalette(palette.id) },
-                    modifier = Modifier.testTag("appearance-palette-${palette.id}"),
-                )
-            }
         }
-        Text(
-            selected?.name ?: "壁纸取色",
-            Modifier.padding(start = 4.dp, top = 2.dp),
-            style = MaterialTheme.typography.titleSmall,
-        )
     }
 }
 
@@ -372,24 +437,31 @@ private fun PaletteTile(
     family: MonetShapeFamily,
     scheme: ColorScheme,
     selected: Boolean,
+    compact: Boolean,
+    tileHeight: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = MaterialTheme.shapes.medium
+    val markSize = if (compact) 28.dp else 32.dp
+    val dotWidth = if (compact) 10.dp else 11.dp
+    val dotHeight = if (compact) 22.dp else 25.dp
     Row(
-        modifier.width(62.dp).heightIn(min = ExpressiveSpacing.touchTarget)
+        modifier
+            .height(tileHeight)
+            .heightIn(min = ExpressiveSpacing.touchTarget)
             .selectable(selected, interactionSource = interaction, indication = null, role = Role.RadioButton, onClick = onClick)
             .expressivePress(interaction, shape, ExpressivePressSize.CONTROL, ink = scheme.onSurface)
             .background(scheme.contentCard, shape)
             .border(if (selected) 2.dp else 1.dp, if (selected) scheme.primary else scheme.outline, shape)
             .semantics { contentDescription = name }
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = if (compact) 3.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp, Alignment.CenterHorizontally),
     ) {
-        ExpressiveShapeMark(family, selected, scheme.primary, scheme.onPrimary, Modifier.size(34.dp))
-        Canvas(Modifier.size(12.dp, 27.dp)) {
+        ExpressiveShapeMark(family, selected, scheme.primary, scheme.onPrimary, Modifier.size(markSize))
+        Canvas(Modifier.size(dotWidth, dotHeight)) {
             val radius = size.width / 2f
             drawCircle(scheme.secondary, radius, Offset(radius, radius))
             drawCircle(scheme.tertiary, radius, Offset(radius, size.height - radius))

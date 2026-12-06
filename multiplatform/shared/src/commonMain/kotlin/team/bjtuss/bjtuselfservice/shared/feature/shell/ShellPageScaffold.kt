@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -188,23 +189,114 @@ internal fun DestinationPage(
             (idleStatusText != null && !statusHandledByHost) ||
             (refreshable && !refreshHandledByHost) ||
             (entryLoggingIn && !hostBarTakesOver)
-        // 声明式的页面动作：宿主接手就画进系统栏，否则由 Compose 顶栏自己画同一份。
         val declarativeActionLabel = topBarActionLabel
         val declarativeActionClick = onTopBarActionClick
-        val composeAction: (@Composable () -> Unit)? = when {
-            topBarAction != null -> topBarAction
-            declarativeActionLabel == null ||
-                declarativeActionClick == null ||
-                extraHandledByHost -> null
-            else -> {
-                {
-                    TopBarCalendarAction(
-                        label = declarativeActionLabel,
-                        onClick = declarativeActionClick,
+        val nonTodayActionLabel = declarativeActionLabel.takeUnless { it == "今" }
+        val nonTodayActionClick = declarativeActionClick.takeIf { nonTodayActionLabel != null }
+        val todayComposeAction: (@Composable () -> Unit)? =
+            if (declarativeActionLabel == "今" && declarativeActionClick != null && !extraHandledByHost) {
+                { TopBarCalendarAction(label = "今", onClick = declarativeActionClick) }
+            } else {
+                null
+            }
+        val composeAction: (@Composable () -> Unit)? = topBarAction
+        val syncBusy = isRefreshing || sessionRecoveryInProgress
+        val statusIsFailure = idleStatusText in partialSyncFailureStatusTexts ||
+            idleStatusText?.startsWith("同步失败") == true
+        val usesOverflowMenu = search != null && refreshable
+        val composeOverflowItems = remember(
+            usesOverflowMenu,
+            entryLoggingIn,
+            syncBusy,
+            idleStatusText,
+            statusIsFailure,
+            effectiveRefreshAction,
+            statusClickHandler,
+        ) {
+            if (!usesOverflowMenu) {
+                emptyList()
+            } else {
+                val busy = entryLoggingIn || syncBusy
+                buildList {
+                    add(
+                        TopBarMenuItem(
+                            title = when {
+                                entryLoggingIn -> "登录中…"
+                                syncBusy -> "正在同步…"
+                                else -> "立即刷新"
+                            },
+                            subtitle = if (busy) "正在更新列表数据" else "从学校系统获取最新列表",
+                            glyph = TopBarMenuGlyph.REFRESH,
+                            enabled = !busy,
+                            onClick = effectiveRefreshAction,
+                        ),
                     )
+                    if (idleStatusText != null) {
+                        add(
+                            TopBarMenuItem(
+                                title = "同步状态：$idleStatusText",
+                                subtitle = if (statusClickHandler != null) "点按查看各来源同步明细" else null,
+                                glyph = when {
+                                    statusIsFailure -> TopBarMenuGlyph.WARNING
+                                    idleStatusText == "已同步" -> TopBarMenuGlyph.CHECK_CIRCLE
+                                    else -> TopBarMenuGlyph.INFO
+                                },
+                                isAlert = statusIsFailure,
+                                isHighlighted = idleStatusText == "已同步",
+                                enabled = statusClickHandler != null,
+                                onClick = statusClickHandler,
+                            ),
+                        )
+                    }
                 }
             }
         }
+        val nativeOverflowItems = remember(
+            usesOverflowMenu,
+            entryLoggingIn,
+            syncBusy,
+            idleStatusText,
+            statusIsFailure,
+            effectiveRefreshAction,
+            statusClickHandler,
+        ) {
+            if (!usesOverflowMenu) {
+                emptyList()
+            } else {
+                val busy = entryLoggingIn || syncBusy
+                buildList {
+                    add(
+                        NativeBarMenuItem(
+                            title = when {
+                                entryLoggingIn -> "登录中…"
+                                syncBusy -> "正在同步…"
+                                else -> "立即刷新"
+                            },
+                            subtitle = if (busy) "正在更新列表数据" else "同步全部数据",
+                            iconKey = "refresh",
+                            enabled = !busy,
+                            onClick = effectiveRefreshAction,
+                        ),
+                    )
+                    if (idleStatusText != null) {
+                        add(
+                            NativeBarMenuItem(
+                                title = "同步状态：$idleStatusText",
+                                subtitle = if (statusClickHandler != null) "查看同步明细" else null,
+                                iconKey = when {
+                                    statusIsFailure -> "warning"
+                                    idleStatusText == "已同步" -> "check"
+                                    else -> "info"
+                                },
+                                enabled = statusClickHandler != null,
+                                onClick = statusClickHandler,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        val showNativeStatusButton = statusClickHandler != null && nativeOverflowItems.isEmpty()
         if (nativeTitleBarActive) {
             SideEffect { onNativeTitleChanged(title) }
         }
@@ -237,6 +329,7 @@ internal fun DestinationPage(
             scrollUnderTopBar &&
             !staticTopBar &&
             !keepsTopBarInset
+        val topBarBackdrop = rememberCompactDockBackdrop(enabled = useFloatingFadeTopBar)
         val searchOpen = search?.active == true
         val floatingToolbarHeight = when {
             searchOpen -> 64.dp
@@ -296,10 +389,11 @@ internal fun DestinationPage(
                         onSearchOpen = search?.let { it::activate },
                         onSearchQueryChange = search?.let { it::update },
                         onSearchClose = search?.let { it::close },
+                        overflowItems = nativeOverflowItems,
+                        overflowAlert = statusIsFailure,
+                        showStatusButton = showNativeStatusButton,
                     )
                 else ->
-                    // No visible bar item is needed, but UIKit still
-                    // needs the edge state for a root such as More.
                     NativeBarAction(
                         status = "",
                         canRefresh = false,
@@ -358,11 +452,15 @@ internal fun DestinationPage(
                     statusAsText = title == AppSection.CITEL.title || title == AppSection.ASSIGNMENTS.title,
                     dense = denseTopBar,
                     floatingFade = floatingFade,
-                    action = composeAction.takeUnless { declarativeActionLabel == "今" }
-                        ?: search?.let { state -> { TopBarSearchCircle(onClick = state::activate) } },
-                    leadingAction = composeAction.takeIf { declarativeActionLabel == "今" && platform.family == PlatformFamily.IOS },
-                    titleAction = composeAction.takeIf { declarativeActionLabel == "今" && platform.family != PlatformFamily.IOS },
-                    // 可刷新页：右上角状态胶囊旁放刷新按钮；不再下拉刷新（保平台原生过滚）。
+                    action = composeAction,
+                    leadingAction = todayComposeAction.takeIf { platform.family == PlatformFamily.IOS },
+                    titleAction = todayComposeAction.takeIf { platform.family != PlatformFamily.IOS },
+                    primaryActionLabel = nonTodayActionLabel.takeUnless { extraHandledByHost },
+                    onPrimaryActionClick = nonTodayActionClick.takeUnless { extraHandledByHost },
+                    searchState = search,
+                    overflowMenuItems = composeOverflowItems,
+                    overflowHasAlert = statusIsFailure,
+                    mergedStatusAndRefresh = statusClickHandler != null && !usesOverflowMenu,
                     onRefresh = if (refreshable) effectiveRefreshAction else null,
                     onStatusClick = onStatusClick ?: failureStatusClick,
                     onBack = if (showBack && !nativeTitleBarActive) {
@@ -422,18 +520,30 @@ internal fun DestinationPage(
 
         if (useFloatingFadeTopBar) {
             Box(modifier = Modifier.fillMaxSize().padding(bottom = bottomLayoutInset)) {
-                renderBody(Modifier.fillMaxSize(), false)
-                FloatingTopBarHeader(
-                    backgroundColor = MaterialTheme.colorScheme.pageCanvas,
-                    fadeStart = floatingHeaderFadeStart(topSystemBarInset, floatingToolbarHeight),
-                    modifier = Modifier.align(Alignment.TopStart),
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        renderComposeTopBar(true)
-                        if (inlineRefreshProgress && (isRefreshing || sessionRecoveryInProgress)) {
-                            LinearProgressIndicator(
-                                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-                            )
+                renderBody(
+                    Modifier
+                        .fillMaxSize()
+                        .captureCompactDockBackdrop(topBarBackdrop)
+                        .background(MaterialTheme.colorScheme.pageCanvas),
+                    false,
+                )
+                CompositionLocalProvider(LocalChromeBackdrop provides topBarBackdrop) {
+                    FloatingTopBarHeader(
+                        backgroundColor = MaterialTheme.colorScheme.pageCanvas,
+                        fadeStart = floatingHeaderFadeStart(topSystemBarInset, floatingToolbarHeight),
+                        modifier = Modifier.align(Alignment.TopStart),
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            renderComposeTopBar(true)
+                            if (inlineRefreshProgress && (isRefreshing || sessionRecoveryInProgress)) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .windowInsetsPadding(WindowInsets.topSystemBars)
+                                        .fillMaxWidth()
+                                        .height(2.5.dp),
+                                )
+                            }
                         }
                     }
                 }

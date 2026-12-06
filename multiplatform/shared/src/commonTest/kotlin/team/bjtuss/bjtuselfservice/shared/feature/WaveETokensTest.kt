@@ -7,6 +7,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import team.bjtuss.bjtuselfservice.shared.feature.common.ElasticPressTokens
 import team.bjtuss.bjtuselfservice.shared.feature.shell.CompactBottomBarBottomGap
+import team.bjtuss.bjtuselfservice.shared.feature.shell.CompactBottomBarContentHeight
+import team.bjtuss.bjtuselfservice.shared.feature.shell.CompactBottomBarHorizontalMargin
+import team.bjtuss.bjtuselfservice.shared.feature.shell.CompactBottomBarInnerPadding
 import team.bjtuss.bjtuselfservice.shared.feature.shell.CompactBottomBarMaxItemExtent
 import team.bjtuss.bjtuselfservice.shared.feature.shell.CompactBottomBarMaxWidth
 import team.bjtuss.bjtuselfservice.shared.feature.shell.FloatingHeaderAlpha
@@ -92,12 +95,17 @@ class WaveETokensTest {
     }
 
     @Test fun twoEntryBarIsNotStretchedIntoScreenWideSausage() {
-        val phone = 390.dp - 24.dp
-        // 2 个入口：胶囊按单入口上限收束并居中，绝不铺满整屏。
-        assertEquals(CompactBottomBarMaxItemExtent * 2, compactBottomBarWidth(phone, 2))
-        assertEquals(CompactBottomBarMaxItemExtent * 3, compactBottomBarWidth(phone, 3))
+        assertEquals(62.dp, CompactBottomBarContentHeight)
+        assertEquals(21.dp, CompactBottomBarHorizontalMargin)
+        assertEquals(86.dp, CompactBottomBarMaxItemExtent)
+        assertEquals(398.dp, CompactBottomBarMaxWidth)
+        val phone = 390.dp - CompactBottomBarHorizontalMargin * 2
+        val innerPad = CompactBottomBarInnerPadding * 2
+        // 2–3 个入口：按 FlClash _maxItemExtent(86) * count + 8.dp 内边距收束并居中，绝不铺满整屏。
+        assertEquals(CompactBottomBarMaxItemExtent * 2 + innerPad, compactBottomBarWidth(phone, 2))
+        assertEquals(CompactBottomBarMaxItemExtent * 3 + innerPad, compactBottomBarWidth(phone, 3))
         assertTrue(compactBottomBarWidth(phone, 2) < phone, "两个入口的胶囊必须窄于可用宽度")
-        // 4–5 个入口铺满可用宽度，但不超 440.dp（FlClash `_widestPhone`）。
+        // 4–5 个入口铺满可用宽度，但不超 398.dp（440 - 2 * 21）。
         assertEquals(phone, compactBottomBarWidth(phone, 4))
         assertEquals(phone, compactBottomBarWidth(phone, 5))
         assertEquals(CompactBottomBarMaxWidth, compactBottomBarWidth(900.dp, 5))
@@ -106,9 +114,9 @@ class WaveETokensTest {
     }
 
     @Test fun everyBarEntryKeepsAFortyEightDpTouchTarget() {
-        val phone = 390.dp - 24.dp
+        val phone = 390.dp - CompactBottomBarHorizontalMargin * 2
         for (count in 2..5) {
-            val cell = compactBottomBarWidth(phone, count) * (1f / count)
+            val cell = (compactBottomBarWidth(phone, count) - CompactBottomBarInnerPadding * 2) * (1f / count)
             assertTrue(cell >= 48.dp, "$count 个入口时单格 $cell 必须 ≥ 48.dp 触区")
         }
     }

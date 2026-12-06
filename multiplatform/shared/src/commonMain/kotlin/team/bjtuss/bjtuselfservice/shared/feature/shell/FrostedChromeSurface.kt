@@ -1,90 +1,105 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
-import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
-import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.withSaveLayer
-import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import team.bjtuss.bjtuselfservice.shared.solidChromeRequested
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
+import team.bjtuss.bjtuselfservice.shared.solidChromeRequested
 import team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast
+import kotlin.math.min
 
 /**
  * 非 iOS 壳层的集中类液态玻璃材质（Android / macOS / Windows）。
  *
  * 配方逐项对齐 FlClash `plugins/prism_ui/lib/liquid_glass.dart` 的
- * `LiquidGlassStyle.regular` / `LiquidGlassStyle.pill` 与 `navigation_dock.dart` 的 `dockShadows`：
- *
- * - **阴影只画在玻璃轮廓外部**：FlClash `LiquidGlassPane._paintShadows` 先
- *   `clipPath(rect.inflate(reach) 减去玻璃外形, evenOdd)` 再画阴影。上一版直接在
- *   `alpha = 0.82` 的半透明填充下套 `Modifier.shadow`，阴影透过半透明内部显露，与 0.75.dp
- *   发白描边叠成「白圆环套灰内圈」的双层叠层（正是 `current_outbound.dart:861`
- *   “as one under glass would show through” 警告的形态）。现在阴影被挖空内部后只在
- *   外圈扩散，玻璃内部绝对干净。
- * - **发丝边 0.67.dp**（`liquid_glass.dart:21 _hairlineWidth = 0.67`）：黑色 15% 折光线，
- *   用「双倍线宽 + 外形裁切」只留内侧半条；**折射高光 1.2.dp**（`rim = 0.28`、
- *   `rimWidth = 1.2`）用 white 0.28 → 0.042 → 0.14 的左上到右下线性渐变。
- * - **通透底色 + 顶部柔亮**：不再是死白粗圈，而是平滑的 tint 填充 + 上半部柔亮折射。
- * - 按压沿用 [ElasticPressTokens] 的 `_pressSpring`（stiffness 311 / ratio 0.593）；
- *   开启「减少透明度」或「增强对比度」退回高对比实色；「减少动态效果」关闭弹性。
- *
- * **iOS 绝不调用本组件**：iOS 的顶栏、底栏、回顶按钮与弹层全部由 UIKit 原生液态玻璃负责，
- * 在 iOS 分支画仿玻璃会与系统玻璃叠成两层。
+ * `LiquidGlassStyle.regular` / `LiquidGlassStyle.pill`：
+ * - 阴影只画在玻璃轮廓外部（EvenOdd 挖空内部 + blurred shadow），玻璃内部绝不留灰圈；
+ * - Glass ON 时调用真实 `drawLiquidGlassPane`（有滑动内容时实时折射+对比度+饱和度+高光+发丝边，无滚动内容时保持单层澄澈玻璃）；
+ * - Glass OFF（或系统减少透明度 / 增强对比度）切换为 FlClash 实色悬浮控件底色；
+ * - **iOS 绝不调用本组件画玻璃**：iOS 原生导航栏 / 底栏 / 选单全交 UIKit。
  */
 internal enum class FrostedChromeRole {
-    /** 顶栏圆形按钮：视觉 36.dp / 触区 ≥ 48.dp。 */
+    /** 顶栏圆形按钮：视觉 40.dp / 垂直触区 48.dp。 */
     CIRCLE_BUTTON,
 
-    /** 浮动胶囊操作条。 */
+    /** 顶栏合并胶囊 / 浮动胶囊操作条。 */
     FLOATING_PILL,
 
-    /** 悬浮紧凑底栏：透出后方内容，抬起的选中胶囊单独采样。 */
+    /** 悬浮紧凑底栏角色 Token。 */
     FLOATING_BAR,
 }
 
-/** 减少透明度或增强对比度时退实色（测试与调用点共用同一判定）。 */
+/** 减少透明度、关闭液态玻璃或增强对比度时退回实色（测试与调用点共用同一判定）。 */
 internal fun frostedChromeIsSolid(reduceTransparency: Boolean, increasedContrast: Boolean = false): Boolean =
     reduceTransparency || increasedContrast
 
@@ -115,8 +130,7 @@ internal data class FrostedChromeGlassSpec(
     val sheenAlpha: Float,
     /** 只在轮廓外圈绘制的柔和扩散影总强度。 */
     val shadowAlpha: Float,
-) {
-}
+)
 
 internal fun frostedChromeSpec(dark: Boolean, reduceTransparency: Boolean, increasedContrast: Boolean): FrostedChromeGlassSpec {
     val solid = frostedChromeIsSolid(reduceTransparency, increasedContrast)
@@ -154,12 +168,6 @@ internal fun frostedChromeSpec(dark: Boolean, reduceTransparency: Boolean, incre
     }
 }
 
-private fun Outline.asPath(): Path = when (this) {
-    is Outline.Rectangle -> Path().apply { addRect(rect) }
-    is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
-    is Outline.Generic -> path
-}
-
 @Composable
 internal fun FrostedChromeSurface(
     role: FrostedChromeRole,
@@ -170,9 +178,7 @@ internal fun FrostedChromeSurface(
         FrostedChromeRole.FLOATING_PILL -> RoundedCornerShape(percent = 50)
         FrostedChromeRole.FLOATING_BAR -> RoundedCornerShape(28.dp)
     },
-    /** 由外层更大的触区提供按压/焦点状态时传入，材质层只负责视觉反馈。 */
     interactionSource: MutableInteractionSource? = null,
-    /** 壳层玻璃按钮 / 底栏透镜开启 FlClash 同款橡胶轻拉；其它用途保持克制。 */
     elasticPull: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -181,39 +187,63 @@ internal fun FrostedChromeSurface(
     val increasedContrast = rememberPlatformIncreasedContrast()
     val dark = colors.isDarkSurface
     val spec = remember(dark, reduceTransparency, increasedContrast, role) {
-        val default = frostedChromeSpec(dark, reduceTransparency, increasedContrast)
-        if (role == FrostedChromeRole.FLOATING_BAR && !default.solid) {
-            default.copy(
-                alpha = if (dark) 0.70f else 0.56f,
-                rimAlpha = if (dark) 0.2f else 0.46f,
-                rimWidth = 1.dp,
-                hairlineAlpha = if (dark) 0.1f else 0.08f,
-                sheenAlpha = if (dark) 0.10f else 0.15f,
-                shadowAlpha = 0.045f,
-            )
-        } else {
-            default
+        frostedChromeSpec(dark, reduceTransparency, increasedContrast)
+    }
+    val density = LocalDensity.current.density
+    val backdrop = if (spec.solid) null else LocalChromeBackdrop.current
+    val regularStyle = remember(colors, dark) { LiquidGlassStyle.regular(colors) }
+    val glassLayerState = rememberLiquidGlassLayerState()
+    var paneOrigin by remember { mutableStateOf(Offset.Zero) }
+    var glowCenterDp by remember { mutableStateOf(Offset.Zero) }
+    val glowAlpha = remember { Animatable(0f) }
+
+    if (!spec.solid && interactionSource != null) {
+        LaunchedEffect(interactionSource) {
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        glowCenterDp = Offset(
+                            interaction.pressPosition.x / density,
+                            interaction.pressPosition.y / density,
+                        )
+                        glowAlpha.animateTo(1f, tween(100))
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        glowAlpha.animateTo(0f, tween(420))
+                    }
+                }
+            }
         }
     }
-    val base = if (dark) colors.surfaceContainerHigh else colors.contentCard
-    val tint = base.copy(alpha = spec.alpha)
-    val shadowColor = Color.Black.copy(alpha = spec.shadowAlpha)
-    val rim = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = spec.rimAlpha),
-            Color.White.copy(alpha = spec.rimAlpha * 0.15f),
-            Color.White.copy(alpha = spec.rimAlpha * 0.5f),
-        ),
-        start = Offset.Zero,
-        end = Offset.Infinite,
-    )
-    val sheen = Brush.verticalGradient(
-        0f to (if (dark) Color.White else colors.surfaceContainerLowest).copy(alpha = spec.sheenAlpha),
-        0.62f to Color.Transparent,
-    )
+
+    val glassShadows = remember(dark, spec.solid, enabled) {
+        if (spec.solid || !enabled) emptyList()
+        else listOf(
+            DockShadowSpec(
+                color = Color.Black.copy(alpha = if (dark) 0.16f else 0.06f),
+                blurRadius = 8.dp,
+                offsetY = 2.dp,
+            ),
+        )
+    }
+    val solidFill = if (dark) colors.surfaceContainerHigh else colors.contentCard
+    val solidShadows = remember(dark, increasedContrast, enabled) {
+        if (!enabled || increasedContrast) emptyList()
+        else listOf(
+            DockShadowSpec(
+                color = Color.Black.copy(alpha = if (dark) 0.18f else 0.07f),
+                blurRadius = 6.dp,
+                offsetY = 1.5.dp,
+            ),
+        )
+    }
+    val solidShapePath = remember { Path() }
+    val solidShadowClip = remember { Path() }
     val contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.42f)
+
     Box(
         modifier = modifier
+            .onGloballyPositioned { paneOrigin = it.positionInRoot() }
             .then(
                 if (interactionSource == null) {
                     Modifier
@@ -223,21 +253,54 @@ internal fun FrostedChromeSurface(
                         shape = shape,
                         pressSize = ExpressivePressSize.CHROME,
                         enabled = enabled,
-                        ink = contentColor,
+                        ink = if (spec.solid) contentColor else Color.Transparent,
                         elasticPull = elasticPull,
                     )
                 },
             )
-            .glassPane(
-                shape = shape,
-                tint = tint,
-                rim = if (spec.solid) null else rim,
-                rimWidth = spec.rimWidth,
-                hairline = if (spec.solid) colors.outlineVariant else Color.Black.copy(alpha = spec.hairlineAlpha),
-                hairlineWidth = spec.hairlineWidth,
-                sheen = if (spec.solid) null else sheen,
-                shadow = if (spec.solid) null else shadowColor,
-            ),
+            .drawBehind {
+                val bounds = Rect(0f, 0f, size.width, size.height)
+                val cornerDp = (min(size.width, size.height) * 0.5f) / this.density
+                if (spec.solid) {
+                    val cornerPx = (cornerDp * this.density).coerceAtMost(min(size.width, size.height) * 0.5f)
+                    solidShapePath.rewind()
+                    addRoundedSuperellipse(solidShapePath, bounds, cornerPx)
+                    if (solidShadows.isNotEmpty()) {
+                        drawOutsideOnlyShadows(solidShapePath, solidShadowClip, bounds, solidShadows)
+                    }
+                    drawPath(solidShapePath, color = solidFill)
+                    if (increasedContrast) {
+                        drawPath(
+                            solidShapePath,
+                            color = colors.outlineVariant,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                        )
+                    }
+                } else {
+                    val touchGlow = if (glowAlpha.value > 0.002f) {
+                        LiquidGlassGlow(
+                            center = glowCenterDp,
+                            reach = 28f,
+                            strength = 0.06f * glowAlpha.value * glowAlpha.value,
+                            wash = 0.7f,
+                        )
+                    } else {
+                        LiquidGlassGlow.None
+                    }
+                    drawLiquidGlassPane(
+                        state = glassLayerState,
+                        bounds = bounds,
+                        cornerRadiusDp = cornerDp,
+                        style = regularStyle,
+                        backdrop = backdrop,
+                        containerBaseOrigin = paneOrigin,
+                        containerSize = size,
+                        glow = touchGlow,
+                        shadows = glassShadows,
+                    )
+                }
+            }
+            .clip(shape),
         content = {
             CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
         },
@@ -245,10 +308,9 @@ internal fun FrostedChromeSurface(
 }
 
 /**
- * 壳层圆形按钮的统一入口：非 iOS 走 [FrostedChromeSurface]（类液态玻璃），
- * iOS 保留原有 Compose 实色圆钮（原生栏上的按钮由 UIKit 画，不走这里）。
- *
- * 视觉 36.dp，触区固定 ≥ 48.dp。
+ * 壳层圆形按钮：非 iOS 走 FlClash `LiquidGlassStyle.regular`（40.dp 视觉圆 / 48.dp 高度触区），
+ * 去掉水平两侧的多余空白以保持顶栏按钮间 8.dp 紧凑间距；
+ * iOS 保留普通 Compose 实色回退圆钮（原生栏按钮由 UIKit 画）。
  */
 @Composable
 internal fun ChromeCircleButton(
@@ -256,158 +318,275 @@ internal fun ChromeCircleButton(
     enabled: Boolean = true,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    visualSize: Dp = 40.dp,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val ios = currentPlatform().family == PlatformFamily.IOS
     val interaction = remember { MutableInteractionSource() }
+    val hitWidth = if (ios) maxOf(visualSize, 48.dp) else visualSize
     Box(
-        modifier.size(48.dp)
-            .clickable(enabled = enabled, role = Role.Button, interactionSource = interaction, indication = null, onClick = onClick)
+        modifier
+            .defaultMinSize(minWidth = hitWidth, minHeight = 48.dp)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
             .semantics { this.contentDescription = contentDescription },
-        contentAlignment = androidx.compose.ui.Alignment.Center,
+        contentAlignment = Alignment.Center,
     ) {
         if (ios) {
             Box(
-                Modifier.size(36.dp)
+                Modifier.size(minOf(visualSize, 36.dp))
                     .expressivePress(interaction, CircleShape, ExpressivePressSize.CHROME, enabled)
                     .background(colors.controlSurface, CircleShape),
-                contentAlignment = androidx.compose.ui.Alignment.Center,
+                contentAlignment = Alignment.Center,
             ) { content() }
         } else {
             FrostedChromeSurface(
                 role = FrostedChromeRole.CIRCLE_BUTTON,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(visualSize),
                 enabled = enabled,
                 interactionSource = interaction,
                 elasticPull = true,
             ) {
-                Box(Modifier.size(36.dp), contentAlignment = androidx.compose.ui.Alignment.Center) { content() }
+                Box(Modifier.size(visualSize), contentAlignment = Alignment.Center) { content() }
             }
         }
     }
 }
 
 /**
- * 玻璃的绘制管道：阴影只在轮廓外 → 裁到外形 → 通透底色 + 顶部柔亮 → 折射高光 + 发丝折边。
- *
- * 顺序与 FlClash `LiquidGlassPane.paint` 一致：先 `_paintShadows`（clipped outside），
- * 再 `_drawFrost`（fill + rim + hairline，双倍线宽由裁切只留内侧一半）。
- * 阴影一定要在 `.clip(shape)` **之前**并自己挖空内部，否则半透明填充会让它透进玻璃里。
+ * FlClash `TonalButtonGroup` 对标实现：把多个相邻顶栏动作放进同一个 40.dp 连续玻璃胶囊里，
+ * 任一子项按下时整条胶囊统一 Q 弹膨胀（`ElasticPress`）与发光。
  */
-private fun Modifier.glassPane(
-    shape: Shape,
-    tint: Color,
-    rim: Brush?,
-    rimWidth: Dp,
-    hairline: Color?,
-    hairlineWidth: Dp,
-    sheen: Brush?,
-    shadow: Color?,
-): Modifier = this
-    .drawBehind { shadow?.let { drawOutsideOnlyShadow(shape, it) } }
-    .clip(shape)
-    .drawBehind {
-        drawPath(shape.createOutline(size, layoutDirection, this).asPath(), tint)
-        if (sheen != null) drawRect(sheen)
-    }
-    .drawWithContent {
-        drawContent()
-        val outline = shape.createOutline(size, layoutDirection, this)
-        if (rim != null) {
-            drawOutline(outline, brush = rim, style = Stroke(width = rimWidth.toPx() * 2f))
-        }
-        if (hairline != null) {
-            drawOutline(outline, color = hairline, style = Stroke(width = hairlineWidth.toPx() * 2f))
-        }
-    }
-
-/** 只在玻璃轮廓外部画的柔和扩散影：挖空内部后再叠几层递减的外环，内部绝不留灰圈。 */
-private fun DrawScope.drawOutsideOnlyShadow(shape: Shape, color: Color) {
-    if (color.alpha <= 0f) return
-    val path = shape.createOutline(size, layoutDirection, this).asPath()
-    val reach = 8.dp.toPx()
-    val clip = Path().apply {
-        fillType = PathFillType.EvenOdd
-        addRect(Rect(-reach, -reach, size.width + reach, size.height + reach))
-        addPath(path)
-    }
-    clipPath(clip) {
-        val bands = 5
-        val step = reach / bands
-        for (band in 1..bands) {
-            val weight = band.toFloat() / bands
-            drawPath(
-                path = path,
-                color = color.copy(alpha = color.alpha * (1f - weight) * 0.7f),
-                style = Stroke(width = step * band),
+@Composable
+internal fun TopBarGlassGroup(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    visualHeight: Dp = 40.dp,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val groupInteraction = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pointerInput(enabled, groupInteraction) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val press = PressInteraction.Press(down.position)
+                    scope.launch { groupInteraction.emit(press) }
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            scope.launch { groupInteraction.emit(PressInteraction.Release(press)) }
+                            break
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        FrostedChromeSurface(
+            role = FrostedChromeRole.FLOATING_PILL,
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.height(visualHeight),
+            enabled = enabled,
+            interactionSource = groupInteraction,
+            elasticPull = true,
+        ) {
+            Row(
+                modifier = Modifier.height(visualHeight),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
             )
         }
     }
 }
 
-/** Sample the live page beneath the raised lens. Foreground labels are drawn separately. */
-internal fun DrawScope.drawDockLens(
-    bounds: Rect,
-    clip: Path,
-    samplePaint: Paint,
-    backdrop: CompactDockBackdrop?,
-    barOrigin: Offset,
-    tint: Color,
-    dark: Boolean,
-    lift: Float,
+internal enum class TopBarMenuGlyph {
+    REFRESH,
+    CHECK_CIRCLE,
+    WARNING,
+    INFO,
+    ADD,
+    SEARCH,
+    CALENDAR_ADD,
+    EXPORT,
+    COMPOSE,
+}
+
+internal data class TopBarMenuItem(
+    val title: String,
+    val subtitle: String? = null,
+    val glyph: TopBarMenuGlyph = TopBarMenuGlyph.INFO,
+    val isAlert: Boolean = false,
+    val isHighlighted: Boolean = false,
+    val enabled: Boolean = true,
+    val onClick: (() -> Unit)? = null,
+)
+
+@Composable
+internal fun TopBarMenuGlyphIcon(
+    glyph: TopBarMenuGlyph,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current,
 ) {
-    val radius = CornerRadius(minOf(bounds.height, bounds.width) / 2f)
-    clip.rewind()
-    clip.addRoundRect(RoundRect(bounds, radius))
-    clipPath(clip) {
-        val hasSample = backdrop != null && backdrop.layer.size.width > 0
-        if (hasSample && backdrop != null) {
-            val zoom = 1f + 0.22f * lift
-            val offset = backdrop.origin - barOrigin
-            samplePaint.alpha = lift
-            drawContext.canvas.withSaveLayer(bounds, samplePaint) {
-                withTransform({
-                    scale(zoom, zoom, pivot = bounds.center)
-                    translate(offset.x, offset.y)
-                }) {
-                    drawLayer(backdrop.layer)
+    when (glyph) {
+        TopBarMenuGlyph.REFRESH -> FlClashRefreshIcon(modifier, tint)
+        TopBarMenuGlyph.CHECK_CIRCLE -> FlClashCheckCircleIcon(modifier, tint)
+        TopBarMenuGlyph.WARNING -> FlClashWarningIcon(modifier, tint)
+        TopBarMenuGlyph.INFO -> FlClashInfoIcon(modifier, tint)
+        TopBarMenuGlyph.ADD -> FlClashAddIcon(modifier, tint)
+        TopBarMenuGlyph.SEARCH -> FlClashSearchIcon(modifier, tint)
+        TopBarMenuGlyph.CALENDAR_ADD -> FlClashCalendarAddIcon(modifier, tint)
+        TopBarMenuGlyph.EXPORT -> FlClashExportIcon(modifier, tint)
+        TopBarMenuGlyph.COMPOSE -> FlClashComposeIcon(modifier, tint)
+    }
+}
+
+/**
+ * 顶栏右上「…」更多选单按钮与 FlClash 风格圆角弹出选单：
+ * 容纳次级动作与同步状态，避免顶栏塞下太多按钮导致拥挤。
+ */
+@Composable
+internal fun TopBarGlassOverflowMenu(
+    items: List<TopBarMenuItem>,
+    busy: Boolean,
+    hasAlert: Boolean,
+    busyText: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    if (items.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.isDarkSurface
+    val glassMenu = !frostedChromeIsSolid(solidChromeRequested(), rememberPlatformIncreasedContrast())
+    val menuBg = when {
+        glassMenu && dark -> darkGlassTint(colors).copy(alpha = 0.94f)
+        glassMenu -> colors.surfaceBright.copy(alpha = 0.96f)
+        else -> colors.contentCard
+    }
+    val menuBorder = if (dark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
+    Box(modifier = modifier) {
+        val description = when {
+            busy && busyText != null -> "更多操作，$busyText"
+            hasAlert -> "更多操作，有同步提醒"
+            else -> "更多操作"
+        }
+        ChromeCircleButton(
+            onClick = { expanded = true },
+            contentDescription = description,
+        ) {
+            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 1.9.dp,
+                        color = colors.primary,
+                    )
+                } else {
+                    FlClashMoreIcon(modifier = Modifier.size(20.dp), tint = colors.onSurface)
+                }
+                if (hasAlert && !busy) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-1).dp)
+                            .size(6.dp)
+                            .background(colors.error, CircleShape),
+                    )
                 }
             }
         }
-        drawRoundRect(
-            color = tint,
-            topLeft = bounds.topLeft,
-            size = bounds.size,
-            cornerRadius = radius,
-            alpha = when {
-                !hasSample -> 0.14f
-                dark -> 0.66f
-                else -> 0.56f
-            } * lift,
-        )
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                0f to Color.White.copy(alpha = if (dark) 0.46f else 0.84f),
-                0.36f to Color.White.copy(alpha = 0.07f),
-                0.70f to Color.White.copy(alpha = 0.03f),
-                1f to Color.White.copy(alpha = if (dark) 0.36f else 0.64f),
-                start = bounds.topLeft,
-                end = bounds.bottomRight,
-            ),
-            topLeft = bounds.topLeft,
-            size = bounds.size,
-            cornerRadius = radius,
-            alpha = lift,
-            style = Stroke(2.2.dp.toPx()),
-        )
-        drawRoundRect(
-            color = if (dark) Color.White else Color.Black,
-            topLeft = bounds.topLeft,
-            size = bounds.size,
-            cornerRadius = radius,
-            alpha = 0.13f * lift,
-            style = Stroke(1.34.dp.toPx()),
-        )
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            offset = DpOffset(0.dp, 6.dp),
+            containerColor = menuBg,
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(FrostedChromeHairlineWidth, menuBorder),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(IntrinsicSize.Max)
+                    .widthIn(min = 204.dp, max = 264.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items.forEach { item ->
+                    val interactive = item.enabled && item.onClick != null
+                    val iconTint = when {
+                        !interactive && !item.isAlert -> colors.onSurfaceVariant.copy(alpha = 0.72f)
+                        item.isAlert -> colors.error
+                        item.isHighlighted -> colors.primary
+                        else -> colors.onSurface
+                    }
+                    val titleColor = when {
+                        !item.enabled && item.onClick != null -> colors.onSurface.copy(alpha = 0.42f)
+                        item.isAlert -> colors.error
+                        else -> colors.onSurface
+                    }
+                    val rowShape = RoundedCornerShape(12.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(rowShape)
+                            .then(
+                                if (interactive) {
+                                    Modifier.clickable(role = Role.Button) {
+                                        expanded = false
+                                        item.onClick?.invoke()
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                            TopBarMenuGlyphIcon(
+                                glyph = item.glyph,
+                                modifier = Modifier.size(19.dp),
+                                tint = iconTint,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = titleColor,
+                            )
+                            item.subtitle?.let { sub ->
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

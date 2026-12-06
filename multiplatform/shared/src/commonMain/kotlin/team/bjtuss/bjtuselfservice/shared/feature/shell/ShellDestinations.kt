@@ -889,7 +889,7 @@ internal fun ShellDestination(
             // 邮箱右上角只有一个可执行的列表刷新圆钮：不要再传 idleStatusText，
             // 否则状态圆圈也会画一个刷新 glyph，和刷新圆钮重复成两个。
             // 同步中时顶栏显示 KMP 风格「同步中」胶囊。
-            topBarActionLabel = if (mailboxReadyState != null) "写信" else null,
+            topBarActionLabel = if (mailboxReadyState != null && !mailboxInlineCompose && !mailboxInlineDetail) "写信" else null,
             onTopBarActionClick = startMailboxComposeFromTopBar,
             modifier = modifier,
             // 文件夹选单与邮件同在一个列表里，内容穿到玻璃顶栏后。

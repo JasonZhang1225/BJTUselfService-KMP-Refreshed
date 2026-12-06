@@ -141,6 +141,43 @@ final class NativeChromeBinding {
         return UIBarButtonItem(customView: button)
     }
 
+    private func overflowBarItem(action: NativeBarAction) -> UIBarButtonItem {
+        let menu = buildOverflowMenu(action)
+        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: menu)
+        item.title = "更多操作"
+        item.accessibilityLabel = action.overflowAlert ? "更多操作，同步有异常" : "更多操作"
+        if usesSystemBars, #available(iOS 27.1, *) { item.axisBehavior = .verticalPreferred }
+        systemActionItems[.overflow] = item
+        return item
+    }
+
+    private func buildOverflowMenu(_ action: NativeBarAction) -> UIMenu {
+        let children: [UIMenuElement] = action.overflowItems.map { menuItem in
+            let image = UIImage(systemName: menuSymbolName(for: menuItem.iconKey))
+            let attributes: UIMenuElement.Attributes = (menuItem.enabled && menuItem.onClick != nil) ? [] : [.disabled]
+            return UIAction(
+                title: menuItem.title,
+                subtitle: menuItem.subtitle,
+                image: image,
+                attributes: attributes
+            ) { _ in
+                menuItem.onClick?()
+            }
+        }
+        return UIMenu(title: "", children: children)
+    }
+
+    private func menuSymbolName(for iconKey: String) -> String {
+        switch iconKey {
+        case "refresh": return "arrow.clockwise"
+        case "check": return "checkmark.circle"
+        case "warning": return "exclamationmark.triangle"
+        case "add": return "plus"
+        case "search": return "magnifyingglass"
+        default: return "info.circle"
+        }
+    }
+
     private func fixedActionSpacing() -> UIBarButtonItem {
         let item = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
         item.width = 8
@@ -193,13 +230,18 @@ final class NativeChromeBinding {
         // Compose reports the bar on every recomposition (many per second while syncing).
         // Re-assigning identical images/titles to bar items relayouts UINavigationBar each
         // time; on device that cost ~40% of the main thread during sync.
-        let visualKey = [action.status, action.label, action.extraLabel ?? ""]
+        let overflowSig = action.overflowItems.map { "\($0.title)|\($0.subtitle ?? "")|\($0.iconKey)|\($0.enabled)" }.joined(separator: ";")
+        let visualKey = [action.status, action.label, action.extraLabel ?? "", overflowSig, action.overflowAlert ? "1" : "0"]
         guard visualKey != lastActionVisualKey else { return }
         lastActionVisualKey = visualKey
         systemActionItems[.status]?.image = UIImage(systemName: symbolName(for: action.status, kind: .status))
         systemActionItems[.status]?.accessibilityLabel = action.status
         systemActionItems[.status]?.title = action.status
         systemActionItems[.refresh]?.title = action.label
+        if !action.overflowItems.isEmpty {
+            systemActionItems[.overflow]?.menu = buildOverflowMenu(action)
+            systemActionItems[.overflow]?.accessibilityLabel = action.overflowAlert ? "更多操作，同步有异常" : "更多操作"
+        }
         actionButtons[.status]?.update(
             symbolName: symbolName(for: action.status, kind: .status),
             accessibilityLabel: action.status,
@@ -305,7 +347,7 @@ final class NativeChromeBinding {
         } else {
             refreshItem = nil
         }
-        let statusItem = action.status.isEmpty
+        let statusItem = (!action.showStatusButton || action.status.isEmpty)
             ? nil
             : iconBarItem(
                 title: action.status,
@@ -315,7 +357,9 @@ final class NativeChromeBinding {
                 enabled: action.onStatusClick != nil,
             )
 
-        if let statusItem, let refreshItem {
+        if !action.overflowItems.isEmpty {
+            items.append(overflowBarItem(action: action))
+        } else if let statusItem, let refreshItem {
             // rightBarButtonItems is laid out from index 0 at the trailing
             // edge, so refresh is first and status follows after a fixed gap.
             items.append(refreshItem)
@@ -341,11 +385,10 @@ final class NativeChromeBinding {
             }
         }
         if usesSystemBars {
-            // In a horizontal bar, Today and export have their own leading placement so the
-            // status/refresh group leaves a readable gap around the centered title.
-            // Duo's vertical layout keeps all three in the same side group.
-            let leadingExtra = !vertical && (action.extraLabel == "今" || action.extraLabel?.contains("导出") == true ||
-                action.extraLabel?.contains("添加到日历") == true)
+            // Keep Today in leading on wide/horizontal bars; keep page actions (+, 日历, 写信)
+            // together in the trailing UIBarButtonItemGroup alongside refresh/overflow so they
+            // coalesce into a single native Liquid Glass capsule just like non-iOS.
+            let leadingExtra = !vertical && action.extraLabel == "今"
             if !leadingExtra {
                 items.append(contentsOf: leftItems)
                 leftItems.removeAll()
@@ -490,6 +533,7 @@ private enum NativeBarActionRole: Hashable {
     case status
     case extra
     case spinner
+    case overflow
 }
 
 private struct NativeBarActionLayoutKey: Equatable {
@@ -500,6 +544,8 @@ private struct NativeBarActionLayoutKey: Equatable {
     let extraLabel: String?
     let hasExtraAction: Bool
     let hasSearch: Bool
+    let hasOverflow: Bool
+    let showStatusButton: Bool
 
     init(_ action: NativeBarAction) {
         hasStatus = !action.status.isEmpty
@@ -509,6 +555,8 @@ private struct NativeBarActionLayoutKey: Equatable {
         extraLabel = action.extraLabel
         hasExtraAction = action.onExtraClick != nil
         hasSearch = action.searchPrompt != nil
+        hasOverflow = !action.overflowItems.isEmpty
+        showStatusButton = action.showStatusButton
     }
 }
 

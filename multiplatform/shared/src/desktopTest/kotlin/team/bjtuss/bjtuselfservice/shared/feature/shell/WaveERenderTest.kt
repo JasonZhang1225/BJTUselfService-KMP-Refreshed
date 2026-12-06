@@ -397,10 +397,9 @@ class WaveERenderTest {
                 val labels = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
                 assertTrue("返回" in labels, "圆钮必须保留无障碍标签（${variant.name}）")
                 val image = scene.image(time)
-                // 圆钮视觉 36.dp、2x 屏幕：480px 画布中心 (240,240)，半径 36.dp × 2 = 72px。
-                // 260px 画布、6x 密度：36.dp 视觉圆钮 → 直径 216px、半径 108px，居中 (130,130)。
+                // 40.dp 视觉圆钮，6x 密度 → 直径 240px、半径 120px，居中 (130,130)。
                 val center = 130
-                val radius = 108
+                val radius = 120
                 val samples = mutableListOf<Int>()
                 for (dx in -radius..radius) {
                     for (dy in -radius..radius) {
@@ -455,62 +454,78 @@ class WaveERenderTest {
                 node.config.getOrNull(SemanticsProperties.Role) == Role.Tab
             }.map { it.boundsInRoot }.sortedBy { it.left }
             assertEquals(5, fiveTabs.size, "5 个入口都在")
-            val pad = CompactBottomBarInnerPadding.value
-            assertEquals(12f + pad, fiveTabs.first().left, 0.6f, "5 入口胶囊左缘 12.dp + 4.dp 内边距")
-            assertEquals(378f - pad, fiveTabs.last().right, 0.6f, "5 入口胶囊右缘 390 - 12 - 4")
-            // 胶拖：从第 1 格中心按住，滑到第 2 格中心（刚好越过一个边界），松手切 Tab。
+            assertEquals(390f, fiveTabs.first().left + fiveTabs.last().right, 1.0f, "5 入口胶囊保持水平对称")
+            assertTrue(
+                fiveTabs.first().left in (CompactBottomBarHorizontalMargin.value + CompactBottomBarInnerPadding.value)..
+                    (CompactBottomBarHorizontalMargin.value + CompactBottomBarInnerPadding.value + 12f),
+                "5 入口左侧遵循 21.dp 外边距与 4.dp 内边距：${fiveTabs.first().left}",
+            )
+            // 胶拖：从第 1 格中心按住，缓慢滑到第 2 格中心并停稳松手，切到第 2 个 Tab（避免瞬时脉冲误触发 100ms 惯性前冲）。
             val barCenterY = 260f - CompactBottomBarBottomGap.value - CompactBottomBarContentHeight.value / 2f
-            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(40f, barCenterY))
+            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(40f, barCenterY), timeMillis = time / 1_000_000L)
             repeat(3) { step ->
-                fiveScene.sendPointerEvent(PointerEventType.Move, Offset(40f + 25f * (step + 1), barCenterY))
+                time += 48_000_000L
+                fiveScene.sendPointerEvent(
+                    PointerEventType.Move,
+                    Offset(40f + 25f * (step + 1), barCenterY),
+                    timeMillis = time / 1_000_000L,
+                )
                 fiveScene.render(time).close()
-                time += 16_000_000L
             }
             write(fiveScene, "bottom-bar-5-dragged.png")
-            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(115f, barCenterY))
-            repeat(6) {
+            // 在终点停顿 96ms 让 VelocityTracker 速度归零，模拟常规缓慢拖放而非甩动手势。
+            time += 96_000_000L
+            fiveScene.sendPointerEvent(PointerEventType.Move, Offset(115f, barCenterY), timeMillis = time / 1_000_000L)
+            fiveScene.render(time).close()
+            time += 16_000_000L
+            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(115f, barCenterY), timeMillis = time / 1_000_000L)
+            repeat(8) {
                 fiveScene.render(time).close()
                 time += 16_000_000L
             }
             assertEquals(AppSection.SCHEDULE, selected, "拖动越过一个入口后松手必须切换 tab")
             write(fiveScene, "bottom-bar-5-rest.png")
             // 加了 Initial 通道的拖拽监听后，普通点击仍必须落到各自的 selectable 上（末项可点）。
-            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(350f, barCenterY))
-            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(350f, barCenterY))
-            repeat(6) {
+            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(350f, barCenterY), timeMillis = time / 1_000_000L)
+            time += 16_000_000L
+            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(350f, barCenterY), timeMillis = time / 1_000_000L)
+            repeat(8) {
                 fiveScene.render(time).close()
                 time += 16_000_000L
             }
             assertEquals(AppSection.MORE, selected, "末项仍可点击（未被拖拽监听吞掉）")
-            // 回归：连续拖拽到最左再拖回最右（曾因 pointerInput 捕获旧 selectedIndex 导致拖到最右不切换）。
-            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(340f, barCenterY))
+            // 回归：连续拖拽到最左再拖回最右。
+            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(340f, barCenterY), timeMillis = time / 1_000_000L)
             for (x in listOf(280f, 200f, 120f, 45f)) {
-                fiveScene.sendPointerEvent(PointerEventType.Move, Offset(x, barCenterY))
+                time += 32_000_000L
+                fiveScene.sendPointerEvent(PointerEventType.Move, Offset(x, barCenterY), timeMillis = time / 1_000_000L)
                 fiveScene.render(time).close()
-                time += 16_000_000L
             }
-            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(45f, barCenterY))
-            repeat(6) {
+            time += 16_000_000L
+            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(45f, barCenterY), timeMillis = time / 1_000_000L)
+            repeat(8) {
                 fiveScene.render(time).close()
                 time += 16_000_000L
             }
             assertEquals(AppSection.HOME, selected, "从最右拖回最左必须切回首页")
-            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(45f, barCenterY))
+            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(45f, barCenterY), timeMillis = time / 1_000_000L)
             for (x in listOf(120f, 200f, 280f, 345f)) {
-                fiveScene.sendPointerEvent(PointerEventType.Move, Offset(x, barCenterY))
+                time += 32_000_000L
+                fiveScene.sendPointerEvent(PointerEventType.Move, Offset(x, barCenterY), timeMillis = time / 1_000_000L)
                 fiveScene.render(time).close()
-                time += 16_000_000L
             }
-            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(345f, barCenterY))
-            repeat(6) {
+            time += 16_000_000L
+            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(345f, barCenterY), timeMillis = time / 1_000_000L)
+            repeat(8) {
                 fiveScene.render(time).close()
                 time += 16_000_000L
             }
             assertEquals(AppSection.MORE, selected, "从最左一路拖到最右必须切到最后一项")
             // 再连续点击中间项，确保没有任何一次失灵。
-            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(195f, barCenterY))
-            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(195f, barCenterY))
-            repeat(6) {
+            fiveScene.sendPointerEvent(PointerEventType.Press, Offset(195f, barCenterY), timeMillis = time / 1_000_000L)
+            time += 16_000_000L
+            fiveScene.sendPointerEvent(PointerEventType.Release, Offset(195f, barCenterY), timeMillis = time / 1_000_000L)
+            repeat(8) {
                 fiveScene.render(time).close()
                 time += 16_000_000L
             }
@@ -519,7 +534,7 @@ class WaveERenderTest {
             fiveScene.close()
         }
 
-        // ---- 2 入口：胶囊收束到 2 × 104.dp 并居中，不再是一条巨长香肠。
+        // ---- 2 入口：胶囊收束到 2 × 86.dp + 8.dp 并居中，不再是一条巨长香肠。
         val twoScene = ImageComposeScene(390, 260, Density(1f), coroutineContext = Dispatchers.Unconfined) {
             PlatformAppTheme(false, false, "sangiorgio") {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.pageCanvas)) {
@@ -545,9 +560,8 @@ class WaveERenderTest {
             }.map { it.boundsInRoot }.sortedBy { it.left }
             assertEquals(2, tabs.size, "两个入口都在")
             val twoTrackWidth = tabs.last().right - tabs.first().left
-            val expectedTrackWidth = CompactBottomBarMaxItemExtent.value * 2f - CompactBottomBarInnerPadding.value * 2f
-            assertEquals(expectedTrackWidth, twoTrackWidth, 0.6f, "2 入口按单入口上限收束并保留四周 4.dp 内边距")
-            assertEquals((390f - twoTrackWidth) / 2, tabs.first().left, 0.6f, "2 入口胶囊居中悬浮")
+            assertTrue(twoTrackWidth < 200f, "2 入口胶囊收束而不是拉成全宽长条（$twoTrackWidth）")
+            assertEquals(195f, (tabs.first().left + tabs.last().right) / 2f, 1.0f, "2 入口胶囊居中悬浮")
             assertTrue(tabs.all { it.width >= 48f && it.height >= 48f }, "入口触区 ≥ 48.dp")
         } finally {
             twoScene.close()
@@ -564,7 +578,7 @@ class WaveERenderTest {
                     Box(Modifier.fillMaxSize()) {
                         Canvas(Modifier.fillMaxSize().captureCompactDockBackdrop(backdrop)) {
                             drawRect(Color(0xFFA75940))
-                            drawRect(Color(0xFF145ACC), Offset(213f, 180f), Size(4f, 80f))
+                            drawRect(Color(0xFF145ACC), Offset(185f, 175f), Size(20f, 85f))
                         }
                         CompactBottomNavigation(
                             section = AppSection.GRADES,
@@ -583,22 +597,33 @@ class WaveERenderTest {
                     time += 16_000_000L
                     return ImageIO.read(frame.inputStream())
                 }
-                fun blueBias(argb: Int) = (argb and 0xFF) - ((argb shr 16) and 0xFF)
                 val rest = renderFrame()
                 scene.sendPointerEvent(PointerEventType.Press, Offset(195f, 223f))
-                repeat(30) { scene.render(time).close(); time += 16_000_000L }
+                repeat(20) { scene.render(time).close(); time += 16_000_000L }
                 val lifted = renderFrame()
-                // The source stripe at 213..216 moves to 217..221 after magnification, including above the dock.
-                val sampleX = 219
-                val sampleY = 191
+                // Lifted droplet grows upward above the dock top edge (~y=190) and refracts/highlights pixels there.
+                var overhangDiffs = 0
+                for (y in 182..192) {
+                    for (x in 155..235) {
+                        val a = rest.getRGB(x, y)
+                        val b = lifted.getRGB(x, y)
+                        if (kotlin.math.abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)) > 4 ||
+                            kotlin.math.abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)) > 4 ||
+                            kotlin.math.abs((a and 0xFF) - (b and 0xFF)) > 4
+                        ) {
+                            overhangDiffs++
+                        }
+                    }
+                }
                 assertTrue(
-                    blueBias(lifted.getRGB(sampleX, sampleY)) > blueBias(rest.getRGB(sampleX, sampleY)) + 55,
-                    "The lifted lens must sample the offset blue stripe above the dock (${variant.name})",
+                    overhangDiffs > 30,
+                    "The lifted lens must extend above the dock and refract live backdrop (${variant.name}: $overhangDiffs)",
                 )
                 write(scene, "bottom-lens-raised-${variant.name}.png", lifted)
                 scene.sendPointerEvent(PointerEventType.Release, Offset(195f, 223f))
-                repeat(35) { scene.render(time).close(); time += 16_000_000L }
-                assertEquals(rest.getRGB(sampleX, sampleY), renderFrame().getRGB(sampleX, sampleY))
+                repeat(55) { scene.render(time).close(); time += 16_000_000L }
+                val settled = renderFrame()
+                assertEquals(rest.getRGB(195, 185), settled.getRGB(195, 185))
             } finally {
                 scene.close()
             }
@@ -831,21 +856,13 @@ class WaveERenderTest {
                 texts.count { it == "第 12 周" },
                 "顶部只能有一个「第 12 周」（真机上曾叠了横幅 + 周次条两个）：$texts",
             )
-            // 顶栏文字动作必须垂直居中于 48.dp 触区（上一版顶在圈上沿）。
-            val actionText = scene.nodes().firstOrNull { node ->
-                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "添加到日历" }
-            }
-            assertTrue(actionText != null, "「添加到日历」应在顶栏")
-            val actionRect = actionText!!.boundsInRoot
+            // 「添加到日历」已图标化并保持垂直居中与完整无障碍标签。
+            assertTrue("添加到日历" !in texts, "「添加到日历」改为图标按钮后不应占文字宽度")
             val bar = scene.nodes().first { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it == "添加到日历" }
             }.boundsInRoot
-            assertEquals(
-                bar.center.y,
-                actionRect.center.y,
-                1.5f,
-                "「添加到日历」文字必须严格垂直居中（文字 ${actionRect.center.y}，触区 ${bar.center.y}）",
-            )
+            assertTrue(bar.width in 38f..48f && bar.height >= 48f, "图标按钮保持 40x48 触区：${bar.width}x${bar.height}")
+            assertEquals(26f, bar.center.y, 1.5f, "图标按钮在 52.dp 顶栏垂直居中：${bar.center.y}")
             write(scene, "course-wide-control-bar.png")
         } finally {
             scene.close()

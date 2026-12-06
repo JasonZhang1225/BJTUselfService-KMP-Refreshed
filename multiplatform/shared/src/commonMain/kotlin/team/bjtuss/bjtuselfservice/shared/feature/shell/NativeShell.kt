@@ -12,6 +12,16 @@ data class NativeTabItem(
     val title: String,
 )
 
+/** 宿主导航栏更多选单条目（iOS 转 UIMenu UIAction）。 */
+data class NativeBarMenuItem(
+    val title: String,
+    val subtitle: String? = null,
+    /** "refresh" | "check" | "warning" | "info" | "add" | "search" */
+    val iconKey: String,
+    val enabled: Boolean = true,
+    val onClick: (() -> Unit)? = null,
+)
+
 /**
  * 宿主导航栏右侧的动作区，以及没有右侧动作时仍需同步给 UIKit 的滚动状态。
  *
@@ -50,6 +60,12 @@ class NativeBarAction(
     val onSearchOpen: (() -> Unit)? = null,
     val onSearchQueryChange: ((String) -> Unit)? = null,
     val onSearchClose: (() -> Unit)? = null,
+    /** 非空时在尾部展示原生 `UIMenu`（「…」更多选单），把次级动作与同步状态收进选单。 */
+    val overflowItems: List<NativeBarMenuItem> = emptyList(),
+    /** 无可见独立状态按钮时是否仍有同步失败提示。 */
+    val overflowAlert: Boolean = false,
+    /** 仅在有可点详情（或显式需要）时在导航栏画独立状态按钮；被动缓存状态不再占圆钮位。 */
+    val showStatusButton: Boolean = true,
 )
 
 /** 原生底栏实际承载的一级入口；物理在线开启后与主分支一样是一级 tab。 */
