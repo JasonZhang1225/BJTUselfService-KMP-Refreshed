@@ -3,11 +3,10 @@ package team.bjtuss.bjtuselfservice.shared.feature.scroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
 import kotlin.time.TimeSource
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
@@ -57,7 +56,6 @@ internal class DesktopWheelPager(
  * 只在桌面端生效的翻页修饰符；移动端原样返回（保留原生 pager 手势）。
  * 调用方应同时把 pager 的 `userScrollEnabled` 设为 `!enabled`，避免同一次滚动被处理两遍。
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun Modifier.desktopPagerWheel(
     enabled: Boolean,
@@ -67,14 +65,23 @@ fun Modifier.desktopPagerWheel(
     val pager = remember { DesktopWheelPager() }
     val latestOnStep = rememberUpdatedState(onStep)
     val clock = remember { TimeSource.Monotonic.markNow() }
-    return onPointerEvent(PointerEventType.Scroll, PointerEventPass.Initial) { event ->
-        val change = event.changes.firstOrNull() ?: return@onPointerEvent
-        val delta = change.scrollDelta
-        // 纵向滚动不接管：触控板上下滑仍给列表用。
-        if (abs(delta.x) <= abs(delta.y)) return@onPointerEvent
-        event.changes.forEach { it.consume() }
-        val step = pager.onScroll(delta.x, clock.elapsedNow().inWholeMilliseconds)
-        if (step != 0) latestOnStep.value(step)
+    // 用 commonMain 的 pointerInput 而不是桌面专属的 onPointerEvent：
+    // 同一份代码要能在 Android/iOS 目标上编译（那里 enabled=false，直接跳过）。
+    return pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll) continue
+                val change = event.changes.firstOrNull() ?: continue
+                val delta = change.scrollDelta
+                // 纵向滚动不接管：触控板上下滑仍给列表用。
+                if (abs(delta.x) <= abs(delta.y)) continue
+                event.changes.forEach { it.consume() }
+                val step = pager.onScroll(delta.x, clock.elapsedNow().inWholeMilliseconds)
+                if (step != 0) latestOnStep.value(step)
+            }
+        }
     }
 }
 
