@@ -62,7 +62,8 @@ private class IosPlaybackGestureSystem : PlaybackGestureSystem {
     /** 懒创建离屏 `MPVolumeView` 并取出它的 `UISlider`；拿不到就返回 null（设备不支持时静默降级）。 */
     private fun volumeSlider(): UISlider? {
         val host = volumeHost ?: run {
-            val window = (UIApplication.sharedApplication.windows.firstOrNull { (it as? UIWindow)?.isKeyWindow == true } as? UIWindow)
+            val window = (UIApplication.sharedApplication.windows
+                .firstOrNull { (it as? UIWindow)?.isKeyWindow() == true } as? UIWindow)
                 ?: (UIApplication.sharedApplication.windows.firstOrNull() as? UIWindow)
                 ?: return null
             val container = UIView(frame = CGRectMake(-2048.0, -2048.0, 120.0, 40.0))
@@ -106,8 +107,8 @@ internal actual fun rememberPlaybackScreenReaderEnabled(): Boolean {
         val center = NSNotificationCenter.defaultCenter
         val observer = center.addObserverForName(
             UIAccessibilityVoiceOverStatusDidChangeNotification,
-            object1 = null,
-            mainQueue = platform.Foundation.NSOperationQueue.mainQueue,
+            null,
+            platform.Foundation.NSOperationQueue.mainQueue,
         ) { enabled = UIAccessibilityIsVoiceOverRunning() }
         onDispose { center.removeObserver(observer) }
     }
