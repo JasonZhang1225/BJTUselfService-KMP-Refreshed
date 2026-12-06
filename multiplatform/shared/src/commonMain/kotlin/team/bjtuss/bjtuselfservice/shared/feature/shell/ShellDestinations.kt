@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
-import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
 import team.bjtuss.bjtuselfservice.shared.domain.homework.stableKey
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
@@ -220,7 +219,7 @@ internal fun ShellDestination(
             expanded = expanded,
             refreshable = true,
             isRefreshing = homeSyncInProgress,
-            inlineRefreshProgress = platform.family != PlatformFamily.Android || navigator.windowClass != WindowClass.Compact,
+            topEdgeRefreshProgress = true,
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier,
             // 与成绩/课表一致：同步态并入顶栏右上胶囊，勿只留孤图标。
@@ -288,13 +287,16 @@ internal fun ShellDestination(
                     academicWeeks = courseState.homeAcademicWeeks,
                     // 已有带日期的本学期校历缓存时，先用它展示；后台仍会确认。
                     isWeekResolved = courseState.weekResolved || courseState.homeAcademicWeeks.isNotEmpty(),
+                    hasCourseSchedule = courseState.hasHomeScheduleSnapshot,
                     now = homeworkState.now,
                     nowInstant = homeworkState.nowInstant,
                     timeZone = homeworkState.timeZone,
-                    hasCachedAgenda = homeworkState.source != null || courseState.source != null || examState.source != null,
+                    hasCachedAgenda = homeworkState.source != null || courseState.hasHomeScheduleSnapshot ||
+                        examState.source != null,
                     isAgendaLoading = homeworkState.isLoading || examState.isLoading ||
                         courseState.isLoading || (phyVlabEnabled && phyVlabState.isLoading) || citelState.refreshing,
-                    animateAgendaChanges = platform.family != PlatformFamily.Android || !homeSyncInProgress,
+                    animateAgendaChanges = !homeSyncInProgress &&
+                        homeSyncItems.none { it.state == HomeSyncItemState.SYNCING },
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
                     onOpenHomework = { navigateToSection(AppSection.HOMEWORK) },
                     onOpenHomeworkDetail = { homework ->

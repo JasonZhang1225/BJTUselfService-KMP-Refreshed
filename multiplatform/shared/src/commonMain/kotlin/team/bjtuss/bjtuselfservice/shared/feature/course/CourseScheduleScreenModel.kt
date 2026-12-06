@@ -207,6 +207,8 @@ data class CourseScheduleUiState(
      * 首页「课程表与校历周数」不能只凭课表来源显示已完成。
      */
     val calendarFailed: Boolean = false,
+    /** 已读到可用课表；课表为空但成功同步过也算。刷新开始或失败时继续用上一份结论。 */
+    val hasHomeScheduleSnapshot: Boolean = false,
     val todayDate: LocalDate? = null,
     val selectedDate: LocalDate? = null,
     val dateOutsideTeachingWeeks: Boolean = false,
@@ -306,7 +308,7 @@ class CourseScheduleScreenModel(
             if (cached != null) {
                 applySnapshot(
                     snapshot = cached,
-                    source = if (cached.courses.isEmpty()) null else CourseScheduleContentSource.CACHE,
+                    source = CourseScheduleContentSource.CACHE.takeIf { cached.hasCachedSchedule },
                     failure = null,
                 )
             } else {
@@ -369,7 +371,7 @@ class CourseScheduleScreenModel(
                     }
                     is CourseScheduleRefreshResult.Failure -> applySnapshot(
                         result.snapshot,
-                        if (result.snapshot.courses.isEmpty()) null else CourseScheduleContentSource.CACHE,
+                        CourseScheduleContentSource.CACHE.takeIf { result.snapshot.hasCachedSchedule },
                         result.reason,
                     )
                 }
@@ -750,6 +752,7 @@ class CourseScheduleScreenModel(
             isLoading = false,
             isRefreshing = false,
             source = source,
+            hasHomeScheduleSnapshot = current.hasHomeScheduleSnapshot || source != null,
             failure = failure,
             todayDate = today,
             selectedDate = if (shouldApplyCurrentWeek) {

@@ -163,6 +163,7 @@ internal fun CompactAppTopBar(
         title == AppSection.HOME.title ||
         title == AppSection.CITEL.title,
     showPassiveStatus: Boolean = false,
+    showMergedBusySpinner: Boolean = true,
 ) {
     val topBarContentHeight = if (dense) 42.dp else 52.dp
     val visualSize = if (dense) TopBarDenseVisualSize else TopBarVisualSize
@@ -293,6 +294,7 @@ internal fun CompactAppTopBar(
                                 onStatusClick = onStatusClick,
                                 onRefresh = onRefresh,
                                 refreshEnabled = busyText == null,
+                                showBusySpinner = showMergedBusySpinner,
                                 visualHeight = visualSize,
                             )
                         }
@@ -437,6 +439,7 @@ private fun TopBarMergedStatusCapsule(
     onStatusClick: (() -> Unit)?,
     onRefresh: (() -> Unit)?,
     refreshEnabled: Boolean,
+    showBusySpinner: Boolean,
     visualHeight: Dp = 40.dp,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -467,11 +470,13 @@ private fun TopBarMergedStatusCapsule(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
-                        strokeWidth = 1.8.dp,
-                        color = colors.primary,
-                    )
+                    if (showBusySpinner) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.8.dp,
+                            color = colors.primary,
+                        )
+                    }
                     Text(
                         text = busyText,
                         style = MaterialTheme.typography.labelMedium,

@@ -47,6 +47,21 @@ class CourseScheduleScreenModelTest {
         assertEquals(LocalDate(2026, 11, 8), morning.copy(courseLocationIndex = 7).dateInWeek(LocalDate(2026, 11, 2)))
     }
 
+    @Test fun previouslySyncedEmptyScheduleIsReadyFromCacheAndSurvivesARefreshFailure() = runBlocking {
+        val cached = CourseScheduleSnapshot(emptyList(), 5, hasCachedSchedule = true)
+        val repository = object : CourseScheduleRepository {
+            override fun load() = cached
+            override suspend fun refresh() =
+                CourseScheduleRefreshResult.Failure(cached, CourseScheduleSyncFailure.NETWORK)
+        }
+        val model = CourseScheduleScreenModel(repository)
+        model.initialize(refreshFromNetwork = false)
+        assertTrue(model.state.value.hasHomeScheduleSnapshot)
+        model.refresh()
+        assertTrue(model.state.value.hasHomeScheduleSnapshot)
+        assertEquals(CourseScheduleSyncFailure.NETWORK, model.state.value.failure)
+    }
+
     @Test fun cancelledStartupCanInitializeAgainWithoutRestartingApp() = runBlocking {
         val started = CompletableDeferred<Unit>()
         var calls = 0

@@ -1079,23 +1079,26 @@ class AppRuntimeTest {
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
-    fun homeShowsTheInlineSyncBarInTabletAndMacLayouts() = SwingUtilities.invokeAndWait {
+    fun homeShowsTheSyncBarAtTheTopInEveryLayout() = SwingUtilities.invokeAndWait {
         withFixture {
             val account = bind("fixture-a", entryLoggingIn = true)
             runBlocking { withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } } }
-            fun hasLinearProgress(node: SemanticsNode): Boolean {
+            fun linearProgress(node: SemanticsNode): List<SemanticsNode> {
                 val bounds = node.boundsInRoot
-                return (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null &&
-                    bounds.height > 0 && bounds.width > bounds.height * 4) ||
-                    node.children.any(::hasLinearProgress)
+                val isHorizontal = node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null &&
+                    bounds.height > 0 && bounds.width > bounds.height * 4
+                return listOfNotNull(node.takeIf { isHorizontal }) + node.children.flatMap(::linearProgress)
             }
             val layouts = listOf(
-                Triple(PlatformFamily.Android, WindowClass.Expanded, true),
-                Triple(PlatformFamily.Android, WindowClass.Medium, true),
-                Triple(PlatformFamily.Android, WindowClass.Compact, false),
-                Triple(PlatformFamily.MacOS, WindowClass.Expanded, true),
+                PlatformFamily.Android to WindowClass.Expanded,
+                PlatformFamily.Android to WindowClass.Medium,
+                PlatformFamily.Android to WindowClass.Compact,
+                PlatformFamily.IOS to WindowClass.Compact,
+                PlatformFamily.IOS to WindowClass.Expanded,
+                PlatformFamily.MacOS to WindowClass.Expanded,
+                PlatformFamily.MacOS to WindowClass.Compact,
             )
-            for ((family, window, expected) in layouts) {
+            for ((family, window) in layouts) {
                 val width = when (window) {
                     WindowClass.Compact -> 432
                     WindowClass.Medium -> 720
@@ -1103,13 +1106,19 @@ class AppRuntimeTest {
                 }
                 val scene = ImageComposeScene(width, 800, coroutineContext = Dispatchers.Unconfined) {
                     PlatformAppTheme(false, false) {
-                        AuthenticatedAppShell(account.presentation, PlatformInfo(family, "Fixture"), window)
+                        AuthenticatedAppShell(
+                            account.presentation,
+                            PlatformInfo(family, "Fixture"),
+                            window,
+                            useNativeTitleBar = family == PlatformFamily.IOS && window == WindowClass.Compact,
+                        )
                     }
                 }
                 try {
                     repeat(4) { scene.render(System.nanoTime()).close() }
-                    assertEquals(expected, scene.semanticsOwners.any { hasLinearProgress(it.unmergedRootSemanticsNode) },
-                        "$family $window")
+                    val bars = scene.semanticsOwners.flatMap { linearProgress(it.unmergedRootSemanticsNode) }
+                    assertEquals(1, bars.size, "$family $window")
+                    assertEquals(0f, bars.single().boundsInRoot.top, "$family $window")
                 } finally {
                     scene.close()
                 }
