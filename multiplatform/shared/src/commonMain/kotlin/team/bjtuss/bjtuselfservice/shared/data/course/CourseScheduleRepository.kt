@@ -2,11 +2,14 @@ package team.bjtuss.bjtuselfservice.shared.data.course
 
 import kotlinx.coroutines.CancellationException
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
+import team.bjtuss.bjtuselfservice.shared.cache.SyncSource
+import team.bjtuss.bjtuselfservice.shared.cache.syncedAt
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 
 data class CourseScheduleSnapshot(
     val courses: List<Course>,
     val currentWeek: Int,
+    val hasCachedSchedule: Boolean = courses.isNotEmpty(),
 )
 
 enum class CourseScheduleSyncFailure {
@@ -32,10 +35,14 @@ interface CourseScheduleLocalDataSource {
 class CacheStoreCourseScheduleLocalDataSource(
     private val cacheStore: CacheStore,
 ) : CourseScheduleLocalDataSource {
-    override fun load(accountScope: String): CourseScheduleSnapshot = CourseScheduleSnapshot(
-        courses = cacheStore.courses(accountScope),
-        currentWeek = cacheStore.courseCurrentWeek(accountScope),
-    )
+    override fun load(accountScope: String): CourseScheduleSnapshot {
+        val courses = cacheStore.courses(accountScope)
+        return CourseScheduleSnapshot(
+            courses = courses,
+            currentWeek = cacheStore.courseCurrentWeek(accountScope),
+            hasCachedSchedule = courses.isNotEmpty() || cacheStore.syncedAt(accountScope, SyncSource.COURSES) != null,
+        )
+    }
 
     override fun replace(accountScope: String, snapshot: CourseScheduleSnapshot) {
         cacheStore.replaceCourseSnapshot(accountScope, snapshot.courses, snapshot.currentWeek)

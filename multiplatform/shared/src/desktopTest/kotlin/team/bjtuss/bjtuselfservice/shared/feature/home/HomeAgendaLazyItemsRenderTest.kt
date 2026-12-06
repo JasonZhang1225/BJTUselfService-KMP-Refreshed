@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.feature.home
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlin.time.Duration.Companion.hours
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
@@ -28,6 +31,7 @@ import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusRefreshResult
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusRepository
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeStatus
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
 
 /**
  * Wave D 第二批 · 首页周历排版与懒化回归：
@@ -38,6 +42,66 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 class HomeAgendaLazyItemsRenderTest {
     private val zone = TimeZone.of("Asia/Shanghai")
     private val now = LocalDateTime(2026, 12, 3, 10, 0)
+
+    @Test fun noMoreCoursesWaitsForTheScheduleAndStaysDuringAgendaRefresh() = SwingUtilities.invokeAndWait {
+        val hasSchedule = mutableStateOf(false)
+        val loading = mutableStateOf(false)
+        val events = mutableStateOf(emptyList<PhyVlabEvent>())
+        val model = HomeScreenModel(object : HomeStatusRepository {
+            override fun load(): HomeStatus? = null
+            override suspend fun refresh() =
+                HomeStatusRefreshResult.Success(HomeStatus("0", "100", "100"))
+        })
+        val scene = ImageComposeScene(540, 900, coroutineContext = Dispatchers.Unconfined) {
+            PlatformAppTheme(false, false) {
+                HomeWorkspace(
+                    model = model,
+                    platform = PlatformInfo(PlatformFamily.Android, "fixture"),
+                    expanded = false,
+                    homework = emptyList(),
+                    exams = emptyList(),
+                    phyVlabEvents = events.value,
+                    currentWeek = 14,
+                    now = now,
+                    timeZone = zone,
+                    isAgendaLoading = loading.value,
+                    hasCourseSchedule = hasSchedule.value,
+                    hasCachedAgenda = hasSchedule.value,
+                    onOpenMailbox = {},
+                    onOpenHomework = {},
+                    onOpenExams = {},
+                    changes = emptyList(),
+                    onClearAllChanges = {},
+                    onClearChangeDomain = {},
+                    onOpenChangeDomain = {},
+                )
+            }
+        }
+        try {
+            val label = "今天没有后续课程。"
+            scene.render(System.nanoTime()).close()
+            assertTrue(scene.matchingText(label).isEmpty())
+            hasSchedule.value = true
+            scene.render(System.nanoTime()).close()
+            val initialBounds = scene.textNode(label).boundsInRoot
+            for (busy in listOf(true, false)) {
+                loading.value = busy
+                scene.render(System.nanoTime()).close()
+                assertEquals(initialBounds, scene.textNode(label).boundsInRoot)
+            }
+            val pending = PhyVlabEvent("activity-72-7-due", "物理在线示例", "", (now.toInstant(zone) + 3.hours).epochSeconds)
+            loading.value = true
+            events.value = listOf(pending)
+            scene.render(System.nanoTime()).close()
+            assertTrue(scene.matchingText("1 项待完成").isNotEmpty())
+            events.value = listOf(pending.copy(submitted = true))
+            scene.render(System.nanoTime()).close()
+            assertTrue(scene.matchingText("1 项待完成").isEmpty())
+            assertEquals(initialBounds, scene.textNode(label).boundsInRoot)
+        } finally {
+            scene.close()
+        }
+    }
 
     @Test fun denseDayOnlyComposesVisibleEventsAndScrollsToTheLastOne() = SwingUtilities.invokeAndWait {
         val homework = (1..80).map { index ->

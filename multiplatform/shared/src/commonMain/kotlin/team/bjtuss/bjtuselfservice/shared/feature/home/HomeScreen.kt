@@ -206,6 +206,7 @@ fun HomeWorkspace(
     onOpenManual: () -> Unit = {},
     hasCachedAgenda: Boolean = false,
     animateAgendaChanges: Boolean = true,
+    hasCourseSchedule: Boolean = true,
 ) {
     val state by model.state.collectAsState()
     val pageListState = rememberLazyListState()
@@ -315,6 +316,7 @@ fun HomeWorkspace(
         onTodaySelectedChanged = onTodaySelectedChanged,
     )
     val weekProjection = rememberHomeWeekProjection(
+        currentAgenda = reminderAgenda,
         homework = homework,
         exams = exams,
         phyVlabEvents = phyVlabEvents,
@@ -400,7 +402,7 @@ fun HomeWorkspace(
                         HomeAnchorSection(
                             nowInstant = nowInstant,
                             dueSoonItems = dueSoonItems,
-                            showEmpty = !isAgendaLoading && isWeekResolved,
+                            showEmpty = hasCourseSchedule && isWeekResolved,
                             onOpenHomework = onOpenHomework,
                             onSessionPresence = { present ->
                                 if (hasSessionNow.value != present) hasSessionNow.value = present
@@ -864,6 +866,7 @@ private fun rememberHomeAgendaHost(
 /** 周投影缓存：数据代际（remember 的输入 key）或本周输入变化就换一个新的实例。 */
 @Composable
 private fun rememberHomeWeekProjection(
+    currentAgenda: HomeAgenda,
     homework: List<Homework>,
     exams: List<ExamSchedule>,
     phyVlabEvents: List<PhyVlabEvent>,
@@ -874,9 +877,10 @@ private fun rememberHomeWeekProjection(
     timeZone: TimeZone,
 ): HomeWeekProjection {
     val homeSchedule = LocalHomeSchedule.current
-    return remember(homework, exams, phyVlabEvents, manualAssignments, today, now, nowInstant, timeZone, homeSchedule) {
+    return remember(currentAgenda, homework, exams, phyVlabEvents, manualAssignments, today, now, nowInstant, timeZone, homeSchedule) {
         HomeWeekProjection { weekStartDate ->
-            buildHomeAgenda(
+            // 临近提醒已经算过本周，不重复按日期归档作业、考试和实验。
+            val agenda = if (weekStartDate == currentAgenda.days.first().date) currentAgenda else buildHomeAgenda(
                 homework = homework,
                 exams = exams,
                 today = today,
@@ -886,7 +890,8 @@ private fun rememberHomeWeekProjection(
                 phyVlabEvents = phyVlabEvents,
                 weekStartDate = weekStartDate,
                 manualAssignments = manualAssignments,
-            ).withCourses(homeSchedule, timeZone)
+            )
+            agenda.withCourses(homeSchedule, timeZone)
         }
     }
 }

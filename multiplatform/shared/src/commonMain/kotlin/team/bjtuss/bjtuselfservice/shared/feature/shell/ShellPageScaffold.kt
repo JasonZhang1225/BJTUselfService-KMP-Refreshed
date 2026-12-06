@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -108,8 +110,8 @@ internal fun DestinationPage(
      * 顶栏右侧同步状态照常进原生栏；与其他页互不影响，逐页开关。
      */
     staticTopBar: Boolean = false,
-    /** Pages with a sufficient status capsule can skip the second, continuously animated progress bar. */
-    inlineRefreshProgress: Boolean = true,
+    /** 首页在各布局统一把同步横条覆盖在视图顶边。 */
+    topEdgeRefreshProgress: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val ui = LocalShellUi.current
@@ -461,6 +463,7 @@ internal fun DestinationPage(
                     overflowMenuItems = composeOverflowItems,
                     overflowHasAlert = statusIsFailure,
                     mergedStatusAndRefresh = statusClickHandler != null && !usesOverflowMenu,
+                    showMergedBusySpinner = !topEdgeRefreshProgress,
                     onRefresh = if (refreshable) effectiveRefreshAction else null,
                     onStatusClick = onStatusClick ?: failureStatusClick,
                     onBack = if (showBack && !nativeTitleBarActive) {
@@ -507,7 +510,7 @@ internal fun DestinationPage(
                 // busy indicator. Keep the Compose progress line only for
                 // fallback/self-drawn top bars; otherwise it duplicates the
                 // native spinner and makes the page look like a KMP overlay.
-                if (inlineRefreshProgress && showInlineProgress &&
+                if (!topEdgeRefreshProgress && showInlineProgress &&
                     (isRefreshing || sessionRecoveryInProgress) &&
                     !(nativeTitleBarActive && !keepsComposeTopBar)
                 ) {
@@ -518,8 +521,8 @@ internal fun DestinationPage(
             }
         }
 
-        if (useFloatingFadeTopBar) {
-            Box(modifier = Modifier.fillMaxSize().padding(bottom = bottomLayoutInset)) {
+        Box(modifier = Modifier.fillMaxSize().padding(bottom = bottomLayoutInset)) {
+            if (useFloatingFadeTopBar) {
                 renderBody(
                     Modifier
                         .fillMaxSize()
@@ -535,7 +538,7 @@ internal fun DestinationPage(
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             renderComposeTopBar(true)
-                            if (inlineRefreshProgress && (isRefreshing || sessionRecoveryInProgress)) {
+                            if (!topEdgeRefreshProgress && syncBusy) {
                                 LinearProgressIndicator(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
@@ -547,23 +550,35 @@ internal fun DestinationPage(
                         }
                     }
                 }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(bottom = bottomLayoutInset),
-            ) {
-                if (useTopUnderlap) {
-                    // 内容自己从屏幕顶画起，首项靠 LocalTopBarClearance 让开；这里不占位。
-                } else if (nativeTitleBarActive && !keepsComposeTopBar) {
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(measuredTopInset),
-                    )
-                } else {
-                    renderComposeTopBar(false)
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (useTopUnderlap) {
+                        // 内容自己从屏幕顶画起，首项靠 LocalTopBarClearance 让开；这里不占位。
+                    } else if (nativeTitleBarActive && !keepsComposeTopBar) {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(measuredTopInset),
+                        )
+                    } else {
+                        renderComposeTopBar(false)
+                    }
+                    renderBody(Modifier.weight(1f).fillMaxWidth(), true)
                 }
-                renderBody(Modifier.weight(1f).fillMaxWidth(), true)
+            }
+            if (topEdgeRefreshProgress && (entryLoggingIn || syncBusy)) {
+                // 横条有独立绘制层，动画逐帧失效只发生在横条内部。
+                val progressModifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.topSystemBars)
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .graphicsLayer()
+                if (LocalReduceMotion.current) {
+                    Box(progressModifier.progressSemantics().background(MaterialTheme.colorScheme.primary))
+                } else {
+                    LinearProgressIndicator(modifier = progressModifier)
+                }
             }
         }
     }
