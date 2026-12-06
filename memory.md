@@ -1,5 +1,11 @@
 # BJTUselfService 实时工作记忆
 
+> - **MD3 Expressive 登录页/选单小改（2026-12-06 晚，工作树 `t3-37565b0c-3613c23664a7f2f6`，分支 `t3/md3-expressive-ui-polish`，已提交 `cc2a7212`（feat）+ 后随 docs memory 提交，未 push）**：四项用户要求——
+>   1. **登录页 MD3 Expressive 形状**：新增 `LoginExpressiveMark`（`LoginScreen.kt`，参考 `EmptyStateMark` 画法）：60dp `Cookie12Sided` 饼干主体 + 右上 22dp `Sunny` 贴纸 + 右下 16dp `Clover4Leaf` 贴纸 + 两粒圆点；纯装饰（`clearAndSetSemantics` 隐藏、不拦截点按）。窄屏放在标题「交大自由行」右侧填空（Row + weight），宽屏在标题上方；用户已否决首版的「交」字圆章（已去掉）。
+>   2. **登录页接入外观配色**：徽章/贴纸/圆点全部走 `colorScheme.primaryContainer/secondaryContainer/tertiaryContainer`，随交大蓝/莫奈色卡/壁纸取色变色（sunrise 色卡渲染验证按钮与徽章同步变暖色，不固定蓝）；登录页本来就包裹在 `PlatformAppTheme` 内，只是此前无可见品牌色。
+>   3. **非 iOS 下拉选单圆角**：`ExpressiveTokens.ExpressiveCorners` 新增 `menuContainer = 20.dp` + `menuContainerShape`（Material 默认 4.dp 近直角观感）；应用到 `MaterialMenuAnchor`（AppleMenuPicker）、`AssignmentIgnoreUi`、`PlaybackPlayerChrome`、`LiveActivityButton.android`，并把顶栏玻璃选单（FrostedChromeSurface）改为同一 token。
+>   4. **删除 1.8.6 启动版本说明弹窗**：删 `ReleaseGuideDialog.kt`、`ShellOverlays` 的 guide 门控与 `blockingGuideVisible`、`SettingsScreenModel.acknowledgeRelease186Guide()`，同步删/改 `SettingsScreenModelTest` 与 `DuoBugFixVisualTest` 用例；`AppPreferences`/CacheStore 的历史 ack 字段与键保留（schema 稳定，只不再弹）。
+>   - **验证**：全量 `:shared:desktopTest` 1864 项 7 失败——6 项已知 Windows 环境项 + `IndependentAssignmentScrollToTopTest`（已用 stash 回干净基线复跑确认同样失败，与本轮改动无关）；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、arm64 `:androidApp:assembleDebug` 通过。临时渲染探针 `LoginThemeProbeTest` 已在提交前删除，验证图（交大蓝/日出浅深/宽屏共 5 张）留在 `.artifacts/login-theme-probe/`。用户改为只跑离线测试，不装小米平板；iOS 编译未验（Windows 主机），交由 CI。
 > - **Wave 6（2026-12-06，本地分支 `t3/6b0b1d74`，未 push / 未开 PR）**：课程回放播放器重做 + 空间占用二级页已合并。四个工作树分支（`feat/wave6-player-chrome`、`feat/wave6-player-android`、`feat/wave6-player-ios`、`feat/wave6-storage-usage`）以 cherry-pick 合入；另合入 `ci/ios-build-timing`（`7aa20fd9`）并修掉 `HomeManualAssignmentTest` 的 JVM-only `String.format`（iOS 测试此前一直编不过）。
 >   - **选型**：不引入 ijkplayer / flv.js。源码无预编译产物、需 NDK r10e、master 停更 5.5 年、只支持 GLES2；体积只 +4.44MB APK / +1.4–2.7MB IPA，没有能力缺口。解码保持系统能力（Android MediaPlayer、iOS 双 AVPlayer、桌面浏览器），前端整套重写。
 >   - **前端**：`PlaybackPlayerContract`（引擎接口 + 纯 Kotlin 控制器）、`PlaybackPlayerChrome`（tokens/icons/手势仲裁/进度条/HUD/锁屏/倍速）、7 块最小前端；旧 HTML 控制条、±15 秒、`PlaybackOption`、内嵌 360dp 小窗全删。
