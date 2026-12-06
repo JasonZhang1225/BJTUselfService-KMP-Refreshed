@@ -334,6 +334,7 @@ internal class AccountSyncTasks(
             SyncTiming.measure("startup.physical-online") { phyVlabModel?.refresh() }
         }
 
+
         observeAfterHomeCache(login) {
             if (entryLoggingIn) return@observeAfterHomeCache
             settingsModel.checkForUpdate(silentOnMiss = true)

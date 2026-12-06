@@ -55,6 +55,10 @@ class CitelRemote(private val transport: SchoolHttpTransport) : CitelDataSource 
     }
     override suspend fun fetch(credentials: Credentials): List<CitelTask> = mutex.withLock {
         val courses = courses(credentials)
+        // 每个作业详情页几十 KB 到几百 KB，一次开满几十个 GET 既是 CITEL 同步最慢的一环，
+        // 也最容易触发学校站点限流（表现为整轮 90 秒超时，首页跟着一直“同步中”）。
+        // 用固定 4 路上限：总耗时接近并发，但不会把站点打爆。
+        val permits = Semaphore(CITEL_DETAIL_CONCURRENCY)
         coroutineScope {
             courses.map { course -> async {
                 val coursePage = page("$CITEL_BASE/course/view.php?id=${course.id}", credentials)
@@ -69,7 +73,7 @@ class CitelRemote(private val transport: SchoolHttpTransport) : CitelDataSource 
                         val indexed = if (result != null) task.copy(status = result.status, submitted = result.accepted,
                             programmingSubmitCount = result.submitCount,
                             openTime = result.times[0], discountTime = result.times[1], dueTime = result.times[2], allowLate = result.allowLate) else task
-                        val detailPage = page(task.url, credentials)
+                        val detailPage = permits.withPermit { page(task.url, credentials) }
                         parseOffMain { parseCitelTaskDetail(detailPage.bodyText(), indexed) }
                     } }.awaitAll()
                 }
@@ -224,3 +228,11 @@ class CitelRemote(private val transport: SchoolHttpTransport) : CitelDataSource 
         if (response.statusCode !in 200..299) throw CitelFailure("CITEL 暂时无法连接，请稍后刷新。")
     }
 }
+
+/**
+ * 单轮同步里同时抓取作业详情页的上限。
+ *
+ * 课程页本身很少，慢在每门课下逐个作业详情：一个学期几十个作业，
+ * 全部并发会同时打出几十个请求，既容易被限流，也会让整轮 90 秒超时、首页一直显示同步中。
+ */
+private const val CITEL_DETAIL_CONCURRENCY = 4

@@ -98,11 +98,11 @@ internal fun buildHomeSyncItems(
     )
     if (physicsLabEnabled) {
         add(homeSyncItem("物理实验", physicsLabBusy, physicsLabFailed, physicsLabReady,
-            busyDetail = "正在读取已选实验（需要校园网）"))
+            busyDetail = "正在读取已选实验（需要校园网）", primary = false))
     }
     if (physicsDemoEnabled) {
         add(homeSyncItem("演示实验", physicsDemoBusy, physicsDemoFailed, physicsDemoReady,
-            busyDetail = "正在读取已预约演示实验（需要校园网）"))
+            busyDetail = "正在读取已预约演示实验（需要校园网）", primary = false))
     }
     // 物理相关的三项（都需要校园网）排在一起。
     if (phyVlabEnabled) {
@@ -114,12 +114,13 @@ internal fun buildHomeSyncItems(
                 ready = phyVlabReady,
                 busyDetail = "正在同步物理在线安排（需要校园网）",
                 failureDetail = phyVlabFailureMessage ?: "本轮同步失败",
+                primary = false,
             ).copy(requiresCaptcha = phyVlabFailed && !phyVlabBusy && phyVlabRequiresCaptcha),
         )
     }
     if (citelEnabled) {
         add(homeSyncItem("CITEL 作业", citelBusy, citelFailed, citelReady,
-            busyDetail = "正在读取作业折扣与截止时间"))
+            busyDetail = "正在读取作业折扣与截止时间", primary = false))
     }
 }
 
@@ -130,6 +131,7 @@ internal fun homeSyncItem(
     ready: Boolean,
     busyDetail: String,
     failureDetail: String = "本轮同步失败",
+    primary: Boolean = true,
 ): HomeSyncItem {
     val state = when {
         failed -> HomeSyncItemState.FAILED
@@ -143,7 +145,7 @@ internal fun homeSyncItem(
         HomeSyncItemState.SUCCESS -> "已完成"
         HomeSyncItemState.WAITING -> "等待同步"
     }
-    return HomeSyncItem(title = title, detail = detail, state = state)
+    return HomeSyncItem(title = title, detail = detail, state = state, primary = primary)
 }
 
 internal fun composeHomeSyncItems(input: PresentationInputs): List<HomeSyncItem> {
