@@ -7,6 +7,11 @@
 >   - **空间占用**：`STORAGE_USAGE` 二级页替换 sheet；三段互斥口径（应用本体/数据/缓存）+ 系统对照（Android `StorageStatsManager`、iOS bundle+container、桌面安装目录+Support/Caches/Logs）；10 分类；1000 进位。
 >   - **验证**：Mac（SSH `100.114.114.114`，副本 `~/bjtuss-wave6`）`:shared:compileKotlinIosArm64`+`:shared:iosSimulatorArm64Test` **1094 项 0 失败**；Windows `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、x86_64 `:androidApp:assembleDebug` 通过；桌面定向 198 项仅已知软链接 1 失败。
 >   - **未验证**：真实学校流双路播放/同步/续播/倍速、读屏门控、iOS 真机、Android 模拟器（进程中途掉线，页面只在子代理探针里目视过）、macOS/Windows 实例目视；**IPA 打包等用户发话后在 Mac 跑**（CI 坏了）。后台播放/锁屏/画中画判定为下轮。
+>   - **首轮实机反馈补修（2026-12-06 下午，未推送）**：空间占用页用户确认「比之前正常」；播放页仍有问题，已修三处——
+>     ① 安卓课节详情原本走 `AppleSheet`，改成一律二级页（Android 也是原生 Activity），宽屏才用右栏；
+>     ② 播放器「更多」去掉 `DropdownMenu` + `ConnectedChoiceRow`（iOS 全屏点开会卡住），改成控制条上方的内嵌面板，文案改为「两路并排 / 只看X」；
+>     ③ 桌面触控板一次滑动只翻一页（`DesktopWheelPager`，累计阈值后锁定到手势结束，静默 250ms 才重新武装），修 macOS 窄窗口切课表跨好几周。
+>   - **首页同步体感（同日）**：`submittedSignal` 改成「草稿否决完成标记，非草稿旧详情不否决课程页已完成」——此前缓存详情过期会让首页一直显示未完成、要大退才恢复；物理在线逐门课程拉完立刻发布；顶栏「同步中」只看主干来源（认证/账户/成绩/课表/作业/考试），物理在线与 CITEL 不再拖住首屏；CITEL 详情页抓取加 4 路上限（原来对一个学期几十个作业全并发，易限流并整轮 90 秒超时）。**不做**：物理在线并发拉取（用户否决，会拖慢首页）、同步完成自动刷新首页（会一直刷新）。
 
 > - **当前状态（2026-12-06）**
 > - **当前开发分支**：主工作目录 `feat/2.0.4-dev`（已合入 FlClash 1:1 液态玻璃底栏/拖拽性能/通透度修复、顶栏胶囊分组与顶部刷新横条、外观页 4×4 / 3×5 色卡网格，并推送 `origin` 触发 `KMP package` 四端打包）。**Wave 5（外观与配色）与 Wave 7（手动作业）已标记基本完成**；`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。额外 Git 工作树和其他本地分支已清理，原清理备份于 `.artifacts/local-cleanup-20261206-095846/`。
