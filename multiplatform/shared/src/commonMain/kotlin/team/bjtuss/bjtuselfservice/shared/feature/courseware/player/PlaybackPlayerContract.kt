@@ -51,6 +51,12 @@ data class PlaybackEngineState(
     val layout: Int = PLAYBACK_LAYOUT_ALL,
     val streamLabels: List<String> = emptyList(),
     val errorMessage: String? = null,
+    /**
+     * 已缓冲到的位置（Wave 6 只追加字段）。进度条要画“已播 / 缓冲 / 拇指”三段；
+     * 平台解码器能拿到 loadedTime（Android `MediaPlayer.bufferingUpdate`、iOS `AVPlayerItem.loadedTimeRanges`）
+     * 就回报它，暂时拿不到时保持 0，进度条只画已播与拇指，不会出现错误刻度。
+     */
+    val bufferedMillis: Int = 0,
 ) {
     /** 双路同步的可跳转时长取两路较短的一路，见调研 §4。 */
     val seekableDurationMillis: Int get() = durationMillis.coerceAtLeast(0)
@@ -85,6 +91,7 @@ data class PlaybackPlayerState(
     val phase: PlaybackPhase = PlaybackPhase.Idle,
     val positionMillis: Int = 0,
     val durationMillis: Int = 0,
+    val bufferedMillis: Int = 0,
     val rate: Float = 1f,
     val normalRate: Float = 1f,
     val audioIndex: Int = 0,
@@ -103,6 +110,9 @@ data class PlaybackPlayerState(
     val displayPositionMillis: Int get() = scrubMillis ?: positionMillis
     val progress: Float
         get() = if (durationMillis <= 0) 0f else (displayPositionMillis.toFloat() / durationMillis).coerceIn(0f, 1f)
+    /** 缓冲进度；引擎没回报时为 0，进度条不画缓冲段。 */
+    val bufferedProgress: Float
+        get() = if (durationMillis <= 0) 0f else (bufferedMillis.toFloat() / durationMillis).coerceIn(0f, 1f)
     val hasSecondStream: Boolean get() = streamLabels.size > 1
 }
 
@@ -129,6 +139,8 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
                 phase = snapshot.phase,
                 positionMillis = snapshot.positionMillis.coerceAtLeast(0),
                 durationMillis = snapshot.durationMillis.coerceAtLeast(0),
+                bufferedMillis = snapshot.bufferedMillis.coerceAtLeast(0),
+
                 rate = snapshot.rate,
                 audioIndex = snapshot.audioIndex,
                 layout = snapshot.layout,
