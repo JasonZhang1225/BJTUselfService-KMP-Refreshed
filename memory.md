@@ -1,6 +1,7 @@
 # BJTUselfService 实时工作记忆
 
 > - **当前状态（2026-12-06）**
+> - **分支打包**：首屏缓存优化在 `t3/material-expressive-redesign`，通过指向同一提交的 `ci/2.0.4-home-cache-*` 分支触发四端测试打包。上一版 `9616d38d` 的 [KMP package #47587587503](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/47587587503) 继续独立运行。
 > - **当前工作区**：在既有首页修复之上，增加 Android／桌面外观页液态玻璃开关；静默登录期间恢复首页课表、作业和考试缓存，并减少启动和同步期间的主线程开销。平板构建与采样保存在 `.artifacts/home-refresh-profile/`。
 > - **当前工作区**：首页 CITEL 折扣行补齐完成标记，修复切换到有重复课程记录的日期时的重复列表键崩溃，随本分支打包验证。
 > - **当前迭代**：底栏透镜材质与拖动手感补修、教室人数索引 iOS 编译修复纳入 `t3/material-expressive-redesign`，交由新一轮四端打包验证。上一轮 run 47534496410（`55ba62e4`）Android、macOS、Windows 成功，iOS 在 `:shared:compileKotlinIosArm64` 因 `Map.putIfAbsent` 无法解析失败。
@@ -29,6 +30,10 @@
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
 ## 进行中 / 待处理（详见看板）
+
+- **首页首屏恢复上次缓存（已验证，待合入）**：静默登录和本地缓存恢复并行；首个首页等待本地缓存汇合后一次显示。教学周从账号已有 `academic_weeks_v1` 的日期范围确定，已过期的旧学期缓存不会给今天标周数，仍由原流程在线校历核验。48 小时截止使用缓存作业（含已启用的校园数据源）、手动作业和完成状态，并按本次启动时间重算；不另存可能过期的提醒数字。
+  - 验证：Java 21 下 `:shared:desktopTest --tests '*AppRuntimeTest*' --tests '*CourseScheduleScreenModelTest*' --tests '*Home*'` 330 项全通过，含登录请求一直挂起时逐帧检查首个首页，以及过期学期校历回归；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 和 x86_64 模拟器用 `:androidApp:assembleDebug` 成功。
+  - Android 16 平板模拟器用独立样例包实际冷启动：覆盖安装后原进程 5381 消失，重开为 6656；日志确认读的是已存在的 SQLite 数据库，登录故意挂起。截图 `.artifacts/home-cold-cache/android-cold-start.png` 中同时显示「登录中」「第 7 教学周」「48 小时内截止 · 2 项待完成」。模拟器的 `com.android.systemui` 无响应弹窗遮挡交互，未负载采样或测交互延时；手机模拟器在安装最终样例包后断开。
 
 - **外观开关与首页同步卡顿（在当前分支，待合入）**：
   - 参考项目：PiliPlus `217fb54` 克隆到 `.artifacts/PiliPlus/`，平板实测其有「悬浮底栏」及「MD3样式底栏」；FlClash 0.9.5 的主题页实测有「液态玻璃」。新开关默认开启并保存在本机，关闭后 Compose 壳层改用实色且底栏停止采样和抬起。iOS 壳层继续使用 UIKit 的系统材质。

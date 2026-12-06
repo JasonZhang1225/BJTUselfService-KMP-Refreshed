@@ -25,12 +25,18 @@ class HomeScreenModel(private val repository: HomeStatusRepository,
     private val mutableState = accountWork.accountState(HomeUiState())
     val state: StateFlow<HomeUiState> = mutableState.asStateFlow()
     private val refreshMutex = Mutex()
+    private var pendingInitialRefresh = false
 
-    suspend fun initialize() = accountWork.inAccount { initializeInAccount() }
+    suspend fun initialize(refreshFromNetwork: Boolean = true) =
+        accountWork.inAccount { initializeInAccount(refreshFromNetwork) }
 
-    private suspend fun initializeInAccount() {
-        if (mutableState.value.status == null) {
+    private suspend fun initializeInAccount(refreshFromNetwork: Boolean) {
+        if (mutableState.value.status == null && !pendingInitialRefresh) {
             mutableState.value = mutableState.value.copy(status = runCatching(repository::load).getOrNull())
+            pendingInitialRefresh = true
+        }
+        if (refreshFromNetwork && pendingInitialRefresh) {
+            pendingInitialRefresh = false
             refresh()
         }
     }

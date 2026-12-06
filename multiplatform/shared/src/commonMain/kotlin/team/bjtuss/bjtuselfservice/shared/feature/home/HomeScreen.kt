@@ -179,7 +179,7 @@ fun HomeWorkspace(
     phyVlabEvents: List<PhyVlabEvent> = emptyList(),
     currentWeek: Int,
     academicWeeks: List<OccupancyWeekDate> = emptyList(),
-    /** 周数是否已由本学期校历确认；未确认时只显示「日程」。 */
+    /** 是否有带日期的校历可供展示，包含已读出的本学期校历缓存。 */
     isWeekResolved: Boolean = true,
     now: LocalDateTime,
     timeZone: TimeZone,
@@ -288,7 +288,7 @@ fun HomeWorkspace(
     val hasCachedContent = hasCachedAgenda || status != null || mailboxUnread != null || libraryReminder != null ||
         homework.isNotEmpty() || exams.isNotEmpty() || phyVlabEvents.isNotEmpty() || activeManual.isNotEmpty() ||
         homeSchedule.courses.isNotEmpty() || homeSchedule.supplementalCourses.isNotEmpty() || hasMeaningfulChanges
-    if (!hasCachedContent && (isAgendaLoading || state.isRefreshing) && state.failure == null) {
+    if (!hasCachedContent && (holdNetwork || isAgendaLoading || state.isRefreshing) && state.failure == null) {
         Box(
             modifier.fillMaxSize().padding(top = LocalTopBarClearance.current, bottom = LocalBottomBarClearance.current),
             contentAlignment = Alignment.Center,
@@ -774,8 +774,7 @@ private fun rememberHomeAgendaHost(
     onTodaySelectedChanged: (Boolean) -> Unit,
 ): HomeAgendaHost {
     val today = now.date
-    // 校历确认之前只显示「日程」，
-    // 拿到确切结果后一次性显示最终周；这样卡片不会随中间值反复弹跳。
+    // 有带日期的校历就直接显示，缺少校历时只显示「日程」。
     val weekValueIsPending = !isWeekResolved
     val schoolToday = nowInstant.toLocalDateTime(SchoolTimeZone).date
     val weekSlots = remember(currentWeek, academicWeeks, today, schoolToday) {

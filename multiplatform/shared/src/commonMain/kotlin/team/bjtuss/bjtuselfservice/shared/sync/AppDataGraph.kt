@@ -62,6 +62,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.course.saveAcademicWeeksIfChanged
+import team.bjtuss.bjtuselfservice.shared.feature.course.cachedAcademicWeeks
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeScreenModel
@@ -150,6 +151,7 @@ class AppDataGraph(
             this.cacheStore.saveAcademicWeeksIfChanged(accountScope, weeks)
         },
         accountWork = accountWork,
+        loadCachedAcademicWeeks = { this.cacheStore.cachedAcademicWeeks(accountScope) },
     )
     val examScheduleRepository = DefaultExamScheduleRepository(
         accountScope = accountScope,

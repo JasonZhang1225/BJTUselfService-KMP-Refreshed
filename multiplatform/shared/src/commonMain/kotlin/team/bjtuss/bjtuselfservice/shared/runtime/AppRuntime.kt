@@ -184,8 +184,7 @@ class AppRuntime(
         val account = create(++nextAccountId)
         currentAccount = account
         sessionState.value = account.presentation
-        account.syncTasks.start()
-        account.widgetPublisher.start()
+        account.syncTasks.start { account.widgetPublisher.start() }
         return account
     }
 

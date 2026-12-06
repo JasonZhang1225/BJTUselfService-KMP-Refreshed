@@ -178,19 +178,14 @@ data class CourseScheduleUiState(
      * 当前 [currentWeek] 是否已经由本学期校历确认过。
      *
      * - `true`：校历已按日期给出结论。当天落在教学周就是该周；落在教学周之间的空档
-     *   （秋假、寒暑假）同样是结论，首页显示「非教学周」，不能再写「日程加载中」；
-     * - `false`：手里只有未经验证的中间值，首页据此显示「日程加载中」并禁止自动跟随，
-     *   避免把中间值当成最终周数展示后又跳一次。
+     *   （秋假、寒暑假）同样是结论。
+     * - `false`：本轮校历尚未确认；首页仍可使用覆盖当前日期的 [homeAcademicWeeks] 缓存。
      *
      * 远端 `getTimeList` / `room_view` 的裸周数永远不参与本字段，也永远不直接进 UI。
      */
     val weekResolved: Boolean = false,
     /**
-     * 当前显示的周数是否来自“上次校历校准过的缓存”。
-     *
-     * 为 true 时首页可以先按 B 方案立即显示缓存值（最多在校历到达后再跳一次），
-     * 为 false 且 [weekResolved] 仍为 false 时，首页没有任何可信值可显示，
-     * 应整体显示「日程加载中」。
+     * 课表快照是否提供了上次校准的周数；首页以带日期的 [homeAcademicWeeks] 为准。
      */
     val hasCachedWeek: Boolean = false,
     val scheduleType: CourseScheduleType = CourseScheduleType.CURRENT,
@@ -272,6 +267,7 @@ class CourseScheduleScreenModel(
     /** 拿到当前学期校历后回调，供离线读取方（AI Agent 命令行）换算日期；写入方自行去重。 */
     private val onCurrentAcademicWeeks: ((List<OccupancyWeekDate>) -> Unit)? = null,
     private val accountWork: AccountWork? = null,
+    private val loadCachedAcademicWeeks: () -> List<OccupancyWeekDate> = { emptyList() },
 ) {
     private val mutableState = accountWork.accountState(
         CourseScheduleUiState(
@@ -305,6 +301,7 @@ class CourseScheduleScreenModel(
     private suspend fun initializeInAccount(refreshFromNetwork: Boolean = true) {
         if (!cacheLoaded) {
             cacheLoaded = true
+            restoreHomeAcademicWeeks()
             val cached = runCatching(repository::load).getOrNull()
             if (cached != null) {
                 applySnapshot(
@@ -331,6 +328,18 @@ class CourseScheduleScreenModel(
                 networkAutoSyncStarted = false
                 throw cancel
             }
+        }
+    }
+
+    private fun restoreHomeAcademicWeeks() {
+        if (!calendarValidationEnabled || mutableState.value.weekResolved) return
+        val weeks = runCatching(loadCachedAcademicWeeks).getOrDefault(emptyList())
+        val dates = weeks.mapNotNull(OccupancyWeekDate::startDate)
+        val first = dates.minOrNull() ?: return
+        val last = dates.maxOrNull() ?: return
+        // 只在缓存学期覆盖今天时使用，避免跨学期把旧周数或假的「非教学周」显示在首页。
+        if (todayProvider() in first..last.plus(6, DateTimeUnit.DAY)) {
+            mutableState.value = mutableState.value.copy(homeAcademicWeeks = weeks)
         }
     }
 

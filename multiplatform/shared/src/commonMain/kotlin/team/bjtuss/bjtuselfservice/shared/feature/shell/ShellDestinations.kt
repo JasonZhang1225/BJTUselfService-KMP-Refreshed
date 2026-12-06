@@ -281,9 +281,8 @@ internal fun ShellDestination(
                     onOpenManual = { navigateToSection(if (data.settingsState.preferences.aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.HOMEWORK) },
                     currentWeek = courseState.currentWeek,
                     academicWeeks = courseState.homeAcademicWeeks,
-                    // 周数只在被校历确认后显示：确认前只显示「日程」，
-                    // 拿到确切结果后一次显示最终值，不再出现中间值弹跳。
-                    isWeekResolved = courseState.weekResolved,
+                    // 已有带日期的本学期校历缓存时，先用它展示；后台仍会确认。
+                    isWeekResolved = courseState.weekResolved || courseState.homeAcademicWeeks.isNotEmpty(),
                     now = homeworkState.now,
                     nowInstant = homeworkState.nowInstant,
                     timeZone = homeworkState.timeZone,

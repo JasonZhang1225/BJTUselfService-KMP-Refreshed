@@ -67,6 +67,22 @@ class CourseScheduleScreenModelTest {
     }
 
     @Test
+    fun previousSemesterCalendarDoesNotLabelTodaysHomeWeek() = runBlocking {
+        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 2)), 2)
+        val model = CourseScheduleScreenModel(
+            repository = FakeRepository(snapshot, snapshot),
+            calendarRepository = FakeCalendarRepository(emptyList()),
+            todayProvider = { LocalDate(2026, 9, 16) },
+            loadCachedAcademicWeeks = {
+                listOf(week(2, LocalDate(2026, 6, 8)), week(3, LocalDate(2026, 6, 15)))
+            },
+        )
+        model.initialize(refreshFromNetwork = false)
+        assertTrue(model.state.value.homeAcademicWeeks.isEmpty())
+        assertFalse(model.state.value.weekResolved)
+    }
+
+    @Test
     fun slowCalendarDoesNotDelayScheduleOrExposeRemoteBareWeek() = runBlocking {
         val calendarGate = CompletableDeferred<Unit>()
         val publicCalendarStarted = CompletableDeferred<Unit>()
@@ -82,6 +98,7 @@ class CourseScheduleScreenModelTest {
                 beforeWeekDates = { publicCalendarStarted.complete(Unit) },
             ),
             todayProvider = { LocalDate(2026, 9, 16) },
+            loadCachedAcademicWeeks = { listOf(week(4, LocalDate(2026, 9, 14))) },
         )
         val sync = launch { model.initialize() }
         try {
@@ -90,11 +107,13 @@ class CourseScheduleScreenModelTest {
             assertEquals(2, model.state.value.courses.single().id)
             assertEquals(CourseScheduleContentSource.NETWORK, model.state.value.source)
             assertEquals(5, model.state.value.currentWeek)
+            assertEquals(4, model.state.value.homeAcademicWeeks.single().week)
             assertFalse(model.state.value.weekResolved)
             assertTrue(model.state.value.isCalendarLoading)
             calendarGate.complete(Unit)
             sync.join()
             assertEquals(2, model.state.value.currentWeek)
+            assertEquals(listOf(1, 2), model.state.value.homeAcademicWeeks.map { it.week })
             assertTrue(model.state.value.weekResolved)
         } finally {
             sync.cancelAndJoin()

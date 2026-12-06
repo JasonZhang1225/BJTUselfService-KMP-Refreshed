@@ -5,6 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import java.nio.file.Files
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.async
@@ -31,6 +34,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.minus
+import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.App
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStoreHandle
 import team.bjtuss.bjtuselfservice.shared.cache.CacheOpenState
@@ -48,8 +57,12 @@ import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.calendar.UnavailableSystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.data.courseware.HlsRecordingDownloader
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
+import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
+import team.bjtuss.bjtuselfservice.shared.feature.course.saveAcademicWeeksIfChanged
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTaskManager
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTaskStore
@@ -134,8 +147,10 @@ class AppRuntimeTest {
 
     @Test
     fun sameAccountRetainsGraphAndPresentationWhileBindingsUpdate() = withFixture {
-        requestHandler = { awaitCancellation() }
+        val batchStarted = CompletableDeferred<Unit>()
+        requestHandler = { batchStarted.complete(Unit); awaitCancellation() }
         val first = bind("fixture-a", entryLoggingIn = true)
+        runBlocking { withTimeout(5000) { first.syncTasks.homeCacheReady.first { it } } }
         val presentation = first.presentation
         presentation.classroomIntroBannerDismissed = true
         var savedByLatestBinding = false
@@ -156,7 +171,7 @@ class AppRuntimeTest {
         assertTrue(presentation.classroomIntroBannerDismissed)
         presentation.settingsModel.setDynamicColor(false)
         assertTrue(savedByLatestBinding)
-        assertTrue(networkCalls > 0, "Completed login starts its automatic batch")
+        runBlocking { withTimeout(5000) { batchStarted.await() } }
     }
 
     @Test
@@ -1039,10 +1054,11 @@ class AppRuntimeTest {
         val account = bind("fixture-a", entryLoggingIn = true)
         val session = account.presentation
         withTimeout(5000) {
-            session.courseScheduleModel.state.first { it.courses.any { course -> course.courseId == "cached-course" } }
-            session.examScheduleModel.state.first { it.exams.any { exam -> exam.courseName == "Cached exam" } }
-            session.homeworkModel.state.first { it.homework.any { homework -> homework.title == "Cached homework" } }
+            account.syncTasks.homeCacheReady.first { it }
         }
+        assertEquals("cached-course", session.courseScheduleModel.state.value.courses.single().courseId)
+        assertEquals("Cached exam", session.examScheduleModel.state.value.exams.single().courseName)
+        assertEquals("Cached homework", session.homeworkModel.state.value.homework.single().title)
         assertTrue(session.entryLoggingIn)
         assertEquals(0, calls)
         session.entryLoggingIn = false
@@ -1060,6 +1076,65 @@ class AppRuntimeTest {
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
+    fun firstHomeFrameShowsCachedWeekAndDeadlinesWhileLoginIsWaiting() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val scope = "fixture-a"
+            val now = Clock.System.now()
+            val deadline = now + 6.hours
+            val today = now.toLocalDateTime(SchoolTimeZone).date
+            val monday = today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
+            cache.saveCachedProfile(profile(scope))
+            cache.saveAcademicWeeksIfChanged(scope, listOf(OccupancyWeekDate(7, "", "", monday)))
+            cache.replaceHomework(scope, listOf(Homework(
+                upId = 1, idSnId = null, score = "", userId = 1, courseId = 1, courseName = "测试课程",
+                title = "缓存的作业", content = "", createDate = "",
+                endTime = deadline.toLocalDateTime(SchoolTimeZone).toString(), openDate = "",
+                status = 0, submitCount = 0, allCount = 0, subStatus = "", scoreId = 0, homeworkType = 0,
+            )))
+            cache.saveManualAssignment(scope, ManualAssignment(
+                id = "fixture-manual", courseId = 1, courseName = "测试课程", title = "缓存的手动作业",
+                project = "", dueEpoch = deadline.epochSeconds, createdAt = now.epochSeconds,
+                updatedAt = now.epochSeconds, revision = "fixture-revision", deleted = false,
+            ), expectedRevision = null)
+            requestHandler = { awaitCancellation() }
+            val restoreStore = securityStore.copy(credentialVault = object : CredentialVault {
+                override suspend fun load() = Credentials(scope, "fixture-password")
+                override suspend fun save(credentials: Credentials) = Unit
+                override suspend fun clear() = Unit
+            }, preferences = object : AccountPreferences {
+                override suspend fun shouldRememberCredentials() = true
+                override suspend fun setShouldRememberCredentials(enabled: Boolean) = Unit
+                override suspend fun clearRememberCredentialsSetting() = Unit
+            })
+            val scene = ImageComposeScene(540, 1120, coroutineContext = Dispatchers.Unconfined) {
+                App(appRuntime = runtime, accountSecurityStore = restoreStore,
+                    cacheStoreHandle = CacheStoreHandle(cache, CacheOpenState.OPENED),
+                    fileGateway = fileGatewayForCleanupTest(), playbackRecovery = playbackRecovery)
+            }
+            fun texts(node: SemanticsNode): List<String> =
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                    node.children.flatMap(::texts)
+            try {
+                val end = System.nanoTime() + 5_000_000_000L
+                val firstHomeTexts = generateSequence {
+                    if (System.nanoTime() >= end) null else {
+                        scene.render(System.nanoTime()).close()
+                        scene.semanticsOwners.flatMap { texts(it.unmergedRootSemanticsNode) }
+                            .also { Thread.sleep(10) }
+                    }
+                }.firstOrNull { "首页" in it }.orEmpty()
+                assertTrue("第 7 教学周" in firstHomeTexts, firstHomeTexts.toString())
+                assertTrue("48 小时内截止" in firstHomeTexts, firstHomeTexts.toString())
+                assertTrue("2 项待完成" in firstHomeTexts, firstHomeTexts.toString())
+                assertTrue(runtime.currentAccount!!.presentation.entryLoggingIn)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
     fun removingAndRebuildingHostsDoesNotCancelOrRepeatAutomaticStartup() = SwingUtilities.invokeAndWait {
         withFixture {
             val visible = mutableStateOf(true)
@@ -1072,6 +1147,7 @@ class AppRuntimeTest {
                 try { awaitCancellation() } finally { cancelled++ }
             }
             val account = bind("fixture-a", entryLoggingIn = true)
+            runBlocking { withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } } }
             val scene = ImageComposeScene(100, 100, coroutineContext = Dispatchers.Unconfined) {
                 if (visible.value) bindPresentation(profile("fixture-a"), AppPreferences(), false)
             }
@@ -1157,6 +1233,7 @@ class AppRuntimeTest {
         }
         val account = bind("fixture-a", entryLoggingIn = true)
         val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
         session.gradeModel.initialize(refreshFromNetwork = true)
         assertEquals(team.bjtuss.bjtuselfservice.shared.data.grade.GradeSyncFailure.SESSION_EXPIRED,
             session.gradeModel.state.value.failure)

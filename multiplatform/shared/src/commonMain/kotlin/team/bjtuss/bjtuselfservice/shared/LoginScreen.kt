@@ -77,6 +77,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
@@ -217,7 +219,10 @@ fun LoginRoute(
     val cacheStore = cacheStoreHandle.store
     val publishSession by rememberUpdatedState(onAuthenticatedSessionChanged)
     LaunchedEffect(runtime) {
-        runtime.session.collect { publishSession(it) }
+        runtime.session.collectLatest { session ->
+            session?.syncTasks?.homeCacheReady?.first { it }
+            publishSession(session)
+        }
     }
 
     suspend fun preparePendingCleanup(): Boolean {
@@ -616,9 +621,10 @@ fun LoginRoute(
         }
     }
     val runtimeSession by runtime.session.collectAsState()
+    val homeCacheReady = runtimeSession?.syncTasks?.homeCacheReady?.collectAsState()?.value ?: true
 
-    // 凭据恢复完成前不渲染任何内容：否则静默入场时登录页会先闪一帧。
-    if (!storageReady) return
+    // 静默入场只显示一份完整的本地首页。读取期间沿用凭据恢复阶段的启动背景。
+    if (!storageReady || !homeCacheReady) return
 
     val signedIn = state as? LoginState.SignedIn
     // 静默入场：自动登录完成前，用缓存档案先把主界面渲染出来。
