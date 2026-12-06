@@ -3,6 +3,8 @@
 > ## 顶部摘要（2026-12-07）
 >
 > - **当前分支**：`feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。2.0.4 开发收口：**唯一未完成项是 Wave 6 课程回放播放器的多平台验证**，其余（Wave A–E、FlClash 玻璃、Wave 5 外观配色、Wave 6 存储占用、Wave 7 手动作业）均**基本完成**。
+> - **四端发布包已在本机构建并分发（2026-12-07 01:25）**：Windows 宿主编出 Android release APK（7.1 MB，签名 v2，versionCode 49）与 Windows MSI（88 MB，ProductVersion 2.0.4）；Mac 宿主编出未签名 IPA（25 MB，ad-hoc 签名 + App Group entitlements 已验证）与 DMG（87 MB，`hdiutil verify` 通过）。四个产物已放到 Windows `C:\Users\zjg\Downloads` 与 Mac `~/Downloads` 各一份，两处旧包（`wave6fix3` APK、`androidApp-*-debug.apk`、`kmp-*.zip`、`wave6` IPA 及 zip）已清理，`SideStore.ipa` 保留。SHA-256 见 `.artifacts/release-2.0.4/`。
+> - **验证**：`:shared:desktopTest` 1867 项 7 失败（6 项已知 Windows 环境项 + `IndependentAssignmentScrollToTopTest` 在干净基线同样失败）；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleRelease` 通过；Mac 上 `:shared:compileKotlinIosArm64` + `:shared:compileKotlinIosSimulatorArm64` + `:shared:iosSimulatorArm64Test` 通过，`xcodebuild` Release 构建 `BUILD SUCCEEDED`。APK 已 `adb install -r` 到小米平板 `25091RP04C`（原版本同签名，登录与缓存保留），启动后停留首页、无崩溃。
 > - **三个工作树已合入**（cherry-pick，逐条落在本分支）：`t3/md3-expressive-ui-polish`（`c099f3b5`：登录页 Expressive 图形标识 + 色卡接入、非 iOS 选单 20.dp 圆角、移除 1.8.6 启动弹窗）、`t3/perf-home-refresh-smoothness`（`9b801613`：首页缓存展示与刷新体验）、`t3/fix-narrow-calendar-scrolling`（`65768d41`：桌面窄屏课表切周复用宽屏触摸板逻辑）。三条分支的 `memory.md` 改动未合入，状态统一在本文件收束。
 > - **文档收束**：新增 [`docs/releases/v2.0.4-KMP.md`](docs/releases/v2.0.4-KMP.md) 并重新生成 `BundledChangelog.kt`；看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md) 只留 Wave 6 播放器验证。`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。
 
