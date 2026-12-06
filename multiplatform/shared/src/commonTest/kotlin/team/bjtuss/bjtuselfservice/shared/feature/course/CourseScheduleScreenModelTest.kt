@@ -344,6 +344,17 @@ class CourseScheduleScreenModelTest {
     }
 
     @Test
+    fun wideGestureStateRearmsAfterItsOwnQuietGap() {
+        val accumulator = CourseWeekScrollAccumulator()
+
+        assertEquals(CourseWeekScrollDirection.NEXT, accumulator.add(60f, 0f, 1_000L))
+        assertEquals(null, accumulator.add(60f, 0f, 1_050L))
+        assertEquals(null, accumulator.add(60f, 0f, 1_100L))
+        // 宽屏逻辑只要求 120ms 安静期，不再被窄屏旧状态机的 250ms 静默锁住。
+        assertEquals(CourseWeekScrollDirection.NEXT, accumulator.add(60f, 0f, 1_221L))
+    }
+
+    @Test
     fun explicitGestureResetAllowsImmediateSecondSwipe() {
         val accumulator = CourseWeekScrollAccumulator(threshold = 30f)
 

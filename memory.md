@@ -1,5 +1,9 @@
 # BJTUselfService 实时工作记忆
 
+> - **当前任务（2026-12-06，分支 `t3/fix-narrow-calendar-scrolling`，已提交，未推送）**：修复桌面窄屏课表触摸板第二次滑动失效。Mac/Windows 窄屏色块概览已改回宽屏使用的 `courseWeekScrollNavigation` + `CourseWeekScrollAccumulator`，不再走 `DesktopWheelPager` 的 250ms 静默锁；宽屏、首页、紧凑日视图及 Android/iOS 行为未改。
+>   - **验证**：定向 `:shared:desktopTest` 62 项通过（课表模型 53、桌面周导航 3、日视图状态机 6）；`StaggeredClassTimeRenderTest` 2 项通过；`BJTU_ANDROID_ABIS=arm64-v8a :androidApp:assembleDebug :windowsApp:compileKotlinWindows` 通过。
+>   - **未验证**：Windows 宿主不能构建或运行 macOS 实例，Mac 实体触摸板与 Windows 实体窄窗口仍待用户复核；iOS 原生构建未跑。
+
 > - **Wave 6（2026-12-06，本地分支 `t3/6b0b1d74`，未 push / 未开 PR）**：课程回放播放器重做 + 空间占用二级页已合并。四个工作树分支（`feat/wave6-player-chrome`、`feat/wave6-player-android`、`feat/wave6-player-ios`、`feat/wave6-storage-usage`）以 cherry-pick 合入；另合入 `ci/ios-build-timing`（`7aa20fd9`）并修掉 `HomeManualAssignmentTest` 的 JVM-only `String.format`（iOS 测试此前一直编不过）。
 >   - **选型**：不引入 ijkplayer / flv.js。源码无预编译产物、需 NDK r10e、master 停更 5.5 年、只支持 GLES2；体积只 +4.44MB APK / +1.4–2.7MB IPA，没有能力缺口。解码保持系统能力（Android MediaPlayer、iOS 双 AVPlayer、桌面浏览器），前端整套重写。
 >   - **前端**：`PlaybackPlayerContract`（引擎接口 + 纯 Kotlin 控制器）、`PlaybackPlayerChrome`（tokens/icons/手势仲裁/进度条/HUD/锁屏/倍速）、7 块最小前端；旧 HTML 控制条、±15 秒、`PlaybackOption`、内嵌 360dp 小窗全删。
@@ -10,7 +14,7 @@
 >   - **首轮实机反馈补修（2026-12-06 下午，未推送）**：空间占用页用户确认「比之前正常」；播放页仍有问题，已修三处——
 >     ① 安卓课节详情原本走 `AppleSheet`，改成一律二级页（Android 也是原生 Activity），宽屏才用右栏；
 >     ② 播放器「更多」去掉 `DropdownMenu` + `ConnectedChoiceRow`（iOS 全屏点开会卡住），改成控制条上方的内嵌面板，文案改为「两路并排 / 只看X」；
->     ③ 桌面触控板一次滑动只翻一页（`DesktopWheelPager`，累计阈值后锁定到手势结束，静默 250ms 才重新武装），修 macOS 窄窗口切课表跨好几周。
+>     ③ 桌面触控板首版用 `DesktopWheelPager` 限制一次翻一页；用户反馈第二次滑动会被 250ms 静默锁卡住。当前窄屏周翻页已改回宽屏 `courseWeekScrollNavigation`，见顶部当前任务。
 >   - **首页同步体感（同日）**：`submittedSignal` 改成「草稿否决完成标记，非草稿旧详情不否决课程页已完成」——此前缓存详情过期会让首页一直显示未完成、要大退才恢复；物理在线逐门课程拉完立刻发布；顶栏「同步中」只看主干来源（认证/账户/成绩/课表/作业/考试），物理在线与 CITEL 不再拖住首屏；CITEL 详情页抓取加 4 路上限（原来对一个学期几十个作业全并发，易限流并整轮 90 秒超时）。**不做**：物理在线并发拉取（用户否决，会拖慢首页）、同步完成自动刷新首页（会一直刷新）。
 
 > - **当前状态（2026-12-06）**
@@ -44,6 +48,8 @@
 > - **待办与待验收**：唯一看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md)（按功能分组）；外观改造规格 [`docs/plans/2.0.4-appearance-plan.md`](docs/plans/2.0.4-appearance-plan.md)；历史规划已归档 [`docs/archive/2.0.4-alpha/`](docs/archive/2.0.4-alpha/)。
 
 ## 进行中 / 待处理（详见看板）
+
+- **桌面窄屏课表触摸板切周（当前分支 `t3/fix-narrow-calendar-scrolling`，已提交，未推送）**：`CompactWeekPager` 在 Mac/Windows 下复用宽屏的 `courseWeekScrollNavigation`，直接驱动 `model.moveWeekBy`；保留窄屏 Pager 仅作程序化页面同步。新增 120ms 安静期后第二次滑动可继续的回归。验证命令与未验证边界见顶部当前任务。
 
 - **FlClash 1:1 液态玻璃底栏、顶栏分组与外观页网格改版（在当前分支 `t3/flclash-glass-replica`，未提交）**：
   - **改动（第 1 + 2 轮 + 拖拽/通透度/顶栏进度条补修）**：

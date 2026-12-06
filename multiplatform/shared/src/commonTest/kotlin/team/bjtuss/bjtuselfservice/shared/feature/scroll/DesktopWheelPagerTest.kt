@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 /**
  * 触控板横向翻页的手势状态机：一次两指滑动只允许翻一页。
- * 复现 macOS 窄窗口下切课表周次“滑一下跳三周”的场景：Compose Desktop 会把一次滑动拆成
+ * 覆盖桌面紧凑日视图的手势状态机：Compose Desktop 会把一次滑动拆成
  * 几十个横向滚动事件，惯性尾巴还会持续几百毫秒。
  */
 class DesktopWheelPagerTest {
