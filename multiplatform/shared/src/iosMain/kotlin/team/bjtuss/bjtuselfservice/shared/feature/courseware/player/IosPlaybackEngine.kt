@@ -1,0 +1,502 @@
+package team.bjtuss.bjtuselfservice.shared.feature.courseware.player
+
+import kotlinx.cinterop.CValue
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.AVAudioSessionModeMoviePlayback
+import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+import platform.AVFAudio.setActive
+import platform.AVFoundation.AVPlayer
+import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemStatusFailed
+import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
+import platform.AVFoundation.AVPlayerTimeControlStatusPaused
+import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
+import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
+import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.addPeriodicTimeObserverForInterval
+import platform.AVFoundation.currentTime
+import platform.AVFoundation.duration
+import platform.AVFoundation.isPlaybackBufferEmpty
+import platform.AVFoundation.isPlaybackLikelyToKeepUp
+import platform.AVFoundation.pause
+import platform.AVFoundation.playImmediatelyAtRate
+import platform.AVFoundation.removeTimeObserver
+import platform.AVFoundation.replaceCurrentItemWithPlayerItem
+import platform.AVFoundation.seekToTime
+import platform.AVFoundation.setAutomaticallyWaitsToMinimizeStalling
+import platform.AVFoundation.setDefaultRate
+import platform.AVFoundation.setMuted
+import platform.AVFoundation.setPreferredForwardBufferDuration
+import platform.AVFoundation.setRate
+import platform.AVFoundation.setVolume
+import platform.AVFoundation.timeControlStatus
+import platform.CoreMedia.CMTime
+import platform.CoreMedia.CMTimeGetSeconds
+import platform.CoreMedia.CMTimeMake
+import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSURL
+import platform.darwin.dispatch_get_main_queue
+import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
+import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTuning
+
+/**
+ * iOS 播放引擎：每路录像一个 `AVPlayer`（最多两路）。
+ *
+ * 分工与约束：
+ * - 第 0 路是主时钟；0.5 秒周期观察回调读主路时间，从路偏差超过 0.3 秒且连续两拍才修正，
+ *   修正后冷却 1 秒，避免两路互相追着 seek。
+ * - 所有 `AVPlayer` 调用都在主线程（Compose 与周期观察回调都在主线程）；不跨线程共享状态。
+ * - 音频会话只在整个引擎存活期间激活，`release()` 停播并交还音频；不留后台声音。
+ * - 本类不依赖 Compose，视频画面由 [IosPlaybackLayersView] 读取 [activePlayers] 后挂到 layer 上。
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal class IosPlaybackEngine(
+    private val streams: List<PlaybackStream>,
+    private val resumeMillis: Int,
+    private val onConfirmedPosition: (Int) -> Unit,
+) : PlaybackEngine {
+
+    private class Slot(val player: AVPlayer, val item: AVPlayerItem)
+
+    private val labels: List<String> = streams.map { it.kind.label }
+    private var slots: List<Slot> = emptyList()
+    private var listener: ((PlaybackEngineState) -> Unit)? = null
+    private var snapshot = PlaybackEngineState(phase = PlaybackPhase.Loading, streamLabels = labels)
+    private var phase = PlaybackPhase.Loading
+    private var errorMessage: String? = null
+
+    private var started = false
+    private var released = false
+    private var intentPlaying = false
+    private var seeking = false
+    private var normalRate = 1f
+    private var audioIndex = 0
+    private var layout = PLAYBACK_LAYOUT_ALL
+    private var durationMillis = 0
+
+    private var resumeApplied = false
+    private var lastConfirmedMillis = resumeMillis.coerceAtLeast(0)
+    private var seekGeneration = 0L
+    private var seekTargetMillis = 0
+
+    private var timeObserver: Any? = null
+    private val notificationObservers = mutableListOf<Any>()
+    private var driftMismatches = 0
+    private var lastCorrectionUptime = Double.NEGATIVE_INFINITY
+
+    /** 画面层在渲染前读取；`start()` 之前为空，`release()` 之后也为空。 */
+    internal val activePlayers: List<AVPlayer> get() = slots.map { it.player }
+
+    internal val streamCount: Int get() = labels.size
+
+    override fun observe(onState: (PlaybackEngineState) -> Unit) {
+        listener = onState
+        onState(snapshot)
+    }
+
+    /** 由 `LaunchedEffect` 触发一次：建立媒体与观察者，避免在组合过程中启动网络加载。 */
+    internal fun start() {
+        if (started || released) return
+        started = true
+        if (!createSlots()) return
+        attachObservers()
+        IosPlaybackEngineRegistry.attach(this)
+        publish()
+    }
+
+    /** 按当前 `streams` 重建 AVPlayer；重试时会替换掉失败的 item（失败的 item 无法复活）。 */
+    private fun createSlots(): Boolean {
+        val created = mutableListOf<Slot>()
+        streams.forEachIndexed { index, stream ->
+            val url = NSURL.URLWithString(stream.hlsUrl)
+            if (url == null) {
+                fail("视频地址无效，请返回重试。")
+                return false
+            }
+            val item = AVPlayerItem(asset = AVURLAsset(uRL = url, options = null))
+            // 点播 HLS 不需要等缓冲攒够再播，首帧更快；缓冲判断仍以 bufferEmpty/likelyToKeepUp 为准。
+            item.setPreferredForwardBufferDuration(5.0)
+            val player = AVPlayer(playerItem = item)
+            player.setAutomaticallyWaitsToMinimizeStalling(false)
+            player.setVolume(1f)
+            player.setMuted(index != audioIndex)
+            created += Slot(player, item)
+        }
+        if (created.isEmpty() || released) {
+            created.forEach { detachSlot(it) }
+            return false
+        }
+        slots = created
+        return true
+    }
+
+    /** 出错后重试：换新 item，从当前上报位置重新开始，不再套用首帧续播。 */
+    private fun reload(positionMillis: Int) {
+        detachObservers()
+        slots.forEach { detachSlot(it) }
+        slots = emptyList()
+        if (!createSlots()) return
+        attachObservers()
+        errorMessage = null
+        phase = PlaybackPhase.Loading
+        resumeApplied = true
+        intentPlaying = true
+        activateAudioSession()
+        val target = if (durationMillis > 0) positionMillis.coerceIn(0, durationMillis) else positionMillis.coerceAtLeast(0)
+        val generation = ++seekGeneration
+        seeking = true
+        seekTargetMillis = target
+        val time = timeAt(target)
+        slots.forEachIndexed { index, slot ->
+            slot.player.seekToTime(time, ZERO_TIME, ZERO_TIME) { finished ->
+                if (finished) onSeekCompleted(index, generation, target)
+            }
+        }
+        publish()
+    }
+
+    override fun play() {
+        if (released) return
+        if (phase == PlaybackPhase.Error) {
+            intentPlaying = true
+            reload(snapshot.positionMillis)
+            return
+        }
+        // 播完后再次“播放”等同于重播：先回 0，等 seek 落定再起播。
+        if (phase == PlaybackPhase.Ended) seekTo(0)
+        intentPlaying = true
+        activateAudioSession()
+        startPlaybackIfReady()
+        publish()
+    }
+
+    override fun pause() {
+        if (released) return
+        intentPlaying = false
+        slots.forEach { it.player.pause() }
+        if (phase == PlaybackPhase.Playing || phase == PlaybackPhase.Buffering) phase = PlaybackPhase.Ready
+        publish()
+    }
+
+    override fun seekTo(millis: Int) {
+        if (released) return
+        val upper = if (durationMillis > 0) durationMillis else millis.coerceAtLeast(0)
+        val target = millis.coerceIn(0, upper)
+        val generation = ++seekGeneration
+        seeking = true
+        seekTargetMillis = target
+        driftMismatches = 0
+        lastCorrectionUptime = NSProcessInfo.processInfo.systemUptime
+        val time = timeAt(target)
+        slots.forEachIndexed { index, slot ->
+            slot.player.seekToTime(time, ZERO_TIME, ZERO_TIME) { finished ->
+                if (finished) onSeekCompleted(index, generation, target)
+            }
+        }
+        if (slots.isEmpty()) seeking = false
+        publish()
+    }
+
+    override fun setRate(rate: Float) {
+        if (released || !rate.isFinite() || rate <= 0f) return
+        normalRate = rate
+        val wasPlaying = intentPlaying
+        slots.forEach { slot ->
+            // 暂停时写 rate 会直接开始播放，所以暂停只改 defaultRate，恢复播放时再用它起播。
+            slot.player.setDefaultRate(rate)
+            if (wasPlaying) slot.player.setRate(rate)
+        }
+        publish()
+    }
+
+    override fun selectAudio(index: Int) {
+        if (released) return
+        audioIndex = if (index in labels.indices) index else 0
+        // 不选的那一路只静音，继续解码，切换回来不用重新缓冲，时间轴也不掉队。
+        slots.forEachIndexed { slotIndex, slot -> slot.player.setMuted(slotIndex != audioIndex) }
+        publish()
+    }
+
+    override fun selectLayout(layout: Int) {
+        if (released) return
+        val valid = layout == PLAYBACK_LAYOUT_ALL || layout in labels.indices
+        this.layout = if (valid) layout else if (labels.size > 1) PLAYBACK_LAYOUT_ALL else 0
+        publish()
+    }
+
+    override fun release() {
+        if (released) return
+        released = true
+        intentPlaying = false
+        seeking = false
+        detachObservers()
+        slots.forEach { detachSlot(it) }
+        slots = emptyList()
+        IosPlaybackEngineRegistry.detach(this)
+        listener = null
+        deactivateAudioSession()
+    }
+
+    private fun detachObservers() {
+        timeObserver?.let { observer -> slots.firstOrNull()?.player?.removeTimeObserver(observer) }
+        timeObserver = null
+        val center = NSNotificationCenter.defaultCenter
+        notificationObservers.forEach { center.removeObserver(it) }
+        notificationObservers.clear()
+    }
+
+    private fun attachObservers() {
+        val master = slots.firstOrNull() ?: return
+        val center = NSNotificationCenter.defaultCenter
+        notificationObservers += center.addObserverForName(
+            AVPlayerItemDidPlayToEndTimeNotification,
+            master.item,
+            NSOperationQueue.mainQueue,
+        ) { _ -> onEnded() }
+        notificationObservers += center.addObserverForName(
+            AVPlayerItemFailedToPlayToEndTimeNotification,
+            master.item,
+            NSOperationQueue.mainQueue,
+        ) { _ -> fail("播放中断，请重试。") }
+        timeObserver = master.player.addPeriodicTimeObserverForInterval(
+            CMTimeMakeWithSeconds(TICK_SECONDS, 1000),
+            dispatch_get_main_queue(),
+        ) { _ -> onTick() }
+    }
+
+    private fun onTick() {
+        if (released) return
+        if (phase == PlaybackPhase.Error) return
+        val master = slots.firstOrNull() ?: return
+        if (slots.any { it.item.status == AVPlayerItemStatusFailed }) {
+            fail("画面加载失败，请返回重试。")
+            return
+        }
+        val ready = slots.all { it.item.status == AVPlayerItemStatusReadyToPlay }
+        if (!resumeApplied) {
+            if (!ready) {
+                phase = PlaybackPhase.Loading
+                publish()
+                return
+            }
+            applyResume()
+        }
+        val mediaDuration = mediaDurationMillis()
+        if (mediaDuration > 0) durationMillis = mediaDuration
+
+        if (intentPlaying && !seeking) startPlaybackIfReady()
+
+        if (intentPlaying) {
+            syncFollower()
+            val status = master.player.timeControlStatus()
+            phase = when {
+                slots.any { it.item.isPlaybackBufferEmpty() } ||
+                    status == AVPlayerTimeControlStatusPlaying && !master.item.isPlaybackLikelyToKeepUp() ->
+                    PlaybackPhase.Buffering
+                status == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate -> PlaybackPhase.Buffering
+                status == AVPlayerTimeControlStatusPlaying -> PlaybackPhase.Playing
+                else -> PlaybackPhase.Buffering
+            }
+        } else if (ready && phase != PlaybackPhase.Ended) {
+            phase = PlaybackPhase.Ready
+        }
+        confirmPosition()
+        publish()
+    }
+
+    private fun startPlaybackIfReady() {
+        if (released || !intentPlaying || seeking || !resumeApplied) return
+        if (slots.isEmpty() || slots.any { it.item.status != AVPlayerItemStatusReadyToPlay }) return
+        if (phase == PlaybackPhase.Ended) return
+        slots.forEach { slot ->
+            // 只在真正暂停时起播；缓冲等待（waiting）中重复调用会打乱 AVPlayer 自己的填缓冲节奏。
+            if (slot.player.timeControlStatus() == AVPlayerTimeControlStatusPaused) {
+                slot.player.setDefaultRate(normalRate)
+                slot.player.playImmediatelyAtRate(normalRate)
+            }
+        }
+    }
+
+    private fun applyResume() {
+        resumeApplied = true
+        if (resumeMillis <= 0) return
+        lastConfirmedMillis = resumeMillis
+        if (durationMillis > 0) seekTargetMillis = resumeMillis.coerceAtMost(durationMillis)
+        val time = timeAt(resumeMillis)
+        slots.forEach { it.player.seekToTime(time, ZERO_TIME, ZERO_TIME) }
+        seekTargetMillis = resumeMillis
+    }
+
+    private fun onSeekCompleted(index: Int, generation: Long, target: Int) {
+        if (released || generation != seekGeneration) return
+        if (index != 0) return
+        seeking = false
+        seekTargetMillis = target
+        if (slots.size > 1) {
+            // 同步 seek 的落点受关键帧影响，主路落定后再按实际位置校准从路一次。
+            val actual = slots[0].player.currentTime().millisOrZero()
+            val time = timeAt(actual)
+            slots[1].player.seekToTime(time, ZERO_TIME, ZERO_TIME)
+            lastCorrectionUptime = NSProcessInfo.processInfo.systemUptime
+            driftMismatches = 0
+        }
+        // 先离开 Ended/Error 再起播，否则重播会被 startPlaybackIfReady 的 Ended 保护拦下。
+        phase = if (intentPlaying) PlaybackPhase.Playing else PlaybackPhase.Ready
+        if (intentPlaying) startPlaybackIfReady()
+        publish()
+    }
+
+    private fun syncFollower() {
+        if (slots.size < 2) return
+        val masterMillis = slots[0].player.currentTime().millisOrZero()
+        val followerMillis = slots[1].player.currentTime().millisOrZero()
+        val drift = masterMillis - followerMillis
+        if (abs(drift) <= DRIFT_TOLERANCE_MILLIS) {
+            driftMismatches = 0
+            return
+        }
+        driftMismatches++
+        if (driftMismatches < DRIFT_STRIKES) return
+        val now = NSProcessInfo.processInfo.systemUptime
+        if (now - lastCorrectionUptime < DRIFT_COOLDOWN_SECONDS) return
+        driftMismatches = 0
+        lastCorrectionUptime = now
+        slots[1].player.seekToTime(timeAt(masterMillis), ZERO_TIME, ZERO_TIME)
+    }
+
+    private fun confirmPosition() {
+        if (seeking || phase == PlaybackPhase.Error || phase == PlaybackPhase.Ended) return
+        val position = positionMillis()
+        if (position <= 0) return
+        if (abs(position - lastConfirmedMillis) < PlaybackTuning.resumeInterval) return
+        lastConfirmedMillis = position
+        onConfirmedPosition(position)
+    }
+
+    private fun onEnded() {
+        if (released) return
+        intentPlaying = false
+        seeking = false
+        slots.forEach { it.player.pause() }
+        phase = PlaybackPhase.Ended
+        lastConfirmedMillis = 0
+        onConfirmedPosition(0)
+        publish()
+    }
+
+    private fun fail(message: String) {
+        if (released) return
+        intentPlaying = false
+        seeking = false
+        errorMessage = message
+        phase = PlaybackPhase.Error
+        slots.forEach { it.player.pause() }
+        publish()
+    }
+
+    private fun publish() {
+        val current = snapshot.copy(
+            phase = phase,
+            positionMillis = positionMillis(),
+            durationMillis = durationMillis,
+            rate = normalRate,
+            audioIndex = audioIndex,
+            layout = layout,
+            streamLabels = labels,
+            errorMessage = errorMessage.takeIf { phase == PlaybackPhase.Error },
+        )
+        snapshot = current
+        listener?.invoke(current)
+    }
+
+    private fun positionMillis(): Int {
+        if (seeking) return seekTargetMillis.coerceAtLeast(0)
+        val actual = slots.firstOrNull()?.player?.currentTime()?.millisOrNull() ?: return snapshot.positionMillis
+        val upper = if (durationMillis > 0) durationMillis else actual
+        return actual.coerceIn(0, upper)
+    }
+
+    private fun mediaDurationMillis(): Int {
+        var shortest = 0
+        slots.forEach { slot ->
+            if (slot.item.status != AVPlayerItemStatusReadyToPlay) return@forEach
+            val millis = slot.item.duration.millisOrNull() ?: return@forEach
+            if (millis <= 0) return@forEach
+            shortest = if (shortest == 0) millis else minOf(shortest, millis)
+        }
+        return shortest
+    }
+
+    private fun activateAudioSession() {
+        runCatching {
+            AVAudioSession.sharedInstance().apply {
+                setCategory(AVAudioSessionCategoryPlayback, mode = AVAudioSessionModeMoviePlayback, options = 0uL, error = null)
+                setActive(true, error = null)
+            }
+        }
+    }
+
+    private fun deactivateAudioSession() {
+        runCatching {
+            AVAudioSession.sharedInstance().setActive(
+                false,
+                withOptions = AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation,
+                error = null,
+            )
+        }
+    }
+
+    private fun detachSlot(slot: Slot) {
+        slot.player.pause()
+        slot.player.replaceCurrentItemWithPlayerItem(null)
+    }
+
+    private fun timeAt(millis: Int) = CMTimeMakeWithSeconds(millis.coerceAtLeast(0) / 1000.0, 1000)
+
+    private companion object {
+        const val TICK_SECONDS = 0.5
+        const val DRIFT_TOLERANCE_MILLIS = 300
+        const val DRIFT_STRIKES = 2
+        const val DRIFT_COOLDOWN_SECONDS = 1.0
+        val ZERO_TIME: CValue<CMTime> = CMTimeMake(0, 1)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun CValue<CMTime>.millisOrNull(): Int? {
+    val seconds = CMTimeGetSeconds(this)
+    if (!seconds.isFinite() || seconds < 0.0) return null
+    return (seconds * 1000.0).roundToInt()
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun CValue<CMTime>.millisOrZero(): Int = millisOrNull() ?: 0
+
+/**
+ * 画面层按契约拿不到引擎实例（`PlaybackVideoSurface(controller, modifier)` 只收控制器），
+ * 因此引擎在 `start()` 时把自己登记进来，画面层订阅这个槽位。播放页同一时刻只有一个引擎。
+ */
+internal object IosPlaybackEngineRegistry {
+    private val activeEngine = MutableStateFlow<IosPlaybackEngine?>(null)
+    val active: StateFlow<IosPlaybackEngine?> = activeEngine.asStateFlow()
+
+    fun attach(engine: IosPlaybackEngine) {
+        activeEngine.value = engine
+    }
+
+    fun detach(engine: IosPlaybackEngine) {
+        if (activeEngine.value === engine) activeEngine.value = null
+    }
+}
