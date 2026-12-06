@@ -209,6 +209,14 @@ internal fun ShellLayout(ui: ShellUi) {
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    entry<PlaybackPlayerRoute> {
+                        ShellDestination(
+                            ui = ui,
+                            route = PlaybackPlayerRoute,
+                            expanded = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     entry<PhyVlabDetailRoute> {
                         ShellDestination(
                             ui = ui,
@@ -497,6 +505,14 @@ internal fun ShellLayout(ui: ShellUi) {
                         ShellDestination(
                             ui = ui,
                             route = PlaybackDetailRoute,
+                            expanded = false,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    entry<PlaybackPlayerRoute> {
+                        ShellDestination(
+                            ui = ui,
+                            route = PlaybackPlayerRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
                         )

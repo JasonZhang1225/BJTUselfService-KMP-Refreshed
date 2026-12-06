@@ -3,12 +3,14 @@ package team.bjtuss.bjtuselfservice.shared.feature.shell
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +18,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.assignment.ADD_MANUAL_ASSIGNME
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
@@ -34,6 +37,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackScreen
+import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.PlaybackPlayerScreen
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleWorkspace
@@ -605,6 +609,30 @@ internal fun ShellDestination(
             session.playbackModel?.let { model ->
                 team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackDetailWorkspace(
                     model, coursewareState.courses, fileGateway, Modifier.fillMaxSize(),
+                    onOpenPlayer = { navigator.pushOrOpen(PlaybackPlayerRoute, PLAYBACK_PLAYER_ROUTE_ID) },
+                )
+            }
+        }
+        // 独立播放页（Wave 6）：整页黑底，不套 DestinationPage 与滚动容器。
+        PlaybackPlayerRoute -> {
+            val playbackModel = session.playbackModel
+            val request = playbackModel?.playerRequest?.collectAsState()?.value
+            if (playbackModel == null || request == null) {
+                // 请求已清空（返回或换课节）：不留黑屏，直接回上一页。
+                LaunchedEffect(Unit) { if (backStack.lastOrNull() == PlaybackPlayerRoute) popBackStack() }
+                Box(Modifier.fillMaxSize().background(Color.Black))
+            } else {
+                DisposableEffect(playbackModel) {
+                    onDispose { playbackModel.stopPlayer() }
+                }
+                PlaybackPlayerScreen(
+                    request = request,
+                    onBack = {
+                        playbackModel.stopPlayer()
+                        popBackStack()
+                    },
+                    modifier = modifier.fillMaxSize(),
+                    onConfirmedPosition = { millis -> playbackModel.savePosition(request.lessonKey, millis) },
                 )
             }
         }
@@ -642,6 +670,7 @@ internal fun ShellDestination(
                             else if (backStack.lastOrNull() != PlaybackDetailRoute) backStack.add(PlaybackDetailRoute)
                         }
                     } else null,
+                    onOpenPlayer = { navigator.pushOrOpen(PlaybackPlayerRoute, PLAYBACK_PLAYER_ROUTE_ID) },
                 )
             }
         }

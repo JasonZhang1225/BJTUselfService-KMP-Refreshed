@@ -23,6 +23,20 @@ import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackLesson
 import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 
+/**
+ * 进入独立播放页所需的一次性请求（Wave 6）。
+ *
+ * 播放页只认这一份不可变快照：换课节就是换请求，页面退出即清空，
+ * 不再把 `playing` 之类的播放状态放在页面的 `remember` 里——那样旋转/进程重建就会丢。
+ */
+data class PlaybackPlayerRequest(
+    val lessonKey: String,
+    val title: String,
+    val subtitle: String,
+    val streams: List<PlaybackStream>,
+    val resumeMillis: Int,
+)
+
 data class PlaybackUiState(
     val courseId: Int? = null,
     val lessons: List<PlaybackLesson> = emptyList(),
@@ -54,6 +68,10 @@ class PlaybackScreenModel(
 ) {
     private val mutableState = accountWork.accountState(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = mutableState.asStateFlow()
+
+    /** 非空表示独立播放页正在播放这一节课；退出账号时随会话一起清空。 */
+    private val mutablePlayerRequest = accountWork.accountState<PlaybackPlayerRequest?>(null)
+    val playerRequest: StateFlow<PlaybackPlayerRequest?> = mutablePlayerRequest.asStateFlow()
 
     private val loadMutex = Mutex()
     private var detailJob: Job? = null
@@ -183,6 +201,35 @@ class PlaybackScreenModel(
 
     fun dismissDownloadMessage() {
         mutableState.value = mutableState.value.copy(downloadMessage = null)
+    }
+
+    /**
+     * 打开独立播放页。续播位置从本机位置表读，最多并排两路（与网页行为一致）。
+     * 桌面端（`playbackPlaysInApp == false`）不走这里，仍在系统浏览器播放。
+     */
+    fun startPlayer(detail: PlaybackDetail, streams: List<PlaybackStream>, courseName: String) {
+        val lesson = detail.lesson
+        val key = lesson.stableKey
+        val subtitle = listOf(courseName, lesson.timeRange, lesson.classroom)
+            .filter(String::isNotBlank)
+            .joinToString(" · ")
+        mutablePlayerRequest.value = PlaybackPlayerRequest(
+            lessonKey = key,
+            title = lesson.title,
+            subtitle = subtitle,
+            streams = streams.take(2),
+            resumeMillis = positions?.load(key) ?: 0,
+        )
+    }
+
+    /** 离开播放页：清掉请求，页面不再有可播放目标。 */
+    fun stopPlayer() {
+        mutablePlayerRequest.value = null
+    }
+
+    /** 播放中确认过的位置写回本机位置表；0 表示看完，清除续播点。 */
+    fun savePosition(lessonKey: String, millis: Int) {
+        positions?.save(lessonKey, millis)
     }
 
     fun close() {

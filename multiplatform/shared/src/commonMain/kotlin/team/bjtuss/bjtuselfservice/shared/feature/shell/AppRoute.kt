@@ -282,6 +282,10 @@ internal data object CitelDetailRoute : AppRoute
 const val CITEL_DETAIL_ROUTE_ID = "CITEL_DETAIL"
 internal data object PlaybackDetailRoute : AppRoute
 const val PLAYBACK_DETAIL_ROUTE_ID = "PLAYBACK_DETAIL"
+
+/** 独立播放页（Wave 6）：黑底全屏，不经过 DestinationPage 的页头与滚动容器。 */
+internal data object PlaybackPlayerRoute : AppRoute
+const val PLAYBACK_PLAYER_ROUTE_ID = "PLAYBACK_PLAYER"
 internal data object CitelSettingsRoute : AppRoute
 const val CITEL_SETTINGS_ROUTE_ID = "CITEL_SETTINGS"
 internal data object CitelBatchCacheRoute : AppRoute
@@ -336,6 +340,8 @@ internal fun String.toAppRoute(): AppRoute? =
         CitelDetailRoute
     } else if (this == PLAYBACK_DETAIL_ROUTE_ID) {
         PlaybackDetailRoute
+    } else if (this == PLAYBACK_PLAYER_ROUTE_ID) {
+        PlaybackPlayerRoute
     } else if (this == CITEL_SETTINGS_ROUTE_ID) {
         CitelSettingsRoute
     } else if (this == CITEL_BATCH_CACHE_ROUTE_ID) {

@@ -44,7 +44,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,6 +98,8 @@ fun PlaybackScreen(
     onRefresh: () -> Unit,
     modifier: Modifier,
     onOpenDetail: (() -> Unit)? = null,
+    /** App 内播放（Android / iOS）：交给独立播放页，由壳层压栈。 */
+    onOpenPlayer: () -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     var showTasks by remember { mutableStateOf(false) }
@@ -191,9 +192,10 @@ fun PlaybackScreen(
                         ExpressiveEmptyStateCard("选择一节课", "查看可播放的录像和保存选项。", DetailPaneIcon.PLAYBACK)
                     } else {
                         ExpressiveDetailScroll(Modifier.fillMaxSize()) {
-                            PlaybackDetailBody(state, lesson, course, model, fileGateway, onOpenTasks = { showTasks = true; model.clearSelection() }) {
-                                course?.let { model.selectLesson(it, lesson.stableKey) }
-                            }
+                            PlaybackDetailBody(state, lesson, course, model, fileGateway,
+                                onOpenTasks = { showTasks = true; model.clearSelection() },
+                                onRetryDetail = { course?.let { model.selectLesson(it, lesson.stableKey) } },
+                                onOpenPlayer = onOpenPlayer)
                         }
                     }
                 }
@@ -219,9 +221,10 @@ fun PlaybackScreen(
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 28.dp),
                 ) {
-                    PlaybackDetailBody(state, lesson, course, model, fileGateway, onOpenTasks = { showTasks = true; model.clearSelection() }) {
-                        course?.let { model.selectLesson(it, lesson.stableKey) }
-                    }
+                    PlaybackDetailBody(state, lesson, course, model, fileGateway,
+                        onOpenTasks = { showTasks = true; model.clearSelection() },
+                        onRetryDetail = { course?.let { model.selectLesson(it, lesson.stableKey) } },
+                        onOpenPlayer = onOpenPlayer)
                 }
             }
         }
@@ -336,6 +339,7 @@ fun PlaybackDetailWorkspace(
     courses: List<CoursewareCourse>,
     fileGateway: FileGateway,
     modifier: Modifier = Modifier,
+    onOpenPlayer: () -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     val tasks by model.taskManager.tasks.collectAsState()
@@ -358,9 +362,9 @@ fun PlaybackDetailWorkspace(
     ) {
         if (lesson == null) return@TopScrollColumn
         PlaybackDetailBody(state, lesson, course, model, fileGateway,
-            onOpenTasks = { showTasks = true }) {
-            course?.let { model.selectLesson(it, lesson.stableKey) }
-        }
+            onOpenTasks = { showTasks = true },
+            onRetryDetail = { course?.let { model.selectLesson(it, lesson.stableKey) } },
+            onOpenPlayer = onOpenPlayer)
     }
 }
 
@@ -487,6 +491,7 @@ private fun PlaybackDetailBody(
     fileGateway: FileGateway,
     onOpenTasks: () -> Unit,
     onRetryDetail: () -> Unit,
+    onOpenPlayer: () -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(lesson.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -507,7 +512,7 @@ private fun PlaybackDetailBody(
             detail == null -> Unit
             !detail.permitted -> PlaybackNotice("老师没有开放这节课的录像观看。")
             detail.streams.isEmpty() -> PlaybackNotice("学校没有返回可用的 HTTPS 录像地址。")
-            else -> PlaybackStreamChooser(detail, course?.name.orEmpty(), model, fileGateway, onOpenTasks)
+            else -> PlaybackStreamChooser(detail, course?.name.orEmpty(), model, fileGateway, onOpenTasks, onOpenPlayer)
         }
         // 知识点是平台从课件画面自动识别的文字，可读性差，放在最后且默认折叠。
         lesson.summary.takeIf(String::isNotBlank)?.let { PlaybackSummary(it) }
@@ -522,6 +527,7 @@ private fun PlaybackStreamChooser(
     model: PlaybackScreenModel,
     fileGateway: FileGateway,
     onOpenTasks: () -> Unit,
+    onOpenPlayer: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var compositeEnabled by remember { mutableStateOf(true) }
@@ -529,7 +535,6 @@ private fun PlaybackStreamChooser(
     var enqueuedFeedback by remember(detail.lesson.stableKey) { mutableStateOf(false) }
     var enqueueing by remember { mutableStateOf(false) }
     var selectedKinds by remember(detail.lesson.stableKey) { mutableStateOf(detail.defaultKinds.toSet()) }
-    var playing by remember(detail.lesson.stableKey) { mutableStateOf<List<PlaybackStream>?>(null) }
     var browserFeedback by remember(detail.lesson.stableKey) { mutableStateOf<String?>(null) }
     val selected = detail.streams.filter { it.kind in selectedKinds }
     val toPlay = selected.take(2)
@@ -554,78 +559,27 @@ private fun PlaybackStreamChooser(
                 selected = stream.kind in selectedKinds,
                 onToggle = {
                     selectedKinds = if (stream.kind in selectedKinds) selectedKinds - stream.kind else selectedKinds + stream.kind
-                    playing = null
                 },
             )
-        }
-    }
-
-    if (playbackPlaysInApp) {
-        val options = model.positions
-        val enhancedKey = "playback.enhanced.${currentPlatform().family.name.lowercase()}"
-        val gestureKey = "playback.gestures"
-        val boostKey = "playback.boost"
-        var enhanced by remember(model) { mutableStateOf(options?.setting(enhancedKey) != "false") }
-        var gestures by remember(model) { mutableStateOf(options?.setting(gestureKey) != "false") }
-        var boost by remember(model) {
-            mutableStateOf(
-                options?.setting(boostKey)?.toFloatOrNull()?.takeIf { it in PlaybackTuning.boostRates }
-                    ?: PlaybackTuning.defaultBoost,
-            )
-        }
-        PlaybackOption("播放手势", gestures, enabled = enhanced) {
-            gestures = it
-            options?.saveSetting(gestureKey, it.toString())
-        }
-        PlaybackOption("使用增强播放器", enhanced) {
-            enhanced = it
-            options?.saveSetting(enhancedKey, it.toString())
-        }
-        if (enhanced && gestures) {
-            team.bjtuss.bjtuselfservice.shared.feature.assignment.AppleSegmentedControl(
-                options = PlaybackTuning.boostRates.map { "长按 ${playbackRateLabel(it)}" },
-                selectedIndex = PlaybackTuning.boostRates.indexOf(boost),
-                onSelect = {
-                    boost = PlaybackTuning.boostRates[it]
-                    options?.saveSetting(boostKey, boost.toString())
-                },
-            )
-        }
-        val current = playing
-        if (current != null) {
-            val lessonKey = detail.lesson.stableKey
-            key(lessonKey, current, enhanced) {
-                val initialPosition = remember { options?.load(lessonKey) ?: 0 }
-                val session = PlaybackPlayerSession(gestures, enhanced, boost, initialPosition) { millis ->
-                    // Retired graphs reject writes, including delayed media callbacks during cleanup.
-                    runCatching { options?.save(lessonKey, millis) }
-                }
-                val html = remember {
-                    buildInAppPlaybackPlayerHtml(detail, current, session)
-                }
-                PlaybackPlayerView(
-                    html = html,
-                    baseUrl = originOf(current.first().hlsUrl),
-                    streams = current,
-                    modifier = Modifier.fillMaxWidth().height(if (current.size > 1) 560.dp else 360.dp),
-                    session = session,
-                )
-            }
-            OutlinedButton(onClick = { playing = null }, modifier = Modifier.fillMaxWidth()) { Text("停止播放") }
         }
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         Button(
             onClick = {
-                if (playbackPlaysInApp) {
-                    playing = toPlay
-                } else {
-                    browserFeedback = if (openPlaybackInSystemBrowser(buildPlaybackPlayerHtml(detail, toPlay))) {
-                        "已在浏览器中打开：" + toPlay.joinToString(" + ") { it.kind.label } +
-                            if (toPlay.size > 1) "（同步播放，可切换声音来源）" else ""
-                    } else {
-                        "无法打开系统浏览器。"
+                when (playbackPlayTarget(playbackPlaysInApp)) {
+                    // 播放页自己读 model.playerRequest；这里只负责把“要播哪一节、哪几路”写进去。
+                    PlaybackPlayTarget.PLAYER -> {
+                        model.startPlayer(detail, toPlay, courseName)
+                        onOpenPlayer()
+                    }
+                    PlaybackPlayTarget.BROWSER -> {
+                        browserFeedback = if (openPlaybackInSystemBrowser(buildPlaybackPlayerHtml(detail, toPlay))) {
+                            "已在浏览器中打开：" + toPlay.joinToString(" + ") { it.kind.label } +
+                                if (toPlay.size > 1) "（同步播放，可切换声音来源）" else ""
+                        } else {
+                            "无法打开系统浏览器。"
+                        }
                     }
                 }
             },
@@ -804,13 +758,6 @@ private val PlaybackStreamKind.description: String
         PlaybackStreamKind.MOVIE -> "平台合成画面"
     }
 
-private fun originOf(url: String): String {
-    val schemeEnd = url.indexOf("://")
-    if (schemeEnd < 0) return url
-    val pathStart = url.indexOf('/', schemeEnd + 3)
-    return if (pathStart < 0) url else url.substring(0, pathStart) + "/"
-}
-
 @Composable
 private fun PlaybackNotice(text: String) {
     Surface(color = MaterialTheme.colorScheme.nestedSurface, shape = RoundedCornerShape(12.dp)) {
@@ -818,18 +765,11 @@ private fun PlaybackNotice(text: String) {
     }
 }
 
-@Composable
-private fun PlaybackOption(label: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .expressiveToggle(checked, MaterialTheme.shapes.medium, Role.Switch, enabled, change),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
-    }
-}
+/** 播放按钮的去向：App 内走独立播放页，桌面端交给系统浏览器。 */
+internal enum class PlaybackPlayTarget { PLAYER, BROWSER }
+
+internal fun playbackPlayTarget(playsInApp: Boolean): PlaybackPlayTarget =
+    if (playsInApp) PlaybackPlayTarget.PLAYER else PlaybackPlayTarget.BROWSER
 
 @Composable
 private fun PlaybackDetailLine(label: String, value: String) {

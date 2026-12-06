@@ -1,6 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared
 
 import team.bjtuss.bjtuselfservice.shared.feature.shell.HOMEWORK_DETAIL_ROUTE_ID
+import team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_PLAYER_ROUTE_ID
+import team.bjtuss.bjtuselfservice.shared.feature.shell.PlaybackPlayerRoute
+import team.bjtuss.bjtuselfservice.shared.feature.shell.toAppRoute
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MAILBOX_COMPOSE_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MAILBOX_DETAIL_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.isNativeTabRoute
@@ -49,6 +52,10 @@ class NativeShellBridgeTest {
         assertEquals("校历下载", nativeRouteTitle("CALENDAR"))
         assertEquals("邮件详情", nativeRouteTitle(MAILBOX_DETAIL_ROUTE_ID))
         assertEquals("回放播放与下载", nativeRouteTitle("PLAYBACK_DETAIL"))
+        // Wave 6 独立播放页：Android / iOS 原生压栈，标题由宿主栏显示。
+        assertEquals("课程回放", nativeRouteTitle(PLAYBACK_PLAYER_ROUTE_ID))
+        assertFalse(isNativeTabRoute(PLAYBACK_PLAYER_ROUTE_ID))
+        assertEquals(PlaybackPlayerRoute, PLAYBACK_PLAYER_ROUTE_ID.toAppRoute())
         assertFalse(isNativeTabRoute("PLAYBACK_DETAIL"))
         assertTrue(shouldOpenNativeSectionRoute("PLAYBACK_DETAIL", useNativeSecondaryRoutes = true))
         // 写信页的返回要先取消草稿，标题栏仍归页面自己，宿主不得抢先显示。

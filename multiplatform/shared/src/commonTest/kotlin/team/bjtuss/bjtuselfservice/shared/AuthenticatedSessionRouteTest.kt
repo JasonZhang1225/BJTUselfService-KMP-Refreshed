@@ -24,6 +24,8 @@ class AuthenticatedSessionRouteTest {
         assertTrue(isNativeDetailRoute("MAILBOX_COMPOSE"))
         assertTrue(isNativeDetailRoute("PHYVLAB_DETAIL"))
         assertTrue(isNativeDetailRoute("PHYSICS_LAB_SETTINGS"))
+        // Wave 6 独立播放页：漏掉白名单会导致 Android 原生页打开即关。
+        assertTrue(isNativeDetailRoute("PLAYBACK_PLAYER"))
         assertFalse(isNativeDetailRoute("UNKNOWN_ROUTE"))
     }
 }

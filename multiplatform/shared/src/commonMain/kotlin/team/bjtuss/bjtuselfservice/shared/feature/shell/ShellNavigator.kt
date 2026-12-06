@@ -86,6 +86,7 @@ internal class ShellNavigator(
         PhyVlabDetailRoute -> AppSection.PHYVLAB
         CitelDetailRoute -> AppSection.CITEL
         PlaybackDetailRoute -> AppSection.PLAYBACK
+        PlaybackPlayerRoute -> AppSection.PLAYBACK
         CitelSettingsRoute, CitelBatchCacheRoute -> AppSection.CITEL
         MailboxDetailRoute -> AppSection.MAILBOX
         MailboxComposeRoute -> AppSection.MAILBOX
