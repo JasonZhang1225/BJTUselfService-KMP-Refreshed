@@ -402,6 +402,7 @@ fun CourseScheduleWorkspace(
                         state = state,
                         courseTypesByCode = courseTypesByCode,
                         model = model,
+                        weekScrollAccumulator = weekScrollAccumulator,
                         onOpenPicker = { showSchedulePicker = true },
                         onOpenDatePicker = { showDatePicker = true },
                         onOpen = model::showCourseDetails,
@@ -1542,6 +1543,7 @@ private fun CourseCompactScrollableContent(
     state: CourseScheduleUiState,
     courseTypesByCode: Map<String, CourseType>?,
     model: CourseScheduleScreenModel,
+    weekScrollAccumulator: CourseWeekScrollAccumulator,
     onOpenPicker: () -> Unit,
     onOpenDatePicker: () -> Unit,
     onOpen: (Int) -> Unit,
@@ -1570,6 +1572,7 @@ private fun CourseCompactScrollableContent(
                 } else {
                     CompactWeekPager(
                         state = state, courseTypesByCode = courseTypesByCode, model = model,
+                        weekScrollAccumulator = weekScrollAccumulator,
                         onOpen = onOpen, modifier = tableModifier, showControls = false, fitAllSlots = true,
                     )
                 }
@@ -1618,6 +1621,7 @@ private fun CourseCompactScrollableContent(
                         state = state,
                         courseTypesByCode = courseTypesByCode,
                         model = model,
+                        weekScrollAccumulator = weekScrollAccumulator,
                         onOpen = onOpen,
                         modifier = if (shortViewport) Modifier.fillMaxWidth().height(gridHeight) else Modifier.weight(1f).fillMaxWidth(),
                     )
@@ -1831,6 +1835,7 @@ private fun CompactWeekPager(
     state: CourseScheduleUiState,
     courseTypesByCode: Map<String, CourseType>?,
     model: CourseScheduleScreenModel,
+    weekScrollAccumulator: CourseWeekScrollAccumulator,
     onOpen: (Int) -> Unit,
     modifier: Modifier,
     showControls: Boolean = true,
@@ -1904,15 +1909,22 @@ private fun CompactWeekPager(
                 maxLines = 1,
             )
         }
-        val scope = rememberCoroutineScope()
-        val desktopWheel = desktopPagerWheelEnabled()
+        // 桌面窄屏与宽屏共用同一套触摸板切周逻辑；移动端仍保留原生 Pager 手势。
+        val desktopWeekNavigation = !shouldUseFingerWeekPager(currentPlatform())
+        val weekNavigationModifier = if (desktopWeekNavigation) {
+            Modifier.courseWeekScrollNavigation(weekScrollAccumulator) { direction ->
+                when (direction) {
+                    CourseWeekScrollDirection.PREVIOUS -> model.moveWeekBy(-1)
+                    CourseWeekScrollDirection.NEXT -> model.moveWeekBy(1)
+                }
+            }
+        } else {
+            Modifier
+        }
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.weight(1f).fillMaxWidth().desktopPagerWheel(desktopWheel) { step ->
-                val target = (pagerState.currentPage + step).coerceIn(0, pages.lastIndex.coerceAtLeast(0))
-                if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
-            },
-            userScrollEnabled = !desktopWheel,
+            modifier = Modifier.weight(1f).fillMaxWidth().then(weekNavigationModifier),
+            userScrollEnabled = !desktopWeekNavigation,
             beyondViewportPageCount = 1,
             pageSpacing = 12.dp,
         ) { page ->
