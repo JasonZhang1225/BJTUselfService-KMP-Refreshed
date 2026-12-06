@@ -113,10 +113,10 @@ actual fun PlaybackVideoSurface(controller: PlaybackPlayerController, modifier: 
     val engine = remember(controller) { AndroidPlaybackRegistry.current }
     val state by controller.state.collectAsState()
     if (engine == null) {
-        Box(modifier.background(Color.Black))
+        Box(modifier.background(PlaybackPlayerTokens.videoBackground))
         return
     }
-    BoxWithConstraints(modifier.background(Color.Black)) {
+    BoxWithConstraints(modifier.background(PlaybackPlayerTokens.videoBackground)) {
         val stacked = engine.tracks.size > 1 &&
             maxWidth < STACK_BREAKPOINT_DP.dp && maxWidth < maxHeight * STACK_ASPECT
         val sideBySide = engine.tracks.size > 1 && !stacked
