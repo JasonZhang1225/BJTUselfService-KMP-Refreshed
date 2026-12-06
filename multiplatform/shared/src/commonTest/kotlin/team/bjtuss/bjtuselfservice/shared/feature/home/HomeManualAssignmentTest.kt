@@ -21,7 +21,7 @@ class HomeManualAssignmentTest {
     private val seconds = now.toInstant(zone).epochSeconds
     private var seq = 0
     private fun item(title: String, dueInHours: Long) =
-        manualItem(title = title, due = seconds + dueInHours * 3600, id = "manual_item_%04d".format(++seq))
+        manualItem(title = title, due = seconds + dueInHours * 3600, id = "manual_item_" + (++seq).toString().padStart(4, '0'))
 
     @Test fun manualItemsJoinThe48HourWindowAndSortedByDeadline() {
         val agenda = buildHomeAgenda(emptyList(), emptyList(), now.date, now, zone, emptyList(), nowInstant = now.toInstant(zone),
