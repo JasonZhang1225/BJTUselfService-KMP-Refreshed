@@ -47,6 +47,8 @@ import team.bjtuss.bjtuselfservice.shared.auth.LoginState
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
+import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
@@ -70,6 +72,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.courseware.StoredPlaybackTask
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import team.bjtuss.bjtuselfservice.shared.feature.shell.rememberShellData
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AuthenticatedAppShell
 import team.bjtuss.bjtuselfservice.shared.feature.shell.ShellData
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -1073,6 +1076,46 @@ class AppRuntimeTest {
         account.graph.stopAndJoin()
         assertEquals(calls, cancelled)
     } }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun homeShowsTheInlineSyncBarInTabletAndMacLayouts() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val account = bind("fixture-a", entryLoggingIn = true)
+            runBlocking { withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } } }
+            fun hasLinearProgress(node: SemanticsNode): Boolean {
+                val bounds = node.boundsInRoot
+                return (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null &&
+                    bounds.height > 0 && bounds.width > bounds.height * 4) ||
+                    node.children.any(::hasLinearProgress)
+            }
+            val layouts = listOf(
+                Triple(PlatformFamily.Android, WindowClass.Expanded, true),
+                Triple(PlatformFamily.Android, WindowClass.Medium, true),
+                Triple(PlatformFamily.Android, WindowClass.Compact, false),
+                Triple(PlatformFamily.MacOS, WindowClass.Expanded, true),
+            )
+            for ((family, window, expected) in layouts) {
+                val width = when (window) {
+                    WindowClass.Compact -> 432
+                    WindowClass.Medium -> 720
+                    WindowClass.Expanded -> 1040
+                }
+                val scene = ImageComposeScene(width, 800, coroutineContext = Dispatchers.Unconfined) {
+                    PlatformAppTheme(false, false) {
+                        AuthenticatedAppShell(account.presentation, PlatformInfo(family, "Fixture"), window)
+                    }
+                }
+                try {
+                    repeat(4) { scene.render(System.nanoTime()).close() }
+                    assertEquals(expected, scene.semanticsOwners.any { hasLinearProgress(it.unmergedRootSemanticsNode) },
+                        "$family $window")
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test

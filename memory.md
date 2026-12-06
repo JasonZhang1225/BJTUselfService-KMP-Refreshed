@@ -31,6 +31,9 @@
 
 ## 进行中 / 待处理（详见看板）
 
+- **Android 平板首页同步进度条（本地提交，待合入）**：中等和宽窗口首页在同步或恢复会话时复用桌面首页顶栏底部的进度条，覆盖绘制避免把列表往下推。紧凑 Android 首页沿用顶部状态胶囊。
+  - 验证：Java 21 下 `:androidApp:assembleDebug :shared:desktopTest --tests '*AppRuntimeTest*' :windowsApp:compileKotlinWindows :desktopApp:compileKotlin` 成功，49 项通过；新增 Compose 布局回归检查 Android 中等、宽、紧凑窗口和 macOS 宽窗口。未在实际平板验收。
+
 - **首页首屏恢复上次缓存（已验证，待合入）**：静默登录和本地缓存恢复并行；首个首页等待本地缓存汇合后一次显示。教学周从账号已有 `academic_weeks_v1` 的日期范围确定，已过期的旧学期缓存不会给今天标周数，仍由原流程在线校历核验。48 小时截止使用缓存作业（含已启用的校园数据源）、手动作业和完成状态，并按本次启动时间重算；不另存可能过期的提醒数字。
   - 验证：Java 21 下 `:shared:desktopTest --tests '*AppRuntimeTest*' --tests '*CourseScheduleScreenModelTest*' --tests '*Home*'` 330 项全通过，含登录请求一直挂起时逐帧检查首个首页，以及过期学期校历回归；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 和 x86_64 模拟器用 `:androidApp:assembleDebug` 成功。
   - Android 16 平板模拟器用独立样例包实际冷启动：覆盖安装后原进程 5381 消失，重开为 6656；日志确认读的是已存在的 SQLite 数据库，登录故意挂起。截图 `.artifacts/home-cold-cache/android-cold-start.png` 中同时显示「登录中」「第 7 教学周」「48 小时内截止 · 2 项待完成」。模拟器的 `com.android.systemui` 无响应弹窗遮挡交互，未负载采样或测交互延时；手机模拟器在安装最终样例包后断开。

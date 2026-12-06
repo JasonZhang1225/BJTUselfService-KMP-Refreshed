@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
 import team.bjtuss.bjtuselfservice.shared.domain.homework.stableKey
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
@@ -215,7 +216,7 @@ internal fun ShellDestination(
             expanded = expanded,
             refreshable = true,
             isRefreshing = homeSyncInProgress,
-            inlineRefreshProgress = platform.family != PlatformFamily.Android,
+            inlineRefreshProgress = platform.family != PlatformFamily.Android || navigator.windowClass != WindowClass.Compact,
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier,
             // 与成绩/课表一致：同步态并入顶栏右上胶囊，勿只留孤图标。
