@@ -57,11 +57,11 @@ class StorageUsageRenderTest {
         while (model.state.value.storage.scan == null && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertNotNull(model.state.value.storage.scan, "扫描结果应在一帧内可用")
 
-        renderUsage(model, width = 390, height = 1400, expanded = false, path = "build/reports/storage-usage/usage-compact.png")
-        renderUsage(model, width = 1000, height = 1000, expanded = true, path = "build/reports/storage-usage/usage-wide.png")
+        renderUsage(model, width = 390, height = 1400, path = "build/reports/storage-usage/usage-compact.png")
+        renderUsage(model, width = 1000, height = 1000, path = "build/reports/storage-usage/usage-wide.png")
     }
 
-    private fun renderUsage(model: SettingsScreenModel, width: Int, height: Int, expanded: Boolean, path: String) {
+    private fun renderUsage(model: SettingsScreenModel, width: Int, height: Int, path: String) {
         val scene = ImageComposeScene(width, height, Density(1f), coroutineContext = Dispatchers.Unconfined) {
             val state by model.state.collectAsState()
             PlatformAppTheme(false, false, paletteId = state.preferences.paletteId) {
@@ -70,7 +70,7 @@ class StorageUsageRenderTest {
                     LocalBottomBarClearance provides 34.dp,
                 ) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                        StorageUsageScreen(model = model, expanded = expanded, modifier = Modifier.fillMaxSize())
+                        StorageUsageScreen(model = model, modifier = Modifier.fillMaxSize())
                     }
                 }
             }

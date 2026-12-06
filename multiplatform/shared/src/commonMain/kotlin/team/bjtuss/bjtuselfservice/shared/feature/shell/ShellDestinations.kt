@@ -1060,7 +1060,6 @@ internal fun ShellDestination(
         ) {
             team.bjtuss.bjtuselfservice.shared.feature.settings.StorageUsageScreen(
                 model = settingsModel,
-                expanded = expanded,
                 modifier = Modifier.fillMaxSize(),
             )
         }

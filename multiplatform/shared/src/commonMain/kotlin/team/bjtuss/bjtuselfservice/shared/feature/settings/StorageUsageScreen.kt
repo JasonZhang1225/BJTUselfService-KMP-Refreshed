@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -73,7 +74,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 @Composable
 internal fun StorageUsageScreen(
     model: SettingsScreenModel,
-    expanded: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val state by model.state.collectAsState()
@@ -94,7 +94,6 @@ internal fun StorageUsageScreen(
 
     val topClearance = LocalTopBarClearance.current
     val bottomClearance = LocalBottomBarClearance.current
-    val horizontal = if (expanded) 24.dp else 16.dp
     val listState = rememberLazyListState()
     val selectedClearable = scan?.categories.orEmpty()
         .filter { it.category in selected }
@@ -127,7 +126,10 @@ internal fun StorageUsageScreen(
         )
     }
 
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    // 宽屏单列：边距 24.dp、正文最宽 720.dp；窄端 16.dp。按实际可用宽度判断，
+    // 不看壳层传进来的 expanded（宽屏右栏与紧凑页用的是同一份页面）。
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val horizontal = if (maxWidth >= 600.dp) 24.dp else 16.dp
         Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
             TopScrollLazyColumn(
                 state = listState,
