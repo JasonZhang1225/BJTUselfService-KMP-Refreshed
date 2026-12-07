@@ -38,6 +38,13 @@
 
 ## 进行中 / 待处理
 
+- **登录页品牌几何重构（2026-12-07 下午，`t3/login-brand-geometry`，未提交）**：按用户验收稿重做登录页品牌区与背景几何层。
+  - 白色 10 瓣浅波浪饼干徽章（`SoftScallopCookieShape`），`app_mark.png` 按 alpha bbox 裁切（四周留 2px 抗锯齿缓冲）后以徽章宽 0.70 等比绘制，黄线到凹谷约 12% 白边；按压 0.93 + 中弹回弹 + 触觉，点按底托旋转 +30°、前景歪头回弹。
+  - 背景四种 M3 Expressive 形状：`Clover4Leaf`（右上）、`SoftBurst`（右下）、`Pill`（竖屏徽章上方/横屏卡片右下）、`Arch`（竖屏左下/横屏左栏中段）。浅色容器色 0.60–0.68，深色 `primary/secondary/tertiary/surfaceContainerHigh` 0.17–0.22。
+  - 横屏左 45% : 右 55%，登录卡上限 480dp；拱门在 ≥1200dp 放左栏留白，900–1199dp 按比例上移缩小避免压住按钮；胶囊改由卡片右下露出大圆头，窄屏不再只剩一条窄边。
+  - 1.15× 字号起「版本 / 检查更新」改纵向排列，新增 `largeTextVersionActionsStackWithoutHorizontalClipping` 回归；渲染图在 `.artifacts/login-brand-geometry/`（浅/深竖屏、1.5×、960/1280/1440 横屏）。
+  - 验证：`:shared:desktopTest` 1874 项 7 失败（已知 Windows 环境 / 软链接 / 独立列表基线，无新增）；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过。**未验证**：iOS 编译（Windows 主机）。未提交、未开 PR。
+
 - **登录/首页卡片 UI 修复（2026-12-07 下午，原 `t3/fix-login-course-ui` 工作树，已合入 `feat/2.0.4-dev`、分支已删）**：按用户两张 iPhone 截图修的两处 UI，本地提交 **`3c7ab314`**（fix，6 文件：LoginScreen.kt、LoginFieldPlatform.ios.kt、新增 `composeResources/drawable/app_mark.png`、HomeNowCard.kt、HomeScheduleTest.kt、HomeLiveActivityPaperRenderTest.kt），随 fast-forward 进入 `feat/2.0.4-dev`（顶端 `aa7501d1`）：
   1. **iOS 登录页输入框“颜色粘连”**：`LoginFieldPlatform.ios.kt` 的 `UIKitView` 承托层从 `surface` 改 `contentCard`（iOS 互操作层把全透明像素合成黑色，承托层必须与卡片同色；此前浅色主题里露出比纸面深一阶的粉底）。
   2. **登录页饼干加 APP 吉祥物**：新增 `app_mark.png`（从 Android 启动图前景裁出的吉祥物+光线，透明底，PIL 滤掉黄色光线像素用 g-b>60 判据）；`LoginExpressiveMark` 用 `imageResource` 把吉祥物以饼干边长 0.82 居中正画（`dstOffset` 按饼干而非画布中心算）。桌面渲染证据 `.artifacts/login-update-check/`，平板实机浅/深色目视通过。
