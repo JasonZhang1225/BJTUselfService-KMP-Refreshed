@@ -1,26 +1,28 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSpecified
-import androidx.compose.ui.unit.sp
 import kotlinx.datetime.LocalDate
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
@@ -74,11 +76,87 @@ internal fun HomeNowSession.liveActivityTarget(date: LocalDate, category: Course
 }
 
 /**
- * 卡片状态胶囊下方的 Live 按钮：点开菜单可重新开启或关闭这一项的实时活动；课前 10 或 20 分钟（菜单里选）会自动出现。
+ * 首页课程卡右下角的实时活动按钮：一枚 Material 3 Expressive 饼干形纸片，按下有弹簧回弹，
+ * 点开菜单可重新开启或关闭这一项的实时活动；课前 10 或 20 分钟（菜单里选）会自动出现。
  * iOS 为实时活动（灵动岛），Android 16+ 为实时动态（Live Updates）；其余平台不占位置。
+ *
+ * 摆放由调用方决定（`Modifier.align(Alignment.BottomEnd)`），这个按钮自身只是那块纸片。
  */
 @Composable
 internal expect fun LiveActivityButton(target: LiveActivityTarget, modifier: Modifier = Modifier)
+
+/**
+ * 实时活动按钮的「饼干纸片」外观（四端共用）：不开启时是当前色卡里的中性纸片，
+ * 开启后填成课程类别色。只画视觉，不带任何点击或语义——按压缩放由调用方的
+ * `expressivePress` 负责，点击/菜单由各平台的原生实现负责。
+ *
+ * 形状取 `MonetShapeFamily.COOKIE`（MD3 `MaterialShapes.Cookie12Sided`）的静止形，
+ * 与 FlClash 主页「看是/暂停」圆钮同一种“整块纸片 + 中心图形”的构图。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun LiveActivityPaper(
+    active: Boolean,
+    accent: Color,
+    pressed: Boolean,
+    modifier: Modifier = Modifier,
+    paperSize: Dp = LiveActivityPaperSize,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val ink by animateColorAsState(
+        if (active) accent else scheme.onSurfaceVariant,
+        label = "live paper ink",
+    )
+    val fill = if (active) accent else scheme.controlSurface
+    val onFill = if (active) scheme.onPrimary else ink
+    // `MaterialShapes` 的图形是 @Composable getter，路径必须在组合期取一次。
+    val cookie = MaterialShapes.Cookie12Sided.toPath()
+    Canvas(modifier.size(paperSize)) {
+        // `MaterialShapes.*.toPath()` 返回的是 0..1 归一化路径（实测 getBounds() = (0,0,1,1)），
+        // 不是 100×100 设计稿。因此缩放系数就是目标边长本身，并且 pivot 取 Zero（缩放前坐标），
+        // 再靠外层 translate 居中。写错这两处会得到一张空白图。
+        val edge = size.minDimension
+        val grow = if (pressed) 0.92f else 1f
+        translate((size.width - edge) / 2f, (size.height - edge) / 2f) {
+            scale(edge * grow, edge * grow, pivot = Offset.Zero) {
+                drawPath(cookie, fill)
+            }
+        }
+        // 中心图形：进行中画两道竖条（pause），待机画无线波纹（play 位的动作含义）。
+        val graphEdge = edge * 0.40f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        if (active) {
+            val barWidth = graphEdge * 0.26f
+            listOf(-1f, 1f).forEach { side ->
+                val barCx = cx + side * graphEdge * 0.26f
+                drawRoundRect(
+                    color = onFill,
+                    topLeft = Offset(barCx - barWidth / 2f, cy - graphEdge / 2f),
+                    size = Size(barWidth, graphEdge),
+                    cornerRadius = CornerRadius(barWidth / 2f),
+                )
+            }
+        } else {
+            drawRadioWaves(ink, Offset(cx, cy), graphEdge)
+        }
+    }
+}
+
+/** 中心圆点 + 左右各两道弧，对应 SF Symbol `dot.radiowaves.left.and.right`。 */
+private fun DrawScope.drawRadioWaves(tint: Color, center: Offset, edge: Float) {
+    val stroke = Stroke(width = edge * 0.13f, cap = StrokeCap.Round)
+    drawCircle(tint, radius = edge * 0.14f, center = center)
+    listOf(edge * 0.30f, edge * 0.50f).forEach { radius ->
+        val topLeft = Offset(center.x - radius, center.y - radius)
+        val arcSize = Size(radius * 2, radius * 2)
+        drawArc(tint, -42f, 84f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+        drawArc(tint, 138f, 84f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+    }
+}
+
+/** 饼干的视觉边长；触区由调用方的 48.dp 槽位保证（DESIGN §6）。 */
+internal val LiveActivityPaperSize = 52.dp
 
 /**
  * 实时活动要先授权的平台（Android 的通知权限）在首次进入主界面时说明一次用途；
@@ -102,50 +180,4 @@ internal fun LiveActivityPermissionIntroDialog(intro: LiveActivityPermissionIntr
         ),
         onDismissRequest = intro.onLater,
     )
-}
-
-/**
- * Live 胶囊的外观：与卡片上的“下一节/正在上”状态胶囊同高同形，图标为无线电波。
- * 开启时用课程类别色（同“正在上”），未开启时用中性灰（同“下一节”）。按下时整体变淡。
- */
-@Composable
-internal fun LiveActivityChip(
-    active: Boolean,
-    accent: Color,
-    pressed: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val label = MaterialTheme.typography.labelSmall
-    // 与状态胶囊里一行 labelSmall 文字等高，随系统字号一起缩放。
-    val lineHeight = with(LocalDensity.current) {
-        (if (label.lineHeight.isSpecified) label.lineHeight else 16.sp).toDp()
-    }
-    val tint = if (active) accent else scheme.onSurfaceVariant
-    Surface(
-        modifier = modifier.alpha(if (pressed) 0.55f else 1f),
-        shape = RoundedCornerShape(999.dp),
-        color = if (active) accent.copy(alpha = 0.16f) else scheme.controlSurface,
-    ) {
-        Box(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
-            RadioWavesIcon(tint, Modifier.size(width = lineHeight * 1.5f, height = lineHeight))
-        }
-    }
-}
-
-/** 中心圆点 + 左右各两道弧，对应 SF Symbol `dot.radiowaves.left.and.right`。 */
-@Composable
-private fun RadioWavesIcon(tint: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        val h = size.height
-        val center = Offset(size.width / 2f, h / 2f)
-        val stroke = Stroke(width = h * 0.1f, cap = StrokeCap.Round)
-        drawCircle(tint, radius = h * 0.12f, center = center)
-        listOf(h * 0.3f, h * 0.48f).forEach { radius ->
-            val topLeft = Offset(center.x - radius, center.y - radius)
-            val arcSize = Size(radius * 2, radius * 2)
-            drawArc(tint, startAngle = -40f, sweepAngle = 80f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
-            drawArc(tint, startAngle = 140f, sweepAngle = 80f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
-        }
-    }
 }

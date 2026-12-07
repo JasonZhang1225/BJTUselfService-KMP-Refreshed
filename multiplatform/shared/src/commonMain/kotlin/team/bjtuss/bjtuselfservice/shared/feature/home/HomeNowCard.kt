@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,20 +79,39 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
         ) {
             BoxWithConstraints(Modifier.padding(16.dp)) {
                 val countdown = first.countdownLabel(now.hour * 60 + now.minute)
-                val compact = maxWidth / LocalDensity.current.fontScale < 290.dp || countdown.length > 14
+                val compact = maxWidth / LocalDensity.current.fontScale < 290.dp
+                // 倒计时始终排成一行：宽度不够时缩字号，绝不换行（“还剩 1 小时 42 / 分”会很丑）。
+                val countdownMax = MaterialTheme.typography.displaySmallEmphasized.fontSize * 1.35f
+                val countdownMin = MaterialTheme.typography.headlineSmallEmphasized.fontSize
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            countdown,
-                            Modifier.weight(1f),
-                            style = if (compact) MaterialTheme.typography.headlineMediumEmphasized
-                                else MaterialTheme.typography.displaySmallEmphasized,
+                    // 实时活动纸片正好落在锚点卡右下角：与标题行右对齐、占一个 60.dp 槽位，
+                    // 标题文字单独一行排（不再与右上角的状态胶囊挤在同一行）。
+                    Box(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    countdown,
+                                    Modifier.weight(1f),
+                                    style = if (compact) MaterialTheme.typography.headlineMediumEmphasized
+                                        else MaterialTheme.typography.displaySmallEmphasized,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    autoSize = TextAutoSize.StepBased(
+                                        minFontSize = countdownMin,
+                                        maxFontSize = countdownMax,
+                                    ),
+                                )
+                                SessionStatus(first)
+                            }
+                        }
+                        LiveActivityButton(
+                            liveTarget,
+                            Modifier.align(Alignment.BottomEnd).offset(x = 12.dp, y = 12.dp),
                         )
-                        SessionStatus(first)
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -100,7 +121,6 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
                         Text(first.course.scheduleTitle(), style = MaterialTheme.typography.titleLargeEmphasized)
                     }
                     SessionDetails(first, now.date)
-                    LiveActivityButton(liveTarget, Modifier.align(Alignment.End))
                 }
             }
         }

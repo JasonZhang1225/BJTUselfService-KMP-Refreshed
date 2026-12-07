@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -82,8 +83,28 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 
+/** 侧栏右缘分隔线（FlClash `Surface(shape: BorderDirectional(end: Divider...)`）。 */
+internal val SidebarDividerWidth = 0.5.dp
+private val SidebarGutter = 10.dp
+private val SidebarIndicatorInset = 3.dp
+
 internal val SidebarExpandedWidth = 228.dp
 internal val SidebarCollapsedWidth = 74.dp
+
+/**
+ * 折叠态下收起按钮的圆心，**相对于侧栏内容区左缘**（内容区已被 [SidebarGutter] 缩进）。
+ *
+ * 菜单图标在侧栏坐标里的圆心是 37.dp（gutter 10 + 行内左留白 13 + 24.dp 图标框的一半，
+ * 3x 密度下语义框实测 37），扣掉内容区缩进 10.dp 即 27.dp。折叠时收起按钮、菜单图标、
+ * 账号头像三者圆心必须落在同一条竖线上，这是 FlClash 折叠轨的外观。
+ */
+internal val SidebarCollapsedIconCenter = 27.dp
+
+/**
+ * 展开态下收起按钮的圆心：**相对于侧栏内容区左缘**（内容区已被 [SidebarGutter] 缩进）。
+ * 内容宽 = 228 − 2×10 = 208，按钮视觉 40.dp，所以圆心在 208 − 20 = 188。
+ */
+internal val SidebarExpandedToggleCenter = SidebarExpandedWidth - SidebarGutter * 2 - 20.dp
 
 /**
  * 侧栏展开 / 收起的时长，对照 FlClash `plugins/prism_ui/lib/sidebar.dart:29
@@ -91,11 +112,6 @@ internal val SidebarCollapsedWidth = 74.dp
  * 取规格给的 280ms，让主内容区每一次平移都看得见。
  */
 internal const val SidebarResizeMillis = 280
-
-/** 侧栏右缘分隔线（FlClash `Surface(shape: BorderDirectional(end: Divider...)`）。 */
-internal val SidebarDividerWidth = 0.5.dp
-private val SidebarGutter = 10.dp
-private val SidebarIndicatorInset = 3.dp
 
 internal fun sidebarWidth(expanded: Boolean): Dp = if (expanded) SidebarExpandedWidth else SidebarCollapsedWidth
 
@@ -212,17 +228,32 @@ internal fun AppSidebar(
                         softWrap = false,
                         overflow = TextOverflow.Clip,
                     )
-                    ChromeCircleButton(
-                        onClick = { onExpandedChange(!expanded) },
-                        contentDescription = if (expanded) "收起侧栏" else "展开侧栏",
-                        modifier = Modifier.align(Alignment.CenterEnd).offset {
-                            IntOffset(
-                                ((visibleWidthDp() - SidebarExpandedWidth).roundToPx()),
-                                0,
-                            )
+                    // 收起按钮按“当前可见宽度”摆放，而不是展开宽度的右缘 + offset：
+                    // 侧栏用 graphicsLayer.clip 裁到可见宽度，按展开右缘对齐时按钮会整块落在裁切区外
+                    // （实测折叠后语义框为 0×0，等于按钮消失）。展开态贴右缘，折叠态圆心与菜单图标同列。
+                    Layout(
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        content = {
+                            ChromeCircleButton(
+                                onClick = { onExpandedChange(!expanded) },
+                                contentDescription = if (expanded) "收起侧栏" else "展开侧栏",
+                            ) {
+                                SidebarToggleGlyph(Modifier.size(20.dp), colors.onSurfaceVariant)
+                            }
                         },
-                    ) {
-                        SidebarToggleGlyph(Modifier.size(20.dp), colors.onSurfaceVariant)
+                    ) { measurables, constraints ->
+                        val toggle = measurables.single().measure(constraints.copy(minHeight = 0, maxHeight = constraints.maxHeight))
+                        layout(toggle.width, toggle.height) {
+                            val visible = visibleWidthDp()
+                            val expandedCenter = SidebarExpandedToggleCenter
+                            val collapsedCenter = SidebarCollapsedIconCenter
+                            val progress = sidebarExpandProgress(visible)
+                            val center = collapsedCenter + (expandedCenter - collapsedCenter) * progress
+                            // `placeRelative` 的原点就是这个 Layout 的左缘，而它本身已在被 gutter
+                            // 缩进过的内容区里，所以这里直接用内容区坐标，不能再加一次 gutter。
+                            val left = (center.roundToPx() - toggle.width / 2f).toInt()
+                            toggle.placeRelative(left.coerceAtLeast(0), 0)
+                        }
                     }
                 }
                 Box(

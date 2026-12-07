@@ -1,13 +1,14 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -119,6 +120,10 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
         else -> "实时活动，未开启"
     }
     Box(
+        modifier.size(60.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+    Box(
         // 卡片整体可点并合并无障碍信息；这里单独成一个按钮节点。原生菜单对读屏不可达，
         // 读屏双击直接开启或关闭（系统关闭时前往设置），提前时间以自定义操作提供。
         modifier.semantics(mergeDescendants = true) {
@@ -144,7 +149,12 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
             }
         },
     ) {
-        LiveActivityChip(active, Color(0xFF000000 or target.color), pressed, Modifier.fillMaxWidth())
+        LiveActivityPaper(
+            active = active,
+            accent = Color(0xFF000000 or target.color),
+            pressed = pressed,
+            modifier = Modifier.align(Alignment.Center),
+        )
         UIKitView(
             factory = { LiveActivityMenuButton(onPressedChange = { pressed = it }) },
             modifier = Modifier.matchParentSize(),
@@ -154,19 +164,20 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
                 // 默认的协同模式会先扣住触摸约 150ms 判断是否滚动：快速点按弹不出菜单，
                 // 外层卡片还会同时出现按压态。按钮很小，触摸直接交给 UIKit。
                 interactionMode = UIKitInteropInteractionMode.NonCooperative,
-                // 胶囊由 Compose 画（与状态胶囊同主题、同字号缩放），原生按钮透明叠在上面只负责弹菜单。
+                // 饼干纸片由 Compose 画（随色卡与课程类别变色），原生按钮透明叠在上面只负责弹菜单。
                 placedAsOverlay = true,
                 isNativeAccessibilityEnabled = false,
             ),
         )
     }
+    }
 }
 
-/** 透明的原生按钮：原生 UIMenu 必须挂在真正的 UIButton 上；按下状态回传给 Compose 胶囊。 */
+/** 透明的原生按钮：原生 UIMenu 必须挂在真正的 UIButton 上；按下状态回传给 Compose 纸片。 */
 @OptIn(ExperimentalForeignApi::class)
 private class LiveActivityMenuButton(
     var onPressedChange: (Boolean) -> Unit,
-) : UIButton(frame = CGRectMake(0.0, 0.0, 44.0, 22.0)) {
+) : UIButton(frame = CGRectMake(0.0, 0.0, 60.0, 60.0)) {
     init {
         showsMenuAsPrimaryAction = true
         backgroundColor = UIColor.clearColor

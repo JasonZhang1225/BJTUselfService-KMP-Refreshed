@@ -30,11 +30,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -250,7 +252,17 @@ internal fun Modifier.expressivePress(
             // 在绘制期现算 outline，避免动态 Shape（如侧栏收起胶囊）在缓存中残留展开期宽度、焦点框伸出侧栏。
             val outline = shape.createOutline(size, layoutDirection, this)
             if (amount > 0f) drawOutline(outline, ink.copy(alpha = amount))
-            if (showFocus) drawOutline(outline, focusColor, style = Stroke(width = 2.dp.toPx()))
+            if (showFocus) {
+                // 焦点描边往内收：原来沿 outline 中心线画 2.dp，外半侧会跑到行外，
+                // 被侧栏 / 列表的 clip 切掉一条边（侧栏第一个图标的顶边就被裁过）。
+                // 改成向内缩 1.dp 再画，整条描边都落在形状内部，任何 clip 下都完整。
+                val focusStroke = 2.dp.toPx()
+                val focusOutline = shape
+                    .createOutline(Size(size.width - focusStroke, size.height - focusStroke), layoutDirection, this)
+                translate(focusStroke / 2f, focusStroke / 2f) {
+                    drawOutline(focusOutline, focusColor, style = Stroke(width = focusStroke))
+                }
+            }
         }
     }
 }
