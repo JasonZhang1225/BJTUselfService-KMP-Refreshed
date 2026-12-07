@@ -119,57 +119,58 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
         active -> "实时活动，已开启"
         else -> "实时活动，未开启"
     }
+    // 60.dp 槽位：饼干视觉 52.dp，四周留出余量，点按区域仍 ≥48.dp（DESIGN §6）。
     Box(
         modifier.size(60.dp),
         contentAlignment = Alignment.Center,
     ) {
-    Box(
-        // 卡片整体可点并合并无障碍信息；这里单独成一个按钮节点。原生菜单对读屏不可达，
-        // 读屏双击直接开启或关闭（系统关闭时前往设置），提前时间以自定义操作提供。
-        modifier.semantics(mergeDescendants = true) {
-            role = Role.Button
-            contentDescription = description
-            if (!status.enabled) {
-                onClick(label = "前往设置开启") {
-                    openLiveActivitySettings()
-                    true
-                }
-            } else {
-                onClick(label = if (active) "关闭" else "开启") {
-                    sendLiveActivityCommand(if (active) "stop" else "start", target)
-                    true
-                }
-                customActions = LEAD_MINUTE_OPTIONS.map { minutes ->
-                    val selected = if (minutes == status.leadMinutes) "，已选中" else ""
-                    CustomAccessibilityAction(leadTitle(target, minutes) + selected) {
-                        chooseLeadMinutes(minutes, target, active)
+        Box(
+            // 纸片本身挂无障碍与读屏动作；原生菜单对读屏不可达，所以读屏双击直接开关，
+            // 提前时间以自定义操作提供。
+            Modifier.matchParentSize().semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = description
+                if (!status.enabled) {
+                    onClick(label = "前往设置开启") {
+                        openLiveActivitySettings()
                         true
                     }
+                } else {
+                    onClick(label = if (active) "关闭" else "开启") {
+                        sendLiveActivityCommand(if (active) "stop" else "start", target)
+                        true
+                    }
+                    customActions = LEAD_MINUTE_OPTIONS.map { minutes ->
+                        val selected = if (minutes == status.leadMinutes) "，已选中" else ""
+                        CustomAccessibilityAction(leadTitle(target, minutes) + selected) {
+                            chooseLeadMinutes(minutes, target, active)
+                            true
+                        }
+                    }
                 }
-            }
-        },
-    ) {
-        LiveActivityPaper(
-            active = active,
-            accent = Color(0xFF000000 or target.color),
-            pressed = pressed,
-            modifier = Modifier.align(Alignment.Center),
-        )
-        UIKitView(
-            factory = { LiveActivityMenuButton(onPressedChange = { pressed = it }) },
-            modifier = Modifier.matchParentSize(),
-            update = { view -> view.menu = buildMenu(target, active, status) },
-            onRelease = { view -> view.onPressedChange = {} },
-            properties = UIKitInteropProperties(
-                // 默认的协同模式会先扣住触摸约 150ms 判断是否滚动：快速点按弹不出菜单，
-                // 外层卡片还会同时出现按压态。按钮很小，触摸直接交给 UIKit。
-                interactionMode = UIKitInteropInteractionMode.NonCooperative,
-                // 饼干纸片由 Compose 画（随色卡与课程类别变色），原生按钮透明叠在上面只负责弹菜单。
-                placedAsOverlay = true,
-                isNativeAccessibilityEnabled = false,
-            ),
-        )
-    }
+            },
+        ) {
+            LiveActivityPaper(
+                active = active,
+                accent = Color(0xFF000000 or target.color),
+                pressed = pressed,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            UIKitView(
+                factory = { LiveActivityMenuButton(onPressedChange = { pressed = it }) },
+                modifier = Modifier.matchParentSize(),
+                update = { view -> view.menu = buildMenu(target, active, status) },
+                onRelease = { view -> view.onPressedChange = {} },
+                properties = UIKitInteropProperties(
+                    // 默认的协同模式会先扣住触摸约 150ms 判断是否滚动：快速点按弹不出菜单，
+                    // 外层卡片还会同时出现按压态。按钮很小，触摸直接交给 UIKit。
+                    interactionMode = UIKitInteropInteractionMode.NonCooperative,
+                    // 饼干纸片由 Compose 画（随色卡与课程类别变色），原生按钮透明叠在上面只负责弹菜单。
+                    placedAsOverlay = true,
+                    isNativeAccessibilityEnabled = false,
+                ),
+            )
+        }
     }
 }
 
