@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-07）
 >
-> - **工作树（t3，分支 `t3/fix-login-course-ui`）**：登录页 iOS 输入框粘连修复 + 饼干吉祥物、首页实时活动卡层级精简——详见「进行中」第一条；已本地提交 `3c7ab314`（fix）+ docs 提交（memory），**未推送**，是否开 PR 待用户定。
+> - **工作树清理（2026-12-07 下午）**：4 个 `t3/*` 工作树分支已全部合入 `feat/2.0.4-dev`，工作树与分支均已删除（另清掉一个非 git 空残留目录 `t3-6b0b1d74`）。`t3/fix-login-course-ui`（`aa7501d1`）fast-forward 合入；另三条分支的代码此前已 cherry-pick 合入，本次真合并只记录历史，冲突一律取本分支版本（memory 收束决定 + 本分支较新迭代），合并后代码树与 `aa7501d1` 完全一致（`git diff aa7501d1 HEAD` 为空），无需重验。Windows 删工作树时开启了 `git config core.longpaths=true`（本机仓库配置）。`feat/2.0.4-dev` 仍未推送。
 > - **arm64 release APK 已重打（2026-12-07 14:23）**：`BJTUSelfService-KMP-2.0.4-Alpha-build49-arm64-v8a.apk`（7.4 MB，versionCode 49，签名 v2 指纹 `5D0DABC3…66C773` 与正式上传密钥一致）已覆盖 `C:\Users\zjg\Downloads` 同名文件并更新 `.artifacts/release-2.0.4/SHA256SUMS.txt`（APK 行改为 `52c8b2c9…fcff2`，注明含本轮修复）。**注意**：MSI/DMG/IPA 仍是 10:57–01:2x 的旧构建，不含本轮 commonMain 改动；需要时须重打（IPA/DMG 依赖 Mac）。
 > - **当前分支**：`feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。2.0.4 开发收口：**唯一未完成项是 Wave 6 课程回放播放器的多平台验证**，其余（Wave A–E、FlClash 玻璃、Wave 5 外观配色、Wave 6 存储占用、Wave 7 手动作业）均**基本完成**。
 > - **本轮 UI 微调（2026-12-07 上午，用户逐张截图反馈，纯前端不改功能）**，提交 `9928f7e2` / `02f36e62` / `4b3d07f4`：
@@ -38,7 +38,7 @@
 
 ## 进行中 / 待处理
 
-- **工作树分支 `t3/fix-login-course-ui`（2026-12-07 下午）**：按用户两张 iPhone 截图修的两处 UI，已本地提交 **`3c7ab314`**（fix，6 文件：LoginScreen.kt、LoginFieldPlatform.ios.kt、新增 `composeResources/drawable/app_mark.png`、HomeNowCard.kt、HomeScheduleTest.kt、HomeLiveActivityPaperRenderTest.kt），未推送：
+- **登录/首页卡片 UI 修复（2026-12-07 下午，原 `t3/fix-login-course-ui` 工作树，已合入 `feat/2.0.4-dev`、分支已删）**：按用户两张 iPhone 截图修的两处 UI，本地提交 **`3c7ab314`**（fix，6 文件：LoginScreen.kt、LoginFieldPlatform.ios.kt、新增 `composeResources/drawable/app_mark.png`、HomeNowCard.kt、HomeScheduleTest.kt、HomeLiveActivityPaperRenderTest.kt），随 fast-forward 进入 `feat/2.0.4-dev`（顶端 `aa7501d1`）：
   1. **iOS 登录页输入框“颜色粘连”**：`LoginFieldPlatform.ios.kt` 的 `UIKitView` 承托层从 `surface` 改 `contentCard`（iOS 互操作层把全透明像素合成黑色，承托层必须与卡片同色；此前浅色主题里露出比纸面深一阶的粉底）。
   2. **登录页饼干加 APP 吉祥物**：新增 `app_mark.png`（从 Android 启动图前景裁出的吉祥物+光线，透明底，PIL 滤掉黄色光线像素用 g-b>60 判据）；`LoginExpressiveMark` 用 `imageResource` 把吉祥物以饼干边长 0.82 居中正画（`dstOffset` 按饼干而非画布中心算）。桌面渲染证据 `.artifacts/login-update-check/`，平板实机浅/深色目视通过。
   3. **首页实时活动卡层级**：`HomeNowCard.kt` 详情合并为「教室 · 教师 · 时间」一行 `bodySmall` 小字（`LocalContentColor` 0.75 透明度），倒计时大字→课名→详情小字三级；新增 `briefCoursePlace` 只留教室段（占位“-”回退上一段，全占位则空）。渲染回归 `HomeLiveActivityPaperRenderTest.detailsCollapseToRoomOnlySmallerLine`；平板实机显示 `YF108 · 常亚坤 · 06:10–08:00`。
