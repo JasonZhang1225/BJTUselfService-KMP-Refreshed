@@ -12,6 +12,7 @@ import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolSessionRecovery
 import team.bjtuss.bjtuselfservice.shared.auth.SessionProbeResult
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
+import team.bjtuss.bjtuselfservice.shared.auth.isEntryConnectivityFailure
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.SyncSource
@@ -109,6 +110,10 @@ class AppDataGraph(
     private val onCleanup: (suspend (team.bjtuss.bjtuselfservice.shared.cleanup.CleanupOperation) -> team.bjtuss.bjtuselfservice.shared.cleanup.CleanupReport)? = null,
     private val playbackRecovery: team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess? = null,
     initialAutomaticUpdateChecked: Boolean = false,
+    /** 会话探测/恢复成功时通知宿主退出离线态；构造时账号会话可能还没创建。 */
+    private val onSessionRecovered: () -> Unit = {},
+    /** 恢复时学校明确拒绝凭据/要求验证码，通知宿主转入待登录态。 */
+    private val onSessionLoginRequired: () -> Unit = {},
 ) {
     private val appCacheStore = cacheStore
     internal val cleanupCache get() = appCacheStore
@@ -400,8 +405,21 @@ class AppDataGraph(
             ),
         ),
         scope = refreshScope,
-        reauthenticate = sessionRecovery::attempt,
-        probeSession = { loginProtocol.checkSession() is SessionProbeResult.Active },
+        reauthenticate = {
+            val recovered = sessionRecovery.attempt()
+            if (recovered) {
+                onSessionRecovered()
+            } else {
+                val failure = sessionRecovery.lastFailure
+                if (failure != null && !failure.isEntryConnectivityFailure) onSessionLoginRequired()
+            }
+            recovered
+        },
+        probeSession = {
+            val active = loginProtocol.checkSession() is SessionProbeResult.Active
+            if (active) onSessionRecovered()
+            active
+        },
         nowEpochSeconds = nowEpochSeconds,
     )
 

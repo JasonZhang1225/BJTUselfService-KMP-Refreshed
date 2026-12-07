@@ -1,5 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
+
 /** 首页同步详情中单个数据源的状态；只描述状态，不携带账号或响应内容。 */
 internal enum class HomeSyncItemState {
     WAITING,
@@ -27,9 +29,19 @@ internal fun homeSyncDialogTitle(
     isLoggingIn: Boolean,
     isSyncing: Boolean,
     hasFailures: Boolean,
+    entryMode: EntryMode = EntryMode.ONLINE,
 ): String = when {
     isLoggingIn -> "登录中"
     isSyncing -> "同步中"
+    entryMode == EntryMode.OFFLINE -> "离线模式"
+    entryMode == EntryMode.LOGIN_REQUIRED -> "需要重新登录"
     hasFailures -> "同步失败"
     else -> "同步状态"
+}
+
+/** 离线/待登录时顶栏同步胶囊的唯一文案；在线返回 null，继续走原有同步状态。 */
+internal fun entryModeStatusText(entryMode: EntryMode): String? = when (entryMode) {
+    EntryMode.ONLINE -> null
+    EntryMode.OFFLINE -> "离线模式"
+    EntryMode.LOGIN_REQUIRED -> "需要重新登录"
 }

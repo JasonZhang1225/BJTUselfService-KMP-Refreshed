@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -720,6 +721,8 @@ internal fun HomeSyncDetailsDialog(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     onEnterCaptcha: (() -> Unit)? = null,
+    /** 仅 LOGIN_REQUIRED：在详情底部提供明确的“前往登录页”出口。 */
+    onOpenLogin: (() -> Unit)? = null,
 ) {
     AppleSheet(
         onDismissRequest = onDismiss,
@@ -741,6 +744,14 @@ internal fun HomeSyncDetailsDialog(
                         modifier = Modifier.padding(start = 36.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.accessibleAlpha(0.7f),
                     )
+                }
+            }
+            if (onOpenLogin != null) {
+                OutlinedButton(
+                    onClick = onOpenLogin,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                ) {
+                    Text("前往登录页")
                 }
             }
         }

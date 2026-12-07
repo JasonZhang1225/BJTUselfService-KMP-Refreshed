@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.presentation
 
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.loginMessage
 
@@ -41,14 +42,21 @@ internal fun buildHomeSyncItems(
     physicsDemoBusy: Boolean = false,
     physicsDemoFailed: Boolean = false,
     physicsDemoReady: Boolean = false,
+    entryMode: EntryMode = EntryMode.ONLINE,
 ): List<HomeSyncItem> = buildList {
+    val entryFailed = entryMode != EntryMode.ONLINE
     add(
         homeSyncItem(
             title = "统一身份认证",
             busy = isLoggingIn,
-            failed = false,
-            ready = !isLoggingIn,
+            failed = entryFailed && !isLoggingIn,
+            ready = !isLoggingIn && !entryFailed,
             busyDetail = "正在检查登录状态",
+            failureDetail = when (entryMode) {
+                EntryMode.OFFLINE -> "无法连接 MIS，正在显示本地缓存"
+                EntryMode.LOGIN_REQUIRED -> "登录已失效，需要重新登录"
+                EntryMode.ONLINE -> "本轮同步失败"
+            },
         ),
     )
     add(
@@ -199,6 +207,7 @@ internal fun composeHomeSyncItems(input: PresentationInputs): List<HomeSyncItem>
                 phyVlabState.courses.isNotEmpty() || phyVlabState.agendaEvents.isNotEmpty()),
         phyVlabRequiresCaptcha = phyVlabState.captchaRequired,
         phyVlabFailureMessage = phyVlabState.loginMessage,
+        entryMode = input.entryMode,
     )
 
 }

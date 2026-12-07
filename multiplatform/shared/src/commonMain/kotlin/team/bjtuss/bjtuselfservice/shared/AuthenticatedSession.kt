@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeChangeFeedRepository
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyScreenModel
@@ -91,6 +92,16 @@ class AuthenticatedSession(
 ) {
     internal var manualAssignmentModel: team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel? = null
     internal val entryLoginState = MutableStateFlow(entryLoggingIn)
+    /**
+     * 静默入场的连接/鉴权状态。由登录页在自动登录失败后更新；
+     * 启动网络同步、顶栏状态与离线重连都以它为准。
+     */
+    internal val entryModeState = MutableStateFlow(EntryMode.ONLINE)
+    var entryMode: EntryMode
+        get() = entryModeState.value
+        internal set(value) { entryModeState.value = value }
+    /** 宿主壳层请求回到登录页（离线态同步详情里的“前往登录页”）。 */
+    internal var returnToLogin: (() -> Unit)? = null
     internal val pageStateModel: team.bjtuss.bjtuselfservice.shared.feature.presentation.AccountPageStateModel? by lazy {
         accountWork?.let { createPageStateModel(it.scope(kotlinx.coroutines.Dispatchers.Default)) }
     }
@@ -105,6 +116,7 @@ class AuthenticatedSession(
                 physicsLab = physicsLabModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabState()),
                 physicsDemo = physicsDemoModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoState()),
                 entryLoggingIn = entryLoginState,
+                entryMode = entryModeState,
                 recoveryInProgress = refreshCoordinator?.recoveryInProgress ?: MutableStateFlow(false),
                 manualAssignments = manualAssignmentModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentUiState()),
             ), scope, accountWork,

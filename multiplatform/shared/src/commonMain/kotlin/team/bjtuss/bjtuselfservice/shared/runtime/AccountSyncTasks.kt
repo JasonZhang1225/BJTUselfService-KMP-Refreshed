@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSyncFailure
 import team.bjtuss.bjtuselfservice.shared.data.exam.ExamScheduleSyncFailure
 import team.bjtuss.bjtuselfservice.shared.data.grade.GradeSyncFailure
@@ -38,8 +39,13 @@ internal class AccountSyncTasks(
     private val citelEnabled get() = settingsModel.state.value.preferences.isCitelEnabled
     private val phyVlabEnabled get() = settingsModel.state.value.preferences.isPhyVlabEnabled
     private val entryLoggingIn get() = login.value
+    /** 只有在线入场才允许启动首轮网络同步；离线/待登录只读缓存。 */
+    private val entryOnline get() = !entryLoggingIn && session.entryMode == EntryMode.ONLINE
+    /** 离线态允许前台/恢复时静默重连；明确需要重新登录时不再自动提交密码。 */
+    private val entryAutoRetryAllowed
+        get() = !entryLoggingIn && session.entryMode != EntryMode.LOGIN_REQUIRED
     private var started = false
-    private val mutableHomeCacheReady = MutableStateFlow(!entryLoggingIn)
+    private val mutableHomeCacheReady = MutableStateFlow(false)
     val homeCacheReady = mutableHomeCacheReady.asStateFlow()
 
     /** Idempotent across root reconstruction and native page creation. */
@@ -47,14 +53,15 @@ internal class AccountSyncTasks(
         if (started) return
         started = true
         startObservers()
-        if (homeCacheReady.value) {
-            onHomeCacheReady()
-        } else {
+        if (!homeCacheReady.value) {
             observe {
                 restoreHomeCache()
                 mutableHomeCacheReady.value = true
                 onHomeCacheReady()
             }
+        } else {
+            // 恢复已由其它入口完成时只启动发布器，避免重复恢复。
+            scope.launch { onHomeCacheReady() }
         }
     }
 
@@ -62,6 +69,8 @@ internal class AccountSyncTasks(
         // 只读本账号的缓存。在首个首页快照装好之前，自动同步和页面宿主都不会访问这些模型。
         val loaders = listOf<suspend () -> Unit>(
             { session.courseScheduleModel.initialize(refreshFromNetwork = false) },
+            // 课程性质（必修/限选/任选…）由成绩模型承载；不在这里恢复，课表首帧会全部变灰。
+            { session.gradeModel.initialize(refreshFromNetwork = false) },
             { session.homeworkModel.initialize(refreshFromNetwork = false) },
             { session.examScheduleModel.initialize(refreshFromNetwork = false) },
             { session.homeModel.initialize(refreshFromNetwork = false) },
@@ -107,14 +116,14 @@ internal class AccountSyncTasks(
         }
         observe {
             session.appForegroundGeneration.collect { generation ->
-                if (homeCacheReady.value && !session.entryLoggingIn && session.claimAppForegroundRefresh(generation)) {
+                if (homeCacheReady.value && entryAutoRetryAllowed && session.claimAppForegroundRefresh(generation)) {
                     refresher.refreshGlobal(false)
                 }
             }
         }
         observe {
             session.appIdleClickGeneration.collect { generation ->
-                if (homeCacheReady.value && !session.entryLoggingIn && session.claimAppIdleClickRefresh(generation)) {
+                if (homeCacheReady.value && entryAutoRetryAllowed && session.claimAppIdleClickRefresh(generation)) {
                     refresher.refreshGlobal(true)
                 }
             }
@@ -123,7 +132,7 @@ internal class AccountSyncTasks(
         // 回到前台时，教学周仍未确认就补拉校历；已确认过期的当前页再自动重试一次。
         observe {
             session.appResumeGeneration.collect { generation ->
-                if (!session.claimAppResume(generation) || session.entryLoggingIn || !homeCacheReady.value) return@collect
+                if (!session.claimAppResume(generation) || !entryAutoRetryAllowed || !homeCacheReady.value) return@collect
                 if (!courseScheduleModel.state.value.weekResolved) {
                     courseScheduleModel.ensureCalendarLoaded()
                 }
@@ -227,13 +236,27 @@ internal class AccountSyncTasks(
             }
         }
 
-        // 登录未完成（静默自动登录中）不触发任何网络自动同步。
+        // 离线/待登录恢复为在线后，补齐一轮首轮数据；协调器会复用仍在途的同源刷新。
+        observe {
+            var previous = session.entryMode
+            session.entryModeState.collect { mode ->
+                val reconnected = previous != EntryMode.ONLINE && mode == EntryMode.ONLINE
+                previous = mode
+                if (reconnected && homeCacheReady.value && !session.entryLoggingIn) {
+                    // 离线期间跳过了可选的校园网来源初始化；先补齐本地缓存，再跑一轮全局刷新。
+                    restoreHomeCache()
+                    refresher.refreshGlobal(false)
+                }
+            }
+        }
+
+        // 登录未完成（静默自动登录中）或离线态不触发任何网络自动同步。
         observeAfterHomeCache(login) {
-            if (entryLoggingIn) return@observeAfterHomeCache
+            if (!entryOnline) return@observeAfterHomeCache
             SyncTiming.measure("startup.home-status") { session.homeModel.initialize() }
         }
         observeAfterHomeCache(login) {
-            if (entryLoggingIn) return@observeAfterHomeCache
+            if (!entryOnline) return@observeAfterHomeCache
             val sessionRefresh = SessionRefreshCoordinator(
                 reauthenticate = session.reauthenticateSession,
                 probeSession = session.probeSession,
@@ -249,7 +272,7 @@ internal class AccountSyncTasks(
             }
         }
         observeAfterHomeCache(login) {
-            if (entryLoggingIn) return@observeAfterHomeCache
+            if (!entryOnline) return@observeAfterHomeCache
             val sessionRefresh = SessionRefreshCoordinator(
                 reauthenticate = session.reauthenticateSession,
                 probeSession = session.probeSession,
@@ -290,7 +313,7 @@ internal class AccountSyncTasks(
 
         // 首页「新邮件」徽标：登录完成后探测一次收件箱实际未读数。
         observeAfterHomeCache(login) {
-            if (entryLoggingIn) return@observeAfterHomeCache
+            if (!entryOnline) return@observeAfterHomeCache
             SyncTiming.measure("startup.mail-unread") { mailboxModel.refreshUnreadInboxCount() }
         }
 
@@ -299,14 +322,14 @@ internal class AccountSyncTasks(
             val model = session.citelModel ?: return@observeAfterHomeCache
             model.setEnabled(citelEnabled)
             if (citelEnabled && !model.state.value.configured) settingsModel.setCitelEnabled(false)
-            if (citelEnabled && !entryLoggingIn) {
+            if (citelEnabled && entryOnline) {
                 SyncTiming.measure("startup.citel") { model.refreshForAppEntry(0) }
             }
         }
         observeAfterHomeCache(login) {
             val demo = session.physicsDemoModel ?: return@observeAfterHomeCache
             demo.initialize()
-            if (!entryLoggingIn) {
+            if (entryOnline) {
                 SyncTiming.measure("startup.physics-demo") { demo.refresh(onlyIfUnsynced = true) }
             }
         }
@@ -314,29 +337,26 @@ internal class AccountSyncTasks(
             val labModel = session.physicsLabModel ?: return@observeAfterHomeCache
             labModel.setEnabled(physicsLabEnabled)
             if (physicsLabEnabled && !labModel.state.value.configured) settingsModel.setPhysicsLabEnabled(false)
-            if (physicsLabEnabled && !entryLoggingIn) {
+            if (physicsLabEnabled && entryOnline) {
                 SyncTiming.measure("startup.physics-lab") { labModel.refresh() }
             }
         }
 
         // 图书馆：登录后静默同步一次，用于首页借阅到期提醒；原生二级页宿主不重复同步。
         observeAfterHomeCache(login) {
-            if (entryLoggingIn) return@observeAfterHomeCache
+            if (!entryOnline) return@observeAfterHomeCache
             SyncTiming.measure("startup.library") { session.libraryModel.refreshIfNeeded() }
         }
 
         observeAfterHomeCache(login, phyVlab) {
-            if (
-                entryLoggingIn ||
-                !phyVlabEnabled
-            ) return@observeAfterHomeCache
+            if (!entryOnline || !phyVlabEnabled) return@observeAfterHomeCache
             phyVlabModel?.initialize(refreshFromNetwork = false)
             SyncTiming.measure("startup.physical-online") { phyVlabModel?.refresh() }
         }
 
 
         observeAfterHomeCache(login) {
-            if (entryLoggingIn) return@observeAfterHomeCache
+            if (!entryOnline) return@observeAfterHomeCache
             settingsModel.checkForUpdate(silentOnMiss = true)
         }
     }

@@ -88,6 +88,26 @@ class TrainingProgramRemoteDataSourceTest {
     }
 
     @Test
+    fun detailPageWithNoRecognizableCoursesFailsAsMalformed() {
+        val error = assertFailsWith<GradeRemoteException> {
+            runBlocking {
+                SchoolTrainingProgramRemoteDataSource(
+                    QueueTransport(
+                        mutableListOf(
+                            response("""<a href="stuview/6449/">主修</a>"""),
+                            // 表头存在但没有一行可识别课程：结构可能改版，不能拿空映射覆盖旧类别。
+                            response(programTable()),
+                        ),
+                    ),
+                    requestDelayMillis = 0,
+                ).fetchCourseTypes()
+            }
+        }
+
+        assertEquals(GradeRemoteFailure.MALFORMED_RESPONSE, error.reason)
+    }
+
+    @Test
     fun redirectAwayFromAcademicSystemFailsAsExpiredSession() {
         val error = assertFailsWith<GradeRemoteException> {
             runBlocking {

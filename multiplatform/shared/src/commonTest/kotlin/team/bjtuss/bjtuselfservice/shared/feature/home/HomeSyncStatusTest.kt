@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.feature.home
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.feature.presentation.buildHomeSyncItems
 
 class HomeSyncStatusTest {
@@ -38,6 +39,48 @@ class HomeSyncStatusTest {
         val start = titles.indexOf("物理实验")
         assertEquals(physics, titles.subList(start, start + 3))
         assertTrue(items.filter { it.title in physics }.all { "需要校园网" in it.detail })
+    }
+
+    @Test
+    fun offlineEntryShowsAuthFailureAndDialogTitle() {
+        val items = buildHomeSyncItems(
+            isLoggingIn = false, homeBusy = false, homeFailed = false, homeReady = true,
+            gradeBusy = false, gradeFailed = false, gradeReady = true,
+            homeworkBusy = false, homeworkFailed = false, homeworkReady = true,
+            examBusy = false, examFailed = false, examReady = true,
+            courseBusy = false, courseFailed = false, courseReady = true,
+            phyVlabEnabled = false, phyVlabBusy = false, phyVlabFailed = false, phyVlabReady = false,
+            entryMode = EntryMode.OFFLINE,
+        )
+
+        val auth = items.single { it.title == "统一身份认证" }
+        assertEquals(HomeSyncItemState.FAILED, auth.state)
+        assertEquals("无法连接 MIS，正在显示本地缓存", auth.detail)
+        assertEquals(
+            "离线模式",
+            homeSyncDialogTitle(isLoggingIn = false, isSyncing = false, hasFailures = true, entryMode = EntryMode.OFFLINE),
+        )
+    }
+
+    @Test
+    fun loginRequiredEntryAsksForManualLogin() {
+        val items = buildHomeSyncItems(
+            isLoggingIn = false, homeBusy = false, homeFailed = false, homeReady = true,
+            gradeBusy = false, gradeFailed = false, gradeReady = true,
+            homeworkBusy = false, homeworkFailed = false, homeworkReady = true,
+            examBusy = false, examFailed = false, examReady = true,
+            courseBusy = false, courseFailed = false, courseReady = true,
+            phyVlabEnabled = false, phyVlabBusy = false, phyVlabFailed = false, phyVlabReady = false,
+            entryMode = EntryMode.LOGIN_REQUIRED,
+        )
+
+        val auth = items.single { it.title == "统一身份认证" }
+        assertEquals(HomeSyncItemState.FAILED, auth.state)
+        assertEquals("登录已失效，需要重新登录", auth.detail)
+        assertEquals(
+            "需要重新登录",
+            homeSyncDialogTitle(isLoggingIn = false, isSyncing = false, hasFailures = true, entryMode = EntryMode.LOGIN_REQUIRED),
+        )
     }
 
     @Test

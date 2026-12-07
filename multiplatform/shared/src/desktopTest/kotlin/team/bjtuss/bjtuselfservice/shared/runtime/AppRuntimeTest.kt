@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlin.test.Test
@@ -50,6 +51,8 @@ import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
+import team.bjtuss.bjtuselfservice.shared.auth.MIS_HOME_FIXTURE
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.auth.UnavailableCaptchaRecognizer
@@ -59,6 +62,7 @@ import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.calendar.UnavailableSystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.data.courseware.HlsRecordingDownloader
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
@@ -1075,6 +1079,83 @@ class AppRuntimeTest {
         runtime.endAccount(account)
         account.graph.stopAndJoin()
         assertEquals(calls, cancelled)
+    } }
+
+    @Test
+    fun offlineColdStartRestoresCachedCoursesAndCourseTypesBeforeHomeIsReady() = withFixture { runBlocking {
+        cache.replaceCourseSnapshot("fixture-a", listOf(Course(
+            courseId = "C312009B",
+            courseName = "高级英语视听说",
+            courseTeacher = "教师",
+            courseLocationIndex = 0,
+            courseTime = "第1周",
+            coursePlace = "教室",
+            isCurrentSemester = true,
+        )), currentWeek = 1)
+        cache.replaceProgramCourseTypes("fixture-a", mapOf("C312009B" to "必修"))
+
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 静默入场还没有登录成功；课表与课程性质必须已经从缓存恢复，且不能访问网络。
+        assertTrue(session.entryLoggingIn)
+        assertEquals(
+            mapOf("C312009B" to CourseType.REQUIRED),
+            session.gradeModel.state.value.courseTypesByCode,
+        )
+        assertEquals("C312009B", session.courseScheduleModel.state.value.courses.single().courseId)
+        val presentation = session.pageStateModel!!.state.value
+        assertEquals(
+            mapOf("C312009B" to CourseType.REQUIRED),
+            presentation.inputs.gradeState.courseTypesByCode,
+        )
+        assertEquals(0, networkCalls)
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun offlineEntrySkipsStartupNetworkAndReconnectingOnlineStartsCatchUpRefresh() = withFixture { runBlocking {
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 模拟自动登录失败后的离线入场：先写 EntryMode，再放开 entryLoggingIn。
+        session.entryMode = EntryMode.OFFLINE
+        session.entryLoggingIn = false
+        delay(500)
+        assertEquals(0, networkCalls)
+
+        // 恢复在线（手动/前台恢复里 probe 成功后）应触发一轮补齐刷新。
+        session.entryMode = EntryMode.ONLINE
+        withTimeout(5000) { while (networkCalls == 0) delay(10) }
+        assertTrue(networkCalls > 0)
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun successfulSessionProbeLeavesOfflineMode() = withFixture { runBlocking {
+        requestHandler = {
+            SchoolHttpResponse(
+                statusCode = 200,
+                finalUrl = "https://mis.bjtu.edu.cn/home/",
+                body = MIS_HOME_FIXTURE.encodeToByteArray(),
+            )
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+        session.entryMode = EntryMode.OFFLINE
+
+        assertTrue(requireNotNull(session.probeSession).invoke())
+        assertEquals(EntryMode.ONLINE, session.entryMode)
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
     } }
 
     @OptIn(ExperimentalComposeUiApi::class)
