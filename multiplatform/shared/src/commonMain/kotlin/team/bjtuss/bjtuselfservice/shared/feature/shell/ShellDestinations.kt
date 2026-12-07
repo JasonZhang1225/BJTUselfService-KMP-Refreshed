@@ -282,7 +282,8 @@ internal fun ShellDestination(
                     phyVlabEvents = homeAgendaEvents,
                     reminderAssignments = aggregatedAssignments,
                     manualAssignments = data.manualAssignmentState.items,
-                    onOpenManual = { navigateToSection(if (data.settingsState.preferences.aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.HOMEWORK) },
+                    // 与学校作业一致：点首页那条手动作业直接进入它自己的二级详情页。
+                    onOpenManual = { manual -> openManualDetail(manual.id) },
                     currentWeek = courseState.currentWeek,
                     academicWeeks = courseState.homeAcademicWeeks,
                     // 已有带日期的本学期校历缓存时，先用它展示；后台仍会确认。

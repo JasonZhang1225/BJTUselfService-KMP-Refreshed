@@ -154,6 +154,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.matchHomeworkChange
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeStatus
 import team.bjtuss.bjtuselfservice.shared.domain.home.buildHomeAgenda
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.stableKey
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEventKind
@@ -201,9 +202,9 @@ fun HomeWorkspace(
     /** 未经作业页筛选的来源数据，仅用于把截止提醒关联到本地完成标记。 */
     reminderAssignments: List<team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignment> = emptyList(),
     nowInstant: Instant = now.toInstant(timeZone),
-    /** 本机手动作业，进入 48 小时截止提醒与周日程；点按进入作业页。 */
-    manualAssignments: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment> = emptyList(),
-    onOpenManual: () -> Unit = {},
+    /** 本机手动作业，进入 48 小时截止提醒与周日程；点按进入该作业的手动作业详情。 */
+    manualAssignments: List<ManualAssignment> = emptyList(),
+    onOpenManual: (ManualAssignment) -> Unit = {},
     hasCachedAgenda: Boolean = false,
     animateAgendaChanges: Boolean = true,
     hasCourseSchedule: Boolean = true,
@@ -404,6 +405,9 @@ fun HomeWorkspace(
                             dueSoonItems = dueSoonItems,
                             showEmpty = hasCourseSchedule && isWeekResolved,
                             onOpenHomework = onOpenHomework,
+                            onOpenHomeworkDetail = onOpenHomeworkDetail,
+                            onOpenPhyVlab = onOpenPhyVlab,
+                            onOpenManual = onOpenManual,
                             onSessionPresence = { present ->
                                 if (hasSessionNow.value != present) hasSessionNow.value = present
                             },
@@ -414,7 +418,10 @@ fun HomeWorkspace(
                 if (discountSoonItems.isNotEmpty()) {
                     item(key = "home-discount-soon") {
                         Box(Modifier.fillMaxWidth().padding(top = discountGap)) {
-                            HomeDueSoonSection(discountSoonItems, onOpenHomework, reminderLabel = "开始折扣")
+                            HomeDueSoonSection(
+                                discountSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab,
+                                onOpenManual, reminderLabel = "开始折扣",
+                            )
                         }
                     }
                 }
@@ -424,7 +431,9 @@ fun HomeWorkspace(
                 if (dueSoonItems.isNotEmpty() && hasSessionNow.value == true) {
                     item(key = "home-due-soon") {
                         Box(Modifier.fillMaxWidth().padding(top = dueSoonGap)) {
-                            HomeDueSoonSection(dueSoonItems, onOpenHomework)
+                            HomeDueSoonSection(
+                                dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual,
+                            )
                         }
                     }
                 }
@@ -477,6 +486,9 @@ private fun HomeAnchorSection(
     dueSoonItems: List<DueSoonSummaryItem>,
     showEmpty: Boolean,
     onOpenHomework: () -> Unit,
+    onOpenHomeworkDetail: (Homework) -> Unit,
+    onOpenPhyVlab: (PhyVlabEvent) -> Unit,
+    onOpenManual: (ManualAssignment) -> Unit,
     onSessionPresence: (Boolean) -> Unit,
 ) {
     val schoolNow = rememberHomeSchoolTime(nowInstant, SchoolTimeZone)
@@ -486,7 +498,9 @@ private fun HomeAnchorSection(
     SideEffect { onSessionPresence(sessions.isNotEmpty()) }
     when (homeAnchor(sessions.isNotEmpty(), dueSoonItems.size)) {
         HomeAnchor.SESSION -> HomeNowSection(sessions, schoolNow)
-        HomeAnchor.DEADLINES -> HomeDueSoonSection(dueSoonItems, onOpenHomework, hero = true)
+        HomeAnchor.DEADLINES -> HomeDueSoonSection(
+            dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual, hero = true,
+        )
         HomeAnchor.EMPTY -> if (showEmpty) HomeEmptyStatus("今天没有后续课程。")
     }
 }
@@ -615,6 +629,9 @@ private data class HomeService(val title: String, val summary: String?, val open
 private fun HomeDueSoonSection(
     items: List<DueSoonSummaryItem>,
     onOpenHomework: () -> Unit,
+    onOpenHomeworkDetail: (Homework) -> Unit,
+    onOpenPhyVlab: (PhyVlabEvent) -> Unit,
+    onOpenManual: (ManualAssignment) -> Unit,
     reminderLabel: String = "截止",
     hero: Boolean = false,
 ) {
@@ -643,7 +660,14 @@ private fun HomeDueSoonSection(
             }
         }
         preview.forEach { item ->
-            GroupedCardRow(GroupedCardPosition.MIDDLE, onClick = onOpenHomework) {
+            GroupedCardRow(GroupedCardPosition.MIDDLE, onClick = {
+                // 每一行回到自己的二级详情，不再统一落到作业一级页。
+                when (val target = item.target) {
+                    is DueSoonTarget.HomeworkItem -> onOpenHomeworkDetail(target.homework)
+                    is DueSoonTarget.EventItem -> onOpenPhyVlab(target.event)
+                    is DueSoonTarget.ManualItem -> onOpenManual(target.manual)
+                }
+            }) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(item.text, style = MaterialTheme.typography.bodyMedium)
                     Text(item.time, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -1183,7 +1207,7 @@ internal fun homeDayEntries(
     openHomework: (Homework) -> Unit,
     openExams: (ExamSchedule) -> Unit,
     openPhyVlab: (PhyVlabEvent) -> Unit,
-    openManual: () -> Unit,
+    openManual: (ManualAssignment) -> Unit,
     openCourse: (HomeCourseOccurrence) -> Unit,
 ): List<HomeDayEntry> {
     val date = day.date
@@ -1227,7 +1251,7 @@ internal fun homeDayEntries(
                     ).filter(String::isNotBlank).joinToString(" · "),
                     kind.status(completion.manual(item)),
                     id = "manual-${item.id}",
-                    open = openManual,
+                    open = { openManual(item) },
                 ),
             )
         }
@@ -1425,7 +1449,7 @@ private fun rememberHomeDayEntries(
     onOpenHomeworkDetail: (Homework) -> Unit,
     onOpenExams: (ExamSchedule) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
-    onOpenManual: () -> Unit,
+    onOpenManual: (ManualAssignment) -> Unit,
     onOpenCourse: (HomeCourseOccurrence) -> Unit,
 ): List<HomeDayEntry> {
     val schedule = LocalHomeSchedule.current
@@ -1445,7 +1469,7 @@ private fun rememberHomeDayEntries(
             openHomework = { openHomework(it) },
             openExams = { openExams(it) },
             openPhyVlab = { openPhyVlab(it) },
-            openManual = { openManual() },
+            openManual = { openManual(it) },
             openCourse = { openCourse(it) },
         )
     }
@@ -1504,19 +1528,32 @@ private fun HomeWeekNavigationButton(
 }
 
 /** 首页临近截止提醒的一行：课程平台作业与物理在线 / CITEL 截止事项按截止时间合并排序。 */
-private data class DueSoonSummaryItem(val sortKey: Long, val text: String, val time: String)
+private data class DueSoonSummaryItem(
+    val sortKey: Long,
+    val text: String,
+    val time: String,
+    /** 点按该行要打开的二级详情；不同来源各自回到自己的详情页。 */
+    val target: DueSoonTarget,
+)
+
+private sealed interface DueSoonTarget {
+    data class HomeworkItem(val homework: Homework) : DueSoonTarget
+    data class EventItem(val event: PhyVlabEvent) : DueSoonTarget
+    data class ManualItem(val manual: ManualAssignment) : DueSoonTarget
+}
 
 private fun dueSoonSummaryItems(
     homework: List<Homework>,
     events: List<PhyVlabEvent>,
     timeZone: TimeZone,
-    manual: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment> = emptyList(),
+    manual: List<ManualAssignment> = emptyList(),
 ): List<DueSoonSummaryItem> {
     val manualItems = manual.map { item ->
         DueSoonSummaryItem(
             sortKey = item.dueEpoch,
             text = listOf("手动添加", item.courseName, item.title).filter(String::isNotBlank).joinToString(" · "),
             time = team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch),
+            target = DueSoonTarget.ManualItem(item),
         )
     }
     val homeworkItems = homework.map { item ->
@@ -1524,10 +1561,16 @@ private fun dueSoonSummaryItems(
             sortKey = parseSchoolLocalDateTime(item.endTime)?.schoolEpochSeconds() ?: Long.MAX_VALUE,
             text = "${displayScheduleCourseName(item.courseName)} · ${item.title}",
             time = formatSchoolDeadline(item.endTime),
+            target = DueSoonTarget.HomeworkItem(item),
         )
     }
     val eventItems = events.map { event ->
-        DueSoonSummaryItem(event.dayTimestamp, event.title, formatPhyVlabAgendaDate(event, timeZone))
+        DueSoonSummaryItem(
+            event.dayTimestamp,
+            event.title,
+            formatPhyVlabAgendaDate(event, timeZone),
+            DueSoonTarget.EventItem(event),
+        )
     }
     return (homeworkItems + eventItems + manualItems).sortedBy(DueSoonSummaryItem::sortKey)
 }
