@@ -84,6 +84,8 @@ class SchoolLoginProtocol(
                 headers = mapOf("Referer" to MIS_HOME_URL),
             ),
         )
+        // 服务器明确 5xx：优先按网络不可达处理，交给静默入场进入离线模式，而不是误报登录页损坏。
+        if (entry.statusCode in 500..599) return ChallengeResult.Failed(LoginFailure.NETWORK)
         if (entry.finalUrl.matchesEndpoint(MIS_HOME_URL)) {
             return when (val profile = parseOffMain { parseMisStudentProfile(entry.bodyText(), studentId) }) {
                 is ParseResult.Success -> ChallengeResult.SessionActive(profile.value)
@@ -203,6 +205,10 @@ class SchoolLoginProtocol(
                 formFields = fields,
             ),
         )
+        // 明确 5xx 按网络失败处理；密码 POST 已经发出，绝不重放。
+        if (submitted.statusCode in 500..599) {
+            return AuthenticationResult.Failed(LoginFailure.NETWORK)
+        }
         val landing = if (submitted.statusCode in 300..399) {
             val target = submitted.header("Location")?.let { resolveLoginRedirect(SSO_LOGIN_URL, it) }
                 ?: return AuthenticationResult.Failed(LoginFailure.MALFORMED_RESPONSE)
@@ -215,6 +221,9 @@ class SchoolLoginProtocol(
             )
         } else {
             submitted
+        }
+        if (landing.statusCode in 500..599) {
+            return AuthenticationResult.Failed(LoginFailure.NETWORK)
         }
 
         if (landing.finalUrl.startsWith(SchoolEndpoints.SSO_ORIGIN)) {

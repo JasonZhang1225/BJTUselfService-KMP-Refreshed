@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryReminder
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
@@ -46,6 +47,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsUiState
 @Immutable
 internal data class ShellData(
     val settingsState: SettingsUiState,
+    val entryMode: EntryMode,
     val gradeState: GradeUiState,
     val courseState: CourseScheduleUiState,
     val examState: ExamScheduleUiState,
@@ -110,6 +112,7 @@ internal fun rememberShellData(
     val homeChanges = collectShellState(session.homeChangeFeed.records, (route == null && !overlays) || route in setOf(AppSection.HOME))
     return ShellData(
         settingsState = input.settingsState,
+        entryMode = input.entryMode,
         gradeState = input.gradeState,
         courseState = input.courseState,
         examState = input.examState,
@@ -147,9 +150,9 @@ private fun <T> collectShellState(state: StateFlow<T>, enabled: Boolean): T =
 
 internal fun shellPresentationKey(state: AccountPageState, route: AppRoute?, overlays: Boolean = false): Any {
     val input = state.inputs
-    if (overlays) return listOf(input.settingsState, input.gradeState.pendingChangeNotice, state.home,
-        input.citelState.message, input.citelState.fromCache)
-    val common = listOf(input.settingsState.preferences, input.entryLoggingIn, input.recoveryInProgress)
+    if (overlays) return listOf(input.settingsState, input.gradeState.pendingChangeNotice, input.entryMode,
+        state.home, input.citelState.message, input.citelState.fromCache)
+    val common = listOf(input.settingsState.preferences, input.entryLoggingIn, input.entryMode, input.recoveryInProgress)
     val selected: Any = when (route) {
         AppSection.SETTINGS -> listOf(input.settingsState, input.citelState, input.physicsLabState, input.physicsDemoState)
         AppSection.MORE -> input.physicsDemoState

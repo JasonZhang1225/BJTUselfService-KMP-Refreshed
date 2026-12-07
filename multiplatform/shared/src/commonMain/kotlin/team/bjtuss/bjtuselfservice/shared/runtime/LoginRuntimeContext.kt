@@ -9,6 +9,7 @@ import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.auth.CaptchaChallenge
 import team.bjtuss.bjtuselfservice.shared.auth.LoginState
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
+import team.bjtuss.bjtuselfservice.shared.auth.SilentAutoLoginFailure
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
@@ -50,7 +51,7 @@ internal class LoginRuntimeContext(
     val manualDialogMessage = mutableStateOf<String?>(null)
     val autoEntryProfile = mutableStateOf<StudentProfile?>(null)
     val silentAutoLogin = mutableStateOf(false)
-    val autoLoginFailureAttempts = mutableStateOf<Int?>(null)
+    val autoLoginFailure = mutableStateOf<SilentAutoLoginFailure?>(null)
     private var started = false
     private var authentication = AccountWork(scope.coroutineContext[Job])
 

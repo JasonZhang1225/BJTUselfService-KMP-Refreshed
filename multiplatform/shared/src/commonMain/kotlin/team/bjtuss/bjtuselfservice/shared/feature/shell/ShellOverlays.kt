@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.launch
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeChangeNoticeDialog
 import team.bjtuss.bjtuselfservice.shared.feature.home.LiveActivityPermissionIntroDialog
@@ -87,6 +88,7 @@ internal fun ShellOverlays(
                 isLoggingIn = entryLoggingIn,
                 isSyncing = homeSyncInProgress,
                 hasFailures = homeSyncFailureItems.isNotEmpty(),
+                entryMode = data.entryMode,
             ),
             items = homeSyncItems,
             canRetry = !entryLoggingIn && homeSyncFailureItems.isNotEmpty() && !homeSyncInProgress,
@@ -96,6 +98,14 @@ internal fun ShellOverlays(
             },
             onDismiss = { homeSyncDialogVisible = false },
             onEnterCaptcha = { openPhyVlabCaptcha(false) },
+            onOpenLogin = if (data.entryMode == EntryMode.LOGIN_REQUIRED) {
+                {
+                    homeSyncDialogVisible = false
+                    session.returnToLogin?.invoke()
+                }
+            } else {
+                null
+            },
         )
     }
     phyVlabCaptchaAccount?.let { account ->

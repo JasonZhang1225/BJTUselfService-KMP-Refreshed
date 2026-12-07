@@ -7,6 +7,8 @@ import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.auth.CaptchaRecognizer
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
+import team.bjtuss.bjtuselfservice.shared.auth.isEntryConnectivityFailure
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.SessionProbeResult
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
@@ -149,6 +151,7 @@ internal fun AppRuntime.obtainAccountSession(
     val bindings = AccountSessionBindings(credentials, onPreferencesChanged, onLogout, onPurgeLogout)
     val graphWork = AccountWork()
     lateinit var account: AccountSession
+    var presentationRef: AuthenticatedSession? = null
     val graph = AppDataGraph(
         profile = profile,
         transport = transport,
@@ -168,6 +171,8 @@ internal fun AppRuntime.obtainAccountSession(
         entryWork = entryAuthenticationWork,
         onCleanup = { operation -> cleanup(account, operation) },
         initialAutomaticUpdateChecked = initialAutomaticUpdateChecked,
+        onSessionRecovered = { presentationRef?.entryMode = EntryMode.ONLINE },
+        onSessionLoginRequired = { presentationRef?.entryMode = EntryMode.LOGIN_REQUIRED },
     )
     val holder = MobileSessionHolder()
     val mobileRemote = createMobileRemoteAgent(platform, graph.cacheStore, securityCoordinator, graph.refreshCoordinator, holder, graphWork)
@@ -211,8 +216,26 @@ internal fun AppRuntime.obtainAccountSession(
             directoryGateway = directoryGateway,
             systemCalendarGateway = systemCalendarGateway,
             onLogout = { requestLogout(account) },
-            reauthenticateSession = { isCurrent(account) && graphWork.isActive && graph.sessionRecovery.attempt() },
-            probeSession = { isCurrent(account) && graphWork.isActive && graphWork.run { loginProtocol.checkSession() is SessionProbeResult.Active } },
+            reauthenticateSession = {
+                val attempted = isCurrent(account) && graphWork.isActive
+                val recovered = attempted && graph.sessionRecovery.attempt()
+                if (recovered) {
+                    holder.session?.entryMode = EntryMode.ONLINE
+                } else if (attempted) {
+                    // 网络仍不可达保持离线；学校明确拒绝凭据/要求验证码时转待登录，给出手动登录出口。
+                    val failure = graph.sessionRecovery.lastFailure
+                    if (failure != null && !failure.isEntryConnectivityFailure) {
+                        holder.session?.entryMode = EntryMode.LOGIN_REQUIRED
+                    }
+                }
+                recovered
+            },
+            probeSession = {
+                val active = isCurrent(account) && graphWork.isActive &&
+                    graphWork.run { loginProtocol.checkSession() is SessionProbeResult.Active }
+                if (active) holder.session?.entryMode = EntryMode.ONLINE
+                active
+            },
             refreshCoordinator = graph.refreshCoordinator,
             homeworkRepository = graph.homeworkRepository,
             assignmentDetails = graph.assignmentDetails,
@@ -223,6 +246,7 @@ internal fun AppRuntime.obtainAccountSession(
                 graph.cacheStore, profile.studentId, graph.homeChangeFeed, graphWork.scope(Dispatchers.Default),
             )
         }
+        presentationRef = presentation
         account = AccountSession(id, profile.studentId.trim(), graph, presentation, bindings, taskDispatcher) {
             holder.session = null
             mobileRemote?.close()

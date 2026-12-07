@@ -21,7 +21,10 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.HomeSchedulePresentation
 import team.bjtuss.bjtuselfservice.shared.feature.widget.CourseWidgetDay
 import team.bjtuss.bjtuselfservice.shared.feature.widget.buildCourseWidgetSnapshot
 import team.bjtuss.bjtuselfservice.shared.feature.widget.courseWidgetRange
+import team.bjtuss.bjtuselfservice.shared.feature.widget.decodeCourseWidgetSnapshot
 import team.bjtuss.bjtuselfservice.shared.feature.widget.encode
+import team.bjtuss.bjtuselfservice.shared.feature.widget.readCourseWidgetSnapshotJson
+import team.bjtuss.bjtuselfservice.shared.feature.widget.shouldPreserveExistingCourseWidgetSnapshot
 import team.bjtuss.bjtuselfservice.shared.feature.widget.writeCourseWidgetSnapshot
 
 /**
@@ -34,10 +37,15 @@ internal class AccountCourseWidgetPublisher(
     private val presentationState: () -> StateFlow<AccountPageState>?,
     private val accountWork: AccountWork?,
     private val scope: CoroutineScope,
+    private val readSnapshot: () -> String? = ::readCourseWidgetSnapshotJson,
     private val writeSnapshot: (String) -> Unit,
 ) {
     constructor(session: AuthenticatedSession, scope: CoroutineScope) : this(
-        { session.pageStateModel?.state }, session.accountWork, scope, ::writeCourseWidgetSnapshot,
+        presentationState = { session.pageStateModel?.state },
+        accountWork = session.accountWork,
+        scope = scope,
+        readSnapshot = ::readCourseWidgetSnapshotJson,
+        writeSnapshot = ::writeCourseWidgetSnapshot,
     )
 
     private var started = false
@@ -89,6 +97,14 @@ internal class AccountCourseWidgetPublisher(
                         courseTypesByCode = types,
                     )
                     if (snapshot.days == previous) return@withContext null
+                    if (types.isNullOrEmpty()) {
+                        // 类别映射缺失时不要用灰色快照覆盖已有的带色快照；
+                        // 课程内容真变了（新课表）仍允许发布，避免停留在旧课表。
+                        val existing = readSnapshot()?.let(::decodeCourseWidgetSnapshot)
+                        if (shouldPreserveExistingCourseWidgetSnapshot(existing, snapshot)) {
+                            return@withContext null
+                        }
+                    }
                     val encoded = snapshot.encode()
                     val work = accountWork
                     if (work == null) writeSnapshot(encoded) else work.mutate { writeSnapshot(encoded) }

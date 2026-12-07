@@ -102,12 +102,15 @@ import team.bjtuss.bjtuselfservice.shared.auth.CaptchaChallenge
 import team.bjtuss.bjtuselfservice.shared.auth.CaptchaRecognizer
 import team.bjtuss.bjtuselfservice.shared.auth.ChallengeResult
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.auth.LoginEvent
 import team.bjtuss.bjtuselfservice.shared.auth.LoginFailure
 import team.bjtuss.bjtuselfservice.shared.auth.LoginState
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolSessionRecovery
+import team.bjtuss.bjtuselfservice.shared.auth.SilentAutoLoginFailure
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
+import team.bjtuss.bjtuselfservice.shared.auth.isEntryConnectivityFailure
 import team.bjtuss.bjtuselfservice.shared.auth.reduceLoginState
 import team.bjtuss.bjtuselfservice.shared.cache.CacheOpenState
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
@@ -182,6 +185,7 @@ import team.bjtuss.bjtuselfservice.shared.calendar.SystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.webview.clearSchoolWebViewData
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
 import team.bjtuss.bjtuselfservice.shared.runtime.AppRuntime
 import team.bjtuss.bjtuselfservice.shared.runtime.accountCommit
 import kotlinx.coroutines.ensureActive
@@ -228,13 +232,44 @@ fun LoginRoute(
     var manualDialogMessage by login.manualDialogMessage
     var autoEntryProfile by login.autoEntryProfile
     var silentAutoLogin by login.silentAutoLogin
-    var autoLoginFailureAttempts by login.autoLoginFailureAttempts
+    var autoLoginFailure by login.autoLoginFailure
     val cacheStore = cacheStoreHandle.store
     val publishSession by rememberUpdatedState(onAuthenticatedSessionChanged)
     LaunchedEffect(runtime) {
         runtime.session.collectLatest { session ->
             session?.syncTasks?.homeCacheReady?.first { it }
             publishSession(session)
+        }
+    }
+
+    /**
+     * 静默入场失败后切换到离线/待登录态：先写 EntryMode，再放开 entryLoggingIn，
+     * 保证 AccountSyncTasks 观察到的状态永远是「先离线、后允许启动」，不会误触发并发同步。
+     */
+    fun applyEntryMode(mode: EntryMode) {
+        val session = runtime.session.value ?: return
+        session.entryMode = mode
+        session.entryLoggingIn = false
+    }
+
+    /** 用户选择「先看离线数据」：保留会话与缓存，只把入口切到待登录。 */
+    fun continueOfflineAfterAutomaticFailure() {
+        autoLoginFailure = null
+        silentAutoLogin = false
+        applyEntryMode(EntryMode.LOGIN_REQUIRED)
+    }
+
+    /** 回到登录页：结束静默入场会话但不清理离线缓存；有验证码挑战时直接续上。 */
+    fun returnToLoginFromShell() {
+        val account = runtime.currentAccount ?: return
+        if (autoEntryProfile == null) return
+        val pendingChallenge = autoLoginFailure?.challenge
+        runtime.endAccount(account) {
+            autoLoginFailure = null
+            autoEntryProfile = null
+            silentAutoLogin = false
+            state = LoginState.SignedOut
+            if (pendingChallenge != null) manualDialogChallenge = pendingChallenge
         }
     }
 
@@ -387,8 +422,19 @@ fun LoginRoute(
                 !silentAutoLogin -> LoginState.Failed(LoginFailure.ACCOUNT_REJECTED, canRetry = true)
             is AutomaticLoginResult.ManualRequired -> {
                 if (silentAutoLogin) {
-                    // 静默入场时不打断主界面；改弹引导弹窗，由用户确认后回登录页。
-                    autoLoginFailureAttempts = automaticResult.attempts
+                    if (automaticResult.reason.isEntryConnectivityFailure) {
+                        // 无网/超时/5xx/校外受限：不弹阻塞弹窗，保留缓存界面并进入离线模式。
+                        autoLoginFailure = null
+                        applyEntryMode(EntryMode.OFFLINE)
+                    } else {
+                        // 只有学校明确拒绝凭据/要求验证码/会话失效时才提示重新登录；
+                        // 弹窗提供「先看离线数据」，不会把用户直接踢回登录页。
+                        autoLoginFailure = SilentAutoLoginFailure(
+                            reason = automaticResult.reason,
+                            attempts = automaticResult.attempts,
+                            challenge = automaticResult.challenge,
+                        )
+                    }
                     LoginState.SignedOut
                 } else {
                     // Coordinator returns a challenge only before credentials are submitted.
@@ -406,7 +452,9 @@ fun LoginRoute(
                 }
             }
             null -> if (silentAutoLogin) {
-                autoLoginFailureAttempts = 0
+                // Coordinator 自身抛异常（非密码 POST）：按连接失败处理，不提供“返回登录页”死路。
+                autoLoginFailure = null
+                applyEntryMode(EntryMode.OFFLINE)
                 LoginState.SignedOut
             } else {
                 LoginState.Failed(LoginFailure.NETWORK, canRetry = true)
@@ -535,7 +583,7 @@ fun LoginRoute(
         manualDialogMessage = null
         autoEntryProfile = null
         silentAutoLogin = false
-        autoLoginFailureAttempts = null
+        autoLoginFailure = null
         storageMessage = null
         postLoginStorageFailure = null
         state = reduceLoginState(state, LoginEvent.Logout)
@@ -644,31 +692,40 @@ fun LoginRoute(
     val shellProfile = signedIn?.profile ?: autoEntryProfile
     if (shellProfile != null && protocol.isInitialized() && runtimeSession != null) {
         val authenticatedSession = checkNotNull(runtimeSession)
-        // 静默入场且自动登录失败：在主界面上弹引导弹窗，确认后回到登录页。
-        val failureAttempts = autoLoginFailureAttempts
-        if (failureAttempts != null && autoEntryProfile != null) {
-            val failedAccount = checkNotNull(runtime.currentAccount)
-            fun returnToLoginAfterAutomaticFailure() {
-                runtime.endAccount(failedAccount) {
-                    autoLoginFailureAttempts = null
-                    autoEntryProfile = null
-                    silentAutoLogin = false
-                    state = LoginState.SignedOut
-                }
-            }
+        // 只有明确的鉴权失效才弹窗；连接类失败已由 performAutomaticLogin 直接切离线模式。
+        val failure = autoLoginFailure
+        if (failure != null && autoEntryProfile != null) {
             AppleAlert(
-                title = "自动登录失败",
-                message = if (failureAttempts > 0) {
-                    "自动登录未完成，可能需要验证码、检查账号密码或恢复网络。" +
-                        "为避免重复提交密码，已停止自动登录。\n\n请确认账号密码及网络状态，再到登录页主动登录。"
-                } else {
-                    "自动登录时网络连接失败。请回到登录页检查网络后重新登录。"
+                title = "需要重新登录",
+                message = when (failure.reason) {
+                    LoginFailure.ACCOUNT_REJECTED ->
+                        "学校返回学号或密码错误。为避免重复提交密码，已停止自动登录。\n\n" +
+                            "你可以先查看离线数据，或前往登录页检查账号密码。"
+                    LoginFailure.CAPTCHA_REJECTED,
+                    LoginFailure.CAPTCHA_RECOGNITION_FAILED ->
+                        "学校要求输入验证码，自动登录无法继续。\n\n" +
+                            "你可以先查看离线数据，或前往登录页手动输入验证码。"
+                    LoginFailure.SESSION_EXPIRED ->
+                        "登录会话已失效，需要重新登录。\n\n" +
+                            "你可以先查看离线数据，或前往登录页重新登录。"
+                    else ->
+                        "自动登录未完成。\n\n" +
+                            "你可以先查看离线数据，或前往登录页重新登录。"
                 },
-                actions = listOf(AppleAlertAction("返回登录页", onClick = ::returnToLoginAfterAutomaticFailure)),
-                onDismissRequest = ::returnToLoginAfterAutomaticFailure,
+                actions = listOf(
+                    AppleAlertAction(
+                        label = "先看离线数据",
+                        role = AppleAlertRole.Cancel,
+                        onClick = ::continueOfflineAfterAutomaticFailure,
+                    ),
+                    AppleAlertAction("重新登录", onClick = ::returnToLoginFromShell),
+                ),
+                // 点外部/返回键与「先看离线数据」一致：只关弹窗，保留会话与缓存。
+                onDismissRequest = ::continueOfflineAfterAutomaticFailure,
             )
         }
         SideEffect {
+            authenticatedSession.returnToLogin = ::returnToLoginFromShell
             onAuthenticatedSessionChanged(authenticatedSession)
         }
         if (nativeTabBarEnabled) {

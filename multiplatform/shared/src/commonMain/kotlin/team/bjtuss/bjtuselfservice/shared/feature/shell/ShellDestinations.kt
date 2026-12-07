@@ -45,6 +45,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeSyncItemState
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.home.homeIdleStatusText
+import team.bjtuss.bjtuselfservice.shared.feature.home.entryModeStatusText
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkWorkspace
@@ -158,6 +159,7 @@ internal fun ShellDestination(
     val homeSyncItems = data.homeSyncItems
     val homeSyncFailureItems = data.homeSyncFailureItems
     val homeSyncInProgress = data.homeSyncInProgress
+    val entryStatus = entryModeStatusText(data.entryMode)
     val otherFunctionModel = session.otherFunctionModel
     val libraryModel = session.libraryModel
     val libraryState = data.libraryState
@@ -242,6 +244,7 @@ internal fun ShellDestination(
                         phyVlabState.courses.isNotEmpty() ||
                             phyVlabState.agendaEvents.isNotEmpty()
                         )),
+                entryMode = data.entryMode,
             ),
             onStatusClick = { homeSyncDialogVisible = true },
             syncFailureItems = homeSyncFailureItems,
@@ -363,12 +366,13 @@ internal fun ShellDestination(
             modifier = modifier,
             scrollUnderTopBar = true,
             // 与课表一致：同步态在顶栏右上，banner 内只放成绩摘要与筛选入口。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 gradeState.failure != null -> "同步失败"
                 gradeState.source == GradeContentSource.NETWORK -> "已同步"
                 gradeState.source == GradeContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
         ) {
             GradeWorkspace(
                 state = gradeState,
@@ -386,12 +390,14 @@ internal fun ShellDestination(
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier,
             // 同步状态放在顶栏右上；有失败横幅时不要仍显示「已同步」。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 courseState.failure != null -> "同步失败"
                 courseState.source == CourseScheduleContentSource.NETWORK -> "已同步"
                 courseState.source == CourseScheduleContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            // 离线/待登录时点状态查看同步详情；详情里有「前往登录页」出口。
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
             // 「添加到日历」声明成文字 + 回调，好让系统导航栏能直接画它。
             topBarActionLabel =
                 if (systemCalendarGateway.isAvailable) "添加到日历" else "导出",
@@ -428,12 +434,13 @@ internal fun ShellDestination(
             modifier = modifier,
             scrollUnderTopBar = true,
             // 与成绩/作业一致：同步态顶栏右上，banner 内放类型筛选入口。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 examState.failure != null -> "同步失败"
                 examState.source == ExamScheduleContentSource.NETWORK -> "已同步"
                 examState.source == ExamScheduleContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
         ) {
             ExamScheduleWorkspace(
                 state = examState,
@@ -463,8 +470,10 @@ internal fun ShellDestination(
         AppSection.ASSIGNMENTS -> DestinationPage(
             title = "作业", expanded = expanded, refreshable = true,
             refreshAction = { aggregateSyncDialogVisible = true; refresh() },
-            isRefreshing = assignmentSync.any { it.busy }, idleStatusText = aggregateAssignmentSyncStatus(assignmentSync),
-            onStatusClick = { aggregateSyncDialogVisible = true },
+            isRefreshing = assignmentSync.any { it.busy },
+            idleStatusText = entryStatus ?: aggregateAssignmentSyncStatus(assignmentSync),
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } }
+                ?: { aggregateSyncDialogVisible = true },
             search = assignmentSearch, searchPrompt = "搜索课程、作业或来源",
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier, scrollUnderTopBar = true,
@@ -543,12 +552,13 @@ internal fun ShellDestination(
             search = assignmentSearch,
             searchPrompt = "搜索课程或作业",
             // 与课表/成绩一致：同步态在顶栏右上，banner 内只放摘要与筛选入口。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 homeworkState.failure != null -> "同步失败"
                 homeworkState.source == HomeworkContentSource.NETWORK -> "已同步"
                 homeworkState.source == HomeworkContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
             topBarActionLabel = ADD_MANUAL_ASSIGNMENT_LABEL.takeIf { manualActions != null },
             onTopBarActionClick = { manualActions?.add() },
         ) {
