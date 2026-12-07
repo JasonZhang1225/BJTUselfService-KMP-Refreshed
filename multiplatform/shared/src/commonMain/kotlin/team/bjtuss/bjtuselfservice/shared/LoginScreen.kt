@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -81,12 +82,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
+import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.decodeToImageBitmap
+import org.jetbrains.compose.resources.imageResource
+import team.bjtuss.bjtuselfservice.shared.resources.Res
+import team.bjtuss.bjtuselfservice.shared.resources.app_mark
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.auth.AuthenticationResult
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginCoordinator
@@ -1108,11 +1115,13 @@ private fun LoginIntroduction(
 
 /**
  * 登录页的 MD3 Expressive 形状标识（参考 `ExpressiveDetailPane.EmptyStateMark` 的克制画法）：
- * 一枚大的 `Cookie12Sided` 饼干纸片为主体，右上叠一枚 `Sunny` 贴纸、右下叠一枚 `Clover4Leaf`
- * 贴纸，右侧再配两粒小圆点。
+ * 一枚大的 `Cookie12Sided` 饼干纸片为主体，中央是 App 的吉祥物（取自启动图标、去掉方形底色
+ * 的透明底素材 `app_mark`），右上叠一枚 `Sunny` 贴纸、右下叠一枚 `Clover4Leaf` 贴纸，
+ * 右侧再配两粒小圆点。
  *
- * - 纯装饰：`clearAndSetSemantics` 对读屏隐藏，也不拦截任何点按，不影响登录功能；
- * - 配色全部来自当前色卡（交大蓝 / 莫奈壁纸取色 / 纯黑 OLED），登录页由此接入「外观」配色。
+ * - 吉祥物本身是固定色插画，纸片底色取 `primaryContainer` 随色卡变化：交大蓝、莫奈壁纸取色、
+ *   纯黑 OLED 下吉祥物都浮在同一层“当前配色的饼干”上；
+ * - 纯装饰：`clearAndSetSemantics` 对读屏隐藏，也不拦截任何点按，不影响登录功能。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -1121,6 +1130,8 @@ private fun LoginExpressiveMark(modifier: Modifier = Modifier) {
     val cookie = MaterialShapes.Cookie12Sided.toPath()
     val sunny = MaterialShapes.Sunny.toPath()
     val clover = MaterialShapes.Clover4Leaf.toPath()
+    // 吉祥物素材：256×256 透明底 PNG（composeResources/drawable/app_mark.png）。
+    val mascot = imageResource(Res.drawable.app_mark)
     Canvas(modifier.clearAndSetSemantics {}) {
         val cookieEdge = 60.dp.toPx()
         val stickerEdge = 22.dp.toPx()
@@ -1130,6 +1141,19 @@ private fun LoginExpressiveMark(modifier: Modifier = Modifier) {
         translate(0f, cookieTop) {
             scale(cookieEdge, cookieEdge, pivot = Offset.Zero) { drawPath(cookie, colors.primaryContainer) }
         }
+        // 吉祥物端端正正画在饼干正中间：以饼干（x 0..cookieEdge、y cookieTop..+cookieEdge）
+        // 的中心为基准，而不是 80×64 画布的中心——画布右侧还有贴纸和小圆点，
+        // 按画布居中会让吉祥物整体偏右、看起来“歪着放”。
+        val markEdge = cookieEdge * 0.82f
+        drawImage(
+            image = mascot,
+            dstOffset = IntOffset(
+                ((cookieEdge - markEdge) / 2f).roundToInt(),
+                (cookieTop + (cookieEdge - markEdge) / 2f).roundToInt(),
+            ),
+            dstSize = IntSize(markEdge.roundToInt(), markEdge.roundToInt()),
+            filterQuality = FilterQuality.High,
+        )
         // Sunny 贴纸右上，轻微叠在饼干右上角，像贴上去的。
         translate(cookieEdge - stickerEdge * 0.3f, 0f) {
             scale(stickerEdge, stickerEdge, pivot = Offset.Zero) { drawPath(sunny, colors.secondaryContainer) }

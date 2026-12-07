@@ -85,6 +85,51 @@ class HomeLiveActivityPaperRenderTest {
         }
     }
 
+    /**
+     * 详情层级（2026-12-07 用户反馈）：地点/教师两行原本与课名几乎同字号同色，
+     * 整张卡平平一片。现在地点只留教室（教学楼、校区不再显示），教师与时间并入同一行
+     * 小字，排在课名下方、字号更小。
+     */
+    @Test fun detailsCollapseToRoomOnlySmallerLine() = SwingUtilities.invokeAndWait {
+        val now = LocalDateTime(2026, 12, 7, 7, 30)
+        val scene = ImageComposeScene(360, 520, density = Density(1f), coroutineContext = Dispatchers.Unconfined) {
+            PlatformAppTheme(false, false) {
+                Surface(Modifier.fillMaxSize()) {
+                    HomeNowSection(listOf(ongoingSession()), now)
+                }
+            }
+        }
+        try {
+            repeat(4) { scene.render(System.nanoTime()).close() }
+            val nodes = scene.nodes()
+            fun textNodeOrNull(text: String): SemanticsNode? = nodes.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }
+            }
+            val title = checkNotNull(textNodeOrNull("大学物理（A）II")) { "应显示课名" }
+            val details = checkNotNull(textNodeOrNull("SX305 · 闫君 · 08:00–09:50")) {
+                "教室、教师、时间应合成一行（coursePlace=海淀西校区,思源西楼,SX305 只留教室）"
+            }
+            assertTrue(
+                nodes.none { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty()
+                        .any { "思源西楼" in it.text || "海淀西校区" in it.text }
+                },
+                "不应再显示教学楼与校区",
+            )
+            assertTrue(
+                details.boundsInRoot.top >= title.boundsInRoot.bottom - 1f,
+                "详情行应排在课名下方：title=${title.boundsInRoot} details=${details.boundsInRoot}",
+            )
+            assertTrue(
+                details.boundsInRoot.height < title.boundsInRoot.height * 0.75f,
+                "详情行字号应明显小于课名：title=${title.boundsInRoot.height} details=${details.boundsInRoot.height}",
+            )
+            scene.readImage(System.nanoTime()).let { ImageIO.write(it, "png", File(outDir, "details-muted.png")) }
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun activePaperFillsWithCategoryColor() = SwingUtilities.invokeAndWait {
         val accent = Color(0xFF000000 or CourseColorCategory.REQUIRED.tones.accent)
         val expected = accent.toArgb()

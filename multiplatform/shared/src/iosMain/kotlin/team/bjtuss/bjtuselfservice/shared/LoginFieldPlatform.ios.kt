@@ -15,6 +15,7 @@ import androidx.compose.ui.text.input.PlatformImeOptions
 import androidx.compose.ui.unit.dp
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
@@ -86,9 +87,11 @@ actual fun PlatformCredentialFields(
     val latestPasswordImeAction = rememberUpdatedState(onPasswordImeAction)
     UIKitView(
         modifier = modifier.height(128.dp),
-        // iOS 的原生互操作承载层会把完全透明像素合成为黑色；直接使用登录卡片的
-        // surface 色，避免两个 UITextField 之间及四周出现整块黑色矩形。
-        background = MaterialTheme.colorScheme.surface,
+        // iOS 的原生互操作承载层会把完全透明像素合成为黑色；直接用登录卡片同一张纸面
+        // （`contentCard`），让承托层与卡片融为一体。此前用 `surface`，在浅色主题里它比
+        // 卡片纸面深一阶、带色调，于是两个 UITextField 四周露出一圈粉色矩形，看起来
+        // 像两个输入框“粘连”在同一块色块上。
+        background = MaterialTheme.colorScheme.contentCard,
         accessibilityEnabled = true,
         factory = {
             NativeCredentialFieldsView(

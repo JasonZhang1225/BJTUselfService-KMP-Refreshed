@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -110,7 +111,11 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
                         }
                         LiveActivityButton(
                             liveTarget,
-                            Modifier.align(Alignment.BottomEnd).offset(x = 12.dp, y = 12.dp),
+                            // 只向下借 12.dp 压到标题行，不向外偏移：锚点 Surface 会把超出
+                            // 卡片边界的内容裁掉，此前向外偏 12.dp 的“贴角”在实机上是纸片
+                            // 右侧被卡片边缘切掉一块；现在纸片右缘与上方“下一节”徽章对齐，
+                            // 完整落在卡片内。
+                            Modifier.align(Alignment.BottomEnd).offset(y = 12.dp),
                         )
                     }
                     Row(
@@ -165,14 +170,25 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
 
 private fun Course.scheduleTitle() = displayScheduleCourseName(courseName).ifBlank { courseName }
 
+/**
+ * 卡片次级信息：教室 · 教师 · 时间合成一行小字，形成“倒计时大字 → 课名 → 详情小字”
+ * 的层级。颜色用所在卡面的 [LocalContentColor]（锚点卡是 onPrimaryContainer，列表行是
+ * onSurface）加 0.75 透明度——与仓库里其他次级小字同一档位，半透明不再另起炉灶。
+ */
 @Composable
 private fun SessionDetails(session: HomeNowSession, date: LocalDate) {
-    val style = MaterialTheme.typography.bodyMedium
-    val place = wrapFriendlyPlace(session.course.coursePlace)
-    if (place.isNotBlank()) Text(place, style = style)
-    val details = listOf(session.course.courseTeacher.trim(), displaySchoolClockText(session.timeRange, date))
-        .filter(String::isNotBlank).joinToString(" · ")
-    if (details.isNotBlank()) Text(details, style = style)
+    val details = listOf(
+        briefCoursePlace(session.course.coursePlace),
+        session.course.courseTeacher.trim(),
+        displaySchoolClockText(session.timeRange, date),
+    ).filter(String::isNotBlank).joinToString(" · ")
+    if (details.isNotBlank()) {
+        Text(
+            details,
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalContentColor.current.copy(alpha = 0.75f),
+        )
+    }
 }
 
 @Composable
@@ -195,8 +211,14 @@ private fun SessionStatus(session: HomeNowSession) {
     }
 }
 
-/** 校区/楼宇/教室拆开，方便窄屏换行。 */
-internal fun wrapFriendlyPlace(place: String): String {
-    val parts = place.split(Regex("[,，]")).map(String::trim).filter { it.isNotBlank() }
-    return if (parts.size >= 2) parts.reversed().joinToString(" · ") else place.trim()
+/**
+ * 卡片里的地点只显示教室：学校地点按“校区,楼宇,教室”返回，去掉校区与楼宇。
+ * 教室段是“-”占位时退回上一段有内容的（如“海淀主校区,思源西楼,-”→“思源西楼”）；
+ * 全是占位段则返回空串，整行不显示。
+ */
+internal fun briefCoursePlace(place: String): String {
+    val meaningful = place.split(Regex("[,，]"))
+        .map(String::trim)
+        .filter { it.isNotBlank() && it.trim('-', '－', '—').isNotEmpty() }
+    return meaningful.lastOrNull().orEmpty()
 }
