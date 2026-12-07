@@ -2,6 +2,8 @@
 
 > ## 顶部摘要（2026-12-07）
 >
+> - **工作树（t3，分支 `t3/fix-login-course-ui`）**：登录页 iOS 输入框粘连修复 + 饼干吉祥物、首页实时活动卡层级精简——详见「进行中」第一条；已本地提交 `3c7ab314`（fix）+ docs 提交（memory），**未推送**，是否开 PR 待用户定。
+> - **arm64 release APK 已重打（2026-12-07 14:23）**：`BJTUSelfService-KMP-2.0.4-Alpha-build49-arm64-v8a.apk`（7.4 MB，versionCode 49，签名 v2 指纹 `5D0DABC3…66C773` 与正式上传密钥一致）已覆盖 `C:\Users\zjg\Downloads` 同名文件并更新 `.artifacts/release-2.0.4/SHA256SUMS.txt`（APK 行改为 `52c8b2c9…fcff2`，注明含本轮修复）。**注意**：MSI/DMG/IPA 仍是 10:57–01:2x 的旧构建，不含本轮 commonMain 改动；需要时须重打（IPA/DMG 依赖 Mac）。
 > - **当前分支**：`feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。2.0.4 开发收口：**唯一未完成项是 Wave 6 课程回放播放器的多平台验证**，其余（Wave A–E、FlClash 玻璃、Wave 5 外观配色、Wave 6 存储占用、Wave 7 手动作业）均**基本完成**。
 > - **本轮 UI 微调（2026-12-07 上午，用户逐张截图反馈，纯前端不改功能）**，提交 `9928f7e2` / `02f36e62` / `4b3d07f4`：
 >   1. **首页实时活动入口**：左侧那条雷达胶囊（开启后固定用课程类别色，看起来“变红”）改为锚点卡**右下角的饼干纸片**（MD3 `Cookie12Sided`，开启时填类别色 + 暂停双竖条，待机时取 `controlSurface` + 无线波纹），按下走 `expressivePress` 弹簧回弹。布局改为 `Box` 叠放，纸片 `align(BottomEnd)` 并向外偏移 12.dp 贴角；`LiveActivityChip` 删除。
@@ -35,6 +37,14 @@
 > - **登录与更新**（`c099f3b5`）：登录页 Expressive 图形标识接入色卡、非 iOS 选单统一 20.dp 圆角、删除 1.8.6 启动版本说明弹窗（历史 ack 字段保留，schema 不变）。
 
 ## 进行中 / 待处理
+
+- **工作树分支 `t3/fix-login-course-ui`（2026-12-07 下午）**：按用户两张 iPhone 截图修的两处 UI，已本地提交 **`3c7ab314`**（fix，6 文件：LoginScreen.kt、LoginFieldPlatform.ios.kt、新增 `composeResources/drawable/app_mark.png`、HomeNowCard.kt、HomeScheduleTest.kt、HomeLiveActivityPaperRenderTest.kt），未推送：
+  1. **iOS 登录页输入框“颜色粘连”**：`LoginFieldPlatform.ios.kt` 的 `UIKitView` 承托层从 `surface` 改 `contentCard`（iOS 互操作层把全透明像素合成黑色，承托层必须与卡片同色；此前浅色主题里露出比纸面深一阶的粉底）。
+  2. **登录页饼干加 APP 吉祥物**：新增 `app_mark.png`（从 Android 启动图前景裁出的吉祥物+光线，透明底，PIL 滤掉黄色光线像素用 g-b>60 判据）；`LoginExpressiveMark` 用 `imageResource` 把吉祥物以饼干边长 0.82 居中正画（`dstOffset` 按饼干而非画布中心算）。桌面渲染证据 `.artifacts/login-update-check/`，平板实机浅/深色目视通过。
+  3. **首页实时活动卡层级**：`HomeNowCard.kt` 详情合并为「教室 · 教师 · 时间」一行 `bodySmall` 小字（`LocalContentColor` 0.75 透明度），倒计时大字→课名→详情小字三级；新增 `briefCoursePlace` 只留教室段（占位“-”回退上一段，全占位则空）。渲染回归 `HomeLiveActivityPaperRenderTest.detailsCollapseToRoomOnlySmallerLine`；平板实机显示 `YF108 · 常亚坤 · 06:10–08:00`。
+  4. **饼干纸片被裁**：平板实测发现纸片向外偏 12.dp 被 Surface 裁掉一块，改只向下偏（`offset(y = 12.dp)`）。
+  - **验证**：`:shared:desktopTest` **1873 项 7 失败 1 跳过**（仍是已知基线，无新增）；`:androidApp:assembleDebug` 通过并装平板验证（含 `BJTU_ANDROID_ABIS=x86_64`）。**未验证**：iOS 编译（`LoginFieldPlatform.ios.kt` 纯 iOS 文件）与 iOS 目视——Mac 关机，用户明确不让尝试，只能等 CI/Mac。
+  - **平板会话恢复被服务端拒绝**：为看登录页曾退出登录，之后填回学号密码按登录，服务端返回**「学号或密码错误，请检查后重试」**（密码与 `MisSecret.env` 一致、22 位无空白，填充无误）。按红线密码 POST 被拒即停、未重放；用户此前预告 MIS 疑似故障。平板现停在登录页、表单已填好，等 MIS 恢复后按「登录」即可恢复。
 
 - **Wave 6 播放器多平台验证（唯一待解决）**：清单见顶部「待解决」。补验时优先在 Mac 上 `:shared:compileKotlinIosArm64` + 签名模拟器实机看独立播放页，再用真实学校流验证双路同步、续播、倍速与手势。
 - **打包与发版**：`v2.0.4-KMP` 版本说明已写好（产物直链为「待上传」占位，正式发版前需回填）。发版形态仍待用户决定。
