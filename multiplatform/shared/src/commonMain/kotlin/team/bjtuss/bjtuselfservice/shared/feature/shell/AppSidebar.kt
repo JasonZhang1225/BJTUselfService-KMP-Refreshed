@@ -419,7 +419,10 @@ private fun SidebarItem(
                 Modifier.fillMaxWidth().heightIn(min = ExpressiveSpacing.touchTarget)
                     .expressivePress(interaction, shape, ExpressivePressSize.CONTROL)
                     .clearAndSetSemantics {}
-                    .padding(start = 13.dp, end = 8.dp),
+                    // 收起态胶囊宽 = 74 − 2×10 = 54.dp，图标框 24.dp 居中需要左内距 15.dp。
+                    // 之前写 13.dp，图标圆心落在 25.dp 而胶囊中心是 27.dp，看上去偏左 2.dp；
+                    // 账号头像（9.dp + 36.dp/2 = 27.dp）原本就是对中的，现在两者一致。
+                    .padding(start = 15.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {

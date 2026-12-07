@@ -11,8 +11,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +75,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -999,48 +999,61 @@ fun LoginScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * 登录页的版本/检查更新与仓库链接：**固定两行**，不参与自动换行。
+ *
+ * 之前用 `FlowRow` 把四个按钮排在一起，「正在检查更新…」比「检查更新」宽一截，
+ * 一换标签就让后两个链接掉到第二行——用户看到的就是“一会儿一行、一会儿两行”。
+ * 现在第一行固定放版本与检查更新（按钮宽度按文字自适应），第二行固定放仓库链接，
+ * 因此无论检查更新处于哪个状态，行数与位置都不变。
+ */
 @Composable
-private fun LoginAboutAndUpdateActions(
+internal fun LoginAboutAndUpdateActions(
     checkingUpdate: Boolean,
     onOpenVersionInfo: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenRepository: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FlowRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedButton(
-            onClick = onOpenVersionInfo,
-            modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-            Text("版本 v${AppUpdateChecker.CURRENT_VERSION}")
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onOpenVersionInfo,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("版本 v${AppUpdateChecker.CURRENT_VERSION}", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = onCheckUpdate,
+                enabled = !checkingUpdate,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                // 两种文案都占同一个最小宽度：更短的「检查更新」不会把这一行缩窄。
+                Text(
+                    if (checkingUpdate) "正在检查更新…" else "检查更新",
+                    maxLines = 1,
+                    modifier = Modifier.widthIn(min = 96.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
-        OutlinedButton(
-            onClick = onCheckUpdate,
-            enabled = !checkingUpdate,
-            modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-            Text(if (checkingUpdate) "正在检查更新…" else "检查更新")
-        }
-        TextButton(
-            onClick = { onOpenRepository("https://github.com/${AppUpdateChecker.REPO}") },
-            modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-            Icon(RepositoryBrandIcons.GitHub, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("GitHub")
-        }
-        TextButton(
-            onClick = { onOpenRepository("https://gitee.com/${AppUpdateChecker.GITEE_REPO}") },
-            modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-            Icon(RepositoryBrandIcons.Gitee, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Gitee")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+                onClick = { onOpenRepository("https://github.com/${AppUpdateChecker.REPO}") },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(RepositoryBrandIcons.GitHub, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("GitHub")
+            }
+            TextButton(
+                onClick = { onOpenRepository("https://gitee.com/${AppUpdateChecker.GITEE_REPO}") },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(RepositoryBrandIcons.Gitee, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Gitee")
+            }
         }
     }
 }
