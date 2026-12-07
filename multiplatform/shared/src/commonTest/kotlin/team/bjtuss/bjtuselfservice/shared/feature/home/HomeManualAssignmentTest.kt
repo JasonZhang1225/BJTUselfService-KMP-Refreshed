@@ -9,6 +9,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgenda
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
 import team.bjtuss.bjtuselfservice.shared.domain.home.buildHomeAgenda
 import team.bjtuss.bjtuselfservice.shared.domain.home.toHomeChangeRecord
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentForm
@@ -31,6 +32,26 @@ class HomeManualAssignmentTest {
         assertEquals(listOf("过期", "即将", "48小时内", "刚好49小时"),
             agenda.days.sortedBy { it.date }.flatMap { it.manualDue }.map { it.title })
         assertEquals(4, agenda.days.sumOf { it.eventCount })
+    }
+
+    @Test fun manualAgendaEntryOpensThatAssignmentInsteadOfTheAssignmentList() {
+        val manual = item("阅读", 3)
+        val agenda = buildHomeAgenda(emptyList(), emptyList(), now.date, now, zone, emptyList(),
+            manualAssignments = listOf(manual), nowInstant = now.toInstant(zone))
+        val day = agenda.days.single { it.manualDue.isNotEmpty() }
+        var opened: ManualAssignment? = null
+        val entries = homeDayEntries(
+            day = day,
+            timeZone = zone,
+            completion = HomeAgendaCompletion(),
+            schedule = HomeSchedulePresentation(),
+            openHomework = {}, openExams = {}, openPhyVlab = {},
+            openManual = { opened = it },
+            openCourse = {},
+        )
+        val entry = entries.single { it.event?.kind == AgendaEventKind.MANUAL_DEADLINE }
+        entry.event!!.open()
+        assertEquals(manual, opened, "首页日程里的手动作业必须打开它自己的详情")
     }
 
     @Test fun manualReminderHidesOnceMarkedCompleted() {
