@@ -17,15 +17,22 @@ data class HomeNowSession(
     val isLab: Boolean,
 )
 
-internal fun HomeNowSession.countdownLabel(nowMinute: Int): String {
-    val minutes = (if (ongoing) endMinutes - nowMinute else startMinutes - nowMinute).coerceAtLeast(0)
-    val duration = when {
-        minutes < 60 -> "$minutes 分钟"
-        minutes % 60 == 0 -> "${minutes / 60} 小时"
-        else -> "${minutes / 60} 小时 ${minutes % 60} 分"
-    }
-    return if (ongoing) "还剩 $duration" else "距开始 $duration"
+internal fun HomeNowSession.countdownLabel(nowMinute: Int): String =
+    if (ongoing) "还剩 ${countdownDuration(nowMinute)}" else "距开始 ${countdownDuration(nowMinute)}"
+
+/** 距离下课/上课还剩多少分钟，不带的“还剩/距开始”前缀——首页新卡片把它放进键值列单独排版。 */
+internal fun HomeNowSession.countdownMinutes(nowMinute: Int): Int =
+    (if (ongoing) endMinutes - nowMinute else startMinutes - nowMinute).coerceAtLeast(0)
+
+/** 裸时长文案：“15 分钟”“1 小时 19 分”“2 小时”，与 [countdownLabel] 同一份规则。 */
+internal fun formatCountdownDuration(minutes: Int): String = when {
+    minutes < 60 -> "$minutes 分钟"
+    minutes % 60 == 0 -> "${minutes / 60} 小时"
+    else -> "${minutes / 60} 小时 ${minutes % 60} 分"
 }
+
+private fun HomeNowSession.countdownDuration(nowMinute: Int): String =
+    formatCountdownDuration(countdownMinutes(nowMinute))
 
 fun pickHomeNowSessions(
     todayCourses: List<Course>,

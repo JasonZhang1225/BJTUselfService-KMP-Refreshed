@@ -138,6 +138,9 @@ internal fun Modifier.expressivePress(
     /** 非 iOS 壳层玻璃按钮 / 悬浮底栏入口开启同款橡胶拉拽；分组行保持克制，不开启。 */
     elasticPull: Boolean = false,
     pullLimit: Dp = ElasticPressTokens.pullLimit,
+    /** 松手回位弹簧；null 沿用按下的 [ElasticPressTokens.pressSpec]。首页花瓣按钮按用户规格
+     *  传 Spring.DampingRatioMediumBouncy，其余调用方保持全仓一致的 Q 弹档位。 */
+    releaseSpec: AnimationSpec<Float>? = null,
 ): Modifier {
     val motion = rememberContentMotion()
     val ios = currentPlatform().family == PlatformFamily.IOS
@@ -169,17 +172,18 @@ internal fun Modifier.expressivePress(
                     is PressInteraction.Release -> {
                         animJob?.cancel()
                         animJob = launch {
+                            val settleSpec = releaseSpec ?: pressSpec
                             if (scale.value > bounds.pressed + SHORT_TAP_DEPTH_SLACK) {
-                                // 极快轻点：动画还没跑出明显深度，先补一段短促的压脉冲，再有 Q 弹地回位。
+                                // 极快轻点：动画还没跑出明显深度，先补一段短促的压脉冲，再按松手弹簧回位。
                                 scale.animateTo(bounds.pressed, tween(SHORT_TAP_PULSE_MILLIS))
                             }
-                            scale.animateTo(1f, pressSpec)
+                            scale.animateTo(1f, settleSpec)
                         }
                     }
                     is PressInteraction.Cancel -> {
                         // 手指滑走变成滚动：柔和回位，不补脉冲。
                         animJob?.cancel()
-                        animJob = launch { scale.animateTo(1f, pressSpec) }
+                        animJob = launch { scale.animateTo(1f, releaseSpec ?: pressSpec) }
                     }
                 }
             }

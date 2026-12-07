@@ -1,28 +1,51 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInCubic
+import androidx.compose.animation.core.EaseOutBack
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.Morph
 import kotlinx.datetime.LocalDate
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
@@ -33,6 +56,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.widget.compactWidgetPlace
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
+import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 
 /**
  * 首页“正在上/下一节”卡片对应的一项日程，交给系统实时活动（iOS 灵动岛、Android 实时动态）显示。
@@ -76,87 +100,296 @@ internal fun HomeNowSession.liveActivityTarget(date: LocalDate, category: Course
 }
 
 /**
- * 首页课程卡右下角的实时活动按钮：一枚 Material 3 Expressive 饼干形纸片，按下有弹簧回弹，
+ * 首页课程卡右侧的花瓣按钮（FlClash 仪表盘开始钮同款构图）：一枚 Material 3 Expressive
+ * 饼干形纸片，开启时填主题主色并缓慢旋转，关闭时形变成圆形停转，按下有 0.92 弹性回弹。
  * 点开菜单可重新开启或关闭这一项的实时活动；课前 10 或 20 分钟（菜单里选）会自动出现。
- * iOS 为实时活动（灵动岛），Android 16+ 为实时动态（Live Updates）；其余平台不占位置。
+ * iOS 为实时活动（灵动岛），Android 16+ 为实时动态（Live Updates）；不支持的端由
+ * [DecorativePetalButton] 保留同款花瓣装饰，点击交给调用方（打开课程详情）。
  *
- * 摆放由调用方决定（`Modifier.align(Alignment.BottomEnd)`），这个按钮自身只是那块纸片。
+ * 摆放由调用方决定（放在卡片右侧的垂直居中槽位），这个按钮自身只是那块纸片。
+ *
+ * [nowMinute] 只在不支持实时活动的端上使用：装饰态据此画「课中进度环 / 时钟」。
  */
 @Composable
-internal expect fun LiveActivityButton(target: LiveActivityTarget, modifier: Modifier = Modifier)
+internal expect fun LiveActivityButton(
+    target: LiveActivityTarget,
+    modifier: Modifier = Modifier,
+    onOpenCourse: () -> Unit = {},
+    nowMinute: Int? = null,
+)
+
+/** 花瓣按钮的三种视觉状态：实时活动显示中 / 已关闭待机 / 不支持端的纯装饰。 */
+internal enum class PetalMode { Active, Idle, Decorative }
 
 /**
- * 实时活动按钮的「饼干纸片」外观（四端共用）：不开启时是当前色卡里的中性纸片，
- * 开启后填成课程类别色。只画视觉，不带任何点击或语义——按压缩放由调用方的
- * `expressivePress` 负责，点击/菜单由各平台的原生实现负责。
+ * 花瓣的视觉边长；触区由调用方的 [LiveActivityPetalSlot] 槽位保证（DESIGN §6 的 48.dp 下限）。
+ */
+internal val LiveActivityPetalSize = 72.dp
+
+/** 花瓣的点击槽位：四周留出余量，点按区域 ≥48.dp。 */
+internal val LiveActivityPetalSlot = 84.dp
+
+/** 前景持续慢转一步的角度：cookie9 是 9 折对称，每步恰好 1/9 圈，任意一步停下都回到对称位。 */
+private const val PETAL_SPIN_STEP_DEGREES = 40f
+
+/** 前景一步的时长：9 步一圈 ≈ 20s/圈，慢而不晃眼。 */
+private const val PETAL_SPIN_STEP_MILLIS = 2_200
+
+/**
+ * 花瓣按钮本体（四端共用）：只画视觉——形状形变（圆 ↔ cookie9）、持续慢转、中心图标、
+ * 内缩焦点描边与按压回弹。不带任何点击或语义——点击/菜单由各平台的原生实现负责。
  *
- * 形状取 `MonetShapeFamily.COOKIE`（MD3 `MaterialShapes.Cookie12Sided`）的静止形，
- * 与 FlClash 主页「看是/暂停」圆钮同一种“整块纸片 + 中心图形”的构图。
+ * 与 FlClash `_StartToggle` 的对应关系：
+ * - 形变 `Morph(circle → cookie9Sided)`，450ms，正向 easeOutBack、反向 easeInCubic，
+ *   形变自带 40°（2π/9）转体，停在 9 折对称位；
+ * - 图标 = 尺寸 × 0.36；按压填色里叠 10% 状态层；
+ * - 差异：FlClash 按下是「膨胀」，本仓按用户规格按下收缩到 0.92、松手走
+ *   Spring.DampingRatioMediumBouncy 弹回。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun LiveActivityPaper(
-    active: Boolean,
-    accent: Color,
+internal fun LiveActivityPetal(
+    mode: PetalMode,
+    ongoing: Boolean,
     pressed: Boolean,
+    focused: Boolean,
     modifier: Modifier = Modifier,
-    paperSize: Dp = LiveActivityPaperSize,
+    petalSize: Dp = LiveActivityPetalSize,
+    /** 装饰态课中进度（0..1）；null 画时钟。 */
+    progress: Float? = null,
 ) {
+    val motion = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
-    val ink by animateColorAsState(
-        if (active) accent else scheme.onSurfaceVariant,
-        label = "live paper ink",
+    val petal = mode != PetalMode.Idle
+    val fill = when (mode) {
+        PetalMode.Active -> scheme.primary
+        PetalMode.Idle -> scheme.controlSurface
+        PetalMode.Decorative -> scheme.primary
+    }
+    val ink = when (mode) {
+        PetalMode.Active -> scheme.onPrimary
+        PetalMode.Idle -> scheme.onSurfaceVariant
+        PetalMode.Decorative -> scheme.onPrimary
+    }
+    // 按下立即叠 10% 状态层，与 expressivePress 同一档位；颜色临界阻尼无过冲。
+    val tintedFill by animateColorAsState(
+        if (pressed) ink.copy(alpha = 0.10f).compositeOver(fill) else fill,
+        animationSpec = if (motion) snap() else tween(150),
+        label = "petal fill",
     )
-    val fill = if (active) accent else scheme.controlSurface
-    val onFill = if (active) scheme.onPrimary else ink
-    // `MaterialShapes` 的图形是 @Composable getter，路径必须在组合期取一次。
-    val cookie = MaterialShapes.Cookie12Sided.toPath()
-    Canvas(modifier.size(paperSize)) {
-        // `MaterialShapes.*.toPath()` 返回的是 0..1 归一化路径（实测 getBounds() = (0,0,1,1)），
-        // 不是 100×100 设计稿。因此缩放系数就是目标边长本身，并且 pivot 取 Zero（缩放前坐标），
-        // 再靠外层 translate 居中。写错这两处会得到一张空白图。
+    // `MaterialShapes` 的图形是 @Composable getter，引用必须在组合期取一次；
+    // Morph 一次构建、每次绘制只算插值路径。
+    val circle = MaterialShapes.Circle
+    val cookie9 = MaterialShapes.Cookie9Sided
+    val morph = remember(circle, cookie9) { Morph(circle, cookie9) }
+    val morphTarget = if (petal) 1f else 0f
+    val morphProgress by animateFloatAsState(
+        targetValue = morphTarget,
+        animationSpec = when {
+            motion -> snap()
+            petal -> tween(450, easing = EaseOutBack)
+            else -> tween(450, easing = EaseInCubic)
+        },
+        label = "petal morph",
+    )
+    val spinOn = !motion && (mode == PetalMode.Active || (mode == PetalMode.Decorative && ongoing))
+    val spinAngle = remember { Animatable(0f) }
+    LaunchedEffect(spinOn) {
+        if (!spinOn) return@LaunchedEffect
+        while (true) {
+            spinAngle.animateTo(
+                spinAngle.value + PETAL_SPIN_STEP_DEGREES,
+                tween(PETAL_SPIN_STEP_MILLIS, easing = LinearEasing),
+            )
+        }
+    }
+    // 按压缩放：按下立即到 0.92，松手走 MediumBouncy 弹回（用户规格）；减少动效时不缩放。
+    val pressScale = remember { Animatable(1f) }
+    LaunchedEffect(pressed, motion) {
+        when {
+            motion -> pressScale.snapTo(1f)
+            pressed -> pressScale.animateTo(0.92f, spring(dampingRatio = 0.593f, stiffness = 311f))
+            else -> pressScale.animateTo(
+                1f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 311f),
+            )
+        }
+    }
+    Canvas(modifier.size(petalSize)) {
         val edge = size.minDimension
-        val grow = if (pressed) 0.92f else 1f
-        translate((size.width - edge) / 2f, (size.height - edge) / 2f) {
-            scale(edge * grow, edge * grow, pivot = Offset.Zero) {
-                drawPath(cookie, fill)
+        val grow = pressScale.value
+        // 形变路径按 0..1 取（easeOutBack 会短暂越过 1，路径插值必须夹住）；转体用原始值，
+        // 过冲的那 4° 会平滑落回对称位。
+        val path = morph.toPath(morphProgress.coerceIn(0f, 1f))
+        rotate(spinAngle.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
+            translate((size.width - edge) / 2f, (size.height - edge) / 2f) {
+                scale(edge * grow, edge * grow, pivot = Offset.Zero) {
+                    drawPath(path, tintedFill)
+                }
             }
         }
-        // 中心图形：进行中画两道竖条（pause），待机画无线波纹（play 位的动作含义）。
-        val graphEdge = edge * 0.40f
+        if (focused) {
+            val insetEdge = edge - 6.dp.toPx()
+            rotate(spinAngle.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
+                translate((size.width - insetEdge) / 2f, (size.height - insetEdge) / 2f) {
+                    scale(insetEdge * grow, insetEdge * grow, pivot = Offset.Zero) {
+                        drawPath(path, scheme.primary, style = Stroke(width = 2.dp.toPx()))
+                    }
+                }
+            }
+        }
         val cx = size.width / 2f
         val cy = size.height / 2f
-        if (active) {
-            val barWidth = graphEdge * 0.26f
-            listOf(-1f, 1f).forEach { side ->
-                val barCx = cx + side * graphEdge * 0.26f
-                drawRoundRect(
-                    color = onFill,
-                    topLeft = Offset(barCx - barWidth / 2f, cy - graphEdge / 2f),
-                    size = Size(barWidth, graphEdge),
-                    cornerRadius = CornerRadius(barWidth / 2f),
-                )
-            }
-        } else {
-            drawRadioWaves(ink, Offset(cx, cy), graphEdge)
+        val iconEdge = edge * 0.36f * grow
+        when (mode) {
+            PetalMode.Active -> drawBellWaves(ink, Offset(cx, cy), iconEdge)
+            PetalMode.Idle -> drawBellOff(ink, Offset(cx, cy), iconEdge)
+            PetalMode.Decorative ->
+                if (progress != null) drawProgressRing(ink, Offset(cx, cy), iconEdge, progress)
+                else drawClockGlyph(ink, Offset(cx, cy), iconEdge)
         }
     }
 }
 
-/** 中心圆点 + 左右各两道弧，对应 SF Symbol `dot.radiowaves.left.and.right`。 */
-private fun DrawScope.drawRadioWaves(tint: Color, center: Offset, edge: Float) {
-    val stroke = Stroke(width = edge * 0.13f, cap = StrokeCap.Round)
-    drawCircle(tint, radius = edge * 0.14f, center = center)
-    listOf(edge * 0.30f, edge * 0.50f).forEach { radius ->
-        val topLeft = Offset(center.x - radius, center.y - radius)
-        val arcSize = Size(radius * 2, radius * 2)
-        drawArc(tint, -42f, 84f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
-        drawArc(tint, 138f, 84f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+/**
+ * 不支持实时活动的端（桌面、Android 16 以下、iOS 宿主未接入）的装饰花瓣按钮：
+ * 保留花瓣视觉与旋转，点击交给调用方（打开课程详情），按压缩放与触感反馈照常。
+ */
+@Composable
+internal fun DecorativePetalButton(
+    target: LiveActivityTarget,
+    modifier: Modifier = Modifier,
+    onOpenCourse: () -> Unit = {},
+    nowMinute: Int? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    val haptics = LocalHapticFeedback.current
+    val progress = decorativeProgress(target, nowMinute)
+    Box(modifier.size(LiveActivityPetalSlot), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(LiveActivityPetalSlot)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "课程详情"
+                }
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "打开课程详情",
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onOpenCourse()
+                },
+        ) {
+            LiveActivityPetal(
+                mode = PetalMode.Decorative,
+                ongoing = progress != null,
+                pressed = pressed,
+                focused = focused,
+                progress = progress,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
     }
 }
 
-/** 饼干的视觉边长；触区由调用方的 48.dp 槽位保证（DESIGN §6）。 */
-internal val LiveActivityPaperSize = 52.dp
+/** 装饰态的课中进度：课中返回 0..1（剩余时间比例的补），否则 null 画时钟。 */
+internal fun decorativeProgress(target: LiveActivityTarget, nowMinute: Int?): Float? {
+    val minute = nowMinute ?: return null
+    if (minute !in target.startMinute until target.endMinute) return null
+    val total = (target.endMinute - target.startMinute).coerceAtLeast(1)
+    return (minute - target.startMinute).toFloat() / total
+}
+
+/** 中心圆点 + 左右各两道弧的铃铛波纹（NotificationsActive 语义）。 */
+private fun DrawScope.drawBellWaves(tint: Color, center: Offset, edge: Float) {
+    val stroke = Stroke(width = edge * 0.11f, cap = StrokeCap.Round)
+    drawBellBody(tint, center, edge, stroke)
+    val waveRadius = edge * 0.62f
+    val waveStroke = Stroke(width = edge * 0.10f, cap = StrokeCap.Round)
+    listOf(-1f, 1f).forEach { side ->
+        val startAngle = if (side < 0f) 214f else 306f
+        drawArc(
+            tint,
+            startAngle,
+            40f,
+            useCenter = false,
+            topLeft = Offset(center.x - waveRadius, center.y - waveRadius),
+            size = Size(waveRadius * 2, waveRadius * 2),
+            style = waveStroke,
+        )
+    }
+}
+
+/** 铃铛 + 斜杠（NotificationsOff 语义）：斜杠直接叠画在铃身上。 */
+private fun DrawScope.drawBellOff(tint: Color, center: Offset, edge: Float) {
+    val stroke = Stroke(width = edge * 0.11f, cap = StrokeCap.Round)
+    drawBellBody(tint, center, edge, stroke)
+    val slash = edge * 0.46f
+    drawLine(
+        tint,
+        Offset(center.x - slash, center.y - slash),
+        Offset(center.x + slash, center.y + slash),
+        stroke.width,
+        StrokeCap.Round,
+    )
+}
+
+private fun DrawScope.drawBellBody(tint: Color, center: Offset, edge: Float, stroke: Stroke) {
+    fun x(u: Float) = center.x + u * edge
+    fun y(v: Float) = center.y + v * edge
+    val body = androidx.compose.ui.graphics.Path().apply {
+        moveTo(x(-0.34f), y(0.16f))
+        lineTo(x(-0.34f), y(0.24f))
+        cubicTo(x(-0.34f), y(-0.16f), x(-0.18f), y(-0.34f), x(0f), y(-0.34f))
+        cubicTo(x(0.18f), y(-0.34f), x(0.34f), y(-0.16f), x(0.34f), y(0.16f))
+        lineTo(x(0.34f), y(0.24f))
+        moveTo(x(-0.34f), y(0.24f))
+        lineTo(x(0.34f), y(0.24f))
+    }
+    drawPath(body, tint, style = stroke)
+    drawCircle(tint, radius = edge * 0.07f, center = Offset(x(0f), y(0.40f)))
+}
+
+/** 时钟（即将上课的装饰图标）：表圈 + 指向 12 点与 4 点的两根针。 */
+private fun DrawScope.drawClockGlyph(tint: Color, center: Offset, edge: Float) {
+    val stroke = Stroke(width = edge * 0.11f, cap = StrokeCap.Round)
+    val radius = edge * 0.34f
+    drawCircle(tint, radius = radius, center = center, style = stroke)
+    drawLine(tint, center, Offset(center.x, center.y - radius * 0.62f), stroke.width, StrokeCap.Round)
+    drawLine(
+        tint,
+        center,
+        Offset(center.x + radius * 0.44f, center.y + radius * 0.30f),
+        stroke.width,
+        StrokeCap.Round,
+    )
+}
+
+/**
+ * 课中进度环：高对比 onPrimary——满圈轨道 45% 透明度、已过时段用实色弧从 12 点扫过。
+ * （桌面等装饰降级态的图标；实况按钮本体是铃铛+波纹。）
+ */
+private fun DrawScope.drawProgressRing(tint: Color, center: Offset, edge: Float, progress: Float) {
+    val stroke = Stroke(width = edge * 0.12f, cap = StrokeCap.Round)
+    val radius = edge * 0.32f
+    val topLeft = Offset(center.x - radius, center.y - radius)
+    val arcSize = Size(radius * 2, radius * 2)
+    drawCircle(tint.copy(alpha = 0.45f), radius = radius, center = center, style = stroke)
+    drawArc(
+        tint,
+        -90f,
+        360f * progress.coerceIn(0f, 1f),
+        useCenter = false,
+        topLeft = topLeft,
+        size = arcSize,
+        style = stroke,
+    )
+}
 
 /**
  * 实时活动要先授权的平台（Android 的通知权限）在首次进入主界面时说明一次用途；

@@ -1,23 +1,31 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
-import team.bjtuss.bjtuselfservice.shared.domain.home.countdownLabel
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseOutBack
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,7 +34,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
@@ -35,20 +54,23 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
-import team.bjtuss.bjtuselfservice.shared.domain.home.pickHomeNowSessions
+import team.bjtuss.bjtuselfservice.shared.domain.home.formatCountdownDuration
+import team.bjtuss.bjtuselfservice.shared.domain.home.countdownMinutes
 import team.bjtuss.bjtuselfservice.shared.domain.time.displaySchoolClockText
-import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
-import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseDetailContent
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
-import team.bjtuss.bjtuselfservice.shared.presentation.course.courseCategoryAccent
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory
 import team.bjtuss.bjtuselfservice.shared.presentation.course.courseColorCategory
+import team.bjtuss.bjtuselfservice.shared.presentation.course.courseCategoryColors
 
 @Composable
 internal fun rememberHomeSchoolTime(initialTime: Instant, timeZone: TimeZone): LocalDateTime {
@@ -62,95 +84,77 @@ internal fun rememberHomeSchoolTime(initialTime: Instant, timeZone: TimeZone): L
     return now
 }
 
+/**
+ * 首页锚点状态组（2026-12-07 重构，对标 FlClash CurrentOutboundCard）：
+ *
+ * - `pickHomeNowSessions` 会把**所有**同时段进行中的课程/实验一起返回（按开始时间排序），
+ *   每一条都渲染成与锚点卡同一骨架的完整卡：状态行（课程图标 + 正在/即将上课 + 状态胶囊）
+ *   → 课名（全卡第一焦点）→ 地点/教师/课程性质胶囊行 → 键值时间区，全卡零 `·` 分隔；
+ *   绝不把第二条进行中事件降级成“待开始”小行或吞掉；
+ * - 卡底与下方卡片一致（[contentCard]）+ `outlineVariant` 极细描边；**每一张卡都有**背景
+ *   大花瓣（超出卡界由 Surface 按卡形裁切），进行中按卡序错落换形避免机械复制：
+ *   第 1 张 cookie12 波浪贴右上、第 2 张 Clover4Leaf 四叶草贴右下（与右上形成对角节奏、
+ *   反向慢转）、第 3 张起 PuffyDiamond 圆角菱形贴右侧偏下；待开始一律用克制的静止
+ *   cookie12（首卡 0.10 主题色染色、其余淡一档 0.06，第 2 张起初始角错开 18°）；
+ * - 宽屏（≥720dp）恰好两条日程时并排双列，其余竖排堆叠；
+ * - 右侧花瓣按钮垂直居中独占槽位：实时活动开启 = primary 花瓣慢转 + 铃铛波纹，关闭 =
+ *   controlSurface 圆形 + 铃铛斜杠；不支持实时活动的端保留花瓣装饰（打开课程详情）。
+ */
 @Composable
 internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) {
     val schedule = LocalHomeSchedule.current
     var selected by remember { mutableStateOf<Course?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.group)) {
-        val first = sessions.first()
-        val category = courseColorCategory(first.course, schedule.courseTypesByCode)
-        val liveTarget = remember(first, now.date, category) { first.liveActivityTarget(now.date, category) }
-        val colors = MaterialTheme.colorScheme
-        Surface(
-            onClick = { selected = first.course },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(ExpressiveCorners.anchor),
-            color = colors.primaryContainer,
-            contentColor = colors.onPrimaryContainer,
-        ) {
-            BoxWithConstraints(Modifier.padding(16.dp)) {
-                val countdown = first.countdownLabel(now.hour * 60 + now.minute)
-                val compact = maxWidth / LocalDensity.current.fontScale < 290.dp
-                // 倒计时始终排成一行：宽度不够时缩字号，绝不换行（“还剩 1 小时 42 / 分”会很丑）。
-                val countdownMax = MaterialTheme.typography.displaySmallEmphasized.fontSize * 1.35f
-                val countdownMin = MaterialTheme.typography.headlineSmallEmphasized.fontSize
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // 实时活动纸片正好落在锚点卡右下角：与标题行右对齐、占一个 60.dp 槽位，
-                    // 标题文字单独一行排（不再与右上角的状态胶囊挤在同一行）。
-                    Box(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    countdown,
-                                    Modifier.weight(1f),
-                                    style = if (compact) MaterialTheme.typography.headlineMediumEmphasized
-                                        else MaterialTheme.typography.displaySmallEmphasized,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    autoSize = TextAutoSize.StepBased(
-                                        minFontSize = countdownMin,
-                                        maxFontSize = countdownMax,
-                                    ),
-                                )
-                                SessionStatus(first)
-                            }
-                        }
-                        LiveActivityButton(
-                            liveTarget,
-                            // 只向下借 12.dp 压到标题行，不向外偏移：锚点 Surface 会把超出
-                            // 卡片边界的内容裁掉，此前向外偏 12.dp 的“贴角”在实机上是纸片
-                            // 右侧被卡片边缘切掉一块；现在纸片右缘与上方“下一节”徽章对齐，
-                            // 完整落在卡片内。
-                            Modifier.align(Alignment.BottomEnd).offset(y = 12.dp),
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(Modifier.size(8.dp).background(courseCategoryAccent(category), ExpressiveCorners.capsule))
-                        Text(first.course.scheduleTitle(), style = MaterialTheme.typography.titleLargeEmphasized)
-                    }
-                    SessionDetails(first, now.date)
-                }
+    val minute = now.hour * 60 + now.minute
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // 宽屏恰好两条（两门同时进行 / 正在 + 下一节）并排双列；三条及以上竖排。
+        val sideBySide = sessions.size == 2 && maxWidth >= 720.dp
+        /** 进行中按卡序错落换形；待开始统一保持第 1 套克制的静止样式。 */
+        fun backdropStyle(index: Int, ongoing: Boolean): HomeBackdropStyle =
+            if (!ongoing) HomeBackdropStyle.Wave
+            else when (index % 3) {
+                0 -> HomeBackdropStyle.Wave
+                1 -> HomeBackdropStyle.Clover
+                else -> HomeBackdropStyle.Diamond
             }
-        }
-        if (sessions.size > 1) {
-            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
-                sessions.drop(1).forEachIndexed { index, session ->
-                    val rowCategory = courseColorCategory(session.course, schedule.courseTypesByCode)
-                    val target = remember(session, now.date, rowCategory) { session.liveActivityTarget(now.date, rowCategory) }
-                    GroupedCardRow(groupedCardPosition(index, sessions.size - 1), onClick = { selected = session.course }) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(8.dp).background(courseCategoryAccent(rowCategory), ExpressiveCorners.capsule))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(session.course.scheduleTitle(), style = MaterialTheme.typography.titleMedium)
-                                SessionDetails(session, now.date)
-                            }
-                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                SessionStatus(session)
-                                LiveActivityButton(target)
-                            }
-                        }
-                    }
+        if (sideBySide) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(ExpressiveSpacing.group),
+                verticalAlignment = Alignment.Top,
+            ) {
+                HomeSessionCard(
+                    sessions.first(),
+                    now,
+                    minute,
+                    backdropStyle = backdropStyle(0, sessions.first().ongoing),
+                    backdropAngle = 0f,
+                    backdropTintAlpha = 0.10f,
+                    modifier = Modifier.weight(1f),
+                    onOpenCourse = { selected = sessions.first().course },
+                )
+                HomeSessionCard(
+                    sessions.last(),
+                    now,
+                    minute,
+                    backdropStyle = backdropStyle(1, sessions.last().ongoing),
+                    backdropAngle = 18f,
+                    backdropTintAlpha = 0.06f,
+                    modifier = Modifier.weight(1f),
+                    onOpenCourse = { selected = sessions.last().course },
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.group)) {
+                sessions.forEachIndexed { index, session ->
+                    HomeSessionCard(
+                        session,
+                        now,
+                        minute,
+                        backdropStyle = backdropStyle(index, session.ongoing),
+                        backdropAngle = index * 18f,
+                        backdropTintAlpha = if (index == 0) 0.10f else 0.06f,
+                        modifier = Modifier.fillMaxWidth(),
+                        onOpenCourse = { selected = session.course },
+                    )
                 }
             }
         }
@@ -168,31 +172,100 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
     }
 }
 
-private fun Course.scheduleTitle() = displayScheduleCourseName(courseName).ifBlank { courseName }
-
 /**
- * 卡片次级信息：教室 · 教师 · 时间合成一行小字，形成“倒计时大字 → 课名 → 详情小字”
- * 的层级。颜色用所在卡面的 [LocalContentColor]（锚点卡是 onPrimaryContainer，列表行是
- * onSurface）加 0.75 透明度——与仓库里其他次级小字同一档位，半透明不再另起炉灶。
+ * 一条日程的完整状态卡（锚点与跟进共用同一骨架）：
+ * 状态行 → 课名 → 胶囊行 → 键值时间区，右侧花瓣按钮垂直居中。
+ * [backdropStyle]/[backdropAngle]/[backdropTintAlpha] 让多卡的背景花瓣错落不重样。
  */
 @Composable
-private fun SessionDetails(session: HomeNowSession, date: LocalDate) {
-    val details = listOf(
-        briefCoursePlace(session.course.coursePlace),
-        session.course.courseTeacher.trim(),
-        displaySchoolClockText(session.timeRange, date),
-    ).filter(String::isNotBlank).joinToString(" · ")
-    if (details.isNotBlank()) {
-        Text(
-            details,
-            style = MaterialTheme.typography.bodySmall,
-            color = LocalContentColor.current.copy(alpha = 0.75f),
-        )
+private fun HomeSessionCard(
+    session: HomeNowSession,
+    now: LocalDateTime,
+    minute: Int,
+    backdropStyle: HomeBackdropStyle,
+    backdropAngle: Float,
+    backdropTintAlpha: Float,
+    modifier: Modifier = Modifier,
+    onOpenCourse: () -> Unit,
+) {
+    val schedule = LocalHomeSchedule.current
+    val category = remember(session, schedule) {
+        courseColorCategory(session.course, schedule.courseTypesByCode)
+    }
+    val liveTarget = remember(session, now.date, category) { session.liveActivityTarget(now.date, category) }
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onOpenCourse,
+        modifier = modifier,
+        shape = RoundedCornerShape(ExpressiveCorners.anchor),
+        color = colors.contentCard,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // 背景超大裁切花瓣：样式与锚点按卡序错落（右上波浪 / 右下四叶草 / 右侧偏下菱形）。
+            HomeNowBackdrop(
+                running = session.ongoing,
+                style = backdropStyle,
+                angleOffset = backdropAngle,
+                tintAlpha = backdropTintAlpha,
+                modifier = Modifier.matchParentSize(),
+            )
+            val wide = maxWidth >= 480.dp
+            val compact = maxWidth / LocalDensity.current.fontScale < 290.dp
+            Row(
+                Modifier.padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    NowHeaderRow(session)
+                    Text(
+                        session.course.scheduleTitle(),
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    NowCapsuleRow(session, category, compact)
+                    NowTimeRow(session, now, wide)
+                }
+                // 花瓣槽位垂直居中，宽屏下与信息列并肩。
+                LiveActivityButton(
+                    liveTarget,
+                    onOpenCourse = onOpenCourse,
+                    nowMinute = minute,
+                )
+            }
+        }
     }
 }
 
+private fun Course.scheduleTitle() = displayScheduleCourseName(courseName).ifBlank { courseName }
+
+/** 状态行：课程图标 + 「正在上课/即将上课」+ 独立状态胶囊（进行中/待开始，无圆点前缀）。 */
 @Composable
-private fun SessionStatus(session: HomeNowSession) {
+private fun NowHeaderRow(session: HomeNowSession) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AgendaCourseIcon(colors.onSurfaceVariant, Modifier.size(18.dp))
+        Text(
+            if (session.ongoing) "正在上课" else "即将上课",
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.onSurface,
+        )
+        SessionStatusPill(session)
+    }
+}
+
+/** 状态胶囊：进行中 / 待开始（原来的「下一场/下一节」并入待开始）。 */
+@Composable
+internal fun SessionStatusPill(session: HomeNowSession) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = ExpressiveCorners.capsule,
@@ -200,13 +273,252 @@ private fun SessionStatus(session: HomeNowSession) {
         contentColor = colors.onSecondaryContainer,
     ) {
         Text(
-            when {
-                session.ongoing -> "进行中"
-                session.isLab -> "下一场"
-                else -> "下一节"
-            },
-            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            if (session.ongoing) "进行中" else "待开始",
+            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+/**
+ * 容器化属性胶囊行：地点（定位图标）、教师（人形图标）、课程性质（低饱和度课程语义色底）。
+ * 全部是独立圆角胶囊——地点/教师用卡内块色 [nestedSurface] + onSurface 清晰文字，
+ * 性质用课程类别色 container/onContainer（与课程表同源）；地点教师缺省或类别未知时整枚省略。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NowCapsuleRow(session: HomeNowSession, category: CourseColorCategory, compact: Boolean) {
+    val capsules = session.nowCapsules(category)
+    if (capsules.isEmpty()) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        capsules.forEach { capsule -> NowCapsule(capsule, category, large = !compact) }
+    }
+}
+
+private data class NowCapsuleData(val text: String, val tone: NowCapsuleTone, val icon: NowCapsuleIcon)
+
+private enum class NowCapsuleTone { Plain, Category }
+
+private enum class NowCapsuleIcon { None, Place, Person }
+
+/** 一条日程的胶囊内容：地点、教师、课程性质（未知类别不给胶囊）。 */
+private fun HomeNowSession.nowCapsules(category: CourseColorCategory): List<NowCapsuleData> = buildList {
+    briefCoursePlace(course.coursePlace).takeIf(String::isNotBlank)?.let {
+        add(NowCapsuleData(it, NowCapsuleTone.Plain, NowCapsuleIcon.Place))
+    }
+    course.courseTeacher.trim().takeIf(String::isNotBlank)?.let {
+        add(NowCapsuleData(it, NowCapsuleTone.Plain, NowCapsuleIcon.Person))
+    }
+    category.capsuleLabel()?.let {
+        add(NowCapsuleData(it, NowCapsuleTone.Category, NowCapsuleIcon.None))
+    }
+}
+
+@Composable
+private fun NowCapsule(capsule: NowCapsuleData, category: CourseColorCategory, large: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val (container, content) = when (capsule.tone) {
+        NowCapsuleTone.Plain -> colors.nestedSurface to colors.onSurface
+        NowCapsuleTone.Category -> courseCategoryColors(category).let { it.container to it.onContainer }
+    }
+    Surface(
+        shape = ExpressiveCorners.capsule,
+        color = container,
+        contentColor = content,
+    ) {
+        Row(
+            Modifier.padding(horizontal = if (large) 12.dp else 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            when (capsule.icon) {
+                NowCapsuleIcon.Place -> PlaceGlyph(content, Modifier.size(12.dp))
+                NowCapsuleIcon.Person -> PersonGlyph(content, Modifier.size(12.dp))
+                NowCapsuleIcon.None -> Unit
+            }
+            Text(
+                capsule.text,
+                style = if (large) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * 底部结构化时间区：距离下课/上课（动态倒计时）与上课时间两列键值，标签弱化、数值等宽字。
+ * 倒计时醒目（titleMediumEmphasized）但严格次于课名；宽屏下两列间距拉开、随卡片舒展。
+ */
+@Composable
+private fun NowTimeRow(session: HomeNowSession, now: LocalDateTime, wide: Boolean) {
+    val minute = now.hour * 60 + now.minute
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (wide) 32.dp else 24.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        NowCell(
+            label = if (session.ongoing) "距离下课" else "距离开始",
+            value = formatCountdownDuration(session.countdownMinutes(minute)),
+            emphasized = true,
+        )
+        NowCell(
+            label = "上课时间",
+            value = displaySchoolClockText(session.timeRange, now.date),
+            emphasized = false,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun NowCell(label: String, value: String, emphasized: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val style = if (emphasized) {
+            MaterialTheme.typography.titleMediumEmphasized
+        } else {
+            MaterialTheme.typography.titleMedium
+        }
+        Text(
+            value,
+            // 等宽数字（tnum）：倒计时每 30 秒刷新时数字不跳宽。
+            style = with(style) { copy(fontFeatureSettings = "tnum") },
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 课程性质的胶囊文案；未知类别不给胶囊（无信息量的“未知”标签只会添乱）。 */
+private fun CourseColorCategory.capsuleLabel(): String? = when (this) {
+    CourseColorCategory.REQUIRED -> "必修"
+    CourseColorCategory.LIMITED -> "限选"
+    CourseColorCategory.ELECTIVE -> "任选"
+    CourseColorCategory.PHYSICAL_EDUCATION -> "体育"
+    CourseColorCategory.LAB -> "实验"
+    CourseColorCategory.EXAM -> "考试"
+    CourseColorCategory.UNKNOWN -> null
+}
+
+/** 背景花瓣的三套错落样式：波浪贴右上、四叶草贴右下（对角节奏）、圆角菱形贴右侧偏下。 */
+private enum class HomeBackdropStyle { Wave, Clover, Diamond }
+
+/**
+ * 背景超大裁切花瓣：进行中 = 低透明度主题色 + 极慢旋转（样式间方向/转速/锚点错开）；
+ * 待开始 = 克制静止的中性 cookie12。[angleOffset] 错开初始角，[tintAlpha] 让第 2 张起淡一档。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun HomeNowBackdrop(
+    running: Boolean,
+    style: HomeBackdropStyle,
+    angleOffset: Float,
+    tintAlpha: Float,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val reduced = LocalReduceMotion.current
+    // 各样式取自身旋转对称周期作为步进角，任意一步停下都回到对称位；
+    // 四叶草反向慢转、菱形换转速，与第 1 张波浪拉开层次。
+    val stepDegrees = when (style) {
+        HomeBackdropStyle.Wave -> 30f
+        HomeBackdropStyle.Clover -> -90f
+        HomeBackdropStyle.Diamond -> 90f
+    }
+    val stepMillis = when (style) {
+        HomeBackdropStyle.Wave -> 3_300
+        HomeBackdropStyle.Clover -> 6_000
+        HomeBackdropStyle.Diamond -> 7_000
+    }
+    val angle = remember(angleOffset) { Animatable(angleOffset) }
+    LaunchedEffect(running, reduced) {
+        if (!running || reduced) return@LaunchedEffect
+        while (true) {
+            angle.animateTo(angle.value + stepDegrees, tween(stepMillis, easing = LinearEasing))
+        }
+    }
+    // 状态切换脉冲：转一棒 + 12% 放大 + 色彩向主题色渐变，450ms easeOutBack。
+    val pulse by animateFloatAsState(
+        targetValue = if (running) 1f else 0f,
+        animationSpec = if (reduced) snap() else tween(450, easing = EaseOutBack),
+        label = "backdrop pulse",
+    )
+    // `MaterialShapes` 的图形是 @Composable getter，路径必须在组合期取一次。
+    val backdropPath = when (style) {
+        HomeBackdropStyle.Wave -> MaterialShapes.Cookie12Sided.toPath()
+        HomeBackdropStyle.Clover -> MaterialShapes.Clover4Leaf.toPath()
+        HomeBackdropStyle.Diamond -> MaterialShapes.PuffyDiamond.toPath()
+    }
+    val idleColor = colors.nestedSurface
+    val runningColor = colors.primary.copy(alpha = tintAlpha).compositeOver(colors.contentCard)
+    Canvas(modifier) {
+        // 波浪贴右上出血；四叶草贴右下出血（上缘约在按钮中线，只托住按钮下半）；
+        // 菱形贴右侧偏下出血。
+        val diameter = size.height * when (style) {
+            HomeBackdropStyle.Wave -> 1.15f
+            HomeBackdropStyle.Clover -> 0.92f
+            HomeBackdropStyle.Diamond -> 0.95f
+        }
+        val cx = size.width - diameter * when (style) {
+            HomeBackdropStyle.Wave -> 0.22f
+            HomeBackdropStyle.Clover -> 0.16f
+            HomeBackdropStyle.Diamond -> 0.12f
+        }
+        val cy = when (style) {
+            HomeBackdropStyle.Wave -> diameter * 0.20f
+            HomeBackdropStyle.Clover -> size.height - diameter * 0.13f
+            HomeBackdropStyle.Diamond -> size.height * 0.70f
+        }
+        val grow = diameter * (1f + 0.12f * pulse)
+        rotate(angle.value + pulse * 30f, pivot = Offset(cx, cy)) {
+            translate(cx - grow / 2f, cy - grow / 2f) {
+                scale(grow, grow, Offset.Zero) {
+                    drawPath(
+                        backdropPath,
+                        lerp(idleColor, runningColor, pulse.coerceIn(0f, 1f)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 定位图钉（12dp 描边小图标，地点胶囊用）。 */
+@Composable
+private fun PlaceGlyph(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = Stroke(width = size.minDimension * 0.14f, cap = StrokeCap.Round)
+        val cx = size.width / 2f
+        val headRadius = size.minDimension * 0.24f
+        drawCircle(tint, radius = headRadius, center = Offset(cx, size.height * 0.38f), style = stroke)
+        drawLine(tint, Offset(cx - headRadius * 0.9f, size.height * 0.52f), Offset(cx, size.height * 0.92f), stroke.width, StrokeCap.Round)
+        drawLine(tint, Offset(cx + headRadius * 0.9f, size.height * 0.52f), Offset(cx, size.height * 0.92f), stroke.width, StrokeCap.Round)
+    }
+}
+
+/** 人形（12dp 描边小图标，教师胶囊用）。 */
+@Composable
+private fun PersonGlyph(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = Stroke(width = size.minDimension * 0.14f, cap = StrokeCap.Round)
+        val cx = size.width / 2f
+        drawCircle(tint, radius = size.minDimension * 0.19f, center = Offset(cx, size.height * 0.30f), style = stroke)
+        drawArc(
+            tint,
+            180f,
+            180f,
+            useCenter = false,
+            topLeft = Offset(cx - size.minDimension * 0.32f, size.height * 0.52f),
+            size = Size(size.minDimension * 0.64f, size.minDimension * 0.64f),
+            style = stroke,
         )
     }
 }

@@ -2,6 +2,7 @@
 
 > ## 顶部摘要（2026-12-07）
 >
+> - **首页状态卡重构进行中（2026-12-07 晚）**：工作树 `t3-1b0315d5`（分支 `t3/refactor-course-status-card`，基于 `feat/2.0.4-dev` 顶端）有未提交的 9 文件改动——锚点卡 FlClash 花瓣构图重构，桌面/Android/Windows 编译与全量 desktopTest（已知基线）已过，iOS 编译待 CI/Mac；见「进行中」首条。
 > - **工作树清理（2026-12-07 下午）**：4 个 `t3/*` 工作树分支已全部合入 `feat/2.0.4-dev`，工作树与分支均已删除（另清掉一个非 git 空残留目录 `t3-6b0b1d74`）。`t3/fix-login-course-ui`（`aa7501d1`）fast-forward 合入；另三条分支的代码此前已 cherry-pick 合入，本次真合并只记录历史，冲突一律取本分支版本（memory 收束决定 + 本分支较新迭代），合并后代码树与 `aa7501d1` 完全一致（`git diff aa7501d1 HEAD` 为空），无需重验。Windows 删工作树时开启了 `git config core.longpaths=true`（本机仓库配置）。`feat/2.0.4-dev` 仍未推送。
 > - **arm64 release APK 已重打（2026-12-07 14:23）**：`BJTUSelfService-KMP-2.0.4-Alpha-build49-arm64-v8a.apk`（7.4 MB，versionCode 49，签名 v2 指纹 `5D0DABC3…66C773` 与正式上传密钥一致）已覆盖 `C:\Users\zjg\Downloads` 同名文件并更新 `.artifacts/release-2.0.4/SHA256SUMS.txt`（APK 行改为 `52c8b2c9…fcff2`，注明含本轮修复）。**注意**：MSI/DMG/IPA 仍是 10:57–01:2x 的旧构建，不含本轮 commonMain 改动；需要时须重打（IPA/DMG 依赖 Mac）。
 > - **当前分支**：`feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。2.0.4 开发收口：**唯一未完成项是 Wave 6 课程回放播放器的多平台验证**，其余（Wave A–E、FlClash 玻璃、Wave 5 外观配色、Wave 6 存储占用、Wave 7 手动作业）均**基本完成**。
@@ -37,6 +38,17 @@
 > - **登录与更新**（`c099f3b5`）：登录页 Expressive 图形标识接入色卡、非 iOS 选单统一 20.dp 圆角、删除 1.8.6 启动版本说明弹窗（历史 ack 字段保留，schema 不变）。
 
 ## 进行中 / 待处理
+
+- **首页状态卡重构为 FlClash 花瓣构图（2026-12-07，工作树 `t3-1b0315d5`，分支 `t3/refactor-course-status-card`，未提交；两轮反馈已改完）**：按用户四张截图 + 长篇规格，把首页锚点「正在上/下一节」卡从实心 primaryContainer 改成 FlClash CurrentOutboundCard 同款多层景深（方案经用户确认：MediumBouncy 松手弹簧、跟进卡一并改、装饰按钮开课程详情）。9 文件（HomeNowCard 全重写、LiveActivityButton 花瓣化 + morph/旋转、HomeNowSession 倒计时拆裸时长、ExpressivePress 加 releaseSpec、桌面/iOS/Android 三 actual、渲染测试重写）：
+  1. **卡底**：`contentCard` + `outlineVariant` 0.45 描边 + 28.dp 圆角，不再实心主题色；背景 cookie12（高×1.15，Surface 按卡形裁切）**只在首卡**：课中按 30°/3.3s 分段慢转 + 切换时 FlClash 原味 30°+12% 脉冲（450ms easeOutBack），待开始静止保持克制，跟进卡干净纸面。
+  2. **信息容器化（全卡零 `·`）**：状态行（书图标 + 正在/即将上课 + secondaryContainer 胶囊 进行中/待开始）→ 课名 titleLargeEmphasized（22sp 第一焦点，≤2 行）→ 胶囊行（地点图钉/教师人形 nestedSurface 胶囊 + 性质 courseCategoryColors 胶囊，UNKNOWN 不显示）→ 键值时间区（距离下课/上课 + 上课时间，tnum 等宽）。
+  3. **花瓣按钮**：`Morph(circle↔cookie9)` 450ms easeOutBack/easeInCubic + 40° 转体；开启=primary+铃铛波纹慢转（40°/2.2s 分段），关闭=controlSurface 圆+铃铛斜杠停转；按压缩放 0.92、松手 Spring.DampingRatioMediumBouncy（expressivePress 新增 releaseSpec 参数）；触感 LongPress。槽位 84（iOS UIKitView frame 同步改 84）。「实时活动提醒」分组标题加进 Android 菜单顶部；类别色不再上按钮（进性质胶囊）。装饰降级态进度环轨道透明度 0.32→0.45、描边 0.11→0.12（用户反馈过淡）。
+  4. **第二轮反馈（同日晚）**：跟进卡由紧凑小行升级为**与锚点同骨架的完整卡**（状态行放胶囊、课名放大、底部键值区补齐距离上课/上课时间）——旧渲染的“待开始”小卡缺时间区、徽章挤课名行已修；宽屏（≥720dp）恰好两条日程并排双列、否则竖排 12dp 堆叠。**核对结论**：`pickHomeNowSessions` 本来就返回全部并发进行中会话（无 firstOrNull 吞数据），旧版只是渲染层把第二条压成小行；考试/作业日程不在 `nowSessions` 组装范围（只在周历/当日日程），纳入“正在进行”属行为扩展，待用户单独拍板。
+  5. **第三轮反馈（同日晚）**：进行中卡片背景花瓣按卡序**错落换形**（`HomeBackdropStyle`：index%3 → Wave=cookie12 贴右上 / Clover=Clover4Leaf 贴右下、反向 −90°/6s 慢转、直径 0.92h、上缘约按钮中线 / Diamond=PuffyDiamond 贴右侧偏下、90°/7s），待开始一律保持第 1 套克制静止样式；键值标签改「距离开始」（用户两轮措辞）；跟进卡不再用 GroupedCardRow。双卡测试加像素断言（第二张卡 6% 染色区在右下、右上条带为零；容差 ±2 避开圆角描边 AA——lerp 回算与 Skia 抖动会差 ±1，不能精确相等），另出三卡渲染图 `multi-ongoing-trio.png`。
+  6. **iOS 实时活动环形进度方向（同日晚）**：用户真机截图（灵动岛收起态 `LiveRing`）显示系统 `.circular` 样式 12 点起**逆时针**填充、看着像剩余时间倒走；要求统一进度条走法。曾试过整段重写为 trim+TimelineView，用户明确「别把 iOS 搞坏了，iOS 是正常的」后**撤销重写**，改为最小改动：系统 `ProgressView(timerInterval:, countsDown: false)`（每秒自动更新机制不动）加 `.scaleEffect(x: -1)` 水平镜像翻成顺时针，课程图标移出镜像层用 `.overlay` 叠回正立。App 内 `drawProgressRing` 本来就是 12 点起顺时针、走过部分填色（渲染图放大核对过），两端现已同向。**Swift 只能 CI/Mac 编译验证**。
+  5. **降级**：桌面/Android 16 以下/iOS 无宿主 → `DecorativePetalButton` 装饰花瓣（课中进度环/课前时钟），点击打开课程详情。
+  - **验证**：`:shared:desktopTest` 最终全量 **1875 项 7 失败**（= 已知 Windows 基线：桌面代理 3 + Mac 卸载 2 + 软链接 1 + 回顶 1，无新增；中途一次 AgentCitelTest 偶发失败单独复跑通过）；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。渲染回归 6 用例（倒计时单行/胶囊层级零中点/待开始文案/双事件进行中·手机+宽屏/三卡错落/花瓣三态填色），证据在 `multiplatform/.artifacts/live-activity-paper/`（浅+深、两态、双卡竖排+并排、三卡 PNG；`ring-zoom.png` 为 App 内进度环方向核对放大图）。
+  - **未验证**：**iOS 编译**（Mac 仍关机，`LiveActivityButton.ios.kt` 改动只能等 CI/Mac）；**Android 实机/模拟器目视**（渲染测试 PNG 代替；登录态模拟器没跑）；菜单分组标题的 iOS UIMenu 样式（iOS 26 `.header` 选项待编译时确认）。DESIGN.md §8 冲突条款等真机验收后统一更新。提交与 PR 待用户指示。
 
 - **登录/首页卡片 UI 修复（2026-12-07 下午，原 `t3/fix-login-course-ui` 工作树，已合入 `feat/2.0.4-dev`、分支已删）**：按用户两张 iPhone 截图修的两处 UI，本地提交 **`3c7ab314`**（fix，6 文件：LoginScreen.kt、LoginFieldPlatform.ios.kt、新增 `composeResources/drawable/app_mark.png`、HomeNowCard.kt、HomeScheduleTest.kt、HomeLiveActivityPaperRenderTest.kt），随 fast-forward 进入 `feat/2.0.4-dev`（顶端 `aa7501d1`）：
   1. **iOS 登录页输入框“颜色粘连”**：`LoginFieldPlatform.ios.kt` 的 `UIKitView` 承托层从 `surface` 改 `contentCard`（iOS 互操作层把全透明像素合成黑色，承托层必须与卡片同色；此前浅色主题里露出比纸面深一阶的粉底）。
