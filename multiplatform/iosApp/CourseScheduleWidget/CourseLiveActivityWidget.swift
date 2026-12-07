@@ -379,7 +379,10 @@ private struct LiveMinuteCountdown: View {
     }
 }
 
-/// 类别色图标外加环形进度（收起态左侧、最小态共用）：开课前圆环逐渐填满；上课后从空开始，走过的部分填色，与进度条同向。
+/// 类别色图标外加环形进度（收起态左侧、最小态共用）：开课前圆环逐渐填满；上课后从空开始，走过的部分填色。
+/// 系统环形样式的填充方向不受控（真机上是 12 点起逆时针长，看着像剩余时间倒着走），与进度条相反——
+/// 这里保持系统按时间自动更新的机制不动，仅水平镜像翻成「12 点起顺时针、走过的部分填色」的进度条走法；
+/// 图标移出镜像层叠加，保持正立。
 private struct LiveRing: View {
     let state: CourseLiveActivityAttributes.ContentState
     let now: Date
@@ -393,25 +396,25 @@ private struct LiveRing: View {
         switch phase {
         case .upcoming:
             let from = min(state.start.addingTimeInterval(-state.leadTime), now)
-            ProgressView(timerInterval: from...state.start, countsDown: false) {
-                EmptyView()
-            } currentValueLabel: {
-                icon
-            }
-            .progressViewStyle(.circular)
-            .tint(accent)
+            ringView(timerInterval: from...state.start, icon: icon, accent: accent)
         case .ongoing:
-            ProgressView(timerInterval: state.start...state.end, countsDown: false) {
-                EmptyView()
-            } currentValueLabel: {
-                icon
-            }
-            .progressViewStyle(.circular)
-            .tint(accent)
+            ringView(timerInterval: state.start...state.end, icon: icon, accent: accent)
         case .finished:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(accent)
         }
+    }
+
+    private func ringView(timerInterval: ClosedRange<Date>, icon: Image, accent: Color) -> some View {
+        ProgressView(timerInterval: timerInterval, countsDown: false) {
+            EmptyView()
+        } currentValueLabel: {
+            EmptyView()
+        }
+        .progressViewStyle(.circular)
+        .tint(accent)
+        .scaleEffect(x: -1)
+        .overlay(icon)
     }
 }
 

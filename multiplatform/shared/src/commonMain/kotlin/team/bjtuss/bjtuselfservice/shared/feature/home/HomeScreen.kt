@@ -1744,8 +1744,9 @@ private fun AgendaCheck(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AgendaCourseIcon(tint: Color) {
-    Canvas(Modifier.size(24.dp).semantics { contentDescription = "课程" }) {
+internal fun AgendaCourseIcon(tint: Color, modifier: Modifier = Modifier) {
+    // 纯装饰小图标：旁边始终有「课程/正在上课」文字标签，读屏不重复报“课程”。
+    Canvas(modifier.size(24.dp)) {
         val scale = size.width / 24f
         val outline = Path().apply {
             moveTo(12f * scale, 5f * scale)

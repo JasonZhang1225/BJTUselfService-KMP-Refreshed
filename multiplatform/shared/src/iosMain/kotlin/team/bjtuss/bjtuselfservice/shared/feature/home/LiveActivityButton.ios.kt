@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -110,8 +109,18 @@ private fun sendLiveActivityCommand(action: String, target: LiveActivityTarget) 
 
 @OptIn(ExperimentalForeignApi::class, ExperimentalComposeUiApi::class)
 @Composable
-internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Modifier) {
-    val status = rememberLiveActivityStatus() ?: return
+internal actual fun LiveActivityButton(
+    target: LiveActivityTarget,
+    modifier: Modifier,
+    onOpenCourse: () -> Unit,
+    nowMinute: Int?,
+) {
+    val status = rememberLiveActivityStatus()
+    if (status == null) {
+        // 宿主协调器没接入（旧构建/侧载缺 entitlements）：保留花瓣装饰，点击打开课程详情。
+        DecorativePetalButton(target, modifier, onOpenCourse, nowMinute)
+        return
+    }
     val active = status.activeId == target.id
     var pressed by remember { mutableStateOf(false) }
     val description = when {
@@ -119,9 +128,9 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
         active -> "实时活动，已开启"
         else -> "实时活动，未开启"
     }
-    // 60.dp 槽位：饼干视觉 52.dp，四周留出余量，点按区域仍 ≥48.dp（DESIGN §6）。
+    // [LiveActivityPetalSlot] 槽位：花瓣四周留出余量，点按区域仍 ≥48.dp（DESIGN §6）。
     Box(
-        modifier.size(60.dp),
+        modifier.size(LiveActivityPetalSlot),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -150,10 +159,11 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
                 }
             },
         ) {
-            LiveActivityPaper(
-                active = active,
-                accent = Color(0xFF000000 or target.color),
+            LiveActivityPetal(
+                mode = if (active) PetalMode.Active else PetalMode.Idle,
+                ongoing = false,
                 pressed = pressed,
+                focused = false,
                 modifier = Modifier.align(Alignment.Center),
             )
             UIKitView(
@@ -165,7 +175,7 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
                     // 默认的协同模式会先扣住触摸约 150ms 判断是否滚动：快速点按弹不出菜单，
                     // 外层卡片还会同时出现按压态。按钮很小，触摸直接交给 UIKit。
                     interactionMode = UIKitInteropInteractionMode.NonCooperative,
-                    // 饼干纸片由 Compose 画（随色卡与课程类别变色），原生按钮透明叠在上面只负责弹菜单。
+                    // 花瓣纸片由 Compose 画（随主题主色变色），原生按钮透明叠在上面只负责弹菜单。
                     placedAsOverlay = true,
                     isNativeAccessibilityEnabled = false,
                 ),
@@ -178,7 +188,14 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
 @OptIn(ExperimentalForeignApi::class)
 private class LiveActivityMenuButton(
     var onPressedChange: (Boolean) -> Unit,
-) : UIButton(frame = CGRectMake(0.0, 0.0, 60.0, 60.0)) {
+) : UIButton(
+    frame = CGRectMake(
+        0.0,
+        0.0,
+        LiveActivityPetalSlot.value.toDouble(),
+        LiveActivityPetalSlot.value.toDouble(),
+    ),
+) {
     init {
         showsMenuAsPrimaryAction = true
         backgroundColor = UIColor.clearColor
