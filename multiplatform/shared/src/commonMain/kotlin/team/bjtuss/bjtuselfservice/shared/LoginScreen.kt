@@ -2,6 +2,16 @@ package team.bjtuss.bjtuselfservice.shared
 
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import kotlinx.coroutines.CancellationException
 
 import androidx.compose.foundation.Canvas
@@ -10,14 +20,18 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
@@ -52,24 +66,35 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -81,20 +106,29 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.imageResource
 import team.bjtuss.bjtuselfservice.shared.resources.Res
 import team.bjtuss.bjtuselfservice.shared.resources.app_mark
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
 import team.bjtuss.bjtuselfservice.shared.auth.AuthenticationResult
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginCoordinator
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginResult
@@ -962,114 +996,130 @@ fun LoginScreen(
             scroll.scrollTo(0)
         }
     }
-    if (windowClass == WindowClass.Expanded) {
-        val leftScroll = rememberScrollState()
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .platformLoginKeyboardAvoidance(enabled = !busy)
-                .then(dismissKeyboardModifier)
-                .padding(32.dp),
-            horizontalArrangement = Arrangement.spacedBy(28.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LoginBackdrop(expanded = windowClass == WindowClass.Expanded)
+        if (windowClass == WindowClass.Expanded) {
+            val leftScroll = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .platformLoginKeyboardAvoidance(enabled = !busy)
+                    .then(dismissKeyboardModifier)
+                    .padding(32.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .verticalScroll(leftScroll)
+                        .desktopTouchScroll(leftScroll),
+                ) {
+                    LoginIntroduction(windowClass, Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(40.dp))
+                    LoginAboutAndUpdateActions(
+                        checkingUpdate = checkingUpdate,
+                        onOpenVersionInfo = onOpenVersionInfo,
+                        onCheckUpdate = onCheckUpdate,
+                        onOpenRepository = onOpenRepository,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LoginCard(
+                        compact = false,
+                        state = state,
+                        username = username,
+                        password = password,
+                        canRememberCredentials = canRememberCredentials,
+                        rememberCredentials = rememberCredentials,
+                        storageReady = storageReady,
+                        storageMessage = storageMessage,
+                        automationMessage = automationMessage,
+                        onUsernameChange = onUsernameChange,
+                        onPasswordChange = onPasswordChange,
+                        onRememberCredentialsChange = onRememberCredentialsChange,
+                        onLogin = onLogin,
+                        modifier = Modifier
+                            // 宽屏表单保持 480.dp 上限：表单不被拉成一条扁带，
+                            // 也给背景里的大胶囊留出从卡片右缘探出的空间。
+                            .widthIn(max = 480.dp)
+                            .fillMaxWidth()
+                            .heightIn(max = 760.dp)
+                            .verticalScroll(scroll, enabled = !busy)
+                            .desktopTouchScroll(scroll, enabled = !busy),
+                    )
+                }
+            }
+        } else {
             Column(
                 modifier = Modifier
-                    .weight(2f)
-                    .verticalScroll(leftScroll)
-                    .desktopTouchScroll(leftScroll),
+                    .fillMaxSize()
+                    .platformLoginKeyboardAvoidance(enabled = !busy)
+                    .then(dismissKeyboardModifier)
+                    .verticalScroll(scroll, enabled = !busy)
+                    .desktopTouchScroll(scroll, enabled = !busy)
+                    // iOS 宿主已全屏延伸到状态栏后方；这里补回状态栏内边距，
+                    // 保持与此前“宿主位于状态栏下方”一致的居中布局。Android 维持原状。
+                    .then(
+                        if (platform.family == PlatformFamily.IOS) {
+                            Modifier.statusBarsPadding()
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
-                LoginIntroduction(platform, windowClass, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                LoginIntroduction(windowClass, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(20.dp))
+                LoginCard(
+                    compact = true,
+                    state = state,
+                    username = username,
+                    password = password,
+                    canRememberCredentials = canRememberCredentials,
+                    rememberCredentials = rememberCredentials,
+                    storageReady = storageReady,
+                    storageMessage = storageMessage,
+                    automationMessage = automationMessage,
+                    onUsernameChange = onUsernameChange,
+                    onPasswordChange = onPasswordChange,
+                    onRememberCredentialsChange = onRememberCredentialsChange,
+                    onLogin = onLogin,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(16.dp))
                 LoginAboutAndUpdateActions(
                     checkingUpdate = checkingUpdate,
                     onOpenVersionInfo = onOpenVersionInfo,
                     onCheckUpdate = onCheckUpdate,
                     onOpenRepository = onOpenRepository,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.bottomSystemBars))
             }
-            LoginCard(
-                compact = false,
-                state = state,
-                username = username,
-                password = password,
-                canRememberCredentials = canRememberCredentials,
-                rememberCredentials = rememberCredentials,
-                storageReady = storageReady,
-                storageMessage = storageMessage,
-                automationMessage = automationMessage,
-                onUsernameChange = onUsernameChange,
-                onPasswordChange = onPasswordChange,
-                onRememberCredentialsChange = onRememberCredentialsChange,
-                onLogin = onLogin,
-                modifier = Modifier
-                    .weight(3f)
-                    .heightIn(max = 760.dp)
-                    .verticalScroll(scroll, enabled = !busy)
-                    .desktopTouchScroll(scroll, enabled = !busy),
-            )
-        }
-    } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .platformLoginKeyboardAvoidance(enabled = !busy)
-                .then(dismissKeyboardModifier)
-                .verticalScroll(scroll, enabled = !busy)
-                .desktopTouchScroll(scroll, enabled = !busy)
-                // iOS 宿主已全屏延伸到状态栏后方；这里补回状态栏内边距，
-                // 保持与此前“宿主位于状态栏下方”一致的居中布局。Android 维持原状。
-                .then(
-                    if (platform.family == PlatformFamily.IOS) {
-                        Modifier.statusBarsPadding()
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Spacer(Modifier.height(16.dp))
-            LoginIntroduction(platform, windowClass, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(20.dp))
-            LoginCard(
-                compact = true,
-                state = state,
-                username = username,
-                password = password,
-                canRememberCredentials = canRememberCredentials,
-                rememberCredentials = rememberCredentials,
-                storageReady = storageReady,
-                storageMessage = storageMessage,
-                automationMessage = automationMessage,
-                onUsernameChange = onUsernameChange,
-                onPasswordChange = onPasswordChange,
-                onRememberCredentialsChange = onRememberCredentialsChange,
-                onLogin = onLogin,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(16.dp))
-            LoginAboutAndUpdateActions(
-                checkingUpdate = checkingUpdate,
-                onOpenVersionInfo = onOpenVersionInfo,
-                onCheckUpdate = onCheckUpdate,
-                onOpenRepository = onOpenRepository,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(16.dp))
-            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.bottomSystemBars))
         }
     }
 }
 
 /**
- * 登录页的版本/检查更新与仓库链接：**固定两行**，不参与自动换行。
+ * 登录页的版本/检查更新与仓库链接：正常字号下**固定两行**，不参与自动换行。
  *
  * 之前用 `FlowRow` 把四个按钮排在一起，「正在检查更新…」比「检查更新」宽一截，
  * 一换标签就让后两个链接掉到第二行——用户看到的就是“一会儿一行、一会儿两行”。
  * 现在第一行固定放版本与检查更新（按钮宽度按文字自适应），第二行固定放仓库链接，
  * 因此无论检查更新处于哪个状态，行数与位置都不变。
+ *
+ * 1.15× 起两个按钮在 350dp 宽的手机列里开始放不下：此时版本与检查更新改为上下排，
+ * 仓库链接仍独占一行，避免文字被横向截断。
  */
 @Composable
 internal fun LoginAboutAndUpdateActions(
@@ -1079,26 +1129,17 @@ internal fun LoginAboutAndUpdateActions(
     onOpenRepository: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val largeText = LocalDensity.current.fontScale >= 1.15f
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = onOpenVersionInfo,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text("版本 v${AppUpdateChecker.CURRENT_VERSION}", maxLines = 1)
+        if (largeText) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LoginVersionButton(onOpenVersionInfo)
+                LoginCheckUpdateButton(checkingUpdate, onCheckUpdate)
             }
-            OutlinedButton(
-                onClick = onCheckUpdate,
-                enabled = !checkingUpdate,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                // 两种文案都占同一个最小宽度：更短的「检查更新」不会把这一行缩窄。
-                Text(
-                    if (checkingUpdate) "正在检查更新…" else "检查更新",
-                    maxLines = 1,
-                    modifier = Modifier.widthIn(min = 96.dp),
-                    textAlign = TextAlign.Center,
-                )
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LoginVersionButton(onOpenVersionInfo)
+                LoginCheckUpdateButton(checkingUpdate, onCheckUpdate)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1123,113 +1164,522 @@ internal fun LoginAboutAndUpdateActions(
 }
 
 @Composable
+private fun LoginVersionButton(onOpenVersionInfo: () -> Unit) {
+    OutlinedButton(
+        onClick = onOpenVersionInfo,
+        modifier = Modifier.heightIn(min = 48.dp),
+    ) {
+        Text("版本 v${AppUpdateChecker.CURRENT_VERSION}", maxLines = 1)
+    }
+}
+
+@Composable
+private fun LoginCheckUpdateButton(
+    checkingUpdate: Boolean,
+    onCheckUpdate: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onCheckUpdate,
+        enabled = !checkingUpdate,
+        modifier = Modifier.heightIn(min = 48.dp),
+    ) {
+        // 两种文案都占同一个最小宽度：更短的「检查更新」不会把这一行缩窄。
+        Text(
+            if (checkingUpdate) "正在检查更新…" else "检查更新",
+            maxLines = 1,
+            modifier = Modifier.widthIn(min = 96.dp),
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * 登录页背景的 M3 Expressive 几何装饰层。
+ *
+ * 混搭四种形态差异明显的形状：四叶草、柔星芒、倾斜胶囊、圆角拱门；每个形状只出现一次，
+ * 不铺小圆点，也不把同一形状缩小重复。所有图形通过 [Alignment] + 相对边缘的 dp 出血
+ * 定位，不写死屏幕绝对坐标，因此在 900 / 1200 / 1440dp 等宽度下都锚在预期边缘。
+ *
+ * 图形全部位于内容之下；登录卡是不透明的 `contentCard`，文字对比度不受影响。
+ * 手机竖屏的卡片几乎占满宽度，拱门放在操作区下方的留白里完整露出，胶囊则绕到品牌徽章
+ * 上方，而不是只从卡片左缘露出一条看不出形态的窄边。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LoginBackdrop(
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.isDarkSurface
+    val cloverPath = MaterialShapes.Clover4Leaf.toPath()
+    val burstPath = MaterialShapes.SoftBurst.toPath()
+    val pillPath = MaterialShapes.Pill.toPath()
+    val archPath = MaterialShapes.Arch.toPath()
+    val cloverColor = if (dark) {
+        colors.primary.copy(alpha = 0.22f)
+    } else {
+        colors.primaryContainer.copy(alpha = 0.68f)
+    }
+    val pillColor = if (dark) {
+        colors.secondary.copy(alpha = 0.19f)
+    } else {
+        colors.secondaryContainer.copy(alpha = 0.62f)
+    }
+    val burstColor = if (dark) {
+        colors.tertiary.copy(alpha = 0.17f)
+    } else {
+        colors.tertiaryContainer.copy(alpha = 0.60f)
+    }
+    val archColor = if (dark) {
+        colors.surfaceContainerHigh.copy(alpha = 0.20f)
+    } else {
+        colors.surfaceContainerHighest.copy(alpha = 0.62f)
+    }
+    BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
+        if (expanded) {
+            // 宽屏时拱门放进品牌块与登录卡之间的留白；窄一点的宽屏（900–1199dp）
+            // 中间没有足够空位，改放到标题上方的留白并按窗口比例缩放，避免压住按钮文字。
+            val wideWindow = maxWidth >= 1200.dp
+            val archWidth = if (wideWindow) 260.dp else 180.dp
+            val archHeight = if (wideWindow) 300.dp else 210.dp
+            val archX = if (wideWindow) maxWidth * 0.26f else maxWidth * 0.31f
+            val archY = if (wideWindow) 0.dp else -(maxHeight * 0.26f)
+            LoginAmbientShape(
+                path = burstPath,
+                width = 420.dp,
+                height = 420.dp,
+                alignment = Alignment.TopStart,
+                bleed = DpOffset(x = (-120).dp, y = (-150).dp),
+                baseRotation = 12f,
+                color = burstColor,
+                spinMillis = null,
+                bobMillis = 7_000,
+                bobAmplitude = 6.dp,
+            )
+            LoginAmbientShape(
+                path = archPath,
+                width = archWidth,
+                height = archHeight,
+                alignment = Alignment.CenterStart,
+                bleed = DpOffset(x = archX, y = archY),
+                baseRotation = 0f,
+                color = archColor,
+                spinMillis = null,
+                bobMillis = null,
+            )
+            LoginAmbientShape(
+                path = cloverPath,
+                width = 400.dp,
+                height = 400.dp,
+                alignment = Alignment.BottomStart,
+                bleed = DpOffset(x = (-140).dp, y = 80.dp),
+                baseRotation = -15f,
+                color = cloverColor,
+                spinMillis = 65_000,
+                bobMillis = null,
+            )
+            LoginAmbientShape(
+                path = pillPath,
+                width = 420.dp,
+                height = 170.dp,
+                alignment = Alignment.BottomEnd,
+                // 卡片右下角后方：从卡片底边与右缘同时露出胶囊的大圆头，
+                // 窄一点的宽屏也不会只剩一条看不清形态的窄边。
+                bleed = DpOffset(x = 120.dp, y = 30.dp),
+                baseRotation = -18f,
+                color = pillColor,
+                spinMillis = null,
+                bobMillis = 8_000,
+                bobAmplitude = 4.dp,
+                bobInitialValue = 1f,
+            )
+        } else {
+            LoginAmbientShape(
+                path = pillPath,
+                width = 200.dp,
+                height = 88.dp,
+                alignment = Alignment.TopStart,
+                // 手机卡片几乎占满宽度，竖屏把胶囊放到品牌徽章上方：长轴与两端都露在外面，
+                // 形态比只从卡片左缘露一条 20dp 的窄边更容易辨认。
+                bleed = DpOffset(x = (-20).dp, y = 10.dp),
+                baseRotation = -22f,
+                color = pillColor,
+                spinMillis = null,
+                bobMillis = 8_000,
+                bobAmplitude = 4.dp,
+            )
+            LoginAmbientShape(
+                path = cloverPath,
+                width = 240.dp,
+                height = 240.dp,
+                alignment = Alignment.TopEnd,
+                bleed = DpOffset(x = 76.dp, y = (-64).dp),
+                baseRotation = -10f,
+                color = cloverColor,
+                spinMillis = 60_000,
+                bobMillis = null,
+            )
+            LoginAmbientShape(
+                path = archPath,
+                width = 150.dp,
+                height = 210.dp,
+                alignment = Alignment.BottomStart,
+                // 左下角从版本/仓库链接后方升起，露出拱门的直线与半圆顶；向下/左轻微出血。
+                bleed = DpOffset(x = (-40).dp, y = 90.dp),
+                baseRotation = 0f,
+                color = archColor,
+                spinMillis = null,
+                bobMillis = null,
+            )
+            LoginAmbientShape(
+                path = burstPath,
+                width = 160.dp,
+                height = 160.dp,
+                alignment = Alignment.BottomEnd,
+                // 比右上四叶草更靠下、更收，只做右下角的低频配重。
+                bleed = DpOffset(x = 60.dp, y = 56.dp),
+                baseRotation = 0f,
+                color = burstColor,
+                spinMillis = null,
+                bobMillis = 7_000,
+                bobAmplitude = 5.dp,
+                bobInitialValue = 1f,
+            )
+        }
+    }
+}
+
+/**
+ * 一个相对容器边缘锚定的背景形状。旋转与浮动只在 `graphicsLayer` 的绘制阶段读取，
+ * 不触发重组；`LocalReduceMotion` 下保持静态。
+ */
+@Composable
+private fun BoxScope.LoginAmbientShape(
+    path: Path,
+    width: Dp,
+    height: Dp,
+    alignment: Alignment,
+    bleed: DpOffset,
+    baseRotation: Float,
+    color: Color,
+    spinMillis: Int?,
+    bobMillis: Int?,
+    bobAmplitude: Dp = 0.dp,
+    bobInitialValue: Float = 0f,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val spin = if (!reduceMotion && spinMillis != null) {
+        rememberInfiniteTransition(label = "login-shape-spin").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = spinMillis, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "login-shape-spin-value",
+        )
+    } else {
+        null
+    }
+    val bob = if (!reduceMotion && bobMillis != null) {
+        rememberInfiniteTransition(label = "login-shape-bob").animateFloat(
+            initialValue = bobInitialValue,
+            targetValue = 1f - bobInitialValue,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = bobMillis, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "login-shape-bob-value",
+        )
+    } else {
+        null
+    }
+    Box(
+        modifier = Modifier
+            .align(alignment)
+            .offset(x = bleed.x, y = bleed.y)
+            .size(width = width, height = height)
+            .graphicsLayer {
+                rotationZ = baseRotation + (spin?.value ?: 0f)
+                val bobValue = bob?.value
+                if (bobValue != null) {
+                    translationY = (bobValue - 0.5f) * 2f * bobAmplitude.toPx()
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawShapeInBox(path, color)
+        }
+    }
+}
+
+/** 把 MaterialShapes 的归一化路径拉伸进指定画布，避免不同形状自带的外接边距造成大小不一致。 */
+private fun DrawScope.drawShapeInBox(path: Path, color: Color) {
+    val bounds = path.getBounds()
+    if (bounds.width <= 0f || bounds.height <= 0f) return
+    scale(
+        scaleX = size.width / bounds.width,
+        scaleY = size.height / bounds.height,
+        pivot = Offset.Zero,
+    ) {
+        translate(left = -bounds.left, top = -bounds.top) {
+            drawPath(path, color)
+        }
+    }
+}
+
+@Composable
 private fun LoginIntroduction(
-    platform: PlatformInfo,
     windowClass: WindowClass,
     modifier: Modifier,
 ) {
     val compact = windowClass != WindowClass.Expanded
+    // 1.5× 字号时横向品牌单元会把标题挤窄；改为上下排，保持标题完整、可换行。
+    val stackBrand = !compact || LocalDensity.current.fontScale >= 1.3f
+    val badgeSize = when (windowClass) {
+        WindowClass.Compact -> 84.dp
+        WindowClass.Medium -> 96.dp
+        WindowClass.Expanded -> 104.dp
+    }
+    val titleSize = when (windowClass) {
+        WindowClass.Compact -> 34.sp
+        WindowClass.Medium -> 40.sp
+        WindowClass.Expanded -> 48.sp
+    }
+    val titleLineHeight = when (windowClass) {
+        WindowClass.Compact -> 40.sp
+        WindowClass.Medium -> 48.sp
+        WindowClass.Expanded -> 56.sp
+    }
     Column(
         modifier = modifier.padding(
             horizontal = if (compact) 4.dp else 8.dp,
             vertical = if (compact) 8.dp else 16.dp,
         ),
     ) {
-        if (compact) {
-            // 窄屏：图案贴在标题右侧，填补标题右边的空白。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "交大自由行",
-                    fontSize = 34.sp,
-                    lineHeight = 40.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
-                Spacer(Modifier.width(8.dp))
-                LoginExpressiveMark(Modifier.size(width = 80.dp, height = 64.dp))
-            }
+        if (stackBrand) {
+            LoginBrandBadge(Modifier.size(badgeSize))
+            Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
+            LoginBrandTitle(titleSize, titleLineHeight)
+            Spacer(Modifier.height(4.dp))
+            LoginBrandSubtitle()
         } else {
-            // 先 padding 后 size：保证画布坐标与 80×64 设计稿一致，贴纸不因底部留白而错位。
-            LoginExpressiveMark(Modifier.padding(bottom = 10.dp).size(width = 80.dp, height = 64.dp))
-            Text(
-                "交大自由行",
-                fontSize = 44.sp,
-                lineHeight = 52.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.semantics { heading() },
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LoginBrandBadge(Modifier.size(badgeSize))
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    LoginBrandTitle(titleSize, titleLineHeight)
+                    Spacer(Modifier.height(4.dp))
+                    LoginBrandSubtitle()
+                }
+            }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "KMP Refreshed",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
-/**
- * 登录页的 MD3 Expressive 形状标识（参考 `ExpressiveDetailPane.EmptyStateMark` 的克制画法）：
- * 一枚大的 `Cookie12Sided` 饼干纸片为主体，中央是 App 的吉祥物（取自启动图标、去掉方形底色
- * 的透明底素材 `app_mark`），右上叠一枚 `Sunny` 贴纸、右下叠一枚 `Clover4Leaf` 贴纸，
- * 右侧再配两粒小圆点。
- *
- * - 吉祥物本身是固定色插画，纸片底色取 `primaryContainer` 随色卡变化：交大蓝、莫奈壁纸取色、
- *   纯黑 OLED 下吉祥物都浮在同一层“当前配色的饼干”上；
- * - 纯装饰：`clearAndSetSemantics` 对读屏隐藏，也不拦截任何点按，不影响登录功能。
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun LoginExpressiveMark(modifier: Modifier = Modifier) {
+private fun LoginBrandTitle(fontSize: TextUnit, lineHeight: TextUnit) {
+    Text(
+        "交大自由行",
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun LoginBrandSubtitle() {
+    Text(
+        "KMP Refreshed",
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/**
+ * 登录页品牌徽章：白色浅波浪饼干 + App 吉祥物。
+ *
+ * - 饼干 10 瓣、谷峰只差 6%：比 `Cookie12Sided` 更圆润；10 瓣的周期是 36°，
+ *   点按 +30° 才看得出错位（12 瓣的 30° 正好回到原位，看起来像没动）。
+ * - `app_mark.png` 先按 alpha bbox 裁掉透明边（额外留 2px 抗锯齿缓冲），
+ *   再按徽章宽度 0.70 等比绘制；最外圈黄线到饼干凹谷约 11% 白边，不再叠加额外 padding。
+ * - 纯装饰：`clearAndSetSemantics` 对读屏隐藏；点按只触发底层饼干旋转与前景歪头，
+ *   不影响登录表单与滚动。
+ */
+@Composable
+private fun LoginBrandBadge(modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val cookie = MaterialShapes.Cookie12Sided.toPath()
-    val sunny = MaterialShapes.Sunny.toPath()
-    val clover = MaterialShapes.Clover4Leaf.toPath()
-    // 吉祥物素材：256×256 透明底 PNG（composeResources/drawable/app_mark.png）。
+    val dark = colors.isDarkSurface
+    val reduceMotion = LocalReduceMotion.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val cookieShape = remember { SoftScallopCookieShape() }
     val mascot = imageResource(Res.drawable.app_mark)
-    Canvas(modifier.clearAndSetSemantics {}) {
-        val cookieEdge = 60.dp.toPx()
-        val stickerEdge = 22.dp.toPx()
-        val cloverEdge = 16.dp.toPx()
-        val cookieTop = 4.dp.toPx()
-        // 主纸片：饼干形，占图案主体。
-        translate(0f, cookieTop) {
-            scale(cookieEdge, cookieEdge, pivot = Offset.Zero) { drawPath(cookie, colors.primaryContainer) }
+    val pressScale = remember { Animatable(1f) }
+    val baseRotation = remember { Animatable(0f) }
+    val foregroundTilt = remember { Animatable(0f) }
+    val cookieColor = if (dark) Color(0xFFF8F8FA) else Color.White
+    val borderColor = colors.outlineVariant.copy(alpha = if (dark) 0.10f else 0.12f)
+    val shadowColor = Color.Black.copy(alpha = if (dark) 0.30f else 0.10f)
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale.value
+                scaleY = pressScale.value
+            }
+            .pointerInput(reduceMotion) {
+                detectTapGestures(
+                    onPress = {
+                        if (!reduceMotion) {
+                            pressScale.animateTo(0.93f, tween(durationMillis = 70))
+                        }
+                        tryAwaitRelease()
+                        if (!reduceMotion) {
+                            pressScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            )
+                        }
+                    },
+                    onTap = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (!reduceMotion) {
+                            scope.launch {
+                                baseRotation.animateTo(
+                                    targetValue = baseRotation.value + 30f,
+                                    animationSpec = spring(dampingRatio = 0.75f, stiffness = 180f),
+                                )
+                            }
+                            scope.launch {
+                                foregroundTilt.stop()
+                                foregroundTilt.snapTo(0f)
+                                foregroundTilt.animateTo(-6f, tween(durationMillis = 80))
+                                foregroundTilt.animateTo(4f, tween(durationMillis = 110))
+                                foregroundTilt.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+            .clearAndSetSemantics {},
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { rotationZ = baseRotation.value }
+                .shadow(
+                    elevation = if (dark) 8.dp else 6.dp,
+                    shape = cookieShape,
+                    clip = false,
+                    ambientColor = shadowColor,
+                    spotColor = shadowColor,
+                ),
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val cookie = softScallopPath(Size(size.width, size.height))
+                drawPath(cookie, cookieColor)
+                drawPath(
+                    path = cookie,
+                    color = borderColor,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
         }
-        // 吉祥物端端正正画在饼干正中间：以饼干（x 0..cookieEdge、y cookieTop..+cookieEdge）
-        // 的中心为基准，而不是 80×64 画布的中心——画布右侧还有贴纸和小圆点，
-        // 按画布居中会让吉祥物整体偏右、看起来“歪着放”。
-        val markEdge = cookieEdge * 0.82f
-        drawImage(
-            image = mascot,
-            dstOffset = IntOffset(
-                ((cookieEdge - markEdge) / 2f).roundToInt(),
-                (cookieTop + (cookieEdge - markEdge) / 2f).roundToInt(),
-            ),
-            dstSize = IntSize(markEdge.roundToInt(), markEdge.roundToInt()),
-            filterQuality = FilterQuality.High,
-        )
-        // Sunny 贴纸右上，轻微叠在饼干右上角，像贴上去的。
-        translate(cookieEdge - stickerEdge * 0.3f, 0f) {
-            scale(stickerEdge, stickerEdge, pivot = Offset.Zero) { drawPath(sunny, colors.secondaryContainer) }
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { rotationZ = foregroundTilt.value },
+        ) {
+            // 源图 256×256；alpha 内容 bbox 约 (5,16)-(250,239)。四周各留 2px 抗锯齿缓冲，
+            // 避免裁切框切到黄色射线的半透明边缘。
+            val sourceWidth = 249f
+            val sourceHeight = 227f
+            val destinationWidth = size.width * 0.70f
+            val destinationHeight = destinationWidth * sourceHeight / sourceWidth
+            drawImage(
+                image = mascot,
+                srcOffset = IntOffset(3, 14),
+                srcSize = IntSize(249, 227),
+                dstOffset = IntOffset(
+                    x = ((size.width - destinationWidth) / 2f).roundToInt(),
+                    y = ((size.height - destinationHeight) / 2f).roundToInt(),
+                ),
+                dstSize = IntSize(
+                    width = destinationWidth.roundToInt(),
+                    height = destinationHeight.roundToInt(),
+                ),
+                filterQuality = FilterQuality.High,
+            )
         }
-        // Clover 贴纸右下，轻叠饼干右下角。
-        translate(cookieEdge - cloverEdge * 0.15f, size.height - cloverEdge - 2.dp.toPx()) {
-            scale(cloverEdge, cloverEdge, pivot = Offset.Zero) { drawPath(clover, colors.tertiaryContainer) }
-        }
-        drawCircle(
-            colors.primary.copy(alpha = 0.55f),
-            radius = 2.dp.toPx(),
-            center = Offset(size.width - 3.dp.toPx(), stickerEdge + 8.dp.toPx()),
-        )
-        drawCircle(
-            colors.primary.copy(alpha = 0.35f),
-            radius = 1.6.dp.toPx(),
-            center = Offset(size.width - 9.dp.toPx(), stickerEdge + 16.dp.toPx()),
+    }
+}
+
+private data class SoftScallopCookieShape(
+    private val lobes: Int = 10,
+    private val valleyRatio: Float = 0.94f,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline = Outline.Generic(softScallopPath(size, lobes, valleyRatio))
+}
+
+/**
+ * 10 瓣浅波浪饼干轮廓：外峰半径等于外接半径，凹谷半径为它的 [valleyRatio]。
+ * 用 Catmull-Rom 转三次贝塞尔，得到连续光滑的起伏，而不是折线扇贝。
+ */
+private fun softScallopPath(
+    size: Size,
+    lobes: Int = 10,
+    valleyRatio: Float = 0.94f,
+): Path {
+    val path = Path()
+    val centerX = size.width / 2f
+    val centerY = size.height / 2f
+    val radius = minOf(size.width, size.height) / 2f
+    if (radius <= 0f) return path
+    val sampleCount = (lobes * 12).coerceAtLeast(24)
+    val points = List(sampleCount) { index ->
+        val angle = (2.0 * PI * index / sampleCount).toFloat()
+        val wave = (1f - cos(lobes * angle)) / 2f
+        val r = radius * (1f - (1f - valleyRatio) * wave)
+        Offset(
+            x = centerX + cos(angle) * r,
+            y = centerY + sin(angle) * r,
         )
     }
+    path.moveTo(points[0].x, points[0].y)
+    for (index in points.indices) {
+        val previous = points[(index - 1 + sampleCount) % sampleCount]
+        val current = points[index]
+        val next = points[(index + 1) % sampleCount]
+        val afterNext = points[(index + 2) % sampleCount]
+        val control1 = Offset(
+            x = current.x + (next.x - previous.x) / 6f,
+            y = current.y + (next.y - previous.y) / 6f,
+        )
+        val control2 = Offset(
+            x = next.x - (afterNext.x - current.x) / 6f,
+            y = next.y - (afterNext.y - current.y) / 6f,
+        )
+        path.cubicTo(
+            control1.x,
+            control1.y,
+            control2.x,
+            control2.y,
+            next.x,
+            next.y,
+        )
+    }
+    path.close()
+    return path
 }
 
 /**
