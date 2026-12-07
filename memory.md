@@ -2,6 +2,7 @@
 
 > ## 顶部摘要（2026-12-07）
 >
+> - **DESIGN.md §8 修订（2026-12-07 晚，工作树 `.artifacts/tree/claude/design-md-8-expressive`，分支 `chore/design-md-8-expressive`，未提交）**：按已合入的首页状态卡与登录页几何，移除「≤40.dp 小图章」「卡内不套底色」两条旧约束，补充大尺度几何与信息胶囊规范；详见「进行中」。
 > - **首页手动作业详情跳转（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：首页日程与 48 小时提醒里的手动作业改走 `openManualDetail` 二级详情，与学校作业一致；详见「进行中」。
 > - **工作树清理（2026-12-07 下午）**：4 个 `t3/*` 工作树分支已全部合入 `feat/2.0.4-dev`，工作树与分支均已删除（另清掉一个非 git 空残留目录 `t3-6b0b1d74`）。`t3/fix-login-course-ui`（`aa7501d1`）fast-forward 合入；另三条分支的代码此前已 cherry-pick 合入，本次真合并只记录历史，冲突一律取本分支版本（memory 收束决定 + 本分支较新迭代），合并后代码树与 `aa7501d1` 完全一致（`git diff aa7501d1 HEAD` 为空），无需重验。Windows 删工作树时开启了 `git config core.longpaths=true`（本机仓库配置）。`feat/2.0.4-dev` 仍未推送。
 > - **arm64 release APK 已重打（2026-12-07 14:23）**：`BJTUSelfService-KMP-2.0.4-Alpha-build49-arm64-v8a.apk`（7.4 MB，versionCode 49，签名 v2 指纹 `5D0DABC3…66C773` 与正式上传密钥一致）已覆盖 `C:\Users\zjg\Downloads` 同名文件并更新 `.artifacts/release-2.0.4/SHA256SUMS.txt`（APK 行改为 `52c8b2c9…fcff2`，注明含本轮修复）。**注意**：MSI/DMG/IPA 仍是 10:57–01:2x 的旧构建，不含本轮 commonMain 改动；需要时须重打（IPA/DMG 依赖 Mac）。
@@ -38,6 +39,12 @@
 > - **登录与更新**（`c099f3b5`）：登录页 Expressive 图形标识接入色卡、非 iOS 选单统一 20.dp 圆角、删除 1.8.6 启动版本说明弹窗（历史 ack 字段保留，schema 不变）。
 
 ## 进行中 / 待处理
+
+- **DESIGN.md §8 同步 M3 Expressive（2026-12-07 晚，工作树 `.artifacts/tree/claude/design-md-8-expressive`，分支 `chore/design-md-8-expressive`，未提交）**：把 §8 与已合入的首页状态卡 / 登录页品牌区对齐——
+  1. 删除「首页/成绩主锚点至多一枚 ≤40.dp 小图章」的旧约束，新增「首页课程状态卡是大尺度几何的唯一卡片例外」：每卡一枚 72.dp 前景花瓣（84.dp 槽位）+ 一枚超出卡界、按 28.dp 卡形裁切的背景图形（`Cookie12Sided` / `Clover4Leaf` / `PuffyDiamond` 按卡序错落），并写明形变 / 旋转 / 按压 / 减少动效参数；多卡并发每卡各带一套。
+  2. 删除「卡片里不要再套一层带底色的圆角 `Surface`」的绝对禁令，改为允许「卡片 → 信息胶囊 / 小块」一层嵌套（`nestedSurface` / `controlSurface` / 课程容器色，capsule 圆角，对比度 ≥4.5:1，`labelMedium` 起），禁止胶囊再套容器与嵌套整卡；首页状态卡内禁止 `·` 拼接。
+  3. 补充登录页品牌区大尺度几何背景（`LoginBackdrop` 四形状、出血裁切、慢转 / 浮动、`LocalReduceMotion` 静止）与 `heroCard` 例外说明；同步 §1 原则 5、§14 自查清单中的旧引用。
+  - **验证**：纯文档改动，`git diff --check` 通过；未改代码、未跑构建。**未验证**：真机验收（按用户要求先出文档，验收后如有偏差再修）。
 
 - **首页手动作业点按进详情（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：修「首页下方日程/48 小时截止提醒里点手动作业只到作业一级页」。
   1. 日程：`homeDayEntries` 的 `openManual` 从无参改为 `(ManualAssignment) -> Unit`，日程行把具体 item 带回去；`HomeWorkspace` 暴露同签名回调。

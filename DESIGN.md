@@ -18,7 +18,7 @@
    - **iOS 壳层**：100% 走 UIKit 原生液态玻璃与原生滚动物理；
    - **Android / macOS / Windows 壳层**：顶栏悬浮按钮、紧凑底栏、浮动操作胶囊与回顶按钮统一采用集中封装的类液态玻璃磨砂材质（`FrostedChromeSurface`，借鉴 FlClash 视觉配方，仅限壳层与悬浮控件，不蔓延到正文卡片）；
    - **四端共享内容层**：统一采用 **Material 3 Expressive**（有情绪张力的莫奈画布与容器层次、分组卡片形状、强调字阶、有机几何纸片点缀与有界空间弹簧反馈）。
-5. **有表现力且克制。** 每屏建立一个清晰的内容视觉锚点（如下一节课倒计时、48h 截止数、加权平均分），顶栏仍至多一个页面级动作；不堆叠双层玻璃、不在卡片内再套带底色卡片、几何纸片只在指定锚点与加载态克制使用。
+5. **有表现力且克制。** 每屏建立一个清晰的内容视觉锚点（如下一节课倒计时、48h 截止数、加权平均分），顶栏仍至多一个页面级动作；不堆叠双层玻璃、不在卡片内再套带底色的完整卡片（信息胶囊 / 小块见 §8）、几何纸片只在指定锚点（首页状态卡、登录品牌区）与加载态 / 空状态克制使用。
 6. **立即响应、Q 弹可打断。** 按下立即有弹性视觉反馈，不等网络；空间形变使用可控欠阻尼弹簧（`MotionScheme.expressive()`），颜色与透明度保持临界阻尼无过冲；手势驱动的动画 1:1 跟手、随时可抓住或反向。
 7. **每个状态都有样子。** 加载、空、错误、部分失败、正常五种状态都要设计，错误就地说明，不只弹 toast。
 
@@ -224,7 +224,7 @@ Apple 的八条设计原则（Purpose / Agency / Responsibility / Familiarity / 
 
 - **字体与强调字阶**：只用系统字体和 `MaterialTheme.typography`（含 Material 3 Expressive 的 15 个 `Emphasized` 样式，如 `displaySmallEmphasized`、`headlineSmall/MediumEmphasized`、`titleLargeEmphasized`、`labelLargeEmphasized`），不引入自定义字体。每屏以一个能直接帮助决策的业务锚点为主（如下一节倒计时、48h 截止数、加权平均分、当前周次），**禁止**把页面标题再画一遍当大字。**禁止**用固定高度截断文字，大字号（≥1.5×）下内容必须能换行或换列伸长。
 - **页面左右边距**：紧凑端 16.dp，宽屏 24.dp。
-- **间距**：分组内相邻连接行间隙 **2.dp**；其余间距从 4 / 6 / 8 / 10 / 12 / 14 / 16 dp 中选。组间 / 独立卡片间距 10–12.dp，卡片内行与行之间 6–8.dp。不要发明 7、9、13 这类新值。
+- **间距**：分组内相邻连接行间隙 **2.dp**；其余间距从 4 / 6 / 8 / 10 / 12 / 14 / 16 / 18 / 20 dp 中选（18 / 20 dp 只用于独立大卡的内边距，如首页状态卡 20 dp 左内距、18 dp 上下内距）。组间 / 独立卡片间距 10–12.dp，卡片内行与行之间 6–8.dp；宽屏信息分栏用 24–32.dp。不要发明 7、9、13 这类新值。
 - **形状与分组卡片（Expressive Grouped Cards）**：
   - 统一由集中 Token（`ExpressiveTokens.kt`）定义，禁止业务页散落硬编码圆角；
   - **分组列表卡**（首页提醒/日程、作业、成绩、设置、图书馆等连续同类行）：默认组外角 **24.dp**、主锚点或单项外角 **28.dp**，组内连接边 **4.dp**（按下或选中时沿空间弹簧平滑形变到 **8.dp**），组内间隙 **2.dp**；首项只放大顶侧角、末项只放大底侧角、中间项四角以连接边起步、单项四角取完整外角；
@@ -234,13 +234,19 @@ Apple 的八条设计原则（Purpose / Agency / Responsibility / Familiarity / 
   - **普通内容卡片 / 列表分组 / 应用磁贴 / 课表网格 / 宽屏右栏详情框 `contentCard`**：浅色走 `surfaceContainerLowest`（tone 100 近纯白，比画布高 6–7 阶），深色走 `surfaceContainer`（tone 12–16，OLED 约 tone 10–12，比暗底高 6–10 阶，避免在 Android 壁纸深色下误落入比底更黑的 `surfaceContainerLowest` tone 4）；宽屏右侧详情区**无论未选中空态、加载、失败还是已有内容，一律使用同一套独立 24–28.dp 圆角 `contentCard` 纸面**，禁止整片裸露画布底；列表点击查看详情的选中态保持中性 `contentCard` + 左侧 3.dp 主色短条与轻度主色状态层（不再大面积铺 `secondaryContainer` 导致暖色卡撞色）；
   - **卡内次级区块 `nestedSurface`**：浅色走 `surfaceContainerLow`/`surfaceContainer`，深色走 `surfaceContainerHigh`，与 `contentCard` 明确分层不粘连；
   - **未选中控件 / 轨道 / 搜索槽 `controlSurface`**：浅色走 `surfaceContainerHigh`（tone 90–92），深色走 `surfaceContainerHigh`/`Highest`（tone 18–26）；
-  - **主视觉锚点 `heroCard`**：走 `primaryContainer` / `secondaryContainer`。
-  - **禁止**把普通内容卡片铺在 `surfaceVariant` 或与画布同阶的表面上；去掉外观页等处的冗余生硬投影；卡片里不要再套一层带底色的圆角 `Surface`。
+  - **主视觉锚点 `heroCard`**：走 `primaryContainer` / `secondaryContainer`。首页「正在上课 / 即将上课」状态卡是主锚点的另一种形态：不铺 `primaryContainer`，改用 `contentCard` 纸面 + 低透明度主题色几何装饰承载情绪（见下文「有机几何纸片」）；`heroCard` 继续用于 48 小时截止、成绩等其它锚点。
+  - **禁止**把普通内容卡片铺在 `surfaceVariant` 或与画布同阶的表面上；去掉外观页等处的冗余生硬投影。
+  - **信息胶囊与内嵌小块是标准排版手段**：需要并列展示多个属性时，用独立圆角胶囊 / 小块分别承载（首页状态卡的地点 `SX305`、教师 `闫君`、课程性质 `必修`、状态 `进行中` 即基准实现），不用 `·` 拼接。颜色必须走集中语义角色（`nestedSurface` / `controlSurface` / 课程或语义容器色），圆角用 `ExpressiveCorners.capsule` 或集中 Token，文字与底色对比度 ≥4.5:1，字号不小于 `labelMedium`。只允许「卡片 → 胶囊 / 小块」一层：禁止在胶囊里再套带底色容器，禁止把整张可点卡片嵌进另一张卡片；胶囊本身不承担点击，点击由整卡负责。首页状态卡内**禁止**用 `·` 拼接属性，其它列表的次级说明行不受此限。
 - **周历日期格与二级详情页排版**：首页周历日期格采用轻盈的大圆角胶囊/软方（未选中不铺厚重灰砖块，选中态以 `fastSpatialSpec` 弹变为柔和圆角胶囊，与外层 28.dp 卡片协调）；各来源作业二级详情页（手动作业、课程平台、物理在线、CITEL）采用统一的 M3 Expressive 详情层级：顶部摘要 Hero 卡（来源/状态胶囊 + 截止时间）→ 明亮 `surfaceContainerLowest` 正文与附件分组卡 → 清晰一致的操作按钮区，手动作业详情必须与其他来源对齐。
-- **有机几何纸片（`MaterialShapes`）**：克制使用库内 35 种 `RoundedPolygon` 造型与 `Morph`：
+- **有机几何纸片（`MaterialShapes`）**：只在锚点卡、登录品牌区、外观页色卡、加载态与空状态使用，克制使用库内 35 种 `RoundedPolygon` 造型与 `Morph`：
   - **内容区首次加载器**：`LoadingIndicator` / `ContainedLoadingIndicator`（2–4 种相近轮廓循环形变，减少动态效果时退为静态图形 + 文案；iOS 顶栏原生转圈不动）；
   - **外观页色卡选中背板**：未选中为圆润轮廓，选中时按 `fastSpatialSpec` 形变为 4–5 类意象剪影（如 `Cookie4Sided`、`Clover4Leaf`、`Sunny`、`SoftBurst`）并叠加中心对勾；
-  - **视觉锚点与空状态**：首页/成绩主锚点至多一枚 ≤40.dp 小图章；宽屏右栏空状态与独立页空状态统一在 `contentCard` 居中呈现一枚 **64–72.dp 静态几何纸片背板**（`Cookie9Sided` / `SoftBurst` / `Clover4Leaf` 柔和容器底 + 中央功能图标 + 克制微点装饰，参考 FlClash 右栏空态，不循环动画）；课表密集网格与作业密集行保持简洁文字与图标，不滥用贴纸。
+  - **首页课程状态卡（大尺度几何的唯一卡片例外）**：每张卡允许「一枚前景交互几何 + 一枚背景超大裁切图形」（`feature/home/HomeNowCard.kt`、`LiveActivityButton.kt`）：
+    - **前景**：视觉 **72.dp** 的花瓣按钮（触区槽位 **84.dp**）；按状态在 `Circle` 与 `Cookie9Sided` 之间形变（450 ms，正向 `easeOutBack`、反向 `easeInCubic`）；实时活动开启时填 `primary` + `onPrimary` 图标并慢转（每步 40°、约 2.2 s，约 20 s 一圈），关闭时填 `controlSurface` + `onSurfaceVariant` 并停转；按下缩放到 0.92，松手按 `Spring.DampingRatioMediumBouncy` 回弹，触感 `LongPress`；`LocalReduceMotion` 下停止旋转与形变。不支持实时活动的端（桌面等）保留同款花瓣作装饰（课中进度环 / 课前时钟），点击打开课程详情。
+    - **背景**：超出卡片边界、按 **28.dp** 卡形裁切的图形（`Cookie12Sided` 贴右上 / `Clover4Leaf` 贴右下 / `PuffyDiamond` 贴右侧偏下，按卡序循环错落；直径约 0.92–1.15 倍卡高；第 2 张起透明度降一档）；进行中 = 低透明度主题色 + 按形状自身的旋转对称周期极慢旋转（3.3–7 s/步，方向可正反错开），待开始 = 中性 `nestedSurface` + 静止；纯装饰，不承载信息、不进入读屏，`LocalReduceMotion` 下静止。
+    - **排版**：课名是 `titleLargeEmphasized` 的全卡第一焦点（最多 2 行）；地点 / 教师 / 课程性质 / 状态用独立胶囊，倒计时与上课时间用键值列 + 等宽数字（`tnum`），倒计时体量次于课名；卡内**禁止**用 `·` 拼接属性。多课并发时每张卡各带一套几何，同一张卡最多这两层，不得再叠第三层；宽屏（≥720 dp）恰好两条时并排双列，其余竖排堆叠。
+  - **登录页品牌区**：允许大尺度几何背景（`LoginScreen.kt` 的 `LoginBackdrop`）：`Clover4Leaf` / `SoftBurst` / `Pill` / `Arch` 每种至多一枚，相对屏幕边缘用 dp 出血锚定并 `clipToBounds` 裁切，低透明度主题色 / 容器色；缓慢自转 60–65 s/圈、上下浮动 7–8 s ±4–6 dp，位移与旋转只在 `graphicsLayer` 绘制期读取、不触发重组，`LocalReduceMotion` 下静止；品牌徽章可用自定义饼干形（10 瓣、36° 周期）+ 吉祥物。所有几何图形必须位于不透明 `contentCard` 登录卡之下，不牺牲文字对比度。
+  - **视觉锚点与空状态**：成绩等其它主锚点仍至多一枚 **≤40.dp** 小图章；宽屏右栏空状态与独立页空状态统一在 `contentCard` 居中呈现一枚 **64–72.dp 静态几何纸片背板**（`Cookie9Sided` / `SoftBurst` / `Clover4Leaf` 柔和容器底 + 中央功能图标 + 克制微点装饰，参考 FlClash 右栏空态，不循环动画）；课表密集网格与作业密集行保持简洁文字与图标，不滥用贴纸。
 - **分隔**：用 2.dp 连接缝隙、组间间距和卡片分组，不用 1px 分隔线；顶栏下方**禁止**画分隔线（玻璃材质本身就是边界）。
 
 ---
@@ -328,7 +334,7 @@ Apple 的八条设计原则（Purpose / Agency / Responsibility / Familiarity / 
 - [ ] 弹层按 5.1 选对类型：一句话确认/警告/结果用 `AppleAlert`，有内容的用 `AppleSheet` / `AppleSheetOrAlert`；iOS sheet 按正文测高（正文滚动用 `sheetBodyScroll`），只有懒加载列表/整页工作区才 `scrollableBody = true`，且独立根已完整传递主题与无障碍 locals。
 - [ ] 切换当前项用 `AppleMenuPickerCard`（6.1）：卡片是列表首项，iOS 点开是系统 `UIMenu`，进入页面已有默认选中项；2–3 项互斥开关走 `ConnectedChoiceRow` 或 `AppleSegmentedControl`。
 - [ ] 页面和 sheet 的滚动视口都到底边，底部安全区/底栏净空只作为滚动内容末尾留白；在 iOS 上滑到底确认没有被截成一条的空带。
-- [ ] 形状、弹簧与配色合规：分组圆角与几何纸片走集中 Token；核心红/绿语义色未漂偏且全矩阵过对比度；没有新增硬编码颜色、图标库、下拉刷新、实心底栏；iOS 无 Compose 仿玻璃，非 iOS 磨砂壳通过 `FrostedChromeSurface` 并在减少透明度/增强对比度下退回实色。
+- [ ] 形状、弹簧与配色合规：分组圆角走集中 Token，几何纸片按 §8 的锚点 / 品牌区例外使用；核心红/绿语义色未漂偏且全矩阵过对比度；没有新增硬编码颜色、图标库、下拉刷新、实心底栏；iOS 无 Compose 仿玻璃，非 iOS 磨砂壳通过 `FrostedChromeSurface` 并在减少透明度/增强对比度下退回实色。
 - [ ] 动效与无障碍：Spatial/Effects 分离，`LocalReduceMotion` 下无位移动画与循环形变；iOS 内容区邻项位移为 0 且不干扰 UIKit 过滚与 detent；键盘焦点与 1.5× 文字放大通过。
 - [ ] iOS 模拟器实际打开过页面：顶部时栏透明；内容上滑后出现玻璃；内容不满一屏上拉回弹时也有玻璃；栏内按钮是系统圆形玻璃。
 - [ ] 浅色 / 深色 / 纯黑 OLED、加载 / 空 / 错误 / 正常、文字放大都看过；Android（含真机/模拟器改前改后对比）与桌面至少各看一次窄窗口和宽窗口。
