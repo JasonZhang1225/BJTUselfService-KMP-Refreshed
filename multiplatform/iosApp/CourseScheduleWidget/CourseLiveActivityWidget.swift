@@ -418,10 +418,10 @@ private struct LiveRing: View {
         lower < upper ? lower...upper : nil
     }
 
-    private func ringView(
+    private func ringView<Icon: View>(
         timerInterval: ClosedRange<Date>,
         countsDown: Bool,
-        icon: Image,
+        icon: Icon,
         accent: Color
     ) -> some View {
         ProgressView(timerInterval: timerInterval, countsDown: countsDown) {
