@@ -204,6 +204,8 @@ internal fun Modifier.expressivePress(
         label = "press tint",
     )
     val focusColor = MaterialTheme.colorScheme.primary
+    // 只有键盘导航才画焦点环（`:focus-visible`）：鼠标点完控件虽然仍有焦点，但用户不想看到蓝框。
+    val focusRingVisible = LocalFocusRingVisible.current
     val trackPull = elasticPull && !motion.reduced && !ios
     val pullState = remember { ElasticPullState() }
     val pullScope = rememberCoroutineScope()
@@ -251,7 +253,7 @@ internal fun Modifier.expressivePress(
     ).drawWithContent {
         drawContent()
         val amount = if (enabled && pressed.value) 0.10f else tint.value
-        val showFocus = enabled && focused.value
+        val showFocus = enabled && focusRingVisible && focused.value
         if (amount > 0f || showFocus) {
             // 在绘制期现算 outline，避免动态 Shape（如侧栏收起胶囊）在缓存中残留展开期宽度、焦点框伸出侧栏。
             val outline = shape.createOutline(size, layoutDirection, this)

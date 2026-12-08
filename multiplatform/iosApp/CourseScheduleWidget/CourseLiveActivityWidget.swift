@@ -379,10 +379,10 @@ private struct LiveMinuteCountdown: View {
     }
 }
 
-/// 类别色图标外加环形进度（收起态左侧、最小态共用）：开课前圆环逐渐填满；上课后从空开始，走过的部分填色。
-/// 系统环形样式的填充方向不受控（真机上是 12 点起逆时针长，看着像剩余时间倒着走），与进度条相反——
-/// 这里保持系统按时间自动更新的机制不动，仅水平镜像翻成「12 点起顺时针、走过的部分填色」的进度条走法；
-/// 图标移出镜像层叠加，保持正立。
+/// 类别色图标外加环形进度（收起态左侧、最小态、手表共用），与首页花瓣环同一套语义：
+/// - 课前「距开始」是消耗语义：窗口开始时满圈，越临近上课越短，开课时为空；
+/// - 课中「距下课」是累积语义：从 12 点顺时针填满，与展开态横条同向；
+/// - 圆环由系统计时自己走，不做水平镜像，保持 `ProgressView(timerInterval:countsDown:)` 的原生视觉。
 private struct LiveRing: View {
     let state: CourseLiveActivityAttributes.ContentState
     let now: Date
@@ -391,32 +391,47 @@ private struct LiveRing: View {
         let accent = Color(hex: state.color)
         let phase = state.phase(at: now)
         let icon = Image(systemName: state.symbol)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(accent)
         switch phase {
         case .upcoming:
             let from = min(state.start.addingTimeInterval(-state.leadTime), now)
-            ringView(timerInterval: from...state.start, icon: icon, accent: accent)
+            if let interval = ringInterval(from, state.start) {
+                ringView(timerInterval: interval, countsDown: true, icon: icon, accent: accent)
+            } else {
+                icon
+            }
         case .ongoing:
-            ringView(timerInterval: state.start...state.end, icon: icon, accent: accent)
+            if let interval = ringInterval(state.start, state.end) {
+                ringView(timerInterval: interval, countsDown: false, icon: icon, accent: accent)
+            } else {
+                icon
+            }
         case .finished:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(accent)
         }
     }
 
-    private func ringView(timerInterval: ClosedRange<Date>, icon: Image, accent: Color) -> some View {
-        ProgressView(timerInterval: timerInterval, countsDown: false) {
+    /// 系统计时视图要求下界早于上界；内容来自宿主与旧版本，异常时退回静态图标而不是崩溃。
+    private func ringInterval(_ lower: Date, _ upper: Date) -> ClosedRange<Date>? {
+        lower < upper ? lower...upper : nil
+    }
+
+    private func ringView<Icon: View>(
+        timerInterval: ClosedRange<Date>,
+        countsDown: Bool,
+        icon: Icon,
+        accent: Color
+    ) -> some View {
+        ProgressView(timerInterval: timerInterval, countsDown: countsDown) {
             EmptyView()
         } currentValueLabel: {
             EmptyView()
         }
         .progressViewStyle(.circular)
         .tint(accent)
-        .scaleEffect(x: -1)
-        .overlay {
-            icon
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(accent)
-        }
+        .overlay(icon)
     }
 }
 

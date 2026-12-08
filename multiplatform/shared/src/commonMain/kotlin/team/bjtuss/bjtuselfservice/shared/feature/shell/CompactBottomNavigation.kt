@@ -59,7 +59,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -87,6 +86,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
+import team.bjtuss.bjtuselfservice.shared.feature.common.LocalFocusRingVisible
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
@@ -435,7 +435,8 @@ private fun FloatingGlassBar(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val reduceMotion = LocalReduceMotion.current
-    var keyboardFocusVisible by remember { mutableStateOf(false) }
+    // 键盘焦点环由全局输入来源闸门统一决定（见 FocusVisibleGate），这里不再自己跟踪按键。
+    val focusRingVisible = LocalFocusRingVisible.current
     val solidChrome = frostedChromeIsSolid(solidChromeRequested(), rememberPlatformIncreasedContrast())
     val glassEnabled = !solidChrome
     val liftEnabled = !reduceMotion
@@ -545,7 +546,6 @@ private fun FloatingGlassBar(
         if (barWidthPx <= 0f || count <= 0) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            keyboardFocusVisible = false
             val pressedSlot = indexOfPosition(localPositionToDock(down.position.x))
             val downDp = Offset(down.position.x / density.density, down.position.y / density.density)
             controller.onPressDown(
@@ -793,11 +793,7 @@ private fun FloatingGlassBar(
                 layout = dockLayout,
                 innerPadDp = innerPadDp,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .onPreviewKeyEvent {
-                        keyboardFocusVisible = true
-                        false
-                    },
+                    .fillMaxSize(),
             ) {
                 sections.forEachIndexed { index, item ->
                     val interaction = remember(item) { MutableInteractionSource() }
@@ -816,7 +812,7 @@ private fun FloatingGlassBar(
                             )
                             .focusable(interactionSource = interaction)
                             .then(
-                                if (focused && keyboardFocusVisible) {
+                                if (focused && focusRingVisible) {
                                     Modifier.drawWithContent {
                                         val pad = innerPadDp.dp.toPx()
                                         val focusHeight = (size.height - pad * 2f).coerceAtLeast(0f)

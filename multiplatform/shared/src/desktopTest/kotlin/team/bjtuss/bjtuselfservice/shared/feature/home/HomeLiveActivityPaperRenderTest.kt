@@ -422,6 +422,133 @@ class HomeLiveActivityPaperRenderTest {
         }
     }
 
+    /**
+     * 焦点环几何回归（2026-12-08 用户截图里的「巨型粗蓝弧」）：
+     * 花瓣焦点环曾经把 2.dp 描边交给 `scale(边长)` 的画布，实际线宽被放大到约 132px，
+     * 溢出到卡片外被上下裁成两条大蓝弧。修好后焦点环着色范围必须与花瓣本体同量级，
+     * 且不超出 84.dp 的点击槽位。
+     */
+    @Test fun petalFocusRingStaysInsideThePetal() = SwingUtilities.invokeAndWait {
+        fun paintedBounds(focused: Boolean): IntArray {
+            val scene = ImageComposeScene(160, 160, density = Density(1f), coroutineContext = Dispatchers.Unconfined) {
+                PlatformAppTheme(false, false) {
+                    Box(Modifier.fillMaxSize()) {
+                        LiveActivityPetal(
+                            mode = PetalMode.Decorative,
+                            ongoing = true,
+                            pressed = false,
+                            focused = focused,
+                            petalSize = 72.dp,
+                            progress = 0.5f,
+                        )
+                    }
+                }
+            }
+            try {
+                repeat(3) { scene.render(System.nanoTime()).close() }
+                val image = scene.readImage(System.nanoTime())
+                ImageIO.write(image, "png", File(outDir, if (focused) "petal-focus-ring.png" else "petal-plain.png"))
+                var left = Int.MAX_VALUE
+                var top = Int.MAX_VALUE
+                var right = -1
+                var bottom = -1
+                for (y in 0 until image.height) {
+                    for (x in 0 until image.width) {
+                        if (alphaChannel(image.getRGB(x, y)) == 0) continue
+                        left = minOf(left, x); top = minOf(top, y)
+                        right = maxOf(right, x); bottom = maxOf(bottom, y)
+                    }
+                }
+                return intArrayOf(left, top, right, bottom)
+            } finally {
+                scene.close()
+            }
+        }
+        val plain = paintedBounds(false)
+        val ringed = paintedBounds(true)
+        val plainW = plain[2] - plain[0]
+        val plainH = plain[3] - plain[1]
+        val ringW = ringed[2] - ringed[0]
+        val ringH = ringed[3] - ringed[1]
+        // 72.dp 花瓣在 1x 下约 72px；旧实现在 focused 时画到 133px 宽。
+        assertTrue(plainW in 60..80, "花瓣本体应约 72px 宽，实际 $plainW")
+        assertTrue(ringW <= plainW + 4, "焦点环不得把着色范围撑大：本体 $plainW，带环 $ringW")
+        assertTrue(ringH <= plainH + 4, "焦点环不得把着色范围撑大：本体 $plainH，带环 $ringH")
+        assertTrue(ringed.all { it in 0..160 }, "焦点环不得超出画布：${ringed.toList()}")
+    }
+
+    /**
+     * 宽屏「1 节正在上课 + 1 节 15 分钟后开始」：两张卡并排、课中在前，
+     * 第二张的课前消耗环与第一张的课中累积环形成节奏对比；背景图形按合并卡序错落
+     * （第一张右上波浪、第二张右下四叶草）。
+     */
+    @Test fun ongoingPlusImminentUpcomingRendersSideBySide() = SwingUtilities.invokeAndWait {
+        val now = LocalDateTime(2026, 12, 8, 16, 5)
+        val ongoing = ongoingSession().copy(
+            timeRange = "13:00–16:20",
+            startMinutes = 13 * 60,
+            endMinutes = 16 * 60 + 20,
+        )
+        val imminent = ongoingSession().copy(
+            course = Course(
+                courseId = "面向对象程序设计（C++）",
+                courseName = "面向对象程序设计（C++）",
+                courseTeacher = "董兴业",
+                courseLocationIndex = 15,
+                courseTime = "第13周",
+                coursePlace = "海淀西校区,逸夫教学楼,YF207",
+                isCurrentSemester = true,
+            ),
+            timeRange = "16:20–18:10",
+            startMinutes = 16 * 60 + 20,
+            endMinutes = 18 * 60 + 10,
+            ongoing = false,
+        )
+        val scene = ImageComposeScene(1180, 420, density = Density(1f), coroutineContext = Dispatchers.Unconfined) {
+            PlatformAppTheme(false, false) {
+                Box(Modifier.fillMaxSize()) {
+                    HomeNowSection(listOf(ongoing, imminent), now)
+                }
+            }
+        }
+        try {
+            val t0 = System.nanoTime()
+            repeat(4) { frame -> scene.render(t0 + frame * 600_000_000L).close() }
+            val nodes = scene.nodes()
+            fun titleX(text: String): Float = checkNotNull(
+                nodes.firstOrNull { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }
+                },
+            ) { "缺少课名 $text" }.boundsInRoot.left
+            assertTrue(titleX("大学物理（A）II") < 500f, "进行中卡片应在左列")
+            assertTrue(titleX("面向对象程序设计（C++）") > 500f, "15 分钟后开始的卡片应并排到右列")
+            val texts = nodes.flatMap { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+            }
+            assertTrue("正在上课" in texts && "即将上课" in texts, "两张卡状态行应同时存在：$texts")
+            assertTrue("15 分钟" in texts, "第二张卡倒计时应为 15 分钟：$texts")
+            ImageIO.write(
+                scene.readImage(t0 + 3 * 600_000_000L),
+                "png",
+                File(outDir, "ongoing-plus-imminent-wide.png"),
+            )
+            // 「即将上课」的背景大花瓣必须持续缓慢旋转（2026-12-08 用户要求的时间流动感）：
+            // 相隔 1.5 秒的两帧里，右列背景花瓣的覆盖区域必须发生变化。
+            val frameA = scene.readImage(t0 + 3 * 600_000_000L)
+            val frameB = scene.readImage(t0 + 4_500_000_000L)
+            var changed = 0
+            for (y in 0 until frameA.height) {
+                for (x in 590 until frameA.width) {
+                    if (frameA.getRGB(x, y) != frameB.getRGB(x, y)) changed++
+                }
+            }
+            assertTrue(changed > 200, "待开始卡片的背景花瓣应在旋转，两帧差异像素仅 $changed")
+            ImageIO.write(frameB, "png", File(outDir, "ongoing-plus-imminent-wide-t15.png"))
+        } finally {
+            scene.close()
+        }
+    }
+
     private fun ImageComposeScene.readImage(time: Long): BufferedImage = render(time).use { image ->
         checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(it.bytes.inputStream()) }
     }

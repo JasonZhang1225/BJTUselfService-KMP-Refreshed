@@ -50,8 +50,10 @@ import kotlinx.datetime.LocalDate
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
+import team.bjtuss.bjtuselfservice.shared.domain.home.HOME_NOW_UPCOMING_LEAD_MINUTES
 import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory
 import team.bjtuss.bjtuselfservice.shared.presentation.course.tones
+import team.bjtuss.bjtuselfservice.shared.feature.common.LocalFocusRingVisible
 import team.bjtuss.bjtuselfservice.shared.feature.widget.compactWidgetPlace
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
@@ -108,7 +110,7 @@ internal fun HomeNowSession.liveActivityTarget(date: LocalDate, category: Course
  *
  * 摆放由调用方决定（放在卡片右侧的垂直居中槽位），这个按钮自身只是那块纸片。
  *
- * [nowMinute] 只在不支持实时活动的端上使用：装饰态据此画「课中进度环 / 时钟」。
+ * [nowMinute] 只在不支持实时活动的端上使用：装饰态据此画「课前消耗环 / 课中进度环 / 时钟」。
  */
 @Composable
 internal expect fun LiveActivityButton(
@@ -120,6 +122,28 @@ internal expect fun LiveActivityButton(
 
 /** 花瓣按钮的三种视觉状态：实时活动显示中 / 已关闭待机 / 不支持端的纯装饰。 */
 internal enum class PetalMode { Active, Idle, Decorative }
+
+/**
+ * 没有实时活动设置入口的降级端默认课前显示窗口：
+ * 进入最后 20 分钟才把静态时钟换成消耗环，更早保持时钟。
+ * 与首页状态卡提前把「即将开始」排进列表的窗口（[HOME_NOW_UPCOMING_LEAD_MINUTES]）是同一个数值：
+ * 卡片一出现就自带消耗环，不依赖用户是否开启实时活动。
+ */
+internal const val DECORATIVE_PRE_CLASS_WINDOW_MINUTES = HOME_NOW_UPCOMING_LEAD_MINUTES
+
+internal enum class DecorativeRingPhase { UPCOMING, ONGOING }
+
+/**
+ * 降级端花瓣环的阶段与比例。[fraction] 已夹在 0..1：
+ * 课前 = 剩余 / 窗口（1 → 0，满圈消耗）；课中 = 已上 / 总时长（0 → 1，顺时针累积）。
+ */
+internal data class DecorativeRingProgress(
+    val phase: DecorativeRingPhase,
+    val fraction: Float,
+) {
+    /** 从 12 点顺时针扫过的角度；0 时不画弧，避免圆头笔帽在 12 点留下一个圆点。 */
+    val sweepDegrees: Float get() = 360f * fraction
+}
 
 /**
  * 花瓣的视觉边长；触区由调用方的 [LiveActivityPetalSlot] 槽位保证（DESIGN §6 的 48.dp 下限）。
@@ -155,10 +179,11 @@ internal fun LiveActivityPetal(
     focused: Boolean,
     modifier: Modifier = Modifier,
     petalSize: Dp = LiveActivityPetalSize,
-    /** 装饰态课中进度（0..1）；null 画时钟。 */
+    /** 装饰态环形进度（0..1，课前剩余或课中已过）；null 画时钟。 */
     progress: Float? = null,
 ) {
     val motion = LocalReduceMotion.current
+    val focusRingVisible = LocalFocusRingVisible.current
     val scheme = MaterialTheme.colorScheme
     val petal = mode != PetalMode.Idle
     val fill = when (mode) {
@@ -228,12 +253,23 @@ internal fun LiveActivityPetal(
                 }
             }
         }
-        if (focused) {
-            val insetEdge = edge - 6.dp.toPx()
+        if (focused && focusRingVisible) {
+            // 焦点环的“巨型粗蓝弧”根因：花瓣路径是 0..1 的归一化轮廓，绘制时用
+            // `scale(边长)` 放大到实际像素，**描边宽度也一起被放大**。上一版把 `Stroke(2.dp)`
+            // 直接交给 `scale(66)` 的画布，实际线宽变成约 132px（2 × 66），从花瓣轮廓向内外各
+            // 溢出 66px，被卡片上下裁切成两条巨型蓝弧。
+            // 修法：描边宽度先除以缩放因子，换算回 0..1 路径坐标系；再用小 3.dp 的边长画环，
+            // 环就只会贴着花瓣本体、宽度恒为 2.dp，也不跟随按压缩放抖动。
+            // 颜色取与花瓣填色对比的一侧：课中/装饰态花瓣是 primary，环用 onPrimary；
+            // 待机态花瓣是 controlSurface，环用 primary。
+            val inset = 3.dp.toPx()
+            val ringEdge = (edge - inset * 2f).coerceAtLeast(1f)
+            val strokeWidthPx = 2.dp.toPx()
+            val ringColor = if (mode == PetalMode.Idle) scheme.primary else scheme.onPrimary
             rotate(spinAngle.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
-                translate((size.width - insetEdge) / 2f, (size.height - insetEdge) / 2f) {
-                    scale(insetEdge * grow, insetEdge * grow, pivot = Offset.Zero) {
-                        drawPath(path, scheme.primary, style = Stroke(width = 2.dp.toPx()))
+                translate((size.width - ringEdge) / 2f, (size.height - ringEdge) / 2f) {
+                    scale(ringEdge, ringEdge, pivot = Offset.Zero) {
+                        drawPath(path, ringColor, style = Stroke(width = strokeWidthPx / ringEdge))
                     }
                 }
             }
@@ -266,7 +302,7 @@ internal fun DecorativePetalButton(
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
     val haptics = LocalHapticFeedback.current
-    val progress = decorativeProgress(target, nowMinute)
+    val ring = decorativeRingProgress(target, nowMinute)
     Box(modifier.size(LiveActivityPetalSlot), contentAlignment = Alignment.Center) {
         Box(
             Modifier
@@ -287,22 +323,48 @@ internal fun DecorativePetalButton(
         ) {
             LiveActivityPetal(
                 mode = PetalMode.Decorative,
-                ongoing = progress != null,
+                ongoing = ring?.phase == DecorativeRingPhase.ONGOING,
                 pressed = pressed,
                 focused = focused,
-                progress = progress,
+                progress = ring?.fraction,
                 modifier = Modifier.align(Alignment.Center),
             )
         }
     }
 }
 
-/** 装饰态的课中进度：课中返回 0..1（剩余时间比例的补），否则 null 画时钟。 */
-internal fun decorativeProgress(target: LiveActivityTarget, nowMinute: Int?): Float? {
+/**
+ * 降级端花瓣环：
+ * - 距开始超过 [leadMinutes]：null，保持静态时钟；
+ * - 课前窗口内：剩余 / 窗口，满圈 → 空圈（越临近上课越短）；
+ * - 课中（含结束时刻）：已上 / 总时长，空圈 → 满圈；
+ * - 其它（无效分钟、课程异常）：null。
+ *
+ * 分母至少为 1、比例夹在 0..1，越界时间戳不会产生 NaN 或负角度。
+ */
+internal fun decorativeRingProgress(
+    target: LiveActivityTarget,
+    nowMinute: Int?,
+    leadMinutes: Int = DECORATIVE_PRE_CLASS_WINDOW_MINUTES,
+): DecorativeRingProgress? {
     val minute = nowMinute ?: return null
-    if (minute !in target.startMinute until target.endMinute) return null
-    val total = (target.endMinute - target.startMinute).coerceAtLeast(1)
-    return (minute - target.startMinute).toFloat() / total
+    if (minute !in 0 until 24 * 60) return null
+    if (minute < target.startMinute) {
+        val window = leadMinutes.coerceAtLeast(1)
+        val remaining = target.startMinute.toLong() - minute.toLong()
+        if (remaining > window) return null
+        return DecorativeRingProgress(
+            DecorativeRingPhase.UPCOMING,
+            (remaining.toFloat() / window).coerceIn(0f, 1f),
+        )
+    }
+    if (minute > target.endMinute) return null
+    val total = (target.endMinute.toLong() - target.startMinute.toLong()).coerceAtLeast(1L)
+    val elapsed = minute.toLong() - target.startMinute.toLong()
+    return DecorativeRingProgress(
+        DecorativeRingPhase.ONGOING,
+        (elapsed.toFloat() / total).coerceIn(0f, 1f),
+    )
 }
 
 /** 中心圆点 + 左右各两道弧的铃铛波纹（NotificationsActive 语义）。 */
@@ -371,8 +433,9 @@ private fun DrawScope.drawClockGlyph(tint: Color, center: Offset, edge: Float) {
 }
 
 /**
- * 课中进度环：高对比 onPrimary——满圈轨道 45% 透明度、已过时段用实色弧从 12 点扫过。
- * （桌面等装饰降级态的图标；实况按钮本体是铃铛+波纹。）
+ * 进度环：高对比 onPrimary——满圈轨道 45% 透明度、实色弧从 12 点顺时针扫过。
+ * 课前传剩余比例（满 → 空），课中传已过比例（空 → 满）。
+ * 比例为 0 时不画弧：圆头笔帽会在 12 点方向留下一个多余的圆点。
  */
 private fun DrawScope.drawProgressRing(tint: Color, center: Offset, edge: Float, progress: Float) {
     val stroke = Stroke(width = edge * 0.12f, cap = StrokeCap.Round)
@@ -380,10 +443,12 @@ private fun DrawScope.drawProgressRing(tint: Color, center: Offset, edge: Float,
     val topLeft = Offset(center.x - radius, center.y - radius)
     val arcSize = Size(radius * 2, radius * 2)
     drawCircle(tint.copy(alpha = 0.45f), radius = radius, center = center, style = stroke)
+    val sweep = 360f * progress.coerceIn(0f, 1f)
+    if (sweep <= 0f) return
     drawArc(
         tint,
         -90f,
-        360f * progress.coerceIn(0f, 1f),
+        sweep,
         useCenter = false,
         topLeft = topLeft,
         size = arcSize,

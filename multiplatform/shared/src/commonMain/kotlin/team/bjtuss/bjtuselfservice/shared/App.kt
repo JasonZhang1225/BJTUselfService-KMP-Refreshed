@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStoreHandle
+import team.bjtuss.bjtuselfservice.shared.feature.common.FocusVisibleGate
 import team.bjtuss.bjtuselfservice.shared.feature.shell.NativeHostState
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.feature.theme.expressiveShapes
@@ -260,7 +261,9 @@ internal fun PlatformAppTheme(
             shapes = expressiveShapes,
             typography = expressiveTypography,
         ) {
-            content(effectiveFontScale)
+            // 桌面/Windows 鼠标点击后控件仍有焦点，但焦点框只在键盘导航时出现（`:focus-visible`）。
+            // 闸门放在主题里，主界面与所有原生二级页共用同一套判定。
+            FocusVisibleGate { content(effectiveFontScale) }
         }
     }
 }
