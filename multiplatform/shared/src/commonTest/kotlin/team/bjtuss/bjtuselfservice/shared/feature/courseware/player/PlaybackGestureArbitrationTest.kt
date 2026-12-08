@@ -166,19 +166,17 @@ class PlaybackGestureArbitrationTest {
     }
 
     @Test
-    fun streamSelectionCapsAtTwoOnMobileAndAllowsUnlimitedForDownload() {
+    fun streamSelectionCapsAtTwoOnEveryPlatform() {
+        assertEquals(2, MAX_IN_APP_PLAYBACK_STREAMS, "画面勾选上限全平台统一为 2 路")
         val initial = setOf(PlaybackStreamKind.TEACHER, PlaybackStreamKind.SCREEN)
         val blocked = togglePlaybackStreamSelection(initial, PlaybackStreamKind.STUDENT, MAX_IN_APP_PLAYBACK_STREAMS)
-        assertEquals(initial, blocked, "移动端选满 2 路后禁止勾选第 3 路")
+        assertEquals(initial, blocked, "选满 2 路后禁止勾选第 3 路（桌面与移动端一致）")
 
         val afterUnselect = togglePlaybackStreamSelection(initial, PlaybackStreamKind.TEACHER, MAX_IN_APP_PLAYBACK_STREAMS)
         assertEquals(setOf(PlaybackStreamKind.SCREEN), afterUnselect, "已选画面允许取消勾选")
 
         val replaced = togglePlaybackStreamSelection(afterUnselect, PlaybackStreamKind.STUDENT, MAX_IN_APP_PLAYBACK_STREAMS)
         assertEquals(setOf(PlaybackStreamKind.SCREEN, PlaybackStreamKind.STUDENT), replaced, "取消一路后允许选另一路")
-
-        val desktopUnlimited = togglePlaybackStreamSelection(initial, PlaybackStreamKind.STUDENT, maxSelectable = null)
-        assertEquals(3, desktopUnlimited.size, "桌面端下载仍允许选择 3 路")
     }
 
     @Test

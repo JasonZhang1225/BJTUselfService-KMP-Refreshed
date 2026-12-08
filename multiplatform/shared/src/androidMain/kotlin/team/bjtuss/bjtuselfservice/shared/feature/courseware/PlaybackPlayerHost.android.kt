@@ -36,6 +36,7 @@ import team.bjtuss.bjtuselfservice.shared.data.homework.isSchoolPlaybackStreamUr
 actual val playbackPlaysInApp: Boolean = true
 actual val playbackRecordingDownloadAvailable: Boolean = false
 actual fun openPlaybackInSystemBrowser(html: String): Boolean = false
+actual fun playbackHlsEngineScript(): String? = null
 
 @Composable
 actual fun PlaybackFramePreview(url: String, fallbackLabel: String, modifier: Modifier) {

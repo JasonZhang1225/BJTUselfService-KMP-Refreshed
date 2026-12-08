@@ -11,21 +11,29 @@ internal object PlaybackTuning {
     const val previewStep = 1_000
     const val androidSlopFactor = 1.0
     const val androidLongPressFactor = 1.0
-    const val webTouchSlop = 10
-    const val webLongPress = 500
-    const val webDoubleTap = 300
     const val systemGestureFraction = 1.0
     const val defaultBoost = 2f
     const val alternateBoost = 3f
     val boostRates = listOf(defaultBoost, alternateBoost)
-    const val webKeyboardHold = 450
-    const val webKeyboardRepeat = 300
-    const val webKeyboardSeekStep = 2_000
     const val seekTimeout = 3_000L
     const val webDrift = 300
     const val androidDrift = 500
     const val driftCooldown = 1_000L
     const val resumeInterval = 2_000
+
+    // 桌面网页播放器（`PlaybackPlayerWebTemplate` 模板）专用：键鼠手感与双路同步参数。
+    /** `←` / `→` 单击的快进快退步长（B 站桌面口径 5 秒）。手机端横滑定位用的是上面的 [seekStep]，不受影响。 */
+    const val webSeekStep = 5_000
+    /** 单击与双击的仲裁窗口：窗口内出现第二次单击按双击处理。 */
+    const val webClickArbitration = 220
+    /** `←` 连退重复与 `→` 长按加速的触发阈值（PiliPlus 口径 250ms）。 */
+    const val webHoldThreshold = 250
+    /** `←` 按住后连续快退的重复间隔。 */
+    const val webHoldRepeat = 300
+    /** 鼠标静止多少毫秒后隐藏控栏与指针。 */
+    const val webAutoHide = 2_500
+    /** 双路平滑追齐的上限，超过后直接跳齐。 */
+    const val webDriftSnap = 2_000
 }
 
 internal fun playbackRateLabel(rate: Float): String = rate.toString().removeSuffix(".0") + "×"

@@ -516,8 +516,8 @@ private fun PlaybackStreamChooser(
     var browserFeedback by remember(detail.lesson.stableKey) { mutableStateOf<String?>(null) }
     var limitNotice by remember(detail.lesson.stableKey) { mutableStateOf(false) }
     val downloadAvailable = playbackRecordingDownloadAvailable
-    // 移动端仅支持在线播放（最多并排 2 路），选满 2 路后禁止继续勾选第 3 路；桌面端允许全选下载。
-    val maxSelectableStreams = if (downloadAvailable) null else MAX_IN_APP_PLAYBACK_STREAMS
+    // 所有平台画面勾选一律限 2 路（与平板端共用同一套校验）；课程超过 2 路时由“下载全部画面”批量入口兜底。
+    val maxSelectableStreams = MAX_IN_APP_PLAYBACK_STREAMS
     val selected = detail.streams.filter { it.kind in selectedKinds }
     val toPlay = selected.take(MAX_IN_APP_PLAYBACK_STREAMS)
     val canComposite = model.taskManager.canComposite
@@ -526,7 +526,7 @@ private fun PlaybackStreamChooser(
     Text("选择画面", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     Text(
         if (downloadAvailable) {
-            "预览取自第 10 分钟左右。可多选：选两路时与网页一样并排同步播放，下载时每一路单独保存。"
+            "预览取自第 10 分钟左右。最多同时选择 2 路并排同步播放；下载时所选每路单独保存。"
         } else {
             "预览取自第 10 分钟左右。最多同时选择 2 路并排同步播放。本端仅支持在线播放，录像下载请使用 Windows 或 Mac。"
         },
@@ -553,7 +553,7 @@ private fun PlaybackStreamChooser(
             )
         }
     }
-    if (limitNotice && maxSelectableStreams != null) {
+    if (limitNotice) {
         Text(
             "最多同时选择 $maxSelectableStreams 路画面，请先取消一路已选画面再切换。",
             style = MaterialTheme.typography.bodySmall,
@@ -625,16 +625,32 @@ private fun PlaybackStreamChooser(
             }
         }
     }
-    if (selected.size > 2) {
-        Text(
-            if (downloadAvailable) {
-                "一次最多并排播放两路，将播放前两路；下载会分别保存全部所选。"
-            } else {
-                "一次最多并排播放两路，将播放前两路。"
+    if (downloadAvailable && detail.streams.size > 2) {
+        OutlinedButton(
+            onClick = {
+                enqueueing = true
+                scope.launch {
+                    val result = model.download(
+                        detail = detail,
+                        streams = detail.streams,
+                        gateway = fileGateway,
+                        courseName = courseName,
+                        composite = false,
+                        quality = compositeQuality,
+                    )
+                    enqueuedFeedback = result is PlaybackEnqueueResult.Started
+                    enqueueing = false
+                }
             },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+            enabled = !enqueueing && fileGateway.isStreamingSaveAvailable,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "下载全部画面（${detail.streams.size} 路）· 每路单独保存",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
     if (downloadAvailable && selected.size == 2) {
         if (canComposite) {

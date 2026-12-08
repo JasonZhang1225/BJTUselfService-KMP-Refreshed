@@ -16,6 +16,13 @@ expect val playbackRecordingDownloadAvailable: Boolean
 expect fun openPlaybackInSystemBrowser(html: String): Boolean
 
 /**
+ * 桌面浏览器播放页的内联 MSE 引擎脚本（hls.js），用于不支持原生 HLS 的浏览器（Edge/Chrome/Firefox）。
+ * 随 shared 桌面资源打包（`desktopMain/resources/playback/`）；资源缺失或非桌面平台返回 null，
+ * 模板会退回“仅原生 HLS”的注释占位。iOS 的 WKWebView 与 Safari 自带原生 HLS，不参与。
+ */
+expect fun playbackHlsEngineScript(): String?
+
+/**
  * 单路画面的静态预览（取第 10 分钟左右的一帧），用来在选择画面时认出是哪一路。
  * iOS 用 WebView、Android 用系统 MediaPlayer 解 HLS；macOS 调用随 App 打包的 AVFoundation 截帧小程序；
  * 其他平台没有预览时显示 [fallbackLabel]。
