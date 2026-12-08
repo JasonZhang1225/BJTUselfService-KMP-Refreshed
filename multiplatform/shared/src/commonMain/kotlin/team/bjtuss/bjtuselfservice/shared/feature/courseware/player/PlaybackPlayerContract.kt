@@ -119,6 +119,8 @@ data class PlaybackPlayerState(
     val longPressBoosting: Boolean = false,
     /** 「学习手势」教学遮罩是否显示。 */
     val showGestureGuide: Boolean = false,
+    /** 右侧「更多」抽屉是否展开；横屏通高贴边，竖屏限高贴底。 */
+    val morePanelVisible: Boolean = false,
     val audioIndex: Int = 0,
     val layout: Int = PLAYBACK_LAYOUT_ALL,
     val streamLabels: List<String> = emptyList(),
@@ -251,6 +253,16 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
     /** 打开或关闭「学习手势」半透明教学遮罩。 */
     fun setShowGestureGuide(show: Boolean) {
         mutableState.update { it.copy(showGestureGuide = show) }
+    }
+
+    /** 打开或关闭右侧「更多」抽屉；打开时收起手势说明以外的浮层。 */
+    fun setMorePanelVisible(visible: Boolean) {
+        mutableState.update {
+            it.copy(
+                morePanelVisible = visible,
+                showGestureGuide = if (visible) false else it.showGestureGuide,
+            )
+        }
     }
 
     /**
@@ -394,6 +406,7 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
             it.copy(
                 locked = locked,
                 controlsVisible = !locked,
+                morePanelVisible = if (locked) false else it.morePanelVisible,
                 lockRevealToken = if (locked) it.lockRevealToken + 1 else it.lockRevealToken,
             )
         }
@@ -451,7 +464,7 @@ internal fun playbackRateLabelFor(rate: Float): String = when {
     else -> (rate.toString().removeSuffix("0").trimEnd('.') + "×")
 }
 
-/** PiliPlus 底栏倍速标签风格：`1.0X`、`1.25X`、`2.0X`。 */
+/** 底栏倍速标签风格（与桌面网页一致）：`1.0×`、`1.25×`、`2.0×`。 */
 internal fun playbackPiliRateLabelFor(rate: Float): String {
     val raw = rate.toString()
     val formatted = if (raw.contains('.')) {
@@ -460,7 +473,7 @@ internal fun playbackPiliRateLabelFor(rate: Float): String {
     } else {
         "$raw.0"
     }
-    return "${formatted}X"
+    return "${formatted}×"
 }
 
 /** 画面层；两路布局由 [PlaybackPlayerState.layout] 决定，平台实现只负责把视频画出来。 */

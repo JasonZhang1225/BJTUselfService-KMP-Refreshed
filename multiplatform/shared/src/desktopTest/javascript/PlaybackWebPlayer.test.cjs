@@ -186,12 +186,40 @@ function menuItems(p) {
     return out;
 }
 
-/** 打开「画面」菜单并点击一个菜单项（每次点击后菜单会关闭，需要再点按钮重开）。 */
-function pickLayout(p, label) {
-    p.element('layout-btn').click();
-    const item = menuItems(p).find(el => el.children[1].textContent === label);
-    assert.ok(item, '画面菜单里应有「' + label + '」');
+/** 打开右侧「更多」抽屉（已打开则保持）。 */
+function openMore(p) {
+    if (!p.element('more-drawer').classList.contains('open')) p.element('more-btn').click();
+}
+
+function caps(p, row) {
+    return p.element(row).children.filter(el => el.tagName === 'BUTTON');
+}
+
+/** 点击抽屉里某一行的胶囊；点击后状态变化会重建整行，引用不跨调用复用。 */
+function pickCap(p, row, label) {
+    openMore(p);
+    const item = caps(p, row).find(el => el.textContent === label);
+    assert.ok(item, row + ' 里应有「' + label + '」');
     item.click();
+}
+
+function pickLayout(p, label) {
+    openMore(p);
+    const item = [...caps(p, 'layout-caps'), ...caps(p, 'ratio-caps')].find(el => el.textContent === label);
+    assert.ok(item, '布局胶囊里应有「' + label + '」');
+    item.click();
+}
+
+function pickStream(p, label) {
+    pickCap(p, 'stream-caps', label);
+}
+
+function pickAudio(p, label) {
+    pickCap(p, 'audio-caps', label);
+}
+
+function pickBoost(p, label) {
+    pickCap(p, 'boost-caps', label);
 }
 
 function pickRate(p, label) {
@@ -222,6 +250,71 @@ test('bundled hls.js asset is intact and safe to inline', () => {
     assert.ok(!/__[A-Z_]{2,}__/.test(script), '内联脚本不得包含模板占位符样式记号');
 });
 
+test('bottom bar keeps volume, current speed, More and fullscreen in order', () => {
+    const right = template.slice(
+        template.indexOf('<div id="ctl-right">'),
+        template.indexOf('<div id="drawer-scrim">'),
+    );
+    const order = ['mute-btn', 'rate-btn', 'more-btn', 'fs-btn'].map(id => right.indexOf(`id="${id}"`));
+    assert.deepEqual([...order].sort((a, b) => a - b), order, '底栏右侧顺序必须是音量 · 倍速 · 更多 · 全屏');
+    assert.doesNotMatch(right, /id="(layout-btn|pip-btn|help-btn)"/, '底栏不再放画面、画中画和 ? 按钮');
+    assert.match(right, /id="rate-btn"[^>]*>1\.0×</, '倍速位直接显示当前值');
+});
+
+test('More drawer shell provides scrollable capsule groups and shortcut entry', () => {
+    assert.match(template, /id="more-drawer"/);
+    assert.match(template, /id="more-scroll"/);
+    assert.match(template, /#more-scroll \{[^}]*overflow-y: auto/);
+    assert.match(template, /#more-drawer \{[^}]*width: clamp\(300px, 32vw, 320px\)/);
+    ['layout-caps', 'ratio-caps', 'stream-caps', 'pip-row', 'audio-caps', 'boost-caps', 'keys-entry']
+        .forEach(id => assert.match(template, new RegExp(`id="${id}"`)));
+});
+
+test('More drawer opens with compact capsule rows and closes from scrim or Esc', () => {
+    const p = player();
+    p.element('more-btn').click();
+    assert.ok(p.element('more-drawer').classList.contains('open'), '点 ⋮ 从右侧展开抽屉');
+    assert.ok(p.element('drawer-scrim').classList.contains('open'), '抽屉外出现可点击遮罩');
+    assert.deepEqual(caps(p, 'layout-caps').map(el => el.textContent), ['并排', '画中画', '仅主画面']);
+    assert.deepEqual(caps(p, 'ratio-caps').map(el => el.textContent), ['5:5', '7:3', '主副互换']);
+    assert.deepEqual(caps(p, 'stream-caps').map(el => el.textContent), ['画面0', '画面1', '画面2']);
+    assert.deepEqual(caps(p, 'audio-caps').map(el => el.textContent), ['画面0', '画面1']);
+    assert.deepEqual(caps(p, 'boost-caps').map(el => el.textContent), ['1.5×', '2×', '3×']);
+
+    p.element('drawer-scrim').click();
+    assert.ok(!p.element('more-drawer').classList.contains('open'), '点左侧画面收起');
+
+    p.element('more-btn').click();
+    p.key('keydown', 'Escape');
+    assert.ok(!p.element('more-drawer').classList.contains('open'), 'Esc 收起');
+
+    p.element('more-btn').click();
+    p.element('keys-entry').click();
+    assert.ok(!p.element('more-drawer').classList.contains('open'), '快捷键入口先收起抽屉');
+    assert.ok(!p.element('keys-help').classList.contains('hidden'), '快捷键卡片展开');
+});
+
+test('system PiP capsule is offered only for a single active stream', () => {
+    const p = player();
+    p.document.pictureInPictureEnabled = true;
+    openMore(p);
+    assert.equal(caps(p, 'pip-row').length, 0, '双路时不给系统画中画');
+
+    pickStream(p, '画面1');
+    assert.deepEqual(caps(p, 'pip-row').map(el => el.textContent), ['系统画中画']);
+
+    let calls = 0;
+    p.primary.requestPictureInPicture = function () {
+        calls += 1;
+        p.document.pictureInPictureElement = p.primary;
+        return Promise.resolve();
+    };
+    caps(p, 'pip-row')[0].click();
+    p.advance(1);
+    assert.equal(calls, 1, '点击胶囊进入系统画中画');
+    assert.match(caps(p, 'pip-row')[0].className, /active/, '画中画开启后胶囊高亮');
+});
+
 // ------------------------------------------------------------------ 初始状态
 
 test('two active panes start paused with master audible and the third stream detached', () => {
@@ -232,11 +325,10 @@ test('two active panes start paused with master audible and the third stream det
     assert.equal(p.primary.muted, false, '主路默认出声');
     assert.equal(p.secondary.muted, true, '副路默认静音');
     assert.equal(p.third.src, undefined, '未勾选的路不预加载');
-    assert.ok(p.element('pip-btn').classList.contains('hidden'), '双路时不显示画中画按钮');
     assert.match(p.element('fs-btn').innerHTML, /<svg/, '全屏按钮初始就要有图标（否则渲染成空白）');
-    assert.match(p.element('pip-btn').innerHTML, /<svg/, '画中画按钮初始就要有图标');
     assert.match(p.element('play-btn').innerHTML, /<svg/, '播放按钮初始就要有图标');
     assert.match(p.element('mute-btn').innerHTML, /<svg/, '音量按钮初始就要有图标');
+    assert.equal(p.element('rate-btn').textContent, '1.0×', '倍速位直接显示当前倍速值');
 });
 
 // ------------------------------------------------------------------ 点击与全屏
@@ -331,12 +423,12 @@ test('F key requests fullscreen on the dual pane container', () => {
 
 // ------------------------------------------------------------------ 倍速菜单
 
-test('rate menu offers the eight shared options plus the long-press boost section', () => {
+test('rate menu offers exactly the eight shared options and updates the bottom label', () => {
     const p = player();
     p.element('rate-btn').click();
     const labels = menuItems(p).map(el => el.children[1].textContent);
-    assert.deepEqual(labels, ['0.5×', '0.75×', '1.0×', '1.25×', '1.5×', '1.75×', '2.0×', '3.0×', '1.5×', '2.0×', '3.0×'],
-        '倍速 8 档 + 长按加速 3 档');
+    assert.deepEqual(labels, ['0.5×', '0.75×', '1.0×', '1.25×', '1.5×', '1.75×', '2.0×', '3.0×'],
+        '倍速 8 档，长按加速不再塞进倍速菜单');
     const item = menuItems(p).find(el => el.children[1].textContent === '1.5×');
     item.click();
     assert.equal(p.primary.rate, 1.5);
@@ -344,17 +436,20 @@ test('rate menu offers the eight shared options plus the long-press boost sectio
     assert.equal(p.element('rate-btn').textContent, '1.5×');
 });
 
-test('boost rate menu changes the long-press speed used later', () => {
+test('hovering the speed button also opens the eight-speed menu', () => {
+    const p = player();
+    p.element('rate-btn').emit('pointerenter', {});
+    assert.equal(menuItems(p).length, 8, '悬停倍速位直接展开 8 档');
+});
+
+test('boost rate lives in the More drawer and changes the long-press speed used later', () => {
     const p = player();
     p.primary.duration = 1800;
     p.primary.land(10);
-    p.element('rate-btn').click();
-    const boostCandidates = menuItems(p).filter(el => el.children[1].textContent === '3.0×');
-    assert.equal(boostCandidates.length, 2, '倍速档与长按加速档各有一个 3.0×');
-    boostCandidates[1].click();
+    pickBoost(p, '3×');
     p.key('keydown', 'ArrowRight');
     p.advance(260);
-    assert.equal(p.primary.rate, 3, '长按使用刚设置的 3.0×');
+    assert.equal(p.primary.rate, 3, '长按使用抽屉里刚设置的 3×');
     p.key('keyup', 'ArrowRight');
     assert.equal(p.primary.rate, 1);
 });
@@ -363,7 +458,7 @@ test('boost rate menu changes the long-press speed used later', () => {
 
 test('activating a third stream is rejected with a toast', () => {
     const p = player();
-    pickLayout(p, '画面2');
+    pickStream(p, '画面2');
     assert.equal(p.third.src, undefined, '第 3 路未加载');
     assert.equal(p.element('toast').textContent, '最多同时播放 2 路画面，请先取消一路');
 });
@@ -373,24 +468,39 @@ test('switching streams keeps progress and transfers audio away from the closing
     p.primary.duration = 1800;
     p.primary.land(120);
     p.element('play-btn').click();
-    pickLayout(p, '画面1');
+    pickStream(p, '画面1');
     assert.equal(p.secondary.src, undefined, '关闭的轨被卸载');
-    pickLayout(p, '画面2');
+    pickStream(p, '画面2');
     assert.ok(p.third.seeks.includes(120), '新轨自动对齐主轨进度');
     assert.equal(p.third.rate, 1, '新轨继承当前倍速');
     assert.equal(p.third.paused, false, '新轨跟随播放状态');
     // 关掉出声轨 → 声音自动落到剩余轨（细节 #5）
-    pickLayout(p, '画面0');
+    pickStream(p, '画面0');
     assert.equal(p.third.muted, false, '声音转移到剩余激活轨');
     assert.ok(pane(p, 0).classList.contains('hidden'), '被关闭的轨隐藏');
 });
 
 test('at least one stream must stay active', () => {
     const p = player();
-    pickLayout(p, '画面1'); // 关掉副路，只剩主路
-    pickLayout(p, '画面0'); // 再关最后一路应被拦截
+    pickStream(p, '画面1'); // 关掉副路，只剩主路
+    pickStream(p, '画面0'); // 再关最后一路应被拦截
     assert.equal(p.element('toast').textContent, '至少保留一路画面');
     assert.equal(p.primary.src, 'https://lmt1.bjtu.edu.cn/0.m3u8');
+});
+
+test('webkit system PiP capsule toggles back to inline', () => {
+    const p = player();
+    p.document.pictureInPictureEnabled = true;
+    pickStream(p, '画面1');
+    p.primary.webkitPresentationMode = 'inline';
+    p.primary.webkitSetPresentationMode = function (mode) { this.webkitPresentationMode = mode; };
+    caps(p, 'pip-row')[0].click();
+    p.advance(1);
+    assert.equal(p.primary.webkitPresentationMode, 'picture-in-picture');
+    assert.match(caps(p, 'pip-row')[0].className, /active/);
+    caps(p, 'pip-row')[0].click();
+    p.advance(1);
+    assert.equal(p.primary.webkitPresentationMode, 'inline', '再次点击退出系统画中画');
 });
 
 // ------------------------------------------------------------------ 双路同步
@@ -442,7 +552,7 @@ test('waiting master also parks the slave; ended stops everything', async () => 
 
 // ------------------------------------------------------------------ 布局
 
-test('layout menu switches between pip and single views and swaps the master clock', async () => {
+test('More drawer switches between pip and single views, ratios and master swap', async () => {
     const p = player();
     pickLayout(p, '画中画');
     const mainPane = pane(p, 0);
@@ -450,15 +560,24 @@ test('layout menu switches between pip and single views and swaps the master clo
     assert.ok(mainPane.classList.contains('pane-main'), '主画面铺满');
     assert.ok(pipPane.classList.contains('pane-pip') && pipPane.classList.contains('pip-br'), '副画面默认右下角');
 
-    pickLayout(p, '只看画面1');
-    assert.ok(mainPane.classList.contains('hidden'), '只看副画面时主画面隐藏');
-    pickLayout(p, '只看画面0');
-    assert.ok(!mainPane.classList.contains('hidden'));
+    pickLayout(p, '仅主画面');
+    assert.ok(!mainPane.classList.contains('hidden'), '仅主画面时主画面可见');
+    assert.ok(pipPane.classList.contains('hidden'), '仅主画面时副画面隐藏');
+
+    pickLayout(p, '主副互换');
+    assert.ok(mainPane.classList.contains('hidden'), '互换后原主画面隐藏');
+    assert.ok(!pipPane.classList.contains('hidden'), '互换后原副画面显示');
+
+    pickLayout(p, '并排');
+    assert.ok(!mainPane.classList.contains('hidden') && !pipPane.classList.contains('hidden'));
+    pickLayout(p, '7:3');
+    assert.equal(mainPane.style.flexBasis, '70%', '7:3 左宽右窄');
+    pickLayout(p, '5:5');
+    assert.equal(mainPane.style.flexBasis, '50%', '5:5 等分');
 
     // 主副互换后，第二路成为时钟基准：第一路落后 5 秒应被跳齐到第二路的位置。
     p.primary.duration = 1800;
     p.secondary.duration = 1800;
-    pickLayout(p, '主副互换');
     p.element('play-btn').click();
     p.primary.land(100);
     p.secondary.land(105);

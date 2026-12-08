@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -175,8 +176,134 @@ class PlaybackPlayerRenderTest {
         }
     }
 
-    private fun playerScene(controller: PlaybackPlayerController): ImageComposeScene =
-        ImageComposeScene(1024, 576, Density(1f), coroutineContext = Dispatchers.Unconfined) {
+    @Test
+    fun moreDrawerUsesRightFullHeightPanelAndUnifiedBottomOrder() = SwingUtilities.invokeAndWait {
+        val controller = landscapeController(
+            PlaybackPlayerState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                streamLabels = listOf("教师画面", "屏幕/课件"),
+                morePanelVisible = true,
+            ),
+        )
+        val scene = playerScene(controller, width = 667, height = 375)
+        try {
+            scene.render(1_000_000_000L).close()
+            scene.render(1_300_000_000L).close()
+            val nodes = scene.nodes()
+            val texts = nodes.flatMap { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+            }
+            listOf("更多", "画面", "声音", "长按倍速", "手势说明", "并排", "仅教师", "仅课件")
+                .forEach { assertTrue(it in texts, "横屏「更多」抽屉缺少「$it」：$texts") }
+
+            val close = nodes.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("关闭更多")
+            } ?: error("抽屉缺少关闭按钮")
+            assertTrue(close.boundsInRoot.left > 340f, "抽屉应贴屏幕右侧展开：${close.boundsInRoot}")
+            assertTrue(close.boundsInRoot.right <= 667.5f, "关闭按钮不能越过屏幕右边缘：${close.boundsInRoot}")
+
+            val gesture = nodes.first { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "手势说明" }
+            }
+            assertTrue(gesture.boundsInRoot.left > 340f, "手势说明应在右侧抽屉内：${gesture.boundsInRoot}")
+            assertTrue(
+                gesture.boundsInRoot.bottom <= 375.5f,
+                "iPhone SE 横屏应能完整看到手势说明：${gesture.boundsInRoot}",
+            )
+
+            val described = nodes.associateBy { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().firstOrNull().orEmpty()
+            }
+            val rate = described["倍速"] ?: error("底栏缺少倍速按钮")
+            val more = described["更多"] ?: error("底栏缺少更多按钮")
+            val full = described["全屏"] ?: error("底栏缺少全屏按钮")
+            assertTrue(
+                rate.boundsInRoot.left < more.boundsInRoot.left && more.boundsInRoot.left < full.boundsInRoot.left,
+                "底栏右侧顺序必须是倍速 · 更多 · 全屏：${rate.boundsInRoot} ${more.boundsInRoot} ${full.boundsInRoot}",
+            )
+            write(scene, "more-drawer-667x375.png", scene.image(1_500_000_000L))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun smallLandscapeMoreDrawerScrollsToGestureEntry() = SwingUtilities.invokeAndWait {
+        val controller = landscapeController(
+            PlaybackPlayerState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                streamLabels = listOf("教师画面", "屏幕/课件"),
+                morePanelVisible = true,
+            ),
+        )
+        val scene = playerScene(controller, width = 568, height = 320)
+        try {
+            scene.render(1_000_000_000L).close()
+            scene.render(1_300_000_000L).close()
+            val scrollNode = scene.nodes().firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null
+            } ?: error("抽屉内部必须有 verticalScroll")
+            val scrollBy = scrollNode.config.getOrNull(SemanticsActions.ScrollBy)?.action
+                ?: error("抽屉滚动容器缺少 ScrollBy 动作")
+            assertTrue(scrollBy.invoke(0f, 200f), "小屏横屏应能继续向下滚动")
+            scene.render(1_500_000_000L).close()
+            val gesture = scene.nodes().first { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "手势说明" }
+            }
+            assertTrue(
+                gesture.boundsInRoot.bottom <= 320.5f,
+                "滚动到底后手势说明必须落在 568×320 画面内：${gesture.boundsInRoot}",
+            )
+            write(scene, "more-drawer-568x320-scrolled.png", scene.image(1_700_000_000L))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun portraitMoreUsesBottomSheetAndKeepsEveryCapsuleReadable() = SwingUtilities.invokeAndWait {
+        val controller = landscapeController(
+            PlaybackPlayerState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                streamLabels = listOf("教师画面", "屏幕/课件"),
+                morePanelVisible = true,
+            ),
+        )
+        val scene = playerScene(controller, width = 375, height = 667)
+        try {
+            scene.render(1_000_000_000L).close()
+            scene.render(1_300_000_000L).close()
+            val nodes = scene.nodes()
+            val more = nodes.first { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "更多" }
+            }
+            assertTrue(more.boundsInRoot.left < 80f, "竖屏「更多」应是贴底面板而不是右侧抽屉：${more.boundsInRoot}")
+            assertTrue(more.boundsInRoot.top > 240f, "竖屏面板不应顶到屏幕上部：${more.boundsInRoot}")
+            val gesture = nodes.first { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "手势说明" }
+            }
+            assertTrue(
+                gesture.boundsInRoot.bottom <= 667.5f,
+                "竖屏手势说明必须完整落在屏幕内：${gesture.boundsInRoot}",
+            )
+            write(scene, "more-drawer-375x667.png", scene.image(1_500_000_000L))
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun playerScene(
+        controller: PlaybackPlayerController,
+        width: Int = 1024,
+        height: Int = 576,
+    ): ImageComposeScene =
+        ImageComposeScene(width, height, Density(1f), coroutineContext = Dispatchers.Unconfined) {
             PlatformAppTheme(useDarkTheme = true, dynamicColorEnabled = false, paletteId = "sangiorgio", pureBlack = false) {
                 Surface(Modifier.fillMaxSize(), color = PlaybackPlayerTokens.videoBackground) {
                     PlaybackPlayerChrome(

@@ -246,9 +246,22 @@ class PlaybackPlayerControllerTest {
         controller.selectLayout(1)
         assertEquals(1, engine.lastLayout)
         assertEquals(listOf(PLAYBACK_LAYOUT_ALL, 0, 1), playbackLayoutOptions(2))
-        assertEquals("1.0X", playbackPiliRateLabelFor(1f))
-        assertEquals("1.25X", playbackPiliRateLabelFor(1.25f))
-        assertEquals("2.0X", playbackPiliRateLabelFor(2f))
+        assertEquals("1.0×", playbackPiliRateLabelFor(1f))
+        assertEquals("1.25×", playbackPiliRateLabelFor(1.25f))
+        assertEquals("2.0×", playbackPiliRateLabelFor(2f))
+    }
+
+    @Test
+    fun morePanelClosesWhenControlsLock() {
+        val controller = PlaybackPlayerController(engine = null)
+        controller.setMorePanelVisible(true)
+        assertTrue(controller.state.value.morePanelVisible)
+        controller.setLocked(true)
+        assertFalse(controller.state.value.morePanelVisible, "锁屏时必须收起「更多」抽屉")
+        controller.setLocked(false)
+        controller.setMorePanelVisible(true)
+        controller.setMorePanelVisible(false)
+        assertFalse(controller.state.value.morePanelVisible)
     }
 
     @Test

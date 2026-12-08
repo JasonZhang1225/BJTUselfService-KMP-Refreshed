@@ -34,6 +34,7 @@ internal val PLAYER_TEMPLATE = """
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
     font: 14px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
   button { font: inherit; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #player { position: fixed; inset: 0; background: #000; color: #fff; user-select: none; -webkit-user-select: none; }
   #player.hide-ui { cursor: none; }
   .hidden { display: none !important; }
@@ -129,6 +130,43 @@ internal val PLAYER_TEMPLATE = """
   #volume-dot { position: absolute; left: 50%; width: 10px; height: 10px; border-radius: 50%; background: #fff;
     transform: translate(-50%,50%); box-shadow: 0 0 4px rgba(0,0,0,.6); }
 
+  #drawer-scrim { position: absolute; inset: 0; z-index: 7; background: rgba(0,0,0,.38);
+    opacity: 0; pointer-events: none; transition: opacity .22s ease; }
+  #drawer-scrim.open { opacity: 1; pointer-events: auto; }
+  #more-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 8; width: clamp(300px, 32vw, 320px);
+    display: flex; flex-direction: column; color: #fff;
+    background: rgba(13,13,18,.93); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border-left: 1px solid rgba(255,255,255,.12); box-shadow: -18px 0 50px rgba(0,0,0,.45);
+    transform: translateX(100%); transition: transform .22s ease;
+    pointer-events: none;
+    padding-top: env(safe-area-inset-top); padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom); }
+  #more-drawer.open { transform: translateX(0); pointer-events: auto; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 10px 4px 18px; flex: 0 0 auto; }
+  .drawer-title { font-size: 16px; font-weight: 600; }
+  #drawer-close { width: 34px; height: 34px; border-radius: 17px; border: 0; background: transparent;
+    color: #fff; font-size: 22px; line-height: 1; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center; }
+  #drawer-close:hover { background: rgba(255,255,255,.16); }
+  #more-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    padding: 4px 16px 18px; }
+  .drawer-group { padding: 10px 0 2px; }
+  .group-title { margin: 0 2px 7px; font-size: 12px; color: rgba(255,255,255,.5); }
+  .cap-row { display: flex; gap: 6px; }
+  .cap-row + .cap-row { margin-top: 6px; }
+  .cap { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 8px; border-radius: 17px;
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.07); color: #fff;
+    font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cap:hover { background: rgba(255,255,255,.14); }
+  .cap.active { background: rgba(0,174,236,.22); border-color: var(--accent); color: var(--accent); }
+  .cap:disabled { opacity: .38; cursor: not-allowed; }
+  .drawer-entry { width: 100%; display: flex; align-items: center; justify-content: space-between;
+    margin-top: 14px; height: 44px; padding: 0 14px; border: 0; border-radius: 12px;
+    background: rgba(255,255,255,.08); color: #fff; font-size: 14px; }
+  .drawer-entry:hover { background: rgba(255,255,255,.14); }
+  .drawer-entry .chev { color: rgba(255,255,255,.65); font-size: 20px; line-height: 1; }
+
   #menu-root .menu { position: absolute; right: 14px; bottom: 92px; z-index: 7; background: rgba(24,24,28,.95);
     border-radius: 12px; padding: 6px; min-width: 176px; max-height: min(62vh, 440px); overflow: auto;
     box-shadow: 0 10px 36px rgba(0,0,0,.55); }
@@ -195,14 +233,37 @@ internal val PLAYER_TEMPLATE = """
             </div>
           </div>
         </div>
-        <button id="rate-btn" class="ctl-btn ctl-text" aria-label="倍速">倍速</button>
-        <button id="layout-btn" class="ctl-btn ctl-text" aria-label="画面">画面</button>
-        <button id="pip-btn" class="ctl-btn hidden" aria-label="画中画"></button>
-        <button id="help-btn" class="ctl-btn" aria-label="快捷键">?</button>
+        <button id="rate-btn" class="ctl-btn ctl-text" aria-label="倍速">1.0×</button>
+        <button id="more-btn" class="ctl-btn" aria-label="更多" style="font-size:20px;line-height:1">⋮</button>
         <button id="fs-btn" class="ctl-btn" aria-label="全屏"></button>
       </div>
     </div>
   </div>
+  <div id="drawer-scrim"></div>
+  <aside id="more-drawer" aria-label="更多" aria-hidden="true" inert>
+    <div class="drawer-head">
+      <span class="drawer-title">更多</span>
+      <button id="drawer-close" aria-label="关闭更多">×</button>
+    </div>
+    <div id="more-scroll">
+      <section class="drawer-group">
+        <div class="group-title">画面</div>
+        <div class="cap-row" id="layout-caps"></div>
+        <div class="cap-row" id="ratio-caps"></div>
+        <div class="cap-row" id="stream-caps"></div>
+        <div class="cap-row" id="pip-row"></div>
+      </section>
+      <section class="drawer-group">
+        <div class="group-title">声音</div>
+        <div class="cap-row" id="audio-caps"></div>
+      </section>
+      <section class="drawer-group">
+        <div class="group-title">长按倍速</div>
+        <div class="cap-row" id="boost-caps"></div>
+      </section>
+      <button id="keys-entry" class="drawer-entry">快捷键说明<span class="chev">›</span></button>
+    </div>
+  </aside>
   <div id="menu-root"></div>
   <div id="toast" aria-live="polite"></div>
   <div id="keys-help" class="hidden">
@@ -246,6 +307,11 @@ function rateLabel(r) {
   var v = Math.round(r * 100) / 100;
   return (v % 1 === 0 ? v.toFixed(1) : String(v)) + '×';
 }
+/** 长按加速档位与手机端一致：整数不补小数，`1.5×` / `2×` / `3×`。 */
+function boostLabel(r) {
+  var v = Math.round(r * 100) / 100;
+  return (v % 1 === 0 ? v.toFixed(0) : String(v)) + '×';
+}
 function readPref(key, fallback) {
   try { var v = window.localStorage.getItem('bjtu-playback-' + key); return v === null ? fallback : v; }
   catch (err) { return fallback; }
@@ -275,7 +341,10 @@ var progress = $('progress'), bufferedEl = $('buffered'), playedEl = $('played')
 var progressBubble = $('progress-bubble');
 var playBtn = $('play-btn'), timeEl = $('time'), muteBtn = $('mute-btn'), volumeWrap = $('volume-wrap');
 var volumePop = $('volume-pop'), volumeSlider = $('volume-slider'), volumeFill = $('volume-fill'), volumeDot = $('volume-dot');
-var rateBtn = $('rate-btn'), layoutBtn = $('layout-btn'), pipBtn = $('pip-btn'), helpBtn = $('help-btn'), fsBtn = $('fs-btn');
+var rateBtn = $('rate-btn'), moreBtn = $('more-btn'), fsBtn = $('fs-btn');
+var moreDrawerEl = $('more-drawer'), drawerScrim = $('drawer-scrim'), drawerClose = $('drawer-close');
+var layoutCaps = $('layout-caps'), ratioCaps = $('ratio-caps'), streamCaps = $('stream-caps');
+var pipRow = $('pip-row'), audioCaps = $('audio-caps'), boostCaps = $('boost-caps'), keysEntry = $('keys-entry');
 pageTitle();
 function pageTitle() {
   $('page-title').textContent = __TITLE__;
@@ -306,6 +375,7 @@ var dragKind = null;
 var singleClickTimer = 0;
 var seekHud = { total: 0, dir: 0, at: 0, timer: 0 };
 var menuOpen = null;
+var drawerOpen = false;
 var leftHold = { timer: 0, interval: 0 };
 var rightHold = { timer: 0 };
 var volumeHideTimer = 0;
@@ -366,6 +436,9 @@ function bindVideoEvents(s, i) {
   s.el.addEventListener('canplay', function () { markBuffering(i, false); });
   s.el.addEventListener('playing', function () { markBuffering(i, false); });
   s.el.addEventListener('error', function () { markBuffering(i, false); toast(s.label + '加载失败，请检查网络'); });
+  ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged'].forEach(function (name) {
+    s.el.addEventListener(name, function () { renderDrawer(); });
+  });
   s.el.addEventListener('ended', function () {
     if (i === masterIndex()) {
       intendedPlaying = false;
@@ -500,15 +573,17 @@ function setBoostRate(r) {
   boostRate = r;
   writePref('boost', String(r));
   if (boosting) applyRate();
+  renderDrawer();
 }
 function updateRateButton() {
-  rateBtn.textContent = normalRate === 1 ? '倍速' : rateLabel(normalRate);
+  rateBtn.textContent = rateLabel(normalRate);
+  rateBtn.setAttribute('aria-label', '倍速 ' + rateLabel(normalRate));
 }
 function startBoost() {
   if (boosting) return;
   boosting = true;
   applyRate();
-  boostRateLabel.textContent = rateLabel(boostRate);
+  boostRateLabel.textContent = boostLabel(boostRate);
   boostPill.classList.add('show');
 }
 function endBoost() {
@@ -586,8 +661,8 @@ function toggleStream(i) {
   }
   applyAudio();
   applyLayout();
-  updateMenus();
   updateSpinner();
+  renderDrawer();
 }
 
 /** 新加入的轨必须立刻对齐主轨：进度、倍速、音量与播放状态。 */
@@ -608,9 +683,10 @@ function syncNewStream(i) {
 function swapMaster() {
   if (activeIndices().length < 2) return;
   swapped = !swapped;
+  if (layout === 'slave') layout = 'master';
   applyLayout();
-  updateMenus();
   toast('已互换主副画面');
+  renderDrawer();
 }
 
 function applyLayout() {
@@ -640,15 +716,7 @@ function applyLayout() {
       else s.pane.classList.add('pane-pip', 'pip-' + pipCorner);
     });
   }
-  updatePipButton();
-}
-
-function updatePipButton() {
-  var single = activeIndices().length === 1;
-  var supported = (typeof document.pictureInPictureEnabled === 'boolean' && document.pictureInPictureEnabled) ||
-    (typeof HTMLVideoElement !== 'undefined' &&
-      typeof HTMLVideoElement.prototype.webkitSetPresentationMode === 'function');
-  pipBtn.classList.toggle('hidden', !(single && supported));
+  renderDrawer();
 }
 
 function onTimeUpdate() {
@@ -721,7 +789,7 @@ function scheduleHide() {
 }
 function tryHide() {
   if (!intendedPlaying) return;
-  if (menuOpen || dragKind) return;
+  if (menuOpen || drawerOpen || dragKind) return;
   closeMenus();
   player.classList.add('hide-ui');
 }
@@ -730,11 +798,6 @@ function menuTitle(menu, text) {
   var it = document.createElement('div');
   it.className = 'menu-title';
   it.textContent = text;
-  menu.appendChild(it);
-}
-function menuSep(menu) {
-  var it = document.createElement('div');
-  it.className = 'menu-sep';
   menu.appendChild(it);
 }
 function menuItem(menu, label, opts) {
@@ -754,6 +817,7 @@ function menuItem(menu, label, opts) {
 }
 function openMenu(name, build) {
   closeMenus();
+  closeDrawer();
   var menu = document.createElement('div');
   menu.className = 'menu';
   menu.setAttribute('role', 'menu');
@@ -771,63 +835,116 @@ function buildRateMenu(menu) {
   CFG.rates.forEach(function (r) {
     menuItem(menu, rateLabel(r), { checked: r === normalRate, radio: true, onTap: function () { setNormalRate(r); } });
   });
-  menuSep(menu);
-  menuTitle(menu, '长按右键加速');
-  CFG.boostRates.forEach(function (r) {
-    menuItem(menu, rateLabel(r), { checked: r === boostRate, radio: true, onTap: function () { setBoostRate(r); } });
-  });
 }
-function buildLayoutMenu(menu) {
+
+function capButton(label, active, onTap, disabled) {
+  var b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'cap' + (active ? ' active' : '');
+  b.textContent = label;
+  b.disabled = !!disabled;
+  if (!disabled) b.onclick = function () { onTap(); };
+  return b;
+}
+
+function pipSupported() {
+  return (typeof document.pictureInPictureEnabled === 'boolean' && document.pictureInPictureEnabled) ||
+    (typeof HTMLVideoElement !== 'undefined' &&
+      typeof HTMLVideoElement.prototype.webkitSetPresentationMode === 'function');
+}
+function pipActive() {
   var act = activeIndices();
-  var mi = masterIndex();
-  menuTitle(menu, '画面');
+  if (act.length !== 1) return false;
+  var v = streams[act[0]].el;
+  return (typeof document.pictureInPictureElement !== 'undefined' && document.pictureInPictureElement === v) ||
+    v.webkitPresentationMode === 'picture-in-picture';
+}
+
+/**
+ * 「更多」抽屉：所有选项都用单行横向胶囊。布局模式与比例/主副互换分两行，
+ * 避免 6 个胶囊挤在一行；其余分组各一行。每次状态变化后整块重建，保证选中态同步。
+ */
+function renderDrawer() {
+  if (!drawerOpen) return;
+  var act = activeIndices();
+  var two = act.length >= 2;
+
+  layoutCaps.innerHTML = '';
+  layoutCaps.appendChild(capButton('并排', layout === 'both', function () {
+    layout = 'both'; applyLayout();
+  }, !two));
+  layoutCaps.appendChild(capButton('画中画', layout === 'pip', function () {
+    layout = 'pip'; applyLayout();
+  }, !two));
+  layoutCaps.appendChild(capButton('仅主画面', layout === 'master', function () {
+    layout = 'master'; applyLayout();
+  }, !two));
+
+  ratioCaps.innerHTML = '';
+  ratioCaps.appendChild(capButton('5:5', layout === 'both' && split < 0.6, function () {
+    layout = 'both'; split = 0.5; applyLayout();
+  }, !two));
+  ratioCaps.appendChild(capButton('7:3', layout === 'both' && split >= 0.6, function () {
+    layout = 'both'; split = 0.7; applyLayout();
+  }, !two));
+  ratioCaps.appendChild(capButton('主副互换', false, function () {
+    swapMaster();
+  }, !two));
+
+  streamCaps.innerHTML = '';
   streams.forEach(function (s, i) {
-    menuItem(menu, s.label, { checked: s.active, onTap: function () { toggleStream(i); } });
+    streamCaps.appendChild(capButton(s.label, s.active, function () {
+      toggleStream(i);
+    }, false));
   });
-  if (act.length < 2) return;
-  var other = act[0] === mi ? act[1] : act[0];
-  menuSep(menu);
-  menuTitle(menu, '布局');
-  menuItem(menu, '两路并排 · 5:5', {
-    checked: layout === 'both' && split < 0.6, radio: true,
-    onTap: function () { layout = 'both'; split = 0.5; applyLayout(); }
+
+  pipRow.innerHTML = '';
+  if (act.length === 1 && pipSupported()) {
+    pipRow.appendChild(capButton('系统画中画', pipActive(), function () {
+      togglePip();
+    }, false));
+  }
+
+  audioCaps.innerHTML = '';
+  act.forEach(function (i) {
+    audioCaps.appendChild(capButton(streams[i].label, i === audioIdx, function () {
+      audioIdx = i;
+      applyAudio();
+      updateVolumeUI();
+      renderDrawer();
+    }, false));
   });
-  menuItem(menu, '两路并排 · 7:3', {
-    checked: layout === 'both' && split >= 0.6, radio: true,
-    onTap: function () { layout = 'both'; split = 0.7; applyLayout(); }
+
+  boostCaps.innerHTML = '';
+  CFG.boostRates.forEach(function (r) {
+    boostCaps.appendChild(capButton(boostLabel(r), r === boostRate, function () {
+      setBoostRate(r);
+    }, false));
   });
-  menuItem(menu, '画中画', {
-    checked: layout === 'pip', radio: true,
-    onTap: function () { layout = 'pip'; applyLayout(); }
-  });
-  menuItem(menu, '只看' + streams[mi].label, {
-    checked: layout === 'master', radio: true,
-    onTap: function () { layout = 'master'; applyLayout(); }
-  });
-  menuItem(menu, '只看' + streams[other].label, {
-    checked: layout === 'slave', radio: true,
-    onTap: function () { layout = 'slave'; applyLayout(); }
-  });
-  menuItem(menu, '主副互换', { onTap: swapMaster });
 }
-function buildAudioMenu(menu) {
-  menuTitle(menu, '声音来源');
-  activeIndices().forEach(function (i) {
-    menuItem(menu, streams[i].label, {
-      checked: i === audioIdx, radio: true,
-      onTap: function () { audioIdx = i; applyAudio(); updateVolumeUI(); }
-    });
-  });
-  menuSep(menu);
-  menuItem(menu, '静音', { checked: userMuted, onTap: toggleMute });
-}
-function updateMenus() {
-  if (!menuOpen) return;
-  var reopen = menuOpen;
+
+function openDrawer() {
+  if (drawerOpen) return;
   closeMenus();
-  if (reopen === 'rate') openMenu('rate', buildRateMenu);
-  if (reopen === 'layout') openMenu('layout', buildLayoutMenu);
-  if (reopen === 'audio') openMenu('audio', buildAudioMenu);
+  drawerOpen = true;
+  moreDrawerEl.classList.add('open');
+  moreDrawerEl.setAttribute('aria-hidden', 'false');
+  moreDrawerEl.removeAttribute('inert');
+  drawerScrim.classList.add('open');
+  renderDrawer();
+  showControlsNow();
+}
+function closeDrawer() {
+  if (!drawerOpen) return;
+  drawerOpen = false;
+  moreDrawerEl.classList.remove('open');
+  moreDrawerEl.setAttribute('aria-hidden', 'true');
+  moreDrawerEl.setAttribute('inert', '');
+  drawerScrim.classList.remove('open');
+  scheduleHide();
+}
+function toggleDrawer() {
+  if (drawerOpen) closeDrawer(); else openDrawer();
 }
 
 function fullscreenElement() {
@@ -862,15 +979,23 @@ function togglePip() {
   try {
     if (typeof document.pictureInPictureElement !== 'undefined' && document.pictureInPictureElement) {
       document.exitPictureInPicture();
+      setTimeout(renderDrawer, 0);
+      return;
+    }
+    if (typeof v.webkitSetPresentationMode === 'function' && v.webkitPresentationMode === 'picture-in-picture') {
+      v.webkitSetPresentationMode('inline');
+      setTimeout(renderDrawer, 0);
       return;
     }
     if (typeof v.requestPictureInPicture === 'function') {
       var r = v.requestPictureInPicture();
       if (r && r.catch) r.catch(function () { toast('画中画不可用'); });
+      setTimeout(renderDrawer, 0);
       return;
     }
     if (typeof v.webkitSetPresentationMode === 'function') {
       v.webkitSetPresentationMode('picture-in-picture');
+      setTimeout(renderDrawer, 0);
       return;
     }
     toast('当前浏览器不支持画中画');
@@ -1006,6 +1131,7 @@ function bindPipPane(s) {
 
 function bindStageClick() {
   stage.addEventListener('click', function (e) {
+    if (drawerOpen) { closeDrawer(); return; }
     if (menuOpen) { closeMenus(); return; }
     if (keysHelpEl && !keysHelpEl.classList.contains('hidden')) { keysHelpEl.classList.add('hidden'); return; }
     if (e.target && e.target.closest && e.target.closest('.pane-pip')) return;
@@ -1056,13 +1182,16 @@ function bindButtons() {
     if (menuOpen === 'rate') closeMenus(); else openMenu('rate', buildRateMenu);
     this.blur();
   });
-  layoutBtn.addEventListener('click', function () {
-    if (menuOpen === 'layout') closeMenus(); else openMenu('layout', buildLayoutMenu);
-    this.blur();
+  // 悬停也展开倍速菜单；点击仍可固定/收起。
+  rateBtn.addEventListener('pointerenter', function () {
+    if (!drawerOpen && menuOpen !== 'rate') openMenu('rate', buildRateMenu);
   });
-  pipBtn.addEventListener('click', function () { togglePip(); this.blur(); });
-  helpBtn.addEventListener('click', function () {
-    keysHelpEl.classList.toggle('hidden');
+  moreBtn.addEventListener('click', function () { toggleDrawer(); this.blur(); });
+  drawerClose.addEventListener('click', function () { closeDrawer(); this.blur(); });
+  drawerScrim.addEventListener('click', closeDrawer);
+  keysEntry.addEventListener('click', function () {
+    closeDrawer();
+    keysHelpEl.classList.remove('hidden');
     this.blur();
   });
   fsBtn.addEventListener('click', function () { toggleFullscreen(); this.blur(); });
@@ -1123,6 +1252,11 @@ function bindKeyboard() {
     if (k === 'ArrowUp') { e.preventDefault(); changeVolume(CFG.volumeStep); return; }
     if (k === 'ArrowDown') { e.preventDefault(); changeVolume(-CFG.volumeStep); return; }
     if (k === 'Escape') {
+      if (drawerOpen) {
+        closeDrawer();
+        e.preventDefault();
+        return;
+      }
       if (menuOpen || !keysHelpEl.classList.contains('hidden')) {
         closeMenus();
         keysHelpEl.classList.add('hidden');
@@ -1134,7 +1268,11 @@ function bindKeyboard() {
       var lower = k.toLowerCase();
       if (lower === 'm') { toggleMute(); return; }
       if (lower === 'f') { toggleFullscreen(); return; }
-      if (k === '?') { keysHelpEl.classList.toggle('hidden'); return; }
+      if (k === '?') {
+        closeDrawer();
+        keysHelpEl.classList.toggle('hidden');
+        return;
+      }
     }
   });
   window.addEventListener('keyup', function (e) {
@@ -1174,9 +1312,8 @@ applyLayout();
 syncButton();
 updateVolumeUI();
 updateRateButton();
-// 全屏/画中画按钮的 SVG 只在这里和 fullscreenchange 里赋值；不设初始值会渲染成空白按钮。
+// 全屏按钮的 SVG 只在这里和 fullscreenchange 里赋值；不设初始值会渲染成空白按钮。
 fsBtn.innerHTML = ICONS.fullscreen;
-pipBtn.innerHTML = ICONS.pip;
 setInterval(onTimeUpdate, 250);
 setInterval(driftCheck, 500);
 showControlsNow();
