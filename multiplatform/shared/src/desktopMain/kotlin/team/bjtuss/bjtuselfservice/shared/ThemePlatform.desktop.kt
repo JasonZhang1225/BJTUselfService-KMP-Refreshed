@@ -5,6 +5,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetPalettes
+import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
 
 /** 平台默认 = 「交大蓝」色卡；逐值相同，选中第一组色卡与不选色卡看不出差别。 */
 internal val LightColors: ColorScheme get() = MonetPalettes.brand.light
@@ -58,4 +59,7 @@ internal actual fun publishPlatformHostBackground(
 }
 
 @Composable
-internal actual fun ApplyPlatformSystemBarAppearance(background: Color) = Unit
+internal actual fun ApplyPlatformSystemBarAppearance(background: Color) {
+    // 桌面窗口的 AWT/SkiaLayer 背景、DWM 边框与 JBR 标题栏按钮深浅色都跟随应用主题。
+    DesktopWindowAppearance.apply(background)
+}

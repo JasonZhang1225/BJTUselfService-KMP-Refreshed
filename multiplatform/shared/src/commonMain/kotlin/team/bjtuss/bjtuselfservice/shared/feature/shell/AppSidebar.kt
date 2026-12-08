@@ -164,6 +164,11 @@ internal fun AppSidebar(
      * 用来验证中间态（如 50%）的连续拉伸：条目不允许重叠、溢出或跳动。
      */
     resizeProgress: Float? = null,
+    /**
+     * 桌面宽屏原生标题栏/红黄绿灯的安全区。加在侧栏内部而非布局外：
+     * 侧栏底色继续通高，品牌行和折叠按钮整体下移，分隔线从 y=0 连续到底。
+     */
+    topChromeInset: Dp = 0.dp,
 ) {
     val motion = rememberContentMotion()
     val colors = MaterialTheme.colorScheme
@@ -206,6 +211,7 @@ internal fun AppSidebar(
                     .fillMaxSize()
                     // 系统安全区只在侧栏内部消费一次：顶部状态栏、底部手势条。
                     .windowInsetsPadding(WindowInsets.topSystemBars)
+                    .padding(top = topChromeInset)
                     .windowInsetsPadding(WindowInsets.bottomSystemBars)
                     .graphicsLayer {
                         shape = sidebarRevealShape(visibleWidthDp, 0.dp)

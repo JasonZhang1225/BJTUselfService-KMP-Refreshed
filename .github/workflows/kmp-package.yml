@@ -173,11 +173,36 @@ jobs:
           java-version: "21"
           cache: gradle
 
+      - name: Cache JetBrains Runtime for Windows packaging
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/jbrsdk-21.0.11-windows-x64-b1163.125
+          key: jbrsdk-21.0.11-windows-x64-b1163.125
+
+      - name: Set up JetBrains Runtime 21
+        shell: pwsh
+        run: |
+          # JBR 的 WindowDecorations API 才能接管 Windows 自定义标题栏；temurin 不含该 API。
+          # 缓存解压后的 SDK，避免每次打包都重下 283 MB。
+          $name = "jbrsdk-21.0.11-windows-x64-b1163.125"
+          $jbrHome = Join-Path $env:RUNNER_TEMP $name
+          if (-not (Test-Path (Join-Path $jbrHome "bin\jpackage.exe"))) {
+            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+            if (-not (Test-Path $zip)) {
+              Invoke-WebRequest -Uri "https://cache-redirector.jetbrains.com/intellij-jbr/$name.zip" -OutFile $zip
+            }
+            Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          }
+          $jpackage = Join-Path $jbrHome "bin\jpackage.exe"
+          if (-not (Test-Path $jpackage)) { throw "JBR jpackage missing: $jpackage" }
+          & $jpackage --version
+          "JBR_HOME=$jbrHome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Check jpackage
         env:
-          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JAVA_HOME }}
+          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
         run: |
-          $jp = Join-Path $env:JAVA_HOME "bin\jpackage.exe"
+          $jp = Join-Path $env:JBR_HOME "bin\jpackage.exe"
           if (-not (Test-Path $jp)) { throw "jpackage missing: $jp" }
           Write-Host "jpackage=$jp"
           & $jp --version
@@ -185,7 +210,7 @@ jobs:
 
       - name: Build MSI
         env:
-          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JAVA_HOME }}
+          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
           # jpackage 按 JVM 默认语言挑 WiX 本地化文件：英文 runner 用 en（代码页 1252），
           # 中文名会被打成 ??? 并报 LGHT0311。强制 zh_CN 让它改用代码页 936 的中文 .wxl，
           # 这样安装器、开始菜单和快捷方式都能用中文名「交大自由行 KMP」。

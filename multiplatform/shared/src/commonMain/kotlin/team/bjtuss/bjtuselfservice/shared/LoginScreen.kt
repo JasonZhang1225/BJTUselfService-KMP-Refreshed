@@ -220,6 +220,8 @@ import team.bjtuss.bjtuselfservice.shared.webview.clearSchoolWebViewData
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.PlatformWindowTitleBar
 import team.bjtuss.bjtuselfservice.shared.runtime.AppRuntime
 import team.bjtuss.bjtuselfservice.shared.runtime.accountCommit
 import kotlinx.coroutines.ensureActive
@@ -996,8 +998,19 @@ fun LoginScreen(
             scroll.scrollTo(0)
         }
     }
+    val desktopChrome = LocalDesktopWindowChromeState.current
     Box(modifier = Modifier.fillMaxSize()) {
         LoginBackdrop(expanded = windowClass == WindowClass.Expanded)
+        // 桌面透明标题栏只占位、不显示应用名：登录正文已有品牌，避免重复。
+        // Windows 宽/窄 32.dp；macOS 窄 28.dp；macOS 宽 0（红黄绿灯直接压在背景上）。
+        PlatformWindowTitleBar(
+            platform = platform,
+            windowClass = windowClass,
+            chrome = desktopChrome,
+            isLogin = true,
+            transparent = true,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
         if (windowClass == WindowClass.Expanded) {
             val leftScroll = rememberScrollState()
             Row(
