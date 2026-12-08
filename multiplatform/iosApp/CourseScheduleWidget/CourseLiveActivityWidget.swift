@@ -391,8 +391,6 @@ private struct LiveRing: View {
         let accent = Color(hex: state.color)
         let phase = state.phase(at: now)
         let icon = Image(systemName: state.symbol)
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(accent)
         switch phase {
         case .upcoming:
             let from = min(state.start.addingTimeInterval(-state.leadTime), now)
@@ -414,7 +412,11 @@ private struct LiveRing: View {
         .progressViewStyle(.circular)
         .tint(accent)
         .scaleEffect(x: -1)
-        .overlay(icon)
+        .overlay {
+            icon
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(accent)
+        }
     }
 }
 
