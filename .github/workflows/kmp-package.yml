@@ -422,6 +422,7 @@ jobs:
       contents: read
     env:
       IOS_CONFIGURATION: ${{ github.event_name == 'pull_request' && 'Debug' || 'Release' }}
+      BJTU_BUILD_ID_IN_APP_BUNDLE: "true"
     # Duo / 系统栏用了 iOS 27.1 API（axisBehavior、verticalBarEdge、
     # navigationBarMinimization）。macos-26 默认 Xcode 26.6 / iPhoneOS 26.5，
     # `#available` 挡不住编译。必须用 xcode-27 镜像并选 27.1+ SDK。
@@ -466,12 +467,13 @@ jobs:
             gradle-deps-${{ runner.os }}-
 
       - name: Restore Gradle build cache
-        uses: actions/cache@v4
+        id: ios-build-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: gradle-build-cache-${{ runner.os }}-${{ github.run_number }}.${{ github.run_attempt }}
+          key: gradle-build-cache-ios-arm64-${{ github.sha }}
           restore-keys: |
-            gradle-build-cache-${{ runner.os }}-
+            gradle-build-cache-ios-arm64-
 
       - name: Restore Kotlin/Native dependencies
         uses: actions/cache@v4
@@ -574,6 +576,13 @@ jobs:
           bash scripts/run-with-heartbeat.sh "gradle :shared:$task" \
             ./gradlew ":shared:$task" --console=plain --no-configuration-cache --stacktrace
 
+      - name: Save iOS Gradle build cache
+        if: steps.ios-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: ${{ steps.ios-build-cache.outputs.cache-primary-key }}
+
       - name: Build unsigned iOS app
         timeout-minutes: 65
         env:
@@ -613,6 +622,7 @@ jobs:
           cp -R "$APP" "ipa-stage/Payload/$APP_NAME"
           mv "ipa-stage/Payload/$APP_NAME/交大自由行 KMP" "ipa-stage/Payload/BJTUselfServiceKMP.app/BJTUselfServiceKMP"
           /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable BJTUselfServiceKMP' "ipa-stage/Payload/$APP_NAME/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :BJTUPackageBuildID string $BJTU_PACKAGE_BUILD_ID" "ipa-stage/Payload/$APP_NAME/Info.plist"
           # Ad-hoc signing preserves entitlements for SideStore to discover and re-sign.
           # This is not a provisioning profile or a device-installable Apple signature.
           bash scripts/sign-ios-sideload-app.sh "ipa-stage/Payload/$APP_NAME"

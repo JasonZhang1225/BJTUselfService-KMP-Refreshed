@@ -33,21 +33,28 @@ abstract class GeneratePackageBuildInfo : DefaultTask() {
     @TaskAction
     fun generate() {
         val requestedId = packageBuildId.get()
-        require(requestedId == "local" || requestedId.matches(Regex("[0-9]+\\.[0-9]+"))) { "Invalid package build ID" }
-        val id = if (requestedId == "local") {
-            "local-" + ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
-        } else {
-            requestedId
+        require(requestedId == "local" || requestedId == "bundle" || requestedId.matches(Regex("[0-9]+\\.[0-9]+"))) {
+            "Invalid package build ID"
+        }
+        val id = when (requestedId) {
+            "local" -> "local-" + ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
+            "bundle" -> "local" // iOS packaging puts the per-run identifier in Info.plist.
+            else -> requestedId
         }
         val output = outputDir.get().file("team/bjtuss/bjtuselfservice/shared/update/PackageBuildInfo.kt").asFile
         output.parentFile.mkdirs()
-        val content = "package team.bjtuss.bjtuselfservice.shared.update\n\ninternal const val PACKAGE_BUILD_ID = \"$id\"\n"
+        val content = "package team.bjtuss.bjtuselfservice.shared.update\n\ninternal const val GENERATED_PACKAGE_BUILD_ID = \"$id\"\n"
         if (!output.isFile || output.readText() != content) output.writeText(content)
     }
 }
 
 val generatePackageBuildInfo = tasks.register<GeneratePackageBuildInfo>("generatePackageBuildInfo") {
-    packageBuildId.set(providers.environmentVariable("BJTU_PACKAGE_BUILD_ID").orElse("local"))
+    packageBuildId.set(
+        providers.environmentVariable("BJTU_BUILD_ID_IN_APP_BUNDLE")
+            .filter { it == "true" }.map { "bundle" }
+            .orElse(providers.environmentVariable("BJTU_PACKAGE_BUILD_ID"))
+            .orElse("local"),
+    )
     outputDir.set(layout.buildDirectory.dir("generated/packageBuildInfo/commonMain"))
     // The clock is read at execution time, including when configuration cache is reused.
     outputs.upToDateWhen { false }
