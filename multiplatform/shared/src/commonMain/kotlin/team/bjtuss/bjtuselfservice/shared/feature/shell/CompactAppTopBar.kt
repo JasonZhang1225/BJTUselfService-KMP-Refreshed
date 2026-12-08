@@ -175,11 +175,15 @@ internal fun CompactAppTopBar(
     }
     val hasFailureAlert = idleStatusText in partialSyncFailureStatusTexts
 
+    // macOS 宽屏：页面画布从 y=0 开始，但标题/同步胶囊要避开原生标题栏拖拽区。
+    // Windows 宽屏改为侧栏/内容各自消费 32.dp，这里恒为 0。
+    val desktopTopInset = LocalDesktopPageTopInset.current
     Surface(color = if (floatingFade) Color.Transparent else MaterialTheme.colorScheme.pageCanvas) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.topSystemBars)
+                .padding(top = desktopTopInset)
                 .height(topBarContentHeight)
                 .padding(start = if (onBack != null) 12.dp else 20.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,

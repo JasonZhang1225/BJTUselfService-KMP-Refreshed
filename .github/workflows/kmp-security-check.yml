@@ -337,9 +337,35 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
+
+      - name: Cache JetBrains Runtime for Windows packaging
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/jbrsdk-21.0.11-windows-x64-b1163.125
+          key: jbrsdk-21.0.11-windows-x64-b1163.125
+
+      - name: Set up JetBrains Runtime 21
+        shell: pwsh
+        run: |
+          # JBR 的 WindowDecorations API 才能接管 Windows 自定义标题栏；temurin 不含该 API。
+          # 缓存解压后的 SDK，避免每次打包都重下 283 MB。
+          $name = "jbrsdk-21.0.11-windows-x64-b1163.125"
+          $jbrHome = Join-Path $env:RUNNER_TEMP $name
+          if (-not (Test-Path (Join-Path $jbrHome "bin\jpackage.exe"))) {
+            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+            if (-not (Test-Path $zip)) {
+              Invoke-WebRequest -Uri "https://cache-redirector.jetbrains.com/intellij-jbr/$name.zip" -OutFile $zip
+            }
+            Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          }
+          $jpackage = Join-Path $jbrHome "bin\jpackage.exe"
+          if (-not (Test-Path $jpackage)) { throw "JBR jpackage missing: $jpackage" }
+          & $jpackage --version
+          "JBR_HOME=$jbrHome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Build Windows app image and report size
         env:
-          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JAVA_HOME }}
+          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
           # ASCII 目录名，下面的 Agent CLI 冒烟按固定路径找 exe。
           WINDOWS_PACKAGE_NAME: BJTUselfServiceKMP
         run: |

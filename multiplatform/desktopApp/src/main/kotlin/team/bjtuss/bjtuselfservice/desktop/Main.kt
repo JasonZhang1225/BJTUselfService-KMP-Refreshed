@@ -7,6 +7,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,11 @@ import team.bjtuss.bjtuselfservice.shared.system.MacLaunchAgentStartupHost
 import team.bjtuss.bjtuselfservice.shared.system.shouldStartHidden
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAppStartupHost
 import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
 import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowLifecycle
 import team.bjtuss.bjtuselfservice.shared.DesktopSyncStatusSmoke
 
@@ -47,6 +53,8 @@ private const val SYNC_STATUS_SMOKE_ARGUMENT = "--sync-status-smoke"
 private var appRunningLock: AutoCloseable? = null
 
 fun main(args: Array<String>) {
+    // 必须早于任何 AWT/Swing 类加载：缩放窗口时不再用默认白底擦除背景。
+    System.setProperty("sun.awt.noerasebackground", "true")
     if (args.firstOrNull() == "agent") {
         // AI Agent 命令行：在任何 AWT 类加载前切到 headless，不出现 Dock 图标、不打开窗口。
         System.setProperty("java.awt.headless", "true")
@@ -121,6 +129,8 @@ fun main(args: Array<String>) {
             }
             val authenticatedSession = remember { mutableStateOf<AuthenticatedSession?>(null) }
             val windowVisible = remember { mutableStateOf(!startHidden) }
+            // 透明标题栏装好之前不显示窗口，避免先闪一帧系统纯白标题条。
+            var chromeReady by remember { mutableStateOf(false) }
             val reopenListener = remember(lifecycle) {
                 AppReopenedListener {
                     // 静默启动时窗口内容可能尚未挂上生命周期句柄：改由 Compose 的可见状态显示同一个窗口。
@@ -139,8 +149,24 @@ fun main(args: Array<String>) {
                 title = "交大自由行 KMP",
                 state = state,
                 // 只决定首次是否显示；之后的隐藏/显示仍由 DesktopWindowLifecycle 直接操作这一个窗口。
-                visible = windowVisible.value,
+                visible = windowVisible.value && chromeReady,
             ) {
+                val desktopChrome = remember { DesktopWindowChromeState() }
+                // macOS：全窗口内容 + 透明标题栏，红黄绿灯直接压在侧栏/页面画布上。
+                LaunchedEffect(window) {
+                    desktopChrome.nativeTitleBarActive = DesktopWindowAppearance.prepare(window)
+                    chromeReady = true
+                }
+                LaunchedEffect(window) {
+                    while (isActive) {
+                        val fullscreen = DesktopWindowAppearance.isFullscreen(window)
+                        if (desktopChrome.fullscreen != fullscreen) desktopChrome.fullscreen = fullscreen
+                        delay(250)
+                    }
+                }
+                DisposableEffect(window) {
+                    onDispose { DesktopWindowAppearance.unregister(window) }
+                }
                 val windowHandle = remember(window, desktop) {
                     object : DesktopWindowHandle {
                         override fun hide() {
@@ -211,13 +237,18 @@ fun main(args: Array<String>) {
                         }
                     }
                     LaunchedEffect(Unit) {
-                        window.minimumSize = Dimension(720, 520)
+                        // 宽度需低于 600.dp 才能触发紧凑端标题栏（无侧栏 / 底栏），最小高度不变。
+                        window.minimumSize = Dimension(480, 520)
                     }
                     val fileGateway = remember(window) {
                         DesktopFileGateway { window }
                     }
                     val systemCalendarGateway = remember { DesktopSystemCalendarGateway() }
-                    CompositionLocalProvider(LocalAppStartupHost provides startupHost, LocalRemoteAgentController provides remoteController) {
+                    CompositionLocalProvider(
+                        LocalDesktopWindowChromeState provides desktopChrome,
+                        LocalAppStartupHost provides startupHost,
+                        LocalRemoteAgentController provides remoteController,
+                    ) {
                     App(
                         appRuntime = appRuntime,
                         accountSecurityStore = accountSecurityStore,

@@ -9,6 +9,7 @@ ktor = "3.5.1"
 okhttp = "5.3.2"
 ksoup = "0.2.6"
 jna = "5.17.0"
+jbrApi = "1.9.0"
 navigation3 = "1.1.1"
 sqldelight = "2.3.2"
 kotlinxCoroutines = "1.10.2"
@@ -28,6 +29,9 @@ kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.
 ksoup = { module = "com.fleeksoft.ksoup:ksoup", version.ref = "ksoup" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+# JBR 官方 API（CustomTitleBar / Snap Layouts）。在非 JBR 运行时上 JBR.isAvailable() 为 false，
+# 调用方据此回退系统标题栏；Compose 运行时已传递依赖同一版本，这里显式声明只为编译期可见。
+jbr-api = { module = "org.jetbrains.runtime:jbr-api", version.ref = "jbrApi" }
 navigation3-ui = { module = "org.jetbrains.androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }

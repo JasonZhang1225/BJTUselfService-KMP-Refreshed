@@ -338,9 +338,11 @@ internal fun DestinationPage(
             denseTopBar -> 40.dp
             else -> 52.dp
         }
+        // macOS 宽屏原生标题栏拖拽区：页面画布仍从 y=0 开始，顶栏内容与滚动首项让开。
+        val desktopTopInset = LocalDesktopPageTopInset.current
         val topBarClearance = when {
             useTopUnderlap && !keepsTopBarInset -> measuredTopInset
-            useFloatingFadeTopBar -> topSystemBarInset + floatingToolbarHeight
+            useFloatingFadeTopBar -> topSystemBarInset + desktopTopInset + floatingToolbarHeight
             else -> 0.dp
         }
         // Read the Compose scroll state during composition so page-reported offsets
@@ -533,7 +535,7 @@ internal fun DestinationPage(
                 CompositionLocalProvider(LocalChromeBackdrop provides topBarBackdrop) {
                     FloatingTopBarHeader(
                         backgroundColor = MaterialTheme.colorScheme.pageCanvas,
-                        fadeStart = floatingHeaderFadeStart(topSystemBarInset, floatingToolbarHeight),
+                        fadeStart = floatingHeaderFadeStart(topSystemBarInset + desktopTopInset, floatingToolbarHeight),
                         modifier = Modifier.align(Alignment.TopStart),
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {

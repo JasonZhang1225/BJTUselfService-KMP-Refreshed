@@ -145,6 +145,8 @@ kotlin {
                 implementation(libs.jna)
                 implementation(libs.ktor.client.cio)
                 implementation(libs.sqldelight.sqlite.driver)
+                // Windows 自定义标题栏走 JBR 官方 API；非 JBR 运行时由 JBR.isAvailable() 判定后回退。
+                implementation(libs.jbr.api)
             }
         }
     }

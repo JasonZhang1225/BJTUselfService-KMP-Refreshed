@@ -2,6 +2,7 @@
 
 > ## 顶部摘要（2026-12-07）
 >
+> - **桌面窗口标题栏融合（2026-12-08，工作树 `.artifacts/tree/claude/desktop-window-chrome`，分支 `feat/desktop-window-chrome`，未提交、未推送）**：Windows 用 JBR `CustomTitleBar` 去掉系统蓝条（宽屏侧栏/内容各让 32.dp，窄屏一条 32.dp 无文字拖拽条），macOS 用 `apple.awt.fullWindowContent` + `transparentTitleBar`（宽屏红黄绿灯压在侧栏上、窄屏 28.dp 居中 `交大自由行 KMP`）；窗口标题/托盘/窄屏品牌保持 `交大自由行 KMP`，打包名未改；白边修复（`sun.awt.noerasebackground`、AWT/SkiaLayer 背景递归同步、DWM 深浅与边框色）与「主题色不变不重复改 AWT/DWM」记账；最小宽度 720→480.dp 让窄屏布局可达。详见「进行中」。
 > - **首页手动作业详情跳转（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：首页日程与 48 小时提醒里的手动作业改走 `openManualDetail` 二级详情，与学校作业一致；详见「进行中」。
 > - **工作树清理（2026-12-07 下午）**：4 个 `t3/*` 工作树分支已全部合入 `feat/2.0.4-dev`，工作树与分支均已删除（另清掉一个非 git 空残留目录 `t3-6b0b1d74`）。`t3/fix-login-course-ui`（`aa7501d1`）fast-forward 合入；另三条分支的代码此前已 cherry-pick 合入，本次真合并只记录历史，冲突一律取本分支版本（memory 收束决定 + 本分支较新迭代），合并后代码树与 `aa7501d1` 完全一致（`git diff aa7501d1 HEAD` 为空），无需重验。Windows 删工作树时开启了 `git config core.longpaths=true`（本机仓库配置）。`feat/2.0.4-dev` 仍未推送。
 > - **arm64 release APK 已重打（2026-12-07 14:23）**：`BJTUSelfService-KMP-2.0.4-Alpha-build49-arm64-v8a.apk`（7.4 MB，versionCode 49，签名 v2 指纹 `5D0DABC3…66C773` 与正式上传密钥一致）已覆盖 `C:\Users\zjg\Downloads` 同名文件并更新 `.artifacts/release-2.0.4/SHA256SUMS.txt`（APK 行改为 `52c8b2c9…fcff2`，注明含本轮修复）。**注意**：MSI/DMG/IPA 仍是 10:57–01:2x 的旧构建，不含本轮 commonMain 改动；需要时须重打（IPA/DMG 依赖 Mac）。
@@ -38,6 +39,17 @@
 > - **登录与更新**（`c099f3b5`）：登录页 Expressive 图形标识接入色卡、非 iOS 选单统一 20.dp 圆角、删除 1.8.6 启动版本说明弹窗（历史 ack 字段保留，schema 不变）。
 
 ## 进行中 / 待处理
+
+- **桌面窗口标题栏融合与缩放闪烁（2026-12-08，工作树 `.artifacts/tree/claude/desktop-window-chrome`，分支 `feat/desktop-window-chrome`，基于 `8f345acd`，未提交）**：按用户 2026-12-07 方案实现，用户补充「保留 KMP 命名」已落实（打包名、托盘、窗口标题、mac 窄屏标题均为 `交大自由行 KMP`；侧栏品牌仍是 `交大自由行`）。
+  1. **Windows**：打包运行时改用 JBR（`jbrsdk-21.0.11-b1163.125`），`DesktopWindowAppearance.installNativeTitleBar` 用 `JBR.getWindowDecorations().setCustomTitleBar`，标题栏高 **32.dp × DPI**（JBR 的 setHeight 是设备像素，150% 给 48，否则按钮/拖拽区只有 21.dp 高）；宽屏 `ShellLayout` 的 `Row` 从 y=0 起，侧栏与页面各自消费 32.dp；窄屏 `PlatformWindowTitleBar` 是一条 32.dp 无文字页色条。JBR 按钮 `controls.dark` 跟随 `pageCanvas` 亮度，DWM 同步 `USE_IMMERSIVE_DARK_MODE`/`BORDER_COLOR`/`CAPTION_COLOR`/圆角。
+     - **标题条拖动/双击**：SkiaLayer 是重量级 Canvas，子窗口 WndProc 先吃掉客户区鼠标命中，JBR 原生标题条的 `WM_NCHITTEST → HTCAPTION` 收不到，原生拖动失效。改为 Compose 标题条手势：宽屏顶部 32.dp 覆盖层、窄屏/登录 `PlatformWindowTitleBar` 上调用 `desktopTitleBarDrag`，用 `awtEventOrNull.locationOnScreen` 的绝对坐标移动窗口（不能用窗口相对位移，否则窗口移动会产生正反馈跑飞）；双击 500 ms 内切换最大化/还原（`DesktopWindowAppearance.toggleMaximize`）。JBR 原生 caption 按钮与悬停 Snap Layouts 保持。
+  2. **macOS**：`JRootPane` 写 `apple.awt.fullWindowContent`/`transparentTitleBar`/`windowTitleVisible=false`；宽屏侧栏让出 32.dp 红黄绿灯安全区、页面画布仍从 y=0 起；窄屏 28.dp 居中 `交大自由行 KMP`；原生全屏时安全区归 0（250 ms 轮询）。显示窗口前先等透明标题栏装好（`chromeReady`），避免先闪一帧白条。
+  3. **白边/闪烁止血**：`sun.awt.noerasebackground=true` 在任何 AWT 类加载前设置；`DesktopWindowAppearance` 把 `pageCanvas` 同步到窗口/contentPane/rootPane/SkiaLayer/重量级 Canvas；`ApplyPlatformSystemBarAppearance` 每主题色调用只对「新颜色」的窗口执行一次 AWT/DWM 同步（记账，避免重组时重复改背景/DWM）。
+  4. **最小宽度**：`window.minimumSize` 720→**480.dp**（高度仍 520），否则 600.dp 的紧凑端断点永远拖不到，窄屏标题栏/底栏无法验收。
+  5. **新增回归**：`DesktopWindowChromeMetricsTest`（6 项：Win 宽/窄、Mac 宽/全屏/窄、原生栏失败回退、登录页高度）定向通过。
+  - **打包 JDK**：`WINDOWS_PACKAGE_JAVA_HOME` 必须指向 JBR SDK；`.github/workflows/kmp-package.yml` 与 `kmp-security-check.yml` 已新增 JBR 缓存/下载步骤（`jbrsdk-21.0.11-windows-x64-b1163.125`，下载 `cache-redirector.jetbrains.com/intellij-jbr/…zip`），Windows 打包与 app image 均改用 `$JBR_HOME`。本地用 `WINDOWS_PACKAGE_JAVA_HOME=.artifacts/jbr/jbrsdk-…` 构建。
+  - **验证**：`WINDOWS_PACKAGE_JAVA_HOME=<jbrsdk>` + `:windowsApp:createDistributable` 构建成功；实际运行 JBR 包截图确认宽屏无系统蓝条、右上角 caption 按钮 hover 有反馈、DWM 边框不再出现蓝色焦点描边；宽/窄窗口均用 Robot 实测标题条拖动（窗口位置随鼠标变化，狭屏 720 px 宽也生效）与双击最大化/再双击还原；最大化按钮悬停弹出 Windows 11 Snap Layouts；`h264_nvenc` 180 fps 录屏逐帧检查拖边缩放（含跨 600.dp 紧凑断点）无白闪/整窗空白，窄屏显示悬浮底栏与 32.dp 空白标题条；`DesktopWindowChromeMetricsTest` 6 项通过；全量 `:shared:desktopTest` **1897 项 7 失败 1 跳过**（仍是已知 Windows 基线：`DesktopAgentIntegration` 3、`MacUninstallCleaner` 2、`StorageMaintenance` 软链接 1、`IndependentAssignmentScrollToTop` 1，无新增）；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:compileDebugKotlin` 通过；两个工作流 YAML 已用 PyYAML 解析通过。证据在 `.artifacts/win-flicker/`。
+  - **已知未解决/未验证**：标题条拖动是 Compose 手势移动窗口，**不保留拖到屏幕边缘的 Aero Snap**（悬停 Snap Layouts 保留；如要边缘吸附需要另做 Win32 命中/贴靠）；最大化/还原时 DWM 动画仍会出现旧帧与新帧叠加的短暂鬼影（`DWMWA_TRANSITIONS_FORCEDISABLED=1` 可消除但会去掉系统动画，未采纳）；macOS 真机/模拟器目视、登录页透明标题条拖动、主题切换、JBR 打包后的 MSI 安装与 CI 实际下载未验证；Windows 仍未打 MSI。
 
 - **首页手动作业点按进详情（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：修「首页下方日程/48 小时截止提醒里点手动作业只到作业一级页」。
   1. 日程：`homeDayEntries` 的 `openManual` 从无参改为 `(ManualAssignment) -> Unit`，日程行把具体 item 带回去；`HomeWorkspace` 暴露同签名回调。

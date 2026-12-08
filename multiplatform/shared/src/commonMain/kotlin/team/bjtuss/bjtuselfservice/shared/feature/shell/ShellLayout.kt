@@ -10,6 +10,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,11 +23,15 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,164 +120,193 @@ internal fun ShellLayout(ui: ShellUi) {
     } else if (navigator.windowClass == WindowClass.Expanded) {
         val reduceMotion = LocalReduceMotion.current
         var sidebarExpanded by rememberSaveable { mutableStateOf(true) }
+        val desktopChrome = LocalDesktopWindowChromeState.current
+        val chromeMetrics = desktopWindowChromeMetrics(
+            platform = platform,
+            windowClass = navigator.windowClass,
+            chrome = desktopChrome,
+            showBrand = false,
+        )
+        // 宽屏不另画一条双色标题栏：整条 Row 从 y=0 开始，侧栏和主内容区各自消费
+        // 顶部 32.dp（macOS 全屏时平滑收回 0）；右上角按钮交给 JBR，顶部拖动/双击由
+        // desktopTitleBarDrag 处理，侧栏展开/收起时分隔线和底色永远不会错位。
+        val topInset by animateDpAsState(
+            targetValue = chromeMetrics.sidebarTopInset,
+            animationSpec = if (reduceMotion) snap() else tween(200),
+            label = "desktop window top inset",
+        )
         // 照抄 FlClash `app_manager.dart:AppSidebarContainer` + `home.dart:_HomeShell`：
         // 整窗 Row 四边贴齐窗口（`Modifier.fillMaxSize()`，不再有 18.dp 外框与大间距），
         // 侧栏是通高导航轨（上/下/左贴边，右缘 0.5.dp 分隔线），系统安全区只由内部消费一次。
-        Row(modifier = Modifier.fillMaxSize()) {
-            AppSidebar(
-                profile = profile,
-                section = section,
-                showPhyVlab = phyVlabEnabled,
-                sections = compactBottomNavSections,
-                onSectionSelected = { target -> navigateToSection(target) },
-                modifier = Modifier.fillMaxHeight(),
-                expanded = sidebarExpanded,
-                onExpandedChange = { sidebarExpanded = it },
-            )
-            val wideTransition = wideRouteTransition(reduceMotion)
-            NavDisplay(
-                backStack = backStack,
-                onBack = handleBack,
-                modifier = Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.pageCanvas),
-                transitionSpec = { wideTransition },
-                popTransitionSpec = { wideTransition },
-                predictivePopTransitionSpec = { _: Int -> wideTransition },
-                entryProvider = entryProvider {
-                    entry<AppSection> { route ->
-                        ShellDestination(
-                            ui = ui,
-                            route = route,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<ClassroomDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = ClassroomDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<ClassroomOccupancyDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = ClassroomOccupancyDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<HomeworkDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = HomeworkDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<ManualAssignmentDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = ManualAssignmentDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<ExamDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = ExamDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<CitelSettingsRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = CitelSettingsRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<CitelDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = CitelDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<PlaybackDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = PlaybackDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<PlaybackPlayerRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = PlaybackPlayerRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<PhyVlabDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = PhyVlabDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<MailboxDetailRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = MailboxDetailRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<MailboxComposeRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = MailboxComposeRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    entry<CitelBatchCacheRoute> {
-                        ShellDestination(ui, route = CitelBatchCacheRoute, expanded = false, modifier = Modifier.fillMaxSize())
-                    }
-                    entry<AiAssistantSettingsRoute> {
-                        ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
-                    }
-                    entry<AppearanceRoute> {
-                        ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
-                    }
-                    entry<StorageUsageRoute> {
-                        ShellDestination(ui, route = StorageUsageRoute, expanded = false, modifier = Modifier.fillMaxSize())
-                    }
-                    entry<PhysicsDemoSettingsRoute> {
-                        ShellDestination(ui, route = PhysicsDemoSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
-                    }
-                    entry<PhysicsDemoRoute> {
-                        ShellDestination(ui, route = PhysicsDemoRoute, expanded = false, modifier = Modifier.fillMaxSize())
-                    }
-                    entry<PhyVlabSettingsRoute> {
-                        ShellDestination(ui, route = PhyVlabSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
-                    }
-                    entry<PhysicsLabSettingsRoute> {
-                        ShellDestination(
-                            ui = ui,
-                            route = PhysicsLabSettingsRoute,
-                            expanded = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                },
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                AppSidebar(
+                    profile = profile,
+                    section = section,
+                    showPhyVlab = phyVlabEnabled,
+                    sections = compactBottomNavSections,
+                    onSectionSelected = { target -> navigateToSection(target) },
+                    modifier = Modifier.fillMaxHeight(),
+                    expanded = sidebarExpanded,
+                    onExpandedChange = { sidebarExpanded = it },
+                    topChromeInset = topInset,
+                )
+                val wideTransition = wideRouteTransition(reduceMotion)
+                CompositionLocalProvider(LocalDesktopPageTopInset provides topInset) {
+                NavDisplay(
+                    backStack = backStack,
+                    onBack = handleBack,
+                    modifier = Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.pageCanvas),
+                    transitionSpec = { wideTransition },
+                    popTransitionSpec = { wideTransition },
+                    predictivePopTransitionSpec = { _: Int -> wideTransition },
+                    entryProvider = entryProvider {
+                        entry<AppSection> { route ->
+                            ShellDestination(
+                                ui = ui,
+                                route = route,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<ClassroomDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = ClassroomDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<ClassroomOccupancyDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = ClassroomOccupancyDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<HomeworkDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = HomeworkDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<ManualAssignmentDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = ManualAssignmentDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<ExamDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = ExamDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<CitelSettingsRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = CitelSettingsRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<CitelDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = CitelDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<PlaybackDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = PlaybackDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<PlaybackPlayerRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = PlaybackPlayerRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<PhyVlabDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = PhyVlabDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<MailboxDetailRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = MailboxDetailRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<MailboxComposeRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = MailboxComposeRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        entry<CitelBatchCacheRoute> {
+                            ShellDestination(ui, route = CitelBatchCacheRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                        }
+                        entry<AiAssistantSettingsRoute> {
+                            ShellDestination(ui, route = AiAssistantSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                        }
+                        entry<AppearanceRoute> {
+                            ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                        }
+                        entry<StorageUsageRoute> {
+                            ShellDestination(ui, route = StorageUsageRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                        }
+                        entry<PhysicsDemoSettingsRoute> {
+                            ShellDestination(ui, route = PhysicsDemoSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                        }
+                        entry<PhysicsDemoRoute> {
+                            ShellDestination(ui, route = PhysicsDemoRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                        }
+                        entry<PhyVlabSettingsRoute> {
+                            ShellDestination(ui, route = PhyVlabSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                        }
+                        entry<PhysicsLabSettingsRoute> {
+                            ShellDestination(
+                                ui = ui,
+                                route = PhysicsLabSettingsRoute,
+                                expanded = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    },
+                )
+                }
+            }
+            if (platform.isWindows && desktopChrome.nativeTitleBarActive && topInset > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(topInset)
+                        .desktopTitleBarDrag(desktopChrome),
+                )
+            }
         }
     } else {
         val reduceMotion = LocalReduceMotion.current
@@ -304,7 +339,17 @@ internal fun ShellLayout(ui: ShellUi) {
         }
         val compactTabSlideSpec = tween<IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        val desktopChrome = LocalDesktopWindowChromeState.current
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 窄窗没有侧栏：Windows 32.dp 空白页色条；macOS 28.dp 居中应用名；
+            // 登录页在 LoginScreen 里另有透明版。
+            PlatformWindowTitleBar(
+                platform = platform,
+                windowClass = ui.navigator.windowClass,
+                chrome = desktopChrome,
+                showBrand = true,
+            )
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             // Android 使用 Navigation 3 的 seekable 场景内核，并按 Google full-screen surface
             // predictive-back 规范让前景 100%→90%、后景 110%→100%，同时保留小幅横向预览。
             // 紧凑端一级底栏互切时（哪怕 Android 二级页走原生 Activity），在同 Activity 内播放 FlClash 式定向横滑。
@@ -590,6 +635,7 @@ internal fun ShellLayout(ui: ShellUi) {
                     onMeasuredHeight = ui.chrome.onCompactBottomBarMeasured,
                     backdrop = dockBackdrop,
                 )
+            }
             }
         }
     }
