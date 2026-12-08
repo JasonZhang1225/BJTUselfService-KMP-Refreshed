@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.WindowClass
@@ -61,15 +63,16 @@ internal fun Modifier.desktopTitleBarDrag(chrome: DesktopWindowChromeState): Mod
     if (chrome.dragWindowBy == null) return this
     val dpi = LocalDensity.current.density
     return pointerInput(chrome, dpi) {
-        var lastDownAt = 0L
+        var lastDownAt: TimeSource.Monotonic.ValueTimeMark? = null
         var lastDown = Offset.Zero
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            val now = System.currentTimeMillis()
-            val doubleClick = now - lastDownAt <= 500 &&
+            val now = TimeSource.Monotonic.markNow()
+            val previousDownAt = lastDownAt
+            val doubleClick = previousDownAt != null && now - previousDownAt <= 500.milliseconds &&
                 (down.position - lastDown).getDistance() <= 8f * dpi
             if (doubleClick) {
-                lastDownAt = 0L
+                lastDownAt = null
                 down.consume()
                 chrome.toggleMaximize?.invoke()
                 waitForUpOrCancellation()
