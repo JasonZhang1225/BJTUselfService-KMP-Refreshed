@@ -1,7 +1,8 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-07）
+> ## 顶部摘要（2026-12-08）
 >
+> - **课程圆环进度语义统一（2026-12-08，分支 `t3/align-course-progress-rings`，本地提交待补）**：iOS `LiveRing` 课前改 `countsDown: true`、移除 `02f0fa47` 加的 `.scaleEffect(x: -1)`；Compose 降级端补课前 20 分钟消耗环（满 → 空）并保留课中累积（空 → 满），0% 不画圆头弧。详见「进行中」。
 > - **首页手动作业详情跳转（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：首页日程与 48 小时提醒里的手动作业改走 `openManualDetail` 二级详情，与学校作业一致；详见「进行中」。
 > - **工作树清理（2026-12-07 下午）**：4 个 `t3/*` 工作树分支已全部合入 `feat/2.0.4-dev`，工作树与分支均已删除（另清掉一个非 git 空残留目录 `t3-6b0b1d74`）。`t3/fix-login-course-ui`（`aa7501d1`）fast-forward 合入；另三条分支的代码此前已 cherry-pick 合入，本次真合并只记录历史，冲突一律取本分支版本（memory 收束决定 + 本分支较新迭代），合并后代码树与 `aa7501d1` 完全一致（`git diff aa7501d1 HEAD` 为空），无需重验。Windows 删工作树时开启了 `git config core.longpaths=true`（本机仓库配置）。`feat/2.0.4-dev` 仍未推送。
 > - **arm64 release APK 已重打（2026-12-07 14:23）**：`BJTUSelfService-KMP-2.0.4-Alpha-build49-arm64-v8a.apk`（7.4 MB，versionCode 49，签名 v2 指纹 `5D0DABC3…66C773` 与正式上传密钥一致）已覆盖 `C:\Users\zjg\Downloads` 同名文件并更新 `.artifacts/release-2.0.4/SHA256SUMS.txt`（APK 行改为 `52c8b2c9…fcff2`，注明含本轮修复）。**注意**：MSI/DMG/IPA 仍是 10:57–01:2x 的旧构建，不含本轮 commonMain 改动；需要时须重打（IPA/DMG 依赖 Mac）。
@@ -38,6 +39,13 @@
 > - **登录与更新**（`c099f3b5`）：登录页 Expressive 图形标识接入色卡、非 iOS 选单统一 20.dp 圆角、删除 1.8.6 启动版本说明弹窗（历史 ack 字段保留，schema 不变）。
 
 ## 进行中 / 待处理
+
+- **课程圆环进度语义统一（2026-12-08，分支 `t3/align-course-progress-rings`）**：按用户方案 A 统一 iOS 灵动岛与 Compose 降级端。
+  1. iOS `CourseLiveActivityWidget.swift`：`LiveRing` 课前 `countsDown: true`（提醒窗口满圈 → 开课空圈），课中保持 `countsDown: false`（12 点起顺时针空 → 满）；删除 `02f0fa47` 加入的 `.scaleEffect(x: -1)` 与旧注释；保留 `.overlay` 正立图标；`ringInterval` 守卫 `lower < upper`，异常数据退回静态图标不崩。
+  2. Compose `LiveActivityButton.kt`：`decorativeRingProgress` 返回阶段 + 比例 + `sweepDegrees`；课前 20 分钟窗口内 `剩余 / 20`，课中 `已上 / 总时长`，窗口外/无效分钟 null 画时钟；`drawProgressRing` 在 `sweep <= 0` 时不画弧，去掉 12 点圆头圆点。
+  3. 测试：新增 `DecorativeRingProgressTest`（课前 100/75/50/25/0%、课中 0/25/50/100%、窗口外、退化区间、全天比例范围）与 `CourseRingRenderTest`（11 张状态图、浅/深 `overview`、四方向像素断言证明 12 点起顺时针）。
+  - **验证**：定向 8 项通过；全量 `:shared:desktopTest` **1899 项 8 失败 1 跳过**（7 项已知 Windows 基线 + `AppRuntimeTest.destinationReaders...` 全量时超时，单独重跑通过）；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。渲染图在 `.artifacts/course-ring/`。
+  - **未验证**：iOS 编译与真机目视（Windows 主机）；拟用 `workflow_dispatch` 跑 CI。
 
 - **首页手动作业点按进详情（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：修「首页下方日程/48 小时截止提醒里点手动作业只到作业一级页」。
   1. 日程：`homeDayEntries` 的 `openManual` 从无参改为 `(ManualAssignment) -> Unit`，日程行把具体 item 带回去；`HomeWorkspace` 暴露同签名回调。
