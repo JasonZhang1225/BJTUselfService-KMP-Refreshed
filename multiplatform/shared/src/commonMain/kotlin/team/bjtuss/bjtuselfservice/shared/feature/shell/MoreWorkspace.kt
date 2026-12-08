@@ -212,7 +212,7 @@ private fun applicationIconColor(section: AppSection): Color {
             if (dark) Color(0xFF82B5EB) else Color(0xFF286EB8)
         AppSection.EXAMS ->
             if (dark) Color(0xFFEAB477) else Color(0xFFA96620)
-        AppSection.HOMEWORK, AppSection.CITEL, AppSection.ASSIGNMENTS ->
+        AppSection.HOMEWORK, AppSection.CITEL, AppSection.ASSIGNMENTS, AppSection.MANUAL_ASSIGNMENTS ->
             if (dark) Color(0xFF91CFAD) else Color(0xFF347A53)
         AppSection.COURSEWARE, AppSection.PLAYBACK ->
             if (dark) Color(0xFF9EAFE9) else Color(0xFF566DAF)

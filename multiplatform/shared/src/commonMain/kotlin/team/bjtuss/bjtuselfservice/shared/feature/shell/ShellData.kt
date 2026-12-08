@@ -161,10 +161,11 @@ internal fun shellPresentationKey(state: AccountPageState, route: AppRoute?, ove
             input.examState, input.physicsLabState, input.physicsDemoState)
         AppSection.EXAMS, ExamDetailRoute -> input.examState
         AppSection.HOMEWORK -> listOf(input.homeworkState, input.courseState.courses, input.manualAssignmentState)
+        AppSection.MANUAL_ASSIGNMENTS -> listOf(input.courseState.courses, input.manualAssignmentState)
         HomeworkDetailRoute -> input.homeworkState
         ManualAssignmentDetailRoute -> listOf(input.courseState.courses, input.manualAssignmentState)
-        AppSection.ASSIGNMENTS -> listOf(input.homeworkState, input.phyVlabState, input.citelState, state.assignments,
-            input.courseState.courses, input.manualAssignmentState)
+        AppSection.ASSIGNMENTS, AssignmentDetailRoute -> listOf(input.homeworkState, input.phyVlabState, input.citelState,
+            state.assignments, input.courseState.courses, input.manualAssignmentState)
         AppSection.PHYVLAB, PhyVlabDetailRoute, PhyVlabSettingsRoute -> input.phyVlabState
         AppSection.CITEL, CitelDetailRoute, CitelSettingsRoute, CitelBatchCacheRoute, AiAssistantSettingsRoute -> input.citelState
         AppSection.PHYSICS_LAB, PhysicsLabSettingsRoute -> input.physicsLabState

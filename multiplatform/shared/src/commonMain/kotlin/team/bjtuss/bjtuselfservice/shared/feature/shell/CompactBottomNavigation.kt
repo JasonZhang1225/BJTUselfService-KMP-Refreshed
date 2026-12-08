@@ -1120,7 +1120,7 @@ internal fun CompactTabIcon(section: AppSection) {
                     )
                 }
             }
-            AppSection.HOMEWORK, AppSection.CITEL, AppSection.ASSIGNMENTS -> {
+            AppSection.HOMEWORK, AppSection.CITEL, AppSection.ASSIGNMENTS, AppSection.MANUAL_ASSIGNMENTS -> {
                 val left = 5.dp.toPx()
                 val top = 4.dp.toPx()
                 val right = size.width - 5.dp.toPx()

@@ -16,6 +16,7 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
         "GRADES": "list.bullet.rectangle",
         "HOMEWORK": "folder",
         "ASSIGNMENTS": "folder",
+        "MANUAL_ASSIGNMENTS": "checklist",
         "PHYVLAB": "atom",
         "CITEL": "curlybraces",
         "PHYSICS_LAB": "flask",

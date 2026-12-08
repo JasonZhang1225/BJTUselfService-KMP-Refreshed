@@ -91,6 +91,17 @@ class AuthenticatedSession(
     val accountWork: team.bjtuss.bjtuselfservice.shared.runtime.AccountWork? = null,
 ) {
     internal var manualAssignmentModel: team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel? = null
+    /**
+     * 聚合作业详情的选中项。放会话上而不是页面里：iPhone 玻璃壳的每个一级 Tab 是独立
+     * Compose 根，首页与「作业」Tab 只能通过会话共享同一个选择。
+     */
+    internal val assignmentNavigation = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentNavigationState()
+    /**
+     * 紧凑原生壳（iPhone 玻璃 TabBar / Android 单页）从首页跳到某个一级入口的详情时，
+     * 详情必须由该入口自己的导航栈 push——首页所在栈不是它的栈。这里存一个待消费的路由 id，
+     * 由归属页面在组合时消费一次，返回列表后不会重复打开。
+     */
+    internal var pendingNativeDetailRouteId: String? by mutableStateOf(null)
     internal val entryLoginState = MutableStateFlow(entryLoggingIn)
     /**
      * 静默入场的连接/鉴权状态。由登录页在自动登录失败后更新；
@@ -230,6 +241,7 @@ fun isNativeDetailRoute(routeId: String): Boolean =
     } || routeId == "CLASSROOM_DETAIL" ||
         routeId == "CLASSROOM_OCCUPANCY_DETAIL" ||
         routeId == "HOMEWORK_DETAIL" ||
+        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.ASSIGNMENT_DETAIL_ROUTE_ID ||
         routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID ||
         routeId == "EXAM_DETAIL" ||
         routeId == "MAILBOX_DETAIL" ||
