@@ -111,4 +111,66 @@ class HomeNowSessionTest {
         assertEquals("10:10–12:00", plain.single().timeRange)
         assertTrue(plain.single().ongoing)
     }
+
+    /**
+     * 2026-12-08：进行中与「20 分钟内即将开始」不再互斥——无缝连堂（16:20 下课、16:20 上课）
+     * 在 16:00 时应该同时出现两张卡，进行中在前、待开始在后。
+     */
+    private fun backToBackSessions(nowMinute: Int): List<HomeNowSession> = pickHomeNowSessions(
+        emptyList(),
+        listOf(lab("超声专题", "13:00-16:20"), lab("面向对象程序设计", "16:20-18:10")),
+        LocalDateTime(2026, 12, 8, nowMinute / 60, nowMinute % 60),
+    )
+
+    @Test
+    fun ongoingPlusClassStartingInTwentyMinutesShowsBothCards() {
+        val sessions = backToBackSessions(16 * 60)
+        assertEquals(
+            listOf("超声专题", "面向对象程序设计"),
+            sessions.map { it.course.courseName },
+            "进行中在前、20 分钟内待开始在后",
+        )
+        assertEquals(listOf(true, false), sessions.map { it.ongoing })
+        // 边界时刻不会重复：16:20 上课的那节此刻仍未开始，只出现一次。
+        assertEquals(2, sessions.map { it.course.courseId }.distinct().size)
+    }
+
+    @Test
+    fun ongoingPlusClassStartingInTwentyOneMinutesShowsOngoingOnly() {
+        val sessions = backToBackSessions(15 * 60 + 59)
+        assertEquals(listOf("超声专题"), sessions.map { it.course.courseName })
+        assertTrue(sessions.single().ongoing)
+    }
+
+    @Test
+    fun boundaryAtStartTimeDoesNotDuplicateTheEvent() {
+        // 16:20 整：上一节结束、下一节开始。只应出现「进行中」的下一节，不得重复成两张。
+        val sessions = backToBackSessions(16 * 60 + 20)
+        assertEquals(listOf("面向对象程序设计"), sessions.map { it.course.courseName })
+        assertTrue(sessions.single().ongoing)
+    }
+
+    @Test
+    fun noOngoingStillShowsFarAwayUpcomingCard() {
+        // 没有进行中时保持原行为：两小时后的课照常成卡（此时花瓣画静态时钟，不是消耗环）。
+        val sessions = pickHomeNowSessions(
+            emptyList(),
+            listOf(lab("晚间实验", "18:00-20:00")),
+            LocalDateTime(2026, 12, 8, 16, 0),
+        )
+        assertEquals("晚间实验", sessions.single().course.courseName)
+        assertEquals(false, sessions.single().ongoing)
+    }
+
+    @Test
+    fun leadWindowIsExclusiveOfZeroMinutes() {
+        // now == start 的一侧必须只属于 ongoing；start - now == 0 不应再进 imminent。
+        val sessions = pickHomeNowSessions(
+            emptyList(),
+            listOf(lab("前一节", "13:00-16:20"), lab("下一节", "16:20-18:10")),
+            LocalDateTime(2026, 12, 8, 16, 20),
+        )
+        assertEquals(1, sessions.size, "边界时刻不得同时出现在两类里：$sessions")
+        assertEquals("下一节", sessions.single().course.courseName)
+    }
 }

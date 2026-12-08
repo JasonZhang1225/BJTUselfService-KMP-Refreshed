@@ -2,6 +2,11 @@
 
 > ## 顶部摘要（2026-12-08）
 >
+> - **首页焦点框 / 花瓣蓝圈 / 连堂同屏（2026-12-08，分支 `t3/align-course-progress-rings`，本地提交，未推送）**：
+>   1. 新增 `FocusVisibleGate`（`feature/common/FocusVisible.kt`）+ `LocalFocusRingVisible`，装在 `PlatformAppTheme` 里：鼠标/触屏按下即隐藏焦点环，按键才恢复（`:focus-visible` 语义）。修掉侧栏点「作业」后残留蓝框——根因是 `ExpressivePress` 只看 `collectIsFocusedAsState()`，而 Compose 桌面只在指针事件带 `button` 时才切 Touch 输入模式。`CompactBottomNavigation` 自带的 `keyboardFocusVisible` 已删，统一走闸门。
+>   2. 花瓣「巨型粗蓝弧」根因：`LiveActivityPetal` 焦点环把 `Stroke(2.dp)` 交给 `scale(边长)` 画布，线宽被乘成约 132px 并溢出卡片。改为 `Stroke(2.dp / ringEdge)` 在 0..1 路径坐标系里画，环色按状态取 onPrimary/primary。复现证据：focused 时着色范围 133px → 70px。
+>   3. `pickHomeNowSessions` 打破进行中/即将开始互斥：有进行中时追加 `0 < start-now <= 20` 的待开始；宽屏 ≥2 张即双列；背景图形按合并卡序 `index % 3` 轮换；待开始背景花瓣以一半转速持续旋转（`graphicsLayer.rotationZ`，`LocalReduceMotion` 下静止）。
+>   - 验证：`:shared:desktopTest` 1910 项 7 失败 1 跳过（全部为已知 Windows 基线）；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过。iOS 原生编译在 Windows 上 SKIPPED，交 CI。
 > - **课程圆环进度语义统一（2026-12-08，分支 `t3/align-course-progress-rings`，已推送，CI run 47978041141）**：iOS `LiveRing` 课前改 `countsDown: true`、移除 `02f0fa47` 加的 `.scaleEffect(x: -1)`；Compose 降级端补课前 20 分钟消耗环（满 → 空）并保留课中累积（空 → 满），0% 不画圆头弧。详见「进行中」。
 > - **首页手动作业详情跳转（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：首页日程与 48 小时提醒里的手动作业改走 `openManualDetail` 二级详情，与学校作业一致；详见「进行中」。
 > - **工作树清理（2026-12-07 下午）**：4 个 `t3/*` 工作树分支已全部合入 `feat/2.0.4-dev`，工作树与分支均已删除（另清掉一个非 git 空残留目录 `t3-6b0b1d74`）。`t3/fix-login-course-ui`（`aa7501d1`）fast-forward 合入；另三条分支的代码此前已 cherry-pick 合入，本次真合并只记录历史，冲突一律取本分支版本（memory 收束决定 + 本分支较新迭代），合并后代码树与 `aa7501d1` 完全一致（`git diff aa7501d1 HEAD` 为空），无需重验。Windows 删工作树时开启了 `git config core.longpaths=true`（本机仓库配置）。`feat/2.0.4-dev` 仍未推送。
@@ -39,6 +44,13 @@
 > - **登录与更新**（`c099f3b5`）：登录页 Expressive 图形标识接入色卡、非 iOS 选单统一 20.dp 圆角、删除 1.8.6 启动版本说明弹窗（历史 ack 字段保留，schema 不变）。
 
 ## 进行中 / 待处理
+
+- **首页焦点框 / 花瓣蓝圈 / 连堂同屏（2026-12-08，分支 `t3/align-course-progress-rings`，本地提交，未推送）**：
+  1. **焦点框 `:focus-visible`**：新增 `feature/common/FocusVisible.kt`（`LocalFocusRingVisible`、`FocusVisibleTracker`、`FocusVisibleGate`），在 `PlatformAppTheme` 内包住整棵界面。指针按下 → 隐藏；任意按键 → 显示；系统 `InputMode` 变化以系统为准。`ExpressivePress`、`LiveActivityPetal`、`CompactBottomNavigation` 统一读它。
+  2. **花瓣巨型蓝弧**：`LiveActivityPetal` 焦点环描边宽度改为 `2.dp / ringEdge`（换算进 0..1 路径坐标系），环用 `edge - 6.dp` 的边长，颜色按模式取 `onPrimary` / `primary`。
+  3. **连堂同屏**：`pickHomeNowSessions` 有进行中时追加 `0 < start - now <= HOME_NOW_UPCOMING_LEAD_MINUTES(20)`；`DECORATIVE_PRE_CLASS_WINDOW_MINUTES` 改为引用同一常量。`HomeNowSection` 宽屏 ≥2 张双列，背景图形按合并卡序 `index % 3` 轮换；`HomeNowBackdrop` 待开始也旋转（周期 ×2），旋转改走 `graphicsLayer { rotationZ }`。
+  - 测试：`HomeNowSessionTest` 新增 5 项（20 分钟两卡、21 分钟单卡、边界不重复、无进行中照常、窗口边界），`FocusVisibleTrackerTest` 4 项，`FocusRingPointerInteractionTest` 2 项（鼠标点击无环 + 键盘有环），`HomeLiveActivityPaperRenderTest` 新增 `petalFocusRingStaysInsideThePetal`、`ongoingPlusImminentUpcomingRendersSideBySide`。渲染图 `.artifacts/focus-ring/`、`.artifacts/live-activity-paper/`。
+  - **未验证**：iOS 原生编译与实机目视（Windows 不能跑 Xcode）；桌面端实机鼠标点击手感。
 
 - **课程圆环进度语义统一（2026-12-08，分支 `t3/align-course-progress-rings`）**：按用户方案 A 统一 iOS 灵动岛与 Compose 降级端。
   1. iOS `CourseLiveActivityWidget.swift`：`LiveRing` 课前 `countsDown: true`（提醒窗口满圈 → 开课空圈），课中保持 `countsDown: false`（12 点起顺时针空 → 满）；删除 `02f0fa47` 加入的 `.scaleEffect(x: -1)` 与旧注释；保留 `.overlay` 正立图标；`ringInterval` 守卫 `lower < upper`，异常数据退回静态图标不崩。

@@ -50,8 +50,10 @@ import kotlinx.datetime.LocalDate
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
+import team.bjtuss.bjtuselfservice.shared.domain.home.HOME_NOW_UPCOMING_LEAD_MINUTES
 import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory
 import team.bjtuss.bjtuselfservice.shared.presentation.course.tones
+import team.bjtuss.bjtuselfservice.shared.feature.common.LocalFocusRingVisible
 import team.bjtuss.bjtuselfservice.shared.feature.widget.compactWidgetPlace
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
@@ -124,8 +126,10 @@ internal enum class PetalMode { Active, Idle, Decorative }
 /**
  * 没有实时活动设置入口的降级端默认课前显示窗口：
  * 进入最后 20 分钟才把静态时钟换成消耗环，更早保持时钟。
+ * 与首页状态卡提前把「即将开始」排进列表的窗口（[HOME_NOW_UPCOMING_LEAD_MINUTES]）是同一个数值：
+ * 卡片一出现就自带消耗环，不依赖用户是否开启实时活动。
  */
-internal const val DECORATIVE_PRE_CLASS_WINDOW_MINUTES = 20
+internal const val DECORATIVE_PRE_CLASS_WINDOW_MINUTES = HOME_NOW_UPCOMING_LEAD_MINUTES
 
 internal enum class DecorativeRingPhase { UPCOMING, ONGOING }
 
@@ -179,6 +183,7 @@ internal fun LiveActivityPetal(
     progress: Float? = null,
 ) {
     val motion = LocalReduceMotion.current
+    val focusRingVisible = LocalFocusRingVisible.current
     val scheme = MaterialTheme.colorScheme
     val petal = mode != PetalMode.Idle
     val fill = when (mode) {
@@ -248,12 +253,23 @@ internal fun LiveActivityPetal(
                 }
             }
         }
-        if (focused) {
-            val insetEdge = edge - 6.dp.toPx()
+        if (focused && focusRingVisible) {
+            // 焦点环的“巨型粗蓝弧”根因：花瓣路径是 0..1 的归一化轮廓，绘制时用
+            // `scale(边长)` 放大到实际像素，**描边宽度也一起被放大**。上一版把 `Stroke(2.dp)`
+            // 直接交给 `scale(66)` 的画布，实际线宽变成约 132px（2 × 66），从花瓣轮廓向内外各
+            // 溢出 66px，被卡片上下裁切成两条巨型蓝弧。
+            // 修法：描边宽度先除以缩放因子，换算回 0..1 路径坐标系；再用小 3.dp 的边长画环，
+            // 环就只会贴着花瓣本体、宽度恒为 2.dp，也不跟随按压缩放抖动。
+            // 颜色取与花瓣填色对比的一侧：课中/装饰态花瓣是 primary，环用 onPrimary；
+            // 待机态花瓣是 controlSurface，环用 primary。
+            val inset = 3.dp.toPx()
+            val ringEdge = (edge - inset * 2f).coerceAtLeast(1f)
+            val strokeWidthPx = 2.dp.toPx()
+            val ringColor = if (mode == PetalMode.Idle) scheme.primary else scheme.onPrimary
             rotate(spinAngle.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
-                translate((size.width - insetEdge) / 2f, (size.height - insetEdge) / 2f) {
-                    scale(insetEdge * grow, insetEdge * grow, pivot = Offset.Zero) {
-                        drawPath(path, scheme.primary, style = Stroke(width = 2.dp.toPx()))
+                translate((size.width - ringEdge) / 2f, (size.height - ringEdge) / 2f) {
+                    scale(ringEdge, ringEdge, pivot = Offset.Zero) {
+                        drawPath(path, ringColor, style = Stroke(width = strokeWidthPx / ringEdge))
                     }
                 }
             }

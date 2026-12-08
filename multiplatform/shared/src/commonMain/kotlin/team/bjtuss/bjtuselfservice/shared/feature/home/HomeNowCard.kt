@@ -38,11 +38,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,15 +89,16 @@ internal fun rememberHomeSchoolTime(initialTime: Instant, timeZone: TimeZone): L
  * 首页锚点状态组（2026-12-07 重构，对标 FlClash CurrentOutboundCard）：
  *
  * - `pickHomeNowSessions` 会把**所有**同时段进行中的课程/实验一起返回（按开始时间排序），
+ *   并在有进行中时追加**距开始 ≤ 20 分钟**的下一批待开始事件（无缝连堂不再被隐藏）；
  *   每一条都渲染成与锚点卡同一骨架的完整卡：状态行（课程图标 + 正在/即将上课 + 状态胶囊）
  *   → 课名（全卡第一焦点）→ 地点/教师/课程性质胶囊行 → 键值时间区，全卡零 `·` 分隔；
  *   绝不把第二条进行中事件降级成“待开始”小行或吞掉；
  * - 卡底与下方卡片一致（[contentCard]）+ `outlineVariant` 极细描边；**每一张卡都有**背景
- *   大花瓣（超出卡界由 Surface 按卡形裁切），进行中按卡序错落换形避免机械复制：
+ *   大花瓣（超出卡界由 Surface 按卡形裁切），按**合并后的卡序**错落换形避免机械复制：
  *   第 1 张 cookie12 波浪贴右上、第 2 张 Clover4Leaf 四叶草贴右下（与右上形成对角节奏、
- *   反向慢转）、第 3 张起 PuffyDiamond 圆角菱形贴右侧偏下；待开始一律用克制的静止
- *   cookie12（首卡 0.10 主题色染色、其余淡一档 0.06，第 2 张起初始角错开 18°）；
- * - 宽屏（≥720dp）恰好两条日程时并排双列，其余竖排堆叠；
+ *   反向慢转）、第 3 张起 PuffyDiamond 圆角菱形贴右侧偏下；课中转速为基准，
+ *   待开始（倒计时）放慢到约一半，减少动态效果时两者都静止；
+ * - 宽屏（≥720dp）最终展示恰好两条时并排双列，其余竖排堆叠；
  * - 右侧花瓣按钮垂直居中独占槽位：实时活动开启 = primary 花瓣慢转 + 铃铛波纹，关闭 =
  *   controlSurface 圆形 + 铃铛斜杠；不支持实时活动的端保留花瓣装饰（打开课程详情）。
  */
@@ -106,16 +108,18 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
     var selected by remember { mutableStateOf<Course?>(null) }
     val minute = now.hour * 60 + now.minute
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // 宽屏恰好两条（两门同时进行 / 正在 + 下一节）并排双列；三条及以上竖排。
+        // 宽屏只要最终展示 ≥2 张（多节同时进行，或「进行中 + 20 分钟内待开始」）就并排双列；
+        // 三条及以上竖排，避免每列过窄。
         val sideBySide = sessions.size == 2 && maxWidth >= 720.dp
-        /** 进行中按卡序错落换形；待开始统一保持第 1 套克制的静止样式。 */
-        fun backdropStyle(index: Int, ongoing: Boolean): HomeBackdropStyle =
-            if (!ongoing) HomeBackdropStyle.Wave
-            else when (index % 3) {
-                0 -> HomeBackdropStyle.Wave
-                1 -> HomeBackdropStyle.Clover
-                else -> HomeBackdropStyle.Diamond
-            }
+        /**
+         * 背景图形按**合并后的整组**卡序轮换（第 1 张右上波浪、第 2 张右下四叶草、第 3 张右侧菱形），
+         * 「1 节进行中 + 1 节待开始」并排时才会自然形成对角错落，而不是两张都用波浪。
+         */
+        fun backdropStyle(index: Int): HomeBackdropStyle = when (index % 3) {
+            0 -> HomeBackdropStyle.Wave
+            1 -> HomeBackdropStyle.Clover
+            else -> HomeBackdropStyle.Diamond
+        }
         if (sideBySide) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(ExpressiveSpacing.group),
@@ -125,7 +129,7 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
                     sessions.first(),
                     now,
                     minute,
-                    backdropStyle = backdropStyle(0, sessions.first().ongoing),
+                    backdropStyle = backdropStyle(0),
                     backdropAngle = 0f,
                     backdropTintAlpha = 0.10f,
                     modifier = Modifier.weight(1f),
@@ -135,7 +139,7 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
                     sessions.last(),
                     now,
                     minute,
-                    backdropStyle = backdropStyle(1, sessions.last().ongoing),
+                    backdropStyle = backdropStyle(1),
                     backdropAngle = 18f,
                     backdropTintAlpha = 0.06f,
                     modifier = Modifier.weight(1f),
@@ -149,7 +153,7 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
                         session,
                         now,
                         minute,
-                        backdropStyle = backdropStyle(index, session.ongoing),
+                        backdropStyle = backdropStyle(index),
                         backdropAngle = index * 18f,
                         backdropTintAlpha = if (index == 0) 0.10f else 0.06f,
                         modifier = Modifier.fillMaxWidth(),
@@ -412,8 +416,33 @@ private fun CourseColorCategory.capsuleLabel(): String? = when (this) {
 private enum class HomeBackdropStyle { Wave, Clover, Diamond }
 
 /**
+ * 一种背景样式的几何：直径占卡片高度比例、圆心在右侧的水平比例，以及圆心纵向落点。
+ * 旋转（`graphicsLayer`）与绘制共用这份数据，改锚点时两处不会走偏。
+ */
+private class BackdropGeometry(
+    val diameterRatio: Float,
+    val centerXRatio: Float,
+    private val centerY: (height: Float, diameter: Float) -> Float,
+) {
+    fun centerY(height: Float, diameter: Float): Float = centerY.invoke(height, diameter)
+}
+
+private fun backdropGeometry(style: HomeBackdropStyle): BackdropGeometry = when (style) {
+    // 波浪贴右上出血。
+    HomeBackdropStyle.Wave -> BackdropGeometry(1.15f, 0.22f) { _, diameter -> diameter * 0.20f }
+    // 四叶草贴右下出血（上缘约在按钮中线，只托住按钮下半）。
+    HomeBackdropStyle.Clover -> BackdropGeometry(0.92f, 0.16f) { height, diameter ->
+        height - diameter * 0.13f
+    }
+    // 菱形贴右侧偏下出血。
+    HomeBackdropStyle.Diamond -> BackdropGeometry(0.95f, 0.12f) { height, _ -> height * 0.70f }
+}
+
+/**
  * 背景超大裁切花瓣：进行中 = 低透明度主题色 + 极慢旋转（样式间方向/转速/锚点错开）；
- * 待开始 = 克制静止的中性 cookie12。[angleOffset] 错开初始角，[tintAlpha] 让第 2 张起淡一档。
+ * 待开始 = 同款主题色但淡一档，且旋转放慢到进行中的 1/2（用户 2026-12-08 要求：
+ * 倒计时阶段也要有时间流动感，用更慢一档的转速与「正在上课」自然区分节奏）。
+ * [angleOffset] 错开初始角，[tintAlpha] 让第 2 张起淡一档。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -438,11 +467,14 @@ private fun HomeNowBackdrop(
         HomeBackdropStyle.Clover -> 6_000
         HomeBackdropStyle.Diamond -> 7_000
     }
+    // 待开始（倒计时）用 2 倍步进时长 ≈ 一半转速；不是静止，但明显比课中舒缓。
+    val upcomingSlowdown = 2f
     val angle = remember(angleOffset) { Animatable(angleOffset) }
     LaunchedEffect(running, reduced) {
-        if (!running || reduced) return@LaunchedEffect
+        if (reduced) return@LaunchedEffect
+        val period = if (running) stepMillis else (stepMillis * upcomingSlowdown).toInt()
         while (true) {
-            angle.animateTo(angle.value + stepDegrees, tween(stepMillis, easing = LinearEasing))
+            angle.animateTo(angle.value + stepDegrees, tween(period, easing = LinearEasing))
         }
     }
     // 状态切换脉冲：转一棒 + 12% 放大 + 色彩向主题色渐变，450ms easeOutBack。
@@ -457,35 +489,33 @@ private fun HomeNowBackdrop(
         HomeBackdropStyle.Clover -> MaterialShapes.Clover4Leaf.toPath()
         HomeBackdropStyle.Diamond -> MaterialShapes.PuffyDiamond.toPath()
     }
+    // 待开始保持中性 cookie12 的克制感：颜色仍走 idle，但保留缓慢旋转。
     val idleColor = colors.nestedSurface
     val runningColor = colors.primary.copy(alpha = tintAlpha).compositeOver(colors.contentCard)
-    Canvas(modifier) {
+    // 旋转走 graphicsLayer 而不是在 Canvas 里 rotate：只改绘制层矩阵，不触发重组，也不重算路径。
+    // 几何参数按画布尺寸现算，与下面的绘制保持同一套锚点。
+    val geometry = remember(style) { backdropGeometry(style) }
+    Canvas(
+        modifier.graphicsLayer {
+            val diameter = size.height * geometry.diameterRatio
+            val cx = size.width - diameter * geometry.centerXRatio
+            val cy = geometry.centerY(size.height, diameter)
+            transformOrigin = TransformOrigin(cx / size.width, cy / size.height)
+            rotationZ = angle.value + pulse * 30f
+        },
+    ) {
         // 波浪贴右上出血；四叶草贴右下出血（上缘约在按钮中线，只托住按钮下半）；
         // 菱形贴右侧偏下出血。
-        val diameter = size.height * when (style) {
-            HomeBackdropStyle.Wave -> 1.15f
-            HomeBackdropStyle.Clover -> 0.92f
-            HomeBackdropStyle.Diamond -> 0.95f
-        }
-        val cx = size.width - diameter * when (style) {
-            HomeBackdropStyle.Wave -> 0.22f
-            HomeBackdropStyle.Clover -> 0.16f
-            HomeBackdropStyle.Diamond -> 0.12f
-        }
-        val cy = when (style) {
-            HomeBackdropStyle.Wave -> diameter * 0.20f
-            HomeBackdropStyle.Clover -> size.height - diameter * 0.13f
-            HomeBackdropStyle.Diamond -> size.height * 0.70f
-        }
+        val diameter = size.height * geometry.diameterRatio
+        val cx = size.width - diameter * geometry.centerXRatio
+        val cy = geometry.centerY(size.height, diameter)
         val grow = diameter * (1f + 0.12f * pulse)
-        rotate(angle.value + pulse * 30f, pivot = Offset(cx, cy)) {
-            translate(cx - grow / 2f, cy - grow / 2f) {
-                scale(grow, grow, Offset.Zero) {
-                    drawPath(
-                        backdropPath,
-                        lerp(idleColor, runningColor, pulse.coerceIn(0f, 1f)),
-                    )
-                }
+        translate(cx - grow / 2f, cy - grow / 2f) {
+            scale(grow, grow, Offset.Zero) {
+                drawPath(
+                    backdropPath,
+                    lerp(idleColor, runningColor, pulse.coerceIn(0f, 1f)),
+                )
             }
         }
     }
