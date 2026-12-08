@@ -12,7 +12,7 @@ import androidx.compose.ui.interop.UIKitView
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PlatformImeOptions
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
@@ -81,12 +81,16 @@ actual fun PlatformCredentialFields(
     onPasswordChange: (String) -> Unit,
     onPasswordImeAction: () -> Unit,
     modifier: Modifier,
+    fieldHeight: Dp,
+    fieldSpacing: Dp,
 ) {
     val latestUsernameChange = rememberUpdatedState(onUsernameChange)
     val latestPasswordChange = rememberUpdatedState(onPasswordChange)
     val latestPasswordImeAction = rememberUpdatedState(onPasswordImeAction)
     UIKitView(
-        modifier = modifier.height(128.dp),
+        // 两个原生字段 + 间距的总高度。矮屏传 46.dp + 10.dp，让 UITextField 在
+        // 较小的高度内垂直居中，文字不会被裁切。
+        modifier = modifier.height(fieldHeight * 2 + fieldSpacing),
         // iOS 的原生互操作承载层会把完全透明像素合成为黑色；直接用登录卡片同一张纸面
         // （`contentCard`），让承托层与卡片融为一体。此前用 `surface`，在浅色主题里它比
         // 卡片纸面深一阶、带色调，于是两个 UITextField 四周露出一圈粉色矩形，看起来
@@ -98,10 +102,12 @@ actual fun PlatformCredentialFields(
                 onUsernameChange = { latestUsernameChange.value(it) },
                 onPasswordChange = { latestPasswordChange.value(it) },
                 onPasswordImeAction = { latestPasswordImeAction.value() },
+                initialSpacing = fieldSpacing.value.toDouble(),
             )
         },
         update = { view ->
             view.updateValues(username, password, enabled)
+            view.updateSpacing(fieldSpacing.value.toDouble())
         },
         onRelease = NativeCredentialFieldsView::dispose,
     )
@@ -112,7 +118,9 @@ private class NativeCredentialFieldsView(
     private val onUsernameChange: (String) -> Unit,
     private val onPasswordChange: (String) -> Unit,
     private val onPasswordImeAction: () -> Unit,
+    initialSpacing: Double,
 ) : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)), UITextFieldDelegateProtocol {
+    private var fieldSpacing = initialSpacing
     private var fieldsEnabled = true
     private val usernameField = nativeTextField("学号").apply {
         textContentType = UITextContentTypeUsername
@@ -151,12 +159,19 @@ private class NativeCredentialFieldsView(
 
     override fun layoutSubviews() {
         super.layoutSubviews()
-        val spacing = 16.0
+        val spacing = fieldSpacing
         val width = bounds.useContents { size.width }
         val height = bounds.useContents { size.height }
         val fieldHeight = (height - spacing) / 2.0
         usernameField.setFrame(CGRectMake(0.0, 0.0, width, fieldHeight))
         passwordField.setFrame(CGRectMake(0.0, fieldHeight + spacing, width, fieldHeight))
+    }
+
+    /** 窗口跨过矮屏阈值时同步字段间距；容器高度由 Compose 侧设置并触发重新布局。 */
+    fun updateSpacing(value: Double) {
+        if (fieldSpacing == value) return
+        fieldSpacing = value
+        setNeedsLayout()
     }
 
     fun updateValues(username: String, password: String, enabled: Boolean) {

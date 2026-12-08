@@ -15,6 +15,8 @@
 
 ## 进行中
 
+- **矮屏手机紧凑排版（2026-12-09，t3/fix/login-iphone-se-compact-layout，未提交）**：登录页按视口高度分档（`maxHeight < 700.dp`），SE 375×667 默认态 `scroll.maxValue == 0`，输入框 46dp、主按钮 46dp、版本/检查更新 36dp；首页课程卡在卡片宽 < 360dp 时收紧时间区间距（24→12dp）并把数值降 1sp（16→15sp），大字号改为上下排列 + 可换行。新增 `LoginScreenCompactHeightTest`、`HomeNowCardCompactWidthTest`（含 3× 字号换行用例）；全量桌面 1939 项中 7 项失败均为已知 Windows 环境差异与 `IndependentAssignmentScrollToTopTest`，Android/Windows/桌面编译通过。iOS 原生字段与模拟器目视未验证，交 PR CI/真机验收。
+
 - 五个分支已纳入开发主线，对应本地工作树与分支引用已清理。旧工作树的截图和诊断保存在 `.artifacts/retired-2.0.4-worktrees/`。桌面标题栏与播放器全屏在 `ShellLayout` 合并，保留宽屏作业详情路由。iOS 课程圆环保留分支的泛型图标修复及课前递减、课中递增语义。
 - `a40893e0` 已推送；远端仅 `main` 与 `feat/2.0.4-dev`。[KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48039556806) 的 Android APK、Windows MSI、macOS DMG 已通过，iOS 在 `:shared:compileKotlinIosArm64` 失败。`DesktopWindowChrome.kt:68` 在 commonMain 调用 JVM 的 `System.currentTimeMillis()`，`PlaybackGestureSystem.ios.kt:47` 的 `outputVolume` 未被当前 Kotlin/Native 绑定解析。更早的 iOS 失败另有 runner 下载连通性、已修的 `putIfAbsent` 编译问题、Release 链接堆耗尽以及未定位根因的 120 分钟超时。正式发布日期和下载直链待确定。
 - iOS 编译修复纳入 `feat/2.0.4-dev`。标题栏双击用跨平台单调时钟保留 500 ms 窗口，iOS 播放器补导入 `platform.AVFAudio.outputVolume`。用 Kotlin/Native 2.4.10 的 `konanc -produce library -Xmetadata-klib` 验证音量 API 在 `ios_arm64` 与 `ios_simulator_arm64` 均可解析。Windows 本机的 `:shared:desktopTest` 定向 21 项、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过。Mac SSH 超时，完整 Xcode 构建、IPA 链接、iOS 真机音量手势仍待验证。此前安全检查在同两处 iOS 编译错误及已知矮窗回顶测试上失败。

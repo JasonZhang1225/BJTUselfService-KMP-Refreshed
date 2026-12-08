@@ -21,7 +21,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.sun.jna.Callback
 import com.sun.jna.Library
 import com.sun.jna.Native
@@ -57,6 +57,8 @@ actual fun PlatformCredentialFields(
     onPasswordChange: (String) -> Unit,
     onPasswordImeAction: () -> Unit,
     modifier: Modifier,
+    fieldHeight: Dp,
+    fieldSpacing: Dp,
 ) {
     val windowHandle by desktopCredentialWindowHandle
     val bridge = remember(windowHandle) { MacOsCredentialBridge.loadOrNull() }
@@ -65,6 +67,9 @@ actual fun PlatformCredentialFields(
     val latestPasswordImeAction = rememberUpdatedState(onPasswordImeAction)
     var nativeHost by remember(windowHandle, bridge) { mutableStateOf<NativeCredentialFieldsHost?>(null) }
     var nativeHostAttempted by remember(windowHandle, bridge) { mutableStateOf(bridge == null) }
+    // 原生 helper 的字段间距固定 16.dp，外壳高度按容器高度自动收缩；容器总高保持
+    // 与 Compose 回退一致（2 × fieldHeight + fieldSpacing），矮屏时字段随之变矮。
+    val fieldsBlockHeight = fieldHeight * 2 + fieldSpacing
 
     /**
      * Compose Desktop 在 AWT EventQueue 上执行组合，而 AppKit 的主线程又会通过
@@ -116,7 +121,7 @@ actual fun PlatformCredentialFields(
         }
         Spacer(
             modifier = modifier
-                .height(NATIVE_CREDENTIAL_FIELDS_HEIGHT.dp)
+                .height(fieldsBlockHeight)
                 .onGloballyPositioned { coordinates ->
                     activeNativeHost.updateFrame(coordinates.boundsInWindow(), density)
                 },
@@ -136,11 +141,13 @@ actual fun PlatformCredentialFields(
             modifier = modifier
                 .onFocusChanged { inputSourceGate.setRestricted(it.hasFocus) }
                 .focusGroup(),
+            fieldHeight = fieldHeight,
+            fieldSpacing = fieldSpacing,
         )
     } else {
         // 原生输入框创建期间不放置可聚焦的 Compose 输入框，避免输入源 gate 在
         // AWT 线程上同步进入 AppKit；创建失败后 nativeHostAttempted 会切换到回退实现。
-        Spacer(modifier = modifier.height(NATIVE_CREDENTIAL_FIELDS_HEIGHT.dp))
+        Spacer(modifier = modifier.height(fieldsBlockHeight))
     }
 }
 
@@ -281,7 +288,6 @@ internal fun locateInputSourceHelper(): File? {
 }
 
 private const val INPUT_SOURCE_HELPER_PROPERTY = "bjtu.input-source.helper"
-private const val NATIVE_CREDENTIAL_FIELDS_HEIGHT = 128
 private const val NATIVE_EVENT_USERNAME_CHANGED = 1
 private const val NATIVE_EVENT_PASSWORD_CHANGED = 2
 private const val NATIVE_EVENT_PASSWORD_SUBMIT = 3

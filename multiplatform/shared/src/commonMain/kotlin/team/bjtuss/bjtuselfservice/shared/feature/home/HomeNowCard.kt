@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -217,9 +218,13 @@ private fun HomeSessionCard(
             )
             val wide = maxWidth >= 480.dp
             val compact = maxWidth / LocalDensity.current.fontScale < 290.dp
+            // 375dp 屏扣掉首页 16dp×2 边距后卡片可用约 343dp，再减内边距与 84dp 花瓣槽，
+            // 文本列只剩约 227dp：两列时间区需要收紧间距并降 1sp 才能完整显示
+            // 「10 小时 16 分」+「10:30–12:20」。402dp 屏卡片约 370dp，保持原排版。
+            val tightTimeRow = maxWidth < 360.dp
             Row(
                 Modifier.padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (tightTimeRow) 0.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
@@ -234,7 +239,7 @@ private fun HomeSessionCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     NowCapsuleRow(session, category, compact)
-                    NowTimeRow(session, now, wide)
+                    NowTimeRow(session, now, wide, tight = tightTimeRow)
                 }
                 // 花瓣槽位垂直居中，宽屏下与信息列并肩。
                 LiveActivityButton(
@@ -355,51 +360,104 @@ private fun NowCapsule(capsule: NowCapsuleData, category: CourseColorCategory, l
 /**
  * 底部结构化时间区：距离下课/上课（动态倒计时）与上课时间两列键值，标签弱化、数值等宽字。
  * 倒计时醒目（titleMediumEmphasized）但严格次于课名；宽屏下两列间距拉开、随卡片舒展。
+ *
+ * 窄屏（[tight]）先收紧列间距到 12.dp，并把两列数值同步降 1.sp（16 → 15.sp），
+ * 保证「10 小时 16 分」+「10:30–12:20」这类最宽组合在 375dp 屏上完整单行、不出现省略号。
+ * 极端大字号下单行注定放不下时改为上下两行（[Column]），并给时间范围补可换行位置，
+ * 让关键时间数字换行完整显示而不是被截成“10:30–12…”。
  */
 @Composable
-private fun NowTimeRow(session: HomeNowSession, now: LocalDateTime, wide: Boolean) {
+private fun NowTimeRow(session: HomeNowSession, now: LocalDateTime, wide: Boolean, tight: Boolean) {
     val minute = now.hour * 60 + now.minute
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(if (wide) 32.dp else 24.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        NowCell(
-            label = if (session.ongoing) "距离下课" else "距离开始",
-            value = formatCountdownDuration(session.countdownMinutes(minute)),
-            emphasized = true,
-        )
-        NowCell(
-            label = "上课时间",
-            value = displaySchoolClockText(session.timeRange, now.date),
-            emphasized = false,
-            modifier = Modifier.weight(1f),
-        )
+    val countdown = formatCountdownDuration(session.countdownMinutes(minute))
+    val timeText = displaySchoolClockText(session.timeRange, now.date)
+    val countdownLabel = if (session.ongoing) "距离下课" else "距离开始"
+    val largeText = LocalDensity.current.fontScale >= 1.3f
+    if (largeText) {
+        // 大字号下两列并排必然挤压：改为上下排列，每格占满文本列宽并允许最多两行。
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            NowCell(
+                label = countdownLabel,
+                value = countdown,
+                emphasized = true,
+                compactValue = tight,
+                allowWrap = true,
+            )
+            NowCell(
+                label = "上课时间",
+                value = timeText,
+                emphasized = false,
+                compactValue = tight,
+                allowWrap = true,
+            )
+        }
+    } else {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(
+                when {
+                    tight -> 12.dp
+                    wide -> 32.dp
+                    else -> 24.dp
+                },
+            ),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            NowCell(
+                label = countdownLabel,
+                value = countdown,
+                emphasized = true,
+                compactValue = tight,
+            )
+            NowCell(
+                label = "上课时间",
+                value = timeText,
+                emphasized = false,
+                compactValue = tight,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
 @Composable
-private fun NowCell(label: String, value: String, emphasized: Boolean, modifier: Modifier = Modifier) {
+private fun NowCell(
+    label: String,
+    value: String,
+    emphasized: Boolean,
+    modifier: Modifier = Modifier,
+    compactValue: Boolean = false,
+    allowWrap: Boolean = false,
+) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val style = if (emphasized) {
+        val baseStyle = if (emphasized) {
             MaterialTheme.typography.titleMediumEmphasized
         } else {
             MaterialTheme.typography.titleMedium
         }
+        val style = if (compactValue) {
+            baseStyle.copy(fontSize = 15.sp, lineHeight = 20.sp)
+        } else {
+            baseStyle
+        }
         Text(
-            value,
+            // 大字号时在时间段的连接号后补一个零宽空格，允许「10:30–」/「12:20」分两行，
+            // 而不是把整串时间数字横向截断。
+            if (allowWrap) value.withWrapOpportunities() else value,
             // 等宽数字（tnum）：倒计时每 30 秒刷新时数字不跳宽。
             style = with(style) { copy(fontFeatureSettings = "tnum") },
-            maxLines = 1,
-            softWrap = false,
+            maxLines = if (allowWrap) 2 else 1,
+            softWrap = allowWrap,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
+
+private fun String.withWrapOpportunities(): String = replace("–", "–​")
 
 /** 课程性质的胶囊文案；未知类别不给胶囊（无信息量的“未知”标签只会添乱）。 */
 private fun CourseColorCategory.capsuleLabel(): String? = when (this) {
