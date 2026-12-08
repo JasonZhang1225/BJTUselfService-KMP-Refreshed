@@ -50,6 +50,8 @@ internal class AndroidPlaybackEngine(
     /** 每次 seek 一个编号；seek 途中用户又点播放/暂停时，旧 seek 收尾不能覆盖新的播放意图。 */
     private var seekGeneration = 0
     private var lastSeekAt = Long.MIN_VALUE
+    /** seek 落定后短时间内的防回跳窗口：HLS 刚切完关键帧前 MediaPlayer.currentPosition 可能回吐旧帧。 */
+    private var seekSettleUntil = Long.MIN_VALUE
     private var lastConfirmed = -1
     private var pendingResume = resumeMillis.coerceAtLeast(0)
     private var resumeApplied = pendingResume == 0
@@ -120,8 +122,11 @@ internal class AndroidPlaybackEngine(
         val generation = ++seekGeneration
         seekInFlight = true
         lastSeekAt = SystemClock.uptimeMillis()
+        // 立刻乐观锚定目标位置，避免 seek 期间的 tick/applyPlaying 快照把进度条闪回旧位置。
+        positionMillis = target
         wantPlaying = false
         applyPlaying()
+        publish()
         scope.launch {
             val primary = master?.seekAndWait(target) ?: false
             if (primary) {
@@ -129,7 +134,10 @@ internal class AndroidPlaybackEngine(
                 if (second != null) second.seekAndWait(target.coerceAtMost(second.mediaDuration.coerceAtLeast(0)))
             }
             if (released) return@launch
-            if (primary) positionMillis = target
+            if (primary) {
+                positionMillis = target
+                seekSettleUntil = SystemClock.uptimeMillis() + SEEK_SETTLE_MILLIS
+            }
             seekInFlight = false
             // 播完重播时控制器先 seekTo(0) 再 play()；期间点过播放/暂停就以新意图为准。
             if (generation == seekGeneration) wantPlaying = resumeAfter && primary
@@ -236,7 +244,14 @@ internal class AndroidPlaybackEngine(
         if (released) return
         val master = master
         if (master != null && master.prepared) {
-            if (!seekInFlight) positionMillis = if (master.completed) master.mediaDuration else master.position
+            if (!seekInFlight) {
+                val reported = if (master.completed) master.mediaDuration else master.position
+                val settling = SystemClock.uptimeMillis() < seekSettleUntil
+                if (!settling || abs(reported - positionMillis) <= SEEK_SETTLE_TOLERANCE_MILLIS) {
+                    if (settling) seekSettleUntil = Long.MIN_VALUE
+                    positionMillis = reported
+                }
+            }
         }
         val prepared = tracks.filter { it.prepared }
         if (prepared.isNotEmpty()) {
@@ -328,6 +343,9 @@ internal class AndroidPlaybackEngine(
         const val TICK_INTERVAL_MILLIS = 400L
         /** 跳转完成后的一小段时间里不写续播位置，避免媒体回调的旧位置盖掉目标位置。 */
         const val SEEK_GRACE_MILLIS = 1_000L
+        /** seek 完成后等待 HLS 首帧时间戳稳定的最大宽限，防止进度条闪回旧位置。 */
+        const val SEEK_SETTLE_MILLIS = 900L
+        const val SEEK_SETTLE_TOLERANCE_MILLIS = 5_000
     }
 }
 

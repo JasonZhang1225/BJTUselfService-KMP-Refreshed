@@ -321,6 +321,7 @@ internal fun playbackControlsAutoHideAllowed(
     state.playing &&
     state.scrubMillis == null &&
     !state.longPressBoosting &&
+    !state.showGestureGuide &&
     !interacting &&
     !menuOpen &&
     state.phase != PlaybackPhase.Ended &&

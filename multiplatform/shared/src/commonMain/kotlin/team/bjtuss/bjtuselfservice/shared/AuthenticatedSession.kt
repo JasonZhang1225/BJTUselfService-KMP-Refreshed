@@ -245,4 +245,5 @@ fun isNativeDetailRoute(routeId: String): Boolean =
         routeId == PHYSICS_DEMO_SETTINGS_ROUTE_ID ||
         routeId == PHYSICS_DEMO_ROUTE_ID ||
         routeId == "PHYSICS_LAB_SETTINGS" ||
+        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_DETAIL_ROUTE_ID ||
         routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_PLAYER_ROUTE_ID

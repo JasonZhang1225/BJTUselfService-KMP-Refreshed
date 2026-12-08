@@ -53,7 +53,7 @@ class PlaybackPlayerRenderTest {
             val described = nodes.associateBy { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().firstOrNull().orEmpty()
             }
-            listOf("返回", "暂停", "倍速", "全屏", "画面与声音").forEach { label ->
+            listOf("返回", "暂停", "倍速", "全屏", "更多").forEach { label ->
                 val node = described[label] ?: error("控制层缺少「$label」按钮")
                 val bounds = node.boundsInRoot
                 assertTrue(
@@ -111,6 +111,34 @@ class PlaybackPlayerRenderTest {
             } ?: error("长按倍速时必须持续显示顶部「2× 倍速中」标识")
             assertTrue(badge.boundsInRoot.top < 150f, "倍速标识必须位于顶部而非画面正中：${badge.boundsInRoot}")
             write(scene, "long-press-2x-1024x576.png", scene.image(1_400_000_000L))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun gestureGuideOverlayRendersClearInstructions() = SwingUtilities.invokeAndWait {
+        val controller = landscapeController(
+            PlaybackPlayerState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                boostRate = 1.5f,
+                showGestureGuide = true,
+                streamLabels = listOf("教师画面", "屏幕课件"),
+            ),
+        )
+        val scene = playerScene(controller)
+        try {
+            scene.render(1_000_000_000L).close()
+            scene.render(1_300_000_000L).close()
+            val allText = scene.nodes().flatMap { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+            }
+            assertTrue("播放器手势说明" in allText, "教学遮罩应显示标题：$allText")
+            assertTrue(allText.any { it.contains("1.5×") }, "教学遮罩应反映当前选择的长按倍速：$allText")
+            assertTrue("知道了" in allText, "教学遮罩应包含关闭按钮：$allText")
+            write(scene, "gesture-guide-1024x576.png", scene.image(1_400_000_000L))
         } finally {
             scene.close()
         }

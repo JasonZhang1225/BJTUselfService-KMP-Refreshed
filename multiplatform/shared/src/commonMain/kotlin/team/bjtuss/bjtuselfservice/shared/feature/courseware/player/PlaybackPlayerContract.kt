@@ -2,6 +2,8 @@ package team.bjtuss.bjtuselfservice.shared.feature.courseware.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import kotlin.math.abs
+import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,8 +37,11 @@ enum class PlaybackPhase {
 /** 两路并排（默认）。 */
 const val PLAYBACK_LAYOUT_ALL: Int = -1
 
-/** 长按加速的档位，与设置页选项一致。 */
-val playbackBoostRates: List<Float> = listOf(2f, 3f)
+/** 默认长按倍速。 */
+const val DEFAULT_PLAYBACK_BOOST_RATE: Float = 2f
+
+/** 长按加速的可选档位：1.5× / 2× / 3×。 */
+val playbackBoostRates: List<Float> = listOf(1.5f, 2f, 3f)
 
 /** 倍速菜单档位（与 PiliPlus `Pref.speedList` 对齐）。 */
 val playbackRateOptions: List<Float> = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
@@ -108,8 +113,12 @@ data class PlaybackPlayerState(
     val bufferedMillis: Int = 0,
     val rate: Float = 1f,
     val normalRate: Float = 1f,
+    /** 长按加速使用的目标倍速（1.5× / 2× / 3×），默认 2×，可在「更多」面板调整。 */
+    val boostRate: Float = DEFAULT_PLAYBACK_BOOST_RATE,
     /** 长按倍速进行中：只要手指按住就一直为 true，顶部倍速胶囊常驻显示，松手才消失。 */
     val longPressBoosting: Boolean = false,
+    /** 「学习手势」教学遮罩是否显示。 */
+    val showGestureGuide: Boolean = false,
     val audioIndex: Int = 0,
     val layout: Int = PLAYBACK_LAYOUT_ALL,
     val streamLabels: List<String> = emptyList(),
@@ -152,16 +161,24 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
 
     private var quickSeekToken = 0
     private var meterToken = 0
+    /**
+     * 最近一次主动 seek 的乐观目标位置与时间戳：引擎异步 seek 落定前若回推旧位置快照，
+     * 在短宽限期内拒绝回退，避免拖动进度条松手后先闪回原位置再跳到目标位置。
+     */
+    private var pendingSeekTargetMillis: Int? = null
+    private var pendingSeekMark: TimeSource.Monotonic.ValueTimeMark? = null
 
     init {
         engine?.observe { snapshot -> applyEngineState(snapshot) }
     }
 
     private fun applyEngineState(snapshot: PlaybackEngineState) {
+        val reportedPosition = snapshot.positionMillis.coerceAtLeast(0)
+        val effectivePosition = resolveEnginePosition(reportedPosition)
         mutableState.update { current ->
             current.copy(
                 phase = snapshot.phase,
-                positionMillis = snapshot.positionMillis.coerceAtLeast(0),
+                positionMillis = effectivePosition,
                 durationMillis = snapshot.durationMillis.coerceAtLeast(0),
                 bufferedMillis = snapshot.bufferedMillis.coerceAtLeast(0),
                 rate = snapshot.rate,
@@ -173,6 +190,17 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
                 controlsVisible = if (snapshot.phase == PlaybackPhase.Ended || snapshot.phase == PlaybackPhase.Error) true else current.controlsVisible,
             )
         }
+    }
+
+    private fun resolveEnginePosition(reportedPosition: Int): Int {
+        val target = pendingSeekTargetMillis ?: return reportedPosition
+        val elapsed = pendingSeekMark?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE
+        if (abs(reportedPosition - target) <= SEEK_SETTLE_TOLERANCE_MILLIS || elapsed >= SEEK_SETTLE_TIMEOUT_MILLIS) {
+            pendingSeekTargetMillis = null
+            pendingSeekMark = null
+            return reportedPosition
+        }
+        return target
     }
 
     fun toggle() {
@@ -207,12 +235,30 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
         mutableState.update { it.copy(normalRate = rate, rate = rate) }
     }
 
+    /** 设置长按倍速档位（1.5× / 2× / 3×）；不改变正常播放倍速。 */
+    fun setBoostRate(rate: Float) {
+        if (rate !in playbackBoostRates) return
+        mutableState.update { current ->
+            if (current.longPressBoosting) {
+                engine?.setRate(rate)
+                current.copy(boostRate = rate, rate = rate)
+            } else {
+                current.copy(boostRate = rate)
+            }
+        }
+    }
+
+    /** 打开或关闭「学习手势」半透明教学遮罩。 */
+    fun setShowGestureGuide(show: Boolean) {
+        mutableState.update { it.copy(showGestureGuide = show) }
+    }
+
     /**
      * 长按加速的进入/退出（对标 PiliPlus `setLongPressStatus`）。
      * 长按期间 [PlaybackPlayerState.longPressBoosting] 保持为 true，驱动顶部胶囊常驻显示；
      * 松手恢复 [PlaybackPlayerState.normalRate] 并立即关闭胶囊。
      */
-    fun boost(active: Boolean, rate: Float = playbackBoostRates.first()) {
+    fun boost(active: Boolean, rate: Float = mutableState.value.boostRate) {
         val current = mutableState.value
         if (active && current.locked) return
         val target = if (active) rate else current.normalRate
@@ -228,8 +274,10 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
 
     fun seekTo(millis: Int) {
         val target = clampTime(millis)
-        engine?.seekTo(target)
+        pendingSeekTargetMillis = target
+        pendingSeekMark = TimeSource.Monotonic.markNow()
         mutableState.update { it.copy(positionMillis = target) }
+        engine?.seekTo(target)
     }
 
     fun beginScrub(millis: Int, originMillis: Int? = null, showControls: Boolean = true) {
@@ -391,6 +439,11 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
     }
 
     private fun clampTime(millis: Int): Int = millis.coerceIn(0, mutableState.value.durationMillis.coerceAtLeast(0))
+
+    private companion object {
+        const val SEEK_SETTLE_TOLERANCE_MILLIS = 3_000
+        const val SEEK_SETTLE_TIMEOUT_MILLIS = 1_500L
+    }
 }
 
 internal fun playbackRateLabelFor(rate: Float): String = when {

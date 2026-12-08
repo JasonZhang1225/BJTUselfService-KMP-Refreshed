@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -248,6 +250,22 @@ internal fun PlaybackPlayerChrome(
                 quickSeek = quickSeek,
                 onTapAgain = { direction -> controller.triggerQuickSeek(direction) },
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // 8. 「学习手势」全画面半透明教学遮罩（点击「更多」→「学习手势」唤出，点任意处或“知道了”关闭）。
+        AnimatedVisibility(
+            visible = state.showGestureGuide,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(if (reduceMotion) 0 else 180)),
+            exit = fadeOut(tween(if (reduceMotion) 0 else 150)),
+        ) {
+            PlaybackGestureGuideOverlay(
+                boostRate = state.boostRate,
+                onDismiss = {
+                    interacted()
+                    controller.setShowGestureGuide(false)
+                },
             )
         }
     }
@@ -517,7 +535,7 @@ private fun PlaybackBottomOverlay(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
-            // 浮层选择面板（倍速 / 画面与声音）：深色半透明，直接贴在控制栏上方，不依赖系统 Popup。
+            // 浮层选择面板（倍速 / 更多）：深色半透明，直接贴在控制栏上方，不依赖系统 Popup。
             if (menu == PlaybackMenu.Rate) {
                 PlaybackRatePanel(
                     selected = state.normalRate,
@@ -528,11 +546,16 @@ private fun PlaybackBottomOverlay(
                     },
                     modifier = Modifier.align(Alignment.End).padding(horizontal = 6.dp, vertical = 4.dp),
                 )
-            } else if (menu == PlaybackMenu.More && state.hasSecondStream) {
+            } else if (menu == PlaybackMenu.More) {
                 PlaybackMorePanel(
                     state = state,
                     controller = controller,
                     onInteract = onInteract,
+                    onOpenGestureGuide = {
+                        onInteract()
+                        onMenuChange(null)
+                        controller.setShowGestureGuide(true)
+                    },
                     modifier = Modifier.align(Alignment.End).padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
@@ -570,16 +593,14 @@ private fun PlaybackBottomOverlay(
 
                 Spacer(Modifier.weight(1f))
 
-                if (state.hasSecondStream) {
-                    PlaybackChromeButton(
-                        icon = PlaybackIcon.More,
-                        description = "画面与声音",
-                        onClick = {
-                            onInteract()
-                            onMenuChange(if (menu == PlaybackMenu.More) null else PlaybackMenu.More)
-                        },
-                    )
-                }
+                PlaybackChromeButton(
+                    icon = PlaybackIcon.More,
+                    description = "更多",
+                    onClick = {
+                        onInteract()
+                        onMenuChange(if (menu == PlaybackMenu.More) null else PlaybackMenu.More)
+                    },
+                )
 
                 PlaybackChromeTextButton(
                     text = playbackPiliRateLabelFor(state.normalRate),
@@ -848,48 +869,320 @@ private fun PlaybackMorePanel(
     state: PlaybackPlayerState,
     controller: PlaybackPlayerController,
     onInteract: () -> Unit,
+    onOpenGestureGuide: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = playbackAccent()
+    Column(
+        modifier
+            .widthIn(min = 228.dp, max = 272.dp)
+            .background(PlaybackPlayerTokens.panelSurface, RoundedCornerShape(PlaybackPlayerTokens.panelRadius))
+            .border(0.75.dp, Color(0x26FFFFFF), RoundedCornerShape(PlaybackPlayerTokens.panelRadius))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (state.hasSecondStream) {
+            Text(
+                text = "画面",
+                color = PlaybackPlayerTokens.foregroundSecondary,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+            )
+            playbackLayoutOptions(state.streamLabels.size).forEach { option ->
+                PlaybackMenuRow(
+                    label = when (option) {
+                        PLAYBACK_LAYOUT_ALL -> "两路并排"
+                        else -> "只看${state.streamLabels.getOrElse(option) { "第 ${option + 1} 路" }}"
+                    },
+                    selected = state.layout == option,
+                    onClick = {
+                        onInteract()
+                        controller.selectLayout(option)
+                    },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "声音",
+                color = PlaybackPlayerTokens.foregroundSecondary,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+            )
+            state.streamLabels.indices.forEach { index ->
+                PlaybackMenuRow(
+                    label = state.streamLabels.getOrElse(index) { "第 ${index + 1} 路" },
+                    selected = state.audioIndex == index,
+                    onClick = {
+                        onInteract()
+                        controller.selectAudio(index)
+                    },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // 长按倍速档位：1.5× / 2× / 3×
+        Text(
+            text = "长按倍速",
+            color = PlaybackPlayerTokens.foregroundSecondary,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            playbackBoostRates.forEach { rate ->
+                val active = state.boostRate == rate
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) accent.copy(alpha = 0.22f) else Color(0x1EFFFFFF))
+                        .border(
+                            width = if (active) 1.dp else 0.75.dp,
+                            color = if (active) accent else Color(0x28FFFFFF),
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .clickable(role = Role.RadioButton) {
+                            onInteract()
+                            controller.setBoostRate(rate)
+                        }
+                        .semantics { contentDescription = "长按倍速 ${playbackRateLabelFor(rate)}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = playbackRateLabelFor(rate),
+                        color = if (active) accent else PlaybackPlayerTokens.foreground,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = PlaybackPlayerTokens.textSize),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 38.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0x18FFFFFF))
+                .clickable(role = Role.Button, onClick = onOpenGestureGuide)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .semantics { contentDescription = "学习手势" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "学习手势",
+                color = PlaybackPlayerTokens.foreground,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = PlaybackPlayerTokens.textSize),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "›",
+                color = PlaybackPlayerTokens.foregroundSecondary,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+    }
+}
+
+/**
+ * 「学习手势」半透明全画面教学遮罩：
+ * 宽屏按实际左/中/右三分区虚线展示对应操作；窄屏竖屏则以清晰卡片列表呈现，点击任意处或「知道了」关闭。
+ */
+@Composable
+private fun PlaybackGestureGuideOverlay(
+    boostRate: Float,
+    onDismiss: () -> Unit,
+) {
+    val accent = playbackAccent()
+    val boostLabel = playbackRateLabelFor(boostRate)
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xDC000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
+        val wide = maxWidth >= 520.dp
+        if (wide) {
+            // 背景两条垂直虚线，直观标注左/中/右 1/3 手势区边界
+            Canvas(Modifier.fillMaxSize()) {
+                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                val lineColor = Color(0x38FFFFFF)
+                drawLine(lineColor, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+                drawLine(lineColor, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+            }
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "播放器手势说明",
+                    color = PlaybackPlayerTokens.foreground,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Row(
+                    Modifier.fillMaxWidth().weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GestureGuideColumn(
+                        icon = PlaybackIcon.BrightnessHigh,
+                        title = "左侧区域",
+                        lines = listOf("上下滑动调节亮度", "双击快退 10 秒"),
+                        modifier = Modifier.weight(1f),
+                    )
+                    GestureGuideColumn(
+                        icon = PlaybackIcon.Play,
+                        title = "中央区域",
+                        lines = listOf("双击播放 / 暂停", "上下滑进入 / 退出全屏"),
+                        modifier = Modifier.weight(1f),
+                    )
+                    GestureGuideColumn(
+                        icon = PlaybackIcon.VolumeUp,
+                        title = "右侧区域",
+                        lines = listOf("上下滑动调节音量", "双击快进 10 秒"),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GestureGuideGlobalPill(
+                        text = "←  任意位置左右横滑调节进度（拖至顶角松手取消）  →",
+                    )
+                    GestureGuideGlobalPill(
+                        text = "任意位置长按 $boostLabel 倍速播放（松手恢复） · 单击显隐控制栏",
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    GestureGuideDismissButton(accent = accent, onDismiss = onDismiss)
+                }
+            }
+        } else {
+            // 竖屏窄窗紧凑排版：纵向清晰列举全部核心手势，保证小屏文字不挤压截断
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "播放器手势说明",
+                    color = PlaybackPlayerTokens.foreground,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Color(0x22FFFFFF), RoundedCornerShape(16.dp))
+                        .border(0.75.dp, Color(0x30FFFFFF), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    GestureGuideCompactItem("左右横滑", "任意位置调节播放进度（拖至顶角松手取消）")
+                    GestureGuideCompactItem("长按画面", "任意位置临时开启 $boostLabel 倍速播放，松手恢复")
+                    GestureGuideCompactItem("双击画面", "中间暂停/播放，左侧快退 10 秒，右侧快进 10 秒")
+                    GestureGuideCompactItem("上下滑动", "左侧调亮度，中间进/退全屏，右侧调音量")
+                    GestureGuideCompactItem("单击画面", "任意位置显示或隐藏顶部与底部控制栏")
+                }
+                Spacer(Modifier.height(18.dp))
+                GestureGuideDismissButton(accent = accent, onDismiss = onDismiss)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GestureGuideColumn(
+    icon: PlaybackIcon,
+    title: String,
+    lines: List<String>,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier
-            .widthIn(min = 210.dp, max = 260.dp)
-            .background(PlaybackPlayerTokens.panelSurface, RoundedCornerShape(PlaybackPlayerTokens.panelRadius))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PlaybackIcon(icon = icon, tint = PlaybackPlayerTokens.foreground, iconSize = 24.dp)
+        Text(
+            text = title,
+            color = PlaybackPlayerTokens.foreground,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        lines.forEach { line ->
+            Text(
+                text = line,
+                color = PlaybackPlayerTokens.foregroundSecondary,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GestureGuideGlobalPill(text: String) {
+    Box(
+        Modifier
+            .background(Color(0x28FFFFFF), RoundedCornerShape(PlaybackPlayerTokens.hudPillRadius))
+            .border(0.75.dp, Color(0x33FFFFFF), RoundedCornerShape(PlaybackPlayerTokens.hudPillRadius))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text(
-            text = "画面",
-            color = PlaybackPlayerTokens.foregroundSecondary,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+            text = text,
+            color = PlaybackPlayerTokens.foreground,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = PlaybackPlayerTokens.textSize),
+            textAlign = TextAlign.Center,
         )
-        playbackLayoutOptions(state.streamLabels.size).forEach { option ->
-            PlaybackMenuRow(
-                label = when (option) {
-                    PLAYBACK_LAYOUT_ALL -> "两路并排"
-                    else -> "只看${state.streamLabels.getOrElse(option) { "第 ${option + 1} 路" }}"
-                },
-                selected = state.layout == option,
-                onClick = {
-                    onInteract()
-                    controller.selectLayout(option)
-                },
-            )
-        }
-        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun GestureGuideCompactItem(gesture: String, detail: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
         Text(
-            text = "声音",
-            color = PlaybackPlayerTokens.foregroundSecondary,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+            text = gesture,
+            color = PlaybackPlayerTokens.foreground,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = PlaybackPlayerTokens.textSize),
+            modifier = Modifier.width(68.dp),
         )
-        state.streamLabels.indices.forEach { index ->
-            PlaybackMenuRow(
-                label = state.streamLabels.getOrElse(index) { "第 ${index + 1} 路" },
-                selected = state.audioIndex == index,
-                onClick = {
-                    onInteract()
-                    controller.selectAudio(index)
-                },
-            )
-        }
+        Text(
+            text = detail,
+            color = PlaybackPlayerTokens.foregroundSecondary,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun GestureGuideDismissButton(accent: Color, onDismiss: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(PlaybackPlayerTokens.hudPillRadius))
+            .background(accent)
+            .clickable(role = Role.Button, onClick = onDismiss)
+            .padding(horizontal = 28.dp, vertical = 10.dp)
+            .semantics { contentDescription = "知道了" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "知道了",
+            color = MaterialTheme.colorScheme.onPrimary,
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 

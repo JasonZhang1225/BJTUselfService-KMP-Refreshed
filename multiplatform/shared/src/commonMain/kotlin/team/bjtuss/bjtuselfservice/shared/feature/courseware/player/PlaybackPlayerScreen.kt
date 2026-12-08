@@ -25,31 +25,43 @@ fun PlaybackPlayerScreen(
     request: PlaybackPlayerRequest,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 长按倍速初始档位（1.5× / 2× / 3×，默认 2×）。 */
+    initialBoostRate: Float = DEFAULT_PLAYBACK_BOOST_RATE,
+    /** 用户在「更多」面板调整长按倍速后回调持久化。 */
+    onBoostRateChange: (Float) -> Unit = {},
     /** 播放中确认过的位置（节次键由调用方绑定），用于跨次续播。 */
     onConfirmedPosition: (Int) -> Unit = {},
     /** 全屏变化通知壳层：宽屏/桌面全屏时隐藏 App 侧栏，退出或离页时恢复。 */
     onFullscreenChange: (Boolean) -> Unit = {},
 ) {
     val engine = rememberPlaybackEngine(request.streams, request.resumeMillis, onConfirmedPosition)
+    val safeInitialBoost = initialBoostRate.takeIf { it in playbackBoostRates } ?: DEFAULT_PLAYBACK_BOOST_RATE
     val controller = remember(engine) {
         PlaybackPlayerController(
             engine,
-            PlaybackPlayerState(streamLabels = request.streams.map { it.kind.label }),
+            PlaybackPlayerState(
+                streamLabels = request.streams.map { it.kind.label },
+                boostRate = safeInitialBoost,
+            ),
         )
     }
     DisposableEffect(controller) {
         onDispose { controller.release() }
     }
     val state by controller.state.collectAsState()
+    val latestBoostRateChange = rememberUpdatedState(onBoostRateChange)
+    LaunchedEffect(state.boostRate) { latestBoostRateChange.value(state.boostRate) }
+
     val latestFullscreenChange = rememberUpdatedState(onFullscreenChange)
     LaunchedEffect(state.fullscreen) { latestFullscreenChange.value(state.fullscreen) }
     DisposableEffect(Unit) {
         onDispose { latestFullscreenChange.value(false) }
     }
 
-    // 全屏状态下按系统返回键先退出全屏（与顶栏返回键一致）。
-    PlaybackFullscreenBackHandler(enabled = state.fullscreen) {
-        controller.setFullscreen(false)
+    // 教学遮罩打开或全屏状态下按系统返回键：先关遮罩 / 退全屏，不直接关闭播放页。
+    PlaybackFullscreenBackHandler(enabled = state.showGestureGuide || state.fullscreen) {
+        if (state.showGestureGuide) controller.setShowGestureGuide(false)
+        else controller.setFullscreen(false)
     }
 
     // 切到全屏时由平台实现隐藏系统栏、锁横屏（手机）与常亮。

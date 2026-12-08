@@ -6,6 +6,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStreamKind
+import team.bjtuss.bjtuselfservice.shared.feature.courseware.MAX_IN_APP_PLAYBACK_STREAMS
+import team.bjtuss.bjtuselfservice.shared.feature.courseware.togglePlaybackStreamSelection
+import team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_DETAIL_ROUTE_ID
+import team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_PLAYER_ROUTE_ID
+import team.bjtuss.bjtuselfservice.shared.isNativeDetailRoute
 
 /**
  * Wave 6 PiliPlus 手势仲裁纯逻辑回归：
@@ -150,11 +156,34 @@ class PlaybackGestureArbitrationTest {
         val playing = PlaybackPlayerState(phase = PlaybackPhase.Playing, positionMillis = 60_000, durationMillis = 600_000)
         assertTrue(playbackControlsAutoHideAllowed(playing))
         assertFalse(playbackControlsAutoHideAllowed(playing.copy(longPressBoosting = true)), "长按倍速时不自动隐藏控制栏")
+        assertFalse(playbackControlsAutoHideAllowed(playing.copy(showGestureGuide = true)), "学习手势遮罩打开时不自动隐藏控制栏")
         assertFalse(playbackControlsAutoHideAllowed(playing.copy(scrubMillis = 120_000)))
         assertFalse(playbackControlsAutoHideAllowed(playing.copy(locked = true)))
         assertFalse(playbackControlsAutoHideAllowed(playing.copy(phase = PlaybackPhase.Ready)))
         assertEquals("+15s", playbackSeekDeltaLabel(15_000))
         assertEquals("-10s", playbackSeekDeltaLabel(-10_000))
         assertEquals("62%", playbackPercentLabel(0.62f))
+    }
+
+    @Test
+    fun streamSelectionCapsAtTwoOnMobileAndAllowsUnlimitedForDownload() {
+        val initial = setOf(PlaybackStreamKind.TEACHER, PlaybackStreamKind.SCREEN)
+        val blocked = togglePlaybackStreamSelection(initial, PlaybackStreamKind.STUDENT, MAX_IN_APP_PLAYBACK_STREAMS)
+        assertEquals(initial, blocked, "移动端选满 2 路后禁止勾选第 3 路")
+
+        val afterUnselect = togglePlaybackStreamSelection(initial, PlaybackStreamKind.TEACHER, MAX_IN_APP_PLAYBACK_STREAMS)
+        assertEquals(setOf(PlaybackStreamKind.SCREEN), afterUnselect, "已选画面允许取消勾选")
+
+        val replaced = togglePlaybackStreamSelection(afterUnselect, PlaybackStreamKind.STUDENT, MAX_IN_APP_PLAYBACK_STREAMS)
+        assertEquals(setOf(PlaybackStreamKind.SCREEN, PlaybackStreamKind.STUDENT), replaced, "取消一路后允许选另一路")
+
+        val desktopUnlimited = togglePlaybackStreamSelection(initial, PlaybackStreamKind.STUDENT, maxSelectable = null)
+        assertEquals(3, desktopUnlimited.size, "桌面端下载仍允许选择 3 路")
+    }
+
+    @Test
+    fun nativeDetailRouteWhitelistAllowsPlaybackDetailAndPlayer() {
+        assertTrue(isNativeDetailRoute(PLAYBACK_DETAIL_ROUTE_ID), "紧凑端/平板小窗必须允许原生打开回放课节详情")
+        assertTrue(isNativeDetailRoute(PLAYBACK_PLAYER_ROUTE_ID), "紧凑端/平板小窗必须允许原生打开独立播放页")
     }
 }

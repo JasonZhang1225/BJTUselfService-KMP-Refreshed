@@ -71,7 +71,6 @@ internal fun PlaybackGestureLayer(
     controller: PlaybackPlayerController,
     modifier: Modifier = Modifier,
     system: PlaybackGestureSystem? = LocalPlaybackGestureSystem.current,
-    boostRate: Float = playbackBoostRates.first(),
 ) {
     val state by controller.state.collectAsState()
     val screenReaderEnabled = LocalPlaybackScreenReaderEnabled.current
@@ -108,11 +107,11 @@ internal fun PlaybackGestureLayer(
         }
     }
 
-    val gesturesEnabled = !screenReaderEnabled
+    val gesturesEnabled = !screenReaderEnabled && !state.showGestureGuide
     Spacer(
         modifier.then(
             if (gesturesEnabled) {
-                Modifier.pointerInput(system, edgePx, slopPx, doubleTapSlopPx, fullscreenThresholdPx, boostRate) {
+                Modifier.pointerInput(system, edgePx, slopPx, doubleTapSlopPx, fullscreenThresholdPx) {
                     val taps = PlaybackTapArbiter(
                         windowMillis = PlaybackGestureTokens.doubleTapMillis,
                         maxDistancePx = doubleTapSlopPx,
@@ -196,7 +195,7 @@ internal fun PlaybackGestureLayer(
                                 held = true
                                 boosting = true
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                controller.boost(true, boostRate)
+                                controller.boost(true, latestState.boostRate)
                             }
                         }
 

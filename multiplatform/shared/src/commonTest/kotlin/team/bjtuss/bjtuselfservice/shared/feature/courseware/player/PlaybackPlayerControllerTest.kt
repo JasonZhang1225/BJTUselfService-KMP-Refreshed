@@ -76,6 +76,40 @@ class PlaybackPlayerControllerTest {
         assertEquals(1, engine.calls.count { it.startsWith("seekTo") }, "松手只提交一次 seek")
         assertEquals(300_000, engine.lastSeek)
         assertEquals(300_000, controller.state.value.positionMillis)
+
+        // 引擎 seek 尚未落定时发来旧位置快照，前端必须保持目标位置不闪回！
+        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Playing, positionMillis = 60_400, durationMillis = 600_000))
+        assertEquals(300_000, controller.state.value.positionMillis, "seek 落定前旧快照不能把进度条闪回原位")
+
+        // 引擎真实跳到目标位置附近后恢复正常跟随
+        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Playing, positionMillis = 300_800, durationMillis = 600_000))
+        assertEquals(300_800, controller.state.value.positionMillis)
+    }
+
+    @Test
+    fun boostRateOptionsAndGestureGuideToggle() {
+        val engine = engine()
+        val controller = PlaybackPlayerController(engine)
+        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Playing, durationMillis = 600_000))
+
+        assertEquals(2f, controller.state.value.boostRate, "默认长按倍速应为 2×")
+        controller.setBoostRate(1.5f)
+        assertEquals(1.5f, controller.state.value.boostRate)
+        controller.boost(true)
+        assertEquals(1.5f, controller.state.value.rate, "长按应使用所选的 1.5× 档位")
+        controller.boost(false)
+        assertEquals(1f, controller.state.value.rate)
+
+        controller.setBoostRate(3f)
+        assertEquals(3f, controller.state.value.boostRate)
+        controller.setBoostRate(4f)
+        assertEquals(3f, controller.state.value.boostRate, "非法长按倍速忽略")
+
+        assertFalse(controller.state.value.showGestureGuide)
+        controller.setShowGestureGuide(true)
+        assertTrue(controller.state.value.showGestureGuide)
+        controller.setShowGestureGuide(false)
+        assertFalse(controller.state.value.showGestureGuide)
     }
 
     @Test
