@@ -18,7 +18,7 @@
 ## 常用现行文档
 
 - **2.0.4 开发**
-  - [`plans/2.0.4-pending.md`](plans/2.0.4-pending.md)：待解决问题、待验收板块与后续 Wave 安排（**唯一看板**）。
+  - [`plans/2.0.4-pending.md`](plans/2.0.4-pending.md)：2.0.4 真实环境验收与发版待办。
   - [`plans/2.0.4-appearance-plan.md`](plans/2.0.4-appearance-plan.md)：外观页改造评估与实现要点。
 - **AI 助手与远程 Site**
   - [`agent/agent-query-contract.md`](agent/agent-query-contract.md)：本机 `bjtu` CLI 与远程 MCP 工具共用的查询参数、返回结构与快照 schema。
