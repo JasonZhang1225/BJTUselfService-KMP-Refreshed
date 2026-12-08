@@ -180,7 +180,17 @@ actual fun PlaybackSystemChrome(fullscreen: Boolean) {
     DisposableEffect(activity, fullscreen) {
         val window = activity.window
         val previousOrientation = activity.requestedOrientation
+        val previousCutoutMode = if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes.layoutInDisplayCutoutMode
+        } else {
+            0
+        }
         if (fullscreen) {
+            if (Build.VERSION.SDK_INT >= 28) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
             hideSystemBars(activity)
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -188,9 +198,14 @@ actual fun PlaybackSystemChrome(fullscreen: Boolean) {
             showSystemBars(activity)
         }
         onDispose {
-            // 只恢复本页改过的东西：方向回到进入全屏前的值，系统栏与常亮标志一律清掉。
+            // 只恢复本页改过的东西：方向、挖孔模式、系统栏与常亮标志一律恢复进入前的值。
             if (fullscreen) {
                 activity.requestedOrientation = previousOrientation
+                if (Build.VERSION.SDK_INT >= 28) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = previousCutoutMode
+                    }
+                }
             }
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             showSystemBars(activity)

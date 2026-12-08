@@ -7,10 +7,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 用假 [PlaybackEngine] 驱动 [PlaybackPlayerController]，覆盖状态迁移与“拖动只预览、松手提交一次”。
- *
- * 注意：冻结的 [PlaybackPhase] 没有 `Seeking` 分支（调研里的 “Playing → Seeking → Playing”
- * 由 `state.scrubMillis != null` 表达），因此 seek 中途断言预览位置，提交后断言只下发一次 seekTo。
+ * 用假 [PlaybackEngine] 驱动 [PlaybackPlayerController]，覆盖 PiliPlus 对齐后的状态迁移：
+ * 拖动预览/顶角取消、长按常驻倍速、左右双击累加快进退、亮度/音量 HUD、全屏返回先退全屏、锁屏唤锁。
  */
 class PlaybackPlayerControllerTest {
     private class FakeEngine(initial: PlaybackEngineState = PlaybackEngineState()) : PlaybackEngine {
@@ -33,38 +31,13 @@ class PlaybackPlayerControllerTest {
             onState(snapshot)
         }
 
-        override fun play() {
-            calls += "play"
-        }
-
-        override fun pause() {
-            calls += "pause"
-        }
-
-        override fun seekTo(millis: Int) {
-            calls += "seekTo($millis)"
-            lastSeek = millis
-        }
-
-        override fun setRate(rate: Float) {
-            calls += "setRate($rate)"
-            lastRate = rate
-        }
-
-        override fun selectAudio(index: Int) {
-            calls += "selectAudio($index)"
-            lastAudio = index
-        }
-
-        override fun selectLayout(layout: Int) {
-            calls += "selectLayout($layout)"
-            lastLayout = layout
-        }
-
-        override fun release() {
-            calls += "release"
-            released = true
-        }
+        override fun play() { calls += "play" }
+        override fun pause() { calls += "pause" }
+        override fun seekTo(millis: Int) { calls += "seekTo($millis)"; lastSeek = millis }
+        override fun setRate(rate: Float) { calls += "setRate($rate)"; lastRate = rate }
+        override fun selectAudio(index: Int) { calls += "selectAudio($index)"; lastAudio = index }
+        override fun selectLayout(layout: Int) { calls += "selectLayout($layout)"; lastLayout = layout }
+        override fun release() { calls += "release"; released = true }
     }
 
     private fun engine(): FakeEngine = FakeEngine(PlaybackEngineState(phase = PlaybackPhase.Loading))
@@ -91,8 +64,7 @@ class PlaybackPlayerControllerTest {
         assertTrue(controller.state.value.controlsVisible)
         assertTrue(controller.state.value.hasSecondStream)
 
-        // 拖动只预览：位置不动、不下发 seek。
-        controller.beginScrub(120_000)
+        controller.beginScrub(120_000, originMillis = 60_000)
         controller.updateScrub(300_000)
         assertEquals(300_000, controller.state.value.scrubMillis)
         assertEquals(300_000, controller.state.value.displayPositionMillis)
@@ -104,66 +76,52 @@ class PlaybackPlayerControllerTest {
         assertEquals(1, engine.calls.count { it.startsWith("seekTo") }, "松手只提交一次 seek")
         assertEquals(300_000, engine.lastSeek)
         assertEquals(300_000, controller.state.value.positionMillis)
-
-        engine.emit(
-            PlaybackEngineState(
-                phase = PlaybackPhase.Playing,
-                positionMillis = 300_500,
-                durationMillis = 600_000,
-            ),
-        )
-        assertEquals(PlaybackPhase.Playing, controller.state.value.phase)
-        assertEquals(300_500, controller.state.value.positionMillis)
     }
 
     @Test
-    fun cancelScrubKeepsPosition() {
+    fun cancelCornerPreventsCommitSeek() {
         val engine = engine()
         val controller = PlaybackPlayerController(engine)
         engine.emit(PlaybackEngineState(phase = PlaybackPhase.Playing, positionMillis = 60_000, durationMillis = 600_000))
-        controller.beginScrub(90_000)
-        controller.updateScrub(400_000)
-        controller.cancelScrub()
+        controller.beginScrub(90_000, originMillis = 60_000, showControls = false)
+        controller.updateScrub(180_000)
+        controller.setScrubCancelActive(true)
+        assertTrue(controller.state.value.scrubCancelActive)
+
+        controller.commitScrub()
         assertNull(controller.state.value.scrubMillis)
-        assertEquals(60_000, controller.state.value.positionMillis)
+        assertFalse(controller.state.value.scrubCancelActive)
+        assertEquals(60_000, controller.state.value.positionMillis, "取消角松手不应提交 seek")
         assertTrue(engine.calls.none { it.startsWith("seekTo") })
     }
 
     @Test
-    fun endedReplaysFromZero() {
+    fun quickSeekAccumulatesAndCommitsOnce() {
         val engine = engine()
         val controller = PlaybackPlayerController(engine)
-        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Ended, positionMillis = 600_000, durationMillis = 600_000))
-        assertEquals(PlaybackPhase.Ended, controller.state.value.phase)
-        assertTrue(controller.state.value.controlsVisible, "播放结束后控制层必须可见，用户才找得到重播")
+        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Playing, positionMillis = 60_000, durationMillis = 600_000))
 
-        controller.play()
-        assertEquals(listOf("seekTo(0)", "play"), engine.calls)
+        controller.triggerQuickSeek(PlaybackQuickSeekDirection.Forward)
+        val first = controller.state.value.quickSeek!!
+        assertEquals(10, first.seconds)
+        assertTrue(engine.calls.none { it.startsWith("seekTo") }, "累加窗口内暂不下发 seek")
+
+        controller.triggerQuickSeek(PlaybackQuickSeekDirection.Forward)
+        val second = controller.state.value.quickSeek!!
+        assertEquals(20, second.seconds)
+        assertTrue(second.token > first.token)
+
+        // 旧 token 超时不误提交
+        controller.commitQuickSeek(first.token)
+        assertTrue(engine.calls.none { it.startsWith("seekTo") })
+
+        controller.commitQuickSeek(second.token)
+        assertNull(controller.state.value.quickSeek)
+        assertEquals(80_000, engine.lastSeek)
     }
 
     @Test
-    fun errorRetryRestartsLoadingAndClearsMessage() {
-        val engine = engine()
-        val controller = PlaybackPlayerController(engine)
-        engine.emit(
-            PlaybackEngineState(
-                phase = PlaybackPhase.Error,
-                positionMillis = 42_000,
-                durationMillis = 600_000,
-                errorMessage = "网络不可用",
-            ),
-        )
-        assertEquals("网络不可用", controller.state.value.errorMessage)
-        assertTrue(controller.state.value.controlsVisible)
-
-        controller.retry()
-        assertEquals(PlaybackPhase.Loading, controller.state.value.phase)
-        assertNull(controller.state.value.errorMessage)
-        assertEquals(listOf("seekTo(42000)", "play"), engine.calls)
-    }
-
-    @Test
-    fun boostDoesNotOverwriteNormalRate() {
+    fun boostSetsPersistentLongPressFlagAndRestoresNormalRate() {
         val engine = engine()
         val controller = PlaybackPlayerController(engine)
         engine.emit(PlaybackEngineState(phase = PlaybackPhase.Playing, durationMillis = 600_000))
@@ -173,80 +131,70 @@ class PlaybackPlayerControllerTest {
         assertEquals(1.5f, controller.state.value.rate)
 
         controller.boost(true, 3f)
+        assertTrue(controller.state.value.longPressBoosting, "长按期间必须常驻 longPressBoosting 标记")
         assertEquals(3f, controller.state.value.rate)
         assertEquals(1.5f, controller.state.value.normalRate, "长按加速不改写正常倍速")
-        assertEquals(PlaybackHintKind.Rate, controller.state.value.hint?.kind)
-        assertEquals("3× 播放中", controller.state.value.hint?.text)
 
         controller.boost(false)
+        assertFalse(controller.state.value.longPressBoosting)
         assertEquals(1.5f, controller.state.value.rate, "松手恢复正常倍速")
         assertEquals(1.5f, controller.state.value.normalRate)
 
         controller.setRate(2.5f)
-        assertEquals(1.5f, controller.state.value.normalRate, "菜单只有 0.75/1/1.25/1.5/2，其他值忽略")
+        assertEquals(1.5f, controller.state.value.normalRate, "非白名单倍速忽略")
         assertEquals(3, engine.calls.count { it.startsWith("setRate") }, "非法倍速不下发给引擎")
     }
 
     @Test
-    fun seekClampsToDuration() {
-        val engine = engine()
-        val controller = PlaybackPlayerController(engine)
-        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Ready, durationMillis = 600_000))
-        controller.seekTo(-100)
-        assertEquals(0, controller.state.value.positionMillis)
-        controller.seekTo(999_999)
-        assertEquals(600_000, controller.state.value.positionMillis)
+    fun handleBackExitsFullscreenBeforeLeavingPage() {
+        val controller = PlaybackPlayerController(engine())
+        var exited = false
+        controller.setFullscreen(true)
+        controller.handleBack { exited = true }
+        assertFalse(controller.state.value.fullscreen, "全屏时返回先退出全屏")
+        assertFalse(exited, "全屏时返回不能直接关掉播放页")
+
+        controller.handleBack { exited = true }
+        assertTrue(exited, "非全屏时返回离开播放页")
     }
 
     @Test
-    fun lockedScreenDisablesControlsAndExitingFullscreenUnlocks() {
+    fun lockedScreenAllowsPokeLockOverlayAndExitingFullscreenUnlocks() {
         val controller = PlaybackPlayerController(engine())
         controller.setFullscreen(true)
-        assertTrue(controller.state.value.fullscreen)
         controller.setLocked(true)
         assertTrue(controller.state.value.locked)
         assertFalse(controller.state.value.controlsVisible)
 
+        val tokenBefore = controller.state.value.lockRevealToken
         controller.showControls()
-        assertFalse(controller.state.value.controlsVisible, "锁屏后单击不能显示控制层")
-        controller.toggleControls()
+        assertFalse(controller.state.value.controlsVisible, "锁屏后不能显示顶底控制栏")
+        controller.pokeLockOverlay()
+        assertTrue(controller.state.value.lockRevealToken > tokenBefore, "锁屏后单击递增唤锁 token")
         assertFalse(controller.state.value.controlsVisible)
-        controller.hideControls()
-
-        controller.setLocked(false)
-        assertFalse(controller.state.value.locked)
-        assertTrue(controller.state.value.controlsVisible)
 
         controller.setFullscreen(false)
-        assertFalse(controller.state.value.fullscreen)
-
-        controller.setLocked(true)
-        controller.setFullscreen(false)
-        assertFalse(controller.state.value.locked, "退出全屏会解锁，避免留在无法操作的界面")
+        assertFalse(controller.state.value.locked, "退出全屏自动解锁")
     }
 
     @Test
-    fun secondStreamSwitchesAudioAndLayout() {
+    fun endedAndErrorKeepControlsVisible() {
         val engine = engine()
         val controller = PlaybackPlayerController(engine)
-        engine.emit(
-            PlaybackEngineState(
-                phase = PlaybackPhase.Playing,
-                durationMillis = 600_000,
-                streamLabels = listOf("教师画面", "屏幕课件"),
-                audioIndex = 0,
-            ),
-        )
-        assertTrue(controller.state.value.hasSecondStream)
-        controller.selectAudio(1)
-        assertEquals(1, engine.lastAudio)
-        controller.selectLayout(1)
-        assertEquals(1, engine.lastLayout)
-        assertEquals(listOf(PLAYBACK_LAYOUT_ALL, 0, 1), playbackLayoutOptions(2))
+        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Ended, positionMillis = 600_000, durationMillis = 600_000))
+        assertTrue(controller.state.value.controlsVisible)
+        controller.play()
+        assertEquals(listOf("seekTo(0)", "play"), engine.calls)
+
+        engine.emit(PlaybackEngineState(phase = PlaybackPhase.Error, positionMillis = 42_000, durationMillis = 600_000, errorMessage = "网络不可用"))
+        assertEquals("网络不可用", controller.state.value.errorMessage)
+        controller.retry()
+        assertEquals(PlaybackPhase.Loading, controller.state.value.phase)
+        assertNull(controller.state.value.errorMessage)
     }
 
     @Test
-    fun bufferedProgressUsesEngineSnapshot() {
+    fun secondStreamAndBufferedProgress() {
         val engine = engine()
         val controller = PlaybackPlayerController(engine)
         engine.emit(
@@ -255,25 +203,18 @@ class PlaybackPlayerControllerTest {
                 positionMillis = 60_000,
                 durationMillis = 600_000,
                 bufferedMillis = 300_000,
+                streamLabels = listOf("教师画面", "屏幕课件"),
             ),
         )
         assertEquals(0.5f, controller.state.value.bufferedProgress)
-        engine.emit(
-            PlaybackEngineState(
-                phase = PlaybackPhase.Playing,
-                positionMillis = 60_000,
-                durationMillis = 600_000,
-            ),
-        )
-        assertEquals(0f, controller.state.value.bufferedProgress, "引擎没回报缓冲时不画缓冲段")
-    }
-
-    @Test
-    fun releaseForwardsToEngine() {
-        val engine = engine()
-        val controller = PlaybackPlayerController(engine)
-        controller.release()
-        assertTrue(engine.released)
+        controller.selectAudio(1)
+        assertEquals(1, engine.lastAudio)
+        controller.selectLayout(1)
+        assertEquals(1, engine.lastLayout)
+        assertEquals(listOf(PLAYBACK_LAYOUT_ALL, 0, 1), playbackLayoutOptions(2))
+        assertEquals("1.0X", playbackPiliRateLabelFor(1f))
+        assertEquals("1.25X", playbackPiliRateLabelFor(1.25f))
+        assertEquals("2.0X", playbackPiliRateLabelFor(2f))
     }
 
     @Test

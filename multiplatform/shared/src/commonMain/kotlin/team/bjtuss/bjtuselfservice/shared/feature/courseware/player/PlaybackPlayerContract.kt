@@ -9,15 +9,15 @@ import kotlinx.coroutines.flow.update
 import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
 
 /**
- * 播放器公共契约（Wave 6）。
+ * 播放器公共契约（Wave 6，对标 PiliPlus `PlPlayerController` 状态模型）。
  *
  * 分工：
  * - [PlaybackEngine] 是平台解码器的抽象，Android 用系统 `MediaPlayer`，iOS 用两个 `AVPlayer`；
  *   它只负责“播、停、跳、倍速、两路声音与布局”，并异步回报 [PlaybackEngineState]。
- * - [PlaybackPlayerController] 是纯 Kotlin 的前端状态机，保存控制层、拖动预览、锁屏、全屏等界面状态，
- *   不持有 Android/iOS 对象，因此可以在桌面测试里用假引擎跑。
- * - 前端 Composable（`PlaybackPlayerChrome`）与画面层（`PlaybackVideoSurface`）都由平台注入，
- *   但布局、手势与视觉规则在 commonMain 统一定义。
+ * - [PlaybackPlayerController] 是纯 Kotlin 的前端状态机，保存控制层、拖动预览、长按倍速、
+ *   左右双击快进退、亮度/音量 HUD、锁屏与全屏状态，不持有平台对象，桌面测试可直接驱动。
+ * - 前端 Composable（`PlaybackPlayerChrome`）与画面层（`PlaybackVideoSurface`）由 commonMain
+ *   统一编排，平台只提供画面承载与系统亮度/音量/全屏桥接。
  */
 enum class PlaybackPhase {
     /** 还没有可用画面（未选择或未开始加载）。 */
@@ -35,11 +35,11 @@ enum class PlaybackPhase {
 /** 两路并排（默认）。 */
 const val PLAYBACK_LAYOUT_ALL: Int = -1
 
-/** 长按加速的档位，与现有设置页的选项保持一致。 */
+/** 长按加速的档位，与设置页选项一致。 */
 val playbackBoostRates: List<Float> = listOf(2f, 3f)
 
-/** 倍速菜单档位。 */
-val playbackRateOptions: List<Float> = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+/** 倍速菜单档位（与 PiliPlus `Pref.speedList` 对齐）。 */
+val playbackRateOptions: List<Float> = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
 
 /** 引擎回报给前端的快照；不含任何界面状态（控制层、锁屏等由控制器自己维护）。 */
 data class PlaybackEngineState(
@@ -51,14 +51,10 @@ data class PlaybackEngineState(
     val layout: Int = PLAYBACK_LAYOUT_ALL,
     val streamLabels: List<String> = emptyList(),
     val errorMessage: String? = null,
-    /**
-     * 已缓冲到的位置（Wave 6 只追加字段）。进度条要画“已播 / 缓冲 / 拇指”三段；
-     * 平台解码器能拿到 loadedTime（Android `MediaPlayer.bufferingUpdate`、iOS `AVPlayerItem.loadedTimeRanges`）
-     * 就回报它，暂时拿不到时保持 0，进度条只画已播与拇指，不会出现错误刻度。
-     */
+    /** 已缓冲到的位置（毫秒）。拿不到时为 0，进度条不画缓冲段。 */
     val bufferedMillis: Int = 0,
 ) {
-    /** 双路同步的可跳转时长取两路较短的一路，见调研 §4。 */
+    /** 双路同步的可跳转时长取两路较短的一路。 */
     val seekableDurationMillis: Int get() = durationMillis.coerceAtLeast(0)
 }
 
@@ -81,10 +77,28 @@ interface PlaybackEngine {
     fun release()
 }
 
-/** 一次性手势提示（HUD）。由前端在展示后调用 [PlaybackPlayerController.consumeHint] 清空。 */
+/** 一次性文本提示（保留兼容）；长按倍速、拖动进度、亮度、音量各自使用独立状态，不再互抢。 */
 data class PlaybackHint(val kind: PlaybackHintKind, val text: String)
 
 enum class PlaybackHintKind { Seek, Rate, Brightness, Volume }
+
+/** 双击左/右快退快进指示器状态（对标 PiliPlus `BackwardSeekIndicator` / `ForwardSeekIndicator`）。 */
+enum class PlaybackQuickSeekDirection { Backward, Forward }
+
+data class PlaybackQuickSeek(
+    val direction: PlaybackQuickSeekDirection,
+    val seconds: Int,
+    val token: Int,
+)
+
+/** 居中亮度/音量胶囊状态（对标 PiliPlus `volumeIndicator` / `_brightnessIndicator`）。 */
+enum class PlaybackMeterKind { Brightness, Volume }
+
+data class PlaybackMeterHud(
+    val kind: PlaybackMeterKind,
+    val fraction: Float,
+    val token: Int,
+)
 
 /** 前端状态。字段全部不可变，方便 `StateFlow` 去重与桌面测试逐帧断言。 */
 data class PlaybackPlayerState(
@@ -94,14 +108,26 @@ data class PlaybackPlayerState(
     val bufferedMillis: Int = 0,
     val rate: Float = 1f,
     val normalRate: Float = 1f,
+    /** 长按倍速进行中：只要手指按住就一直为 true，顶部倍速胶囊常驻显示，松手才消失。 */
+    val longPressBoosting: Boolean = false,
     val audioIndex: Int = 0,
     val layout: Int = PLAYBACK_LAYOUT_ALL,
     val streamLabels: List<String> = emptyList(),
     val fullscreen: Boolean = false,
     val locked: Boolean = false,
     val controlsVisible: Boolean = true,
-    /** 拖动进度条时的预览位置；非空时时间与进度都用它渲染。 */
+    /** 锁屏状态下单击画面唤醒锁按钮的计数；每次单击自增，触发锁按钮展示 3 秒后自动隐藏。 */
+    val lockRevealToken: Int = 0,
+    /** 拖动进度条或横滑手势时的预览位置；非空时顶部时间胶囊与进度条同步预览。 */
     val scrubMillis: Int? = null,
+    /** 横滑拖动起点，用于在顶部胶囊显示 `(+15s)` / `(-10s)` 偏移。 */
+    val scrubOriginMillis: Int? = null,
+    /** 横滑进入顶角取消区时为 true，提示「松开手指，取消进退」。 */
+    val scrubCancelActive: Boolean = false,
+    /** 双击左 1/4 或右 1/4 时的连续快退/快进指示层。 */
+    val quickSeek: PlaybackQuickSeek? = null,
+    /** 纵滑调整亮度/音量时的居中胶囊；停滑 200ms 后淡出。 */
+    val meterHud: PlaybackMeterHud? = null,
     val hint: PlaybackHint? = null,
     val errorMessage: String? = null,
 ) {
@@ -117,17 +143,15 @@ data class PlaybackPlayerState(
 }
 
 /**
- * 前端状态机。只依赖 [PlaybackEngine]，不依赖平台 API，因此可以用假引擎在桌面测试。
- *
- * 约定：
- * - 播放意图（播放/暂停）由控制器决定：引擎只回报“当前是否在播”，暂停后引擎回到 [PlaybackPhase.Ready]。
- * - 长按加速不改写 [PlaybackPlayerState.normalRate]，松手恢复；正常倍速变更才会写回。
- * - 所有 seek 都是“拖动先预览、松手提交一次”，由 UI 调 [beginScrub] / [updateScrub] / [commitScrub]。
+ * 前端状态机（对标 PiliPlus `PlPlayerController`）。只依赖 [PlaybackEngine]，不依赖平台 API。
  */
 class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPlayerState = PlaybackPlayerState()) {
     private val engine: PlaybackEngine? = engine
     private val mutableState = MutableStateFlow(initialState)
     val state: StateFlow<PlaybackPlayerState> = mutableState.asStateFlow()
+
+    private var quickSeekToken = 0
+    private var meterToken = 0
 
     init {
         engine?.observe { snapshot -> applyEngineState(snapshot) }
@@ -140,13 +164,12 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
                 positionMillis = snapshot.positionMillis.coerceAtLeast(0),
                 durationMillis = snapshot.durationMillis.coerceAtLeast(0),
                 bufferedMillis = snapshot.bufferedMillis.coerceAtLeast(0),
-
                 rate = snapshot.rate,
                 audioIndex = snapshot.audioIndex,
                 layout = snapshot.layout,
                 streamLabels = snapshot.streamLabels.ifEmpty { current.streamLabels },
                 errorMessage = snapshot.errorMessage ?: current.errorMessage.takeIf { snapshot.phase == PlaybackPhase.Error },
-                // 引擎自己结束（播放完成、出错）时恢复控制层，避免用户找不到重播入口。
+                // 引擎自己结束（播放完成、出错）时恢复控制层，避免用户找不到重播/重试入口。
                 controlsVisible = if (snapshot.phase == PlaybackPhase.Ended || snapshot.phase == PlaybackPhase.Error) true else current.controlsVisible,
             )
         }
@@ -184,14 +207,21 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
         mutableState.update { it.copy(normalRate = rate, rate = rate) }
     }
 
-    /** 长按加速的进入/退出；同一个控制器最多一个临时速率。 */
+    /**
+     * 长按加速的进入/退出（对标 PiliPlus `setLongPressStatus`）。
+     * 长按期间 [PlaybackPlayerState.longPressBoosting] 保持为 true，驱动顶部胶囊常驻显示；
+     * 松手恢复 [PlaybackPlayerState.normalRate] 并立即关闭胶囊。
+     */
     fun boost(active: Boolean, rate: Float = playbackBoostRates.first()) {
-        val target = if (active) rate else mutableState.value.normalRate
+        val current = mutableState.value
+        if (active && current.locked) return
+        val target = if (active) rate else current.normalRate
         engine?.setRate(target)
         mutableState.update {
             it.copy(
                 rate = target,
-                hint = if (active) PlaybackHint(PlaybackHintKind.Rate, "${playbackRateLabelFor(target)} 播放中") else it.hint,
+                longPressBoosting = active,
+                hint = if (active) PlaybackHint(PlaybackHintKind.Rate, "${playbackRateLabelFor(target)}倍速中") else null,
             )
         }
     }
@@ -202,22 +232,84 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
         mutableState.update { it.copy(positionMillis = target) }
     }
 
-    fun beginScrub(millis: Int) {
-        mutableState.update { it.copy(scrubMillis = clampTime(millis), controlsVisible = true) }
+    fun beginScrub(millis: Int, originMillis: Int? = null, showControls: Boolean = true) {
+        mutableState.update {
+            it.copy(
+                scrubMillis = clampTime(millis),
+                scrubOriginMillis = originMillis?.let(::clampTime),
+                scrubCancelActive = false,
+                controlsVisible = if (showControls && !it.locked) true else it.controlsVisible,
+            )
+        }
     }
 
     fun updateScrub(millis: Int) {
-        mutableState.update { it.copy(scrubMillis = clampTime(millis)) }
+        mutableState.update { it.copy(scrubMillis = clampTime(millis), scrubCancelActive = false) }
+    }
+
+    fun setScrubCancelActive(active: Boolean) {
+        mutableState.update {
+            if (it.scrubMillis == null || it.scrubCancelActive == active) it
+            else it.copy(scrubCancelActive = active)
+        }
     }
 
     fun commitScrub() {
-        val target = mutableState.value.scrubMillis ?: return
-        mutableState.update { it.copy(scrubMillis = null) }
-        seekTo(target)
+        val state = mutableState.value
+        val target = state.scrubMillis ?: return
+        val cancelled = state.scrubCancelActive
+        mutableState.update { it.copy(scrubMillis = null, scrubOriginMillis = null, scrubCancelActive = false) }
+        if (!cancelled) seekTo(target)
     }
 
     fun cancelScrub() {
-        mutableState.update { it.copy(scrubMillis = null) }
+        mutableState.update { it.copy(scrubMillis = null, scrubOriginMillis = null, scrubCancelActive = false) }
+    }
+
+    /**
+     * 触发或累加左右双击快退/快进（对标 PiliPlus `BackwardSeekIndicator.increment` / `ForwardSeekIndicator.increment`）。
+     * 400ms 内连续双击同侧会累加秒数，超时后由 [commitQuickSeek] 一次性下发 seek。
+     */
+    fun triggerQuickSeek(
+        direction: PlaybackQuickSeekDirection,
+        stepSeconds: Int = PlaybackGestureTokens.quickSeekSeconds,
+    ) {
+        val current = mutableState.value
+        if (current.locked || current.durationMillis <= 0) return
+        val nextSeconds = if (current.quickSeek?.direction == direction) {
+            current.quickSeek.seconds + stepSeconds
+        } else {
+            stepSeconds
+        }
+        val token = ++quickSeekToken
+        mutableState.update {
+            it.copy(quickSeek = PlaybackQuickSeek(direction = direction, seconds = nextSeconds, token = token))
+        }
+    }
+
+    /** 提交当前累积的快退/快进（仅匹配 [token] 或 [token] == null 时提交，避免旧定时误清）。 */
+    fun commitQuickSeek(token: Int? = null) {
+        val current = mutableState.value
+        val pending = current.quickSeek ?: return
+        if (token != null && pending.token != token) return
+        val deltaMillis = pending.seconds * 1_000 * if (pending.direction == PlaybackQuickSeekDirection.Forward) 1 else -1
+        val target = clampTime(current.positionMillis + deltaMillis)
+        mutableState.update { it.copy(quickSeek = null) }
+        seekTo(target)
+    }
+
+    fun showMeterHud(kind: PlaybackMeterKind, fraction: Float) {
+        val token = ++meterToken
+        mutableState.update {
+            it.copy(meterHud = PlaybackMeterHud(kind = kind, fraction = fraction.coerceIn(0f, 1f), token = token))
+        }
+    }
+
+    fun clearMeterHud(token: Int? = null) {
+        mutableState.update { current ->
+            val hud = current.meterHud ?: return@update current
+            if (token != null && hud.token != token) current else current.copy(meterHud = null)
+        }
     }
 
     fun selectAudio(index: Int) {
@@ -231,11 +323,39 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
     }
 
     fun setFullscreen(fullscreen: Boolean) {
-        mutableState.update { it.copy(fullscreen = fullscreen, controlsVisible = true, locked = if (fullscreen) it.locked else false) }
+        mutableState.update {
+            it.copy(
+                fullscreen = fullscreen,
+                controlsVisible = true,
+                locked = if (fullscreen) it.locked else false,
+            )
+        }
+    }
+
+    /** 全屏状态下返回先退出全屏，非全屏才离开播放页（对标 PiliPlus `onPopInvokedWithResult`）。 */
+    fun handleBack(onExitPage: () -> Unit) {
+        if (mutableState.value.fullscreen) {
+            setFullscreen(false)
+        } else {
+            onExitPage()
+        }
     }
 
     fun setLocked(locked: Boolean) {
-        mutableState.update { it.copy(locked = locked, controlsVisible = !locked) }
+        mutableState.update {
+            it.copy(
+                locked = locked,
+                controlsVisible = !locked,
+                lockRevealToken = if (locked) it.lockRevealToken + 1 else it.lockRevealToken,
+            )
+        }
+    }
+
+    /** 锁屏时单击画面：唤出锁按钮 3 秒再隐藏，不展示顶底控制栏。 */
+    fun pokeLockOverlay() {
+        mutableState.update { current ->
+            if (!current.locked) current else current.copy(lockRevealToken = current.lockRevealToken + 1)
+        }
     }
 
     fun showControls() {
@@ -276,6 +396,18 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
 internal fun playbackRateLabelFor(rate: Float): String = when {
     rate == rate.toInt().toFloat() -> "${rate.toInt()}×"
     else -> (rate.toString().removeSuffix("0").trimEnd('.') + "×")
+}
+
+/** PiliPlus 底栏倍速标签风格：`1.0X`、`1.25X`、`2.0X`。 */
+internal fun playbackPiliRateLabelFor(rate: Float): String {
+    val raw = rate.toString()
+    val formatted = if (raw.contains('.')) {
+        val trimmed = raw.trimEnd('0')
+        if (trimmed.endsWith('.')) "${trimmed}0" else trimmed
+    } else {
+        "$raw.0"
+    }
+    return "${formatted}X"
 }
 
 /** 画面层；两路布局由 [PlaybackPlayerState.layout] 决定，平台实现只负责把视频画出来。 */

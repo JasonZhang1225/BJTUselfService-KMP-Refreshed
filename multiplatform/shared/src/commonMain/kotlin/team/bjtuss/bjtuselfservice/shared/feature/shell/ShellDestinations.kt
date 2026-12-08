@@ -646,6 +646,7 @@ internal fun ShellDestination(
                     },
                     modifier = modifier.fillMaxSize(),
                     onConfirmedPosition = { millis -> playbackModel.savePosition(request.lessonKey, millis) },
+                    onFullscreenChange = { fullscreen -> ui.view.playbackFullscreen.value = fullscreen },
                 )
             }
         }

@@ -11,9 +11,14 @@ final class NativeNavigationController: UINavigationController, UINavigationCont
     private var authenticatedSession: AuthenticatedSession?
     private var appActiveObserver: NSObjectProtocol?
     private var appInactiveObserver: NSObjectProtocol?
+    private var playbackFullscreen = false
+    private var playbackFullscreenObserver: NSObjectProtocol?
+
+    override var prefersStatusBarHidden: Bool { playbackFullscreen }
+    override var prefersHomeIndicatorAutoHidden: Bool { playbackFullscreen }
 
     private func updateInteractivePopEnabled() {
-        interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1
+        interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1 && !playbackFullscreen
     }
 
     init(offlineSession: AuthenticatedSession? = nil, runtimeOwner: IosAppRuntimeOwner? = nil) {
@@ -33,6 +38,14 @@ final class NativeNavigationController: UINavigationController, UINavigationCont
             queue: .main
         ) { [weak self] _ in
             self?.authenticatedSession?.notifyAppBecameActive()
+        }
+        playbackFullscreenObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("BJTUPlaybackFullscreenChanged"),
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let fullscreen = (notification.userInfo?["fullscreen"] as? Bool) ?? false
+            self?.applyPlaybackFullscreen(fullscreen)
         }
         let rootController: UIViewController
         if let offlineSession {
@@ -70,6 +83,21 @@ final class NativeNavigationController: UINavigationController, UINavigationCont
         if let appInactiveObserver { NotificationCenter.default.removeObserver(appInactiveObserver) }
         if let appActiveObserver {
             NotificationCenter.default.removeObserver(appActiveObserver)
+        }
+        if let playbackFullscreenObserver {
+            NotificationCenter.default.removeObserver(playbackFullscreenObserver)
+        }
+    }
+
+    private func applyPlaybackFullscreen(_ fullscreen: Bool) {
+        guard playbackFullscreen != fullscreen else { return }
+        playbackFullscreen = fullscreen
+        updateInteractivePopEnabled()
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        if let windowScene = viewIfLoaded?.window?.windowScene {
+            let mask: UIInterfaceOrientationMask = fullscreen ? .landscape : .all
+            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         }
     }
 

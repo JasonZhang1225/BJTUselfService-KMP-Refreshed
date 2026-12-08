@@ -2,31 +2,30 @@ package team.bjtuss.bjtuselfservice.shared.feature.courseware.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.cinterop.ExperimentalForeignApi
+import platform.AVFAudio.AVAudioSession
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSNotificationCenter
 import platform.MediaPlayer.MPVolumeView
-import platform.UIKit.UIApplication
 import platform.UIKit.UIAccessibilityIsVoiceOverRunning
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
+import platform.UIKit.UIApplication
 import platform.UIKit.UIControlEventValueChanged
 import platform.UIKit.UIScreen
 import platform.UIKit.UISlider
 import platform.UIKit.UIView
 import platform.UIKit.UIWindow
-import platform.Foundation.NSNotificationCenter
 
 /**
- * iOS 的全屏手势能力：屏幕亮度与系统音量。
+ * iOS 的播放器手势能力：屏幕亮度与系统绝对音量（对标 PiliPlus iOS 体验）。
  *
- * - 亮度：直接写 `UIScreen.mainScreen.brightness`（这是系统级亮度），进入播放器时记下原值，
- *   离开页面或退出全屏时恢复。iOS 没有像 Android 那样只改当前窗口亮度的公开接口。
- * - 音量：`AVAudioSession` 不提供系统音量设置，只能用 `MPVolumeView` 的滑杆代理。滑杆只有在
- *   视图层级里才会被创建，所以这里把 `MPVolumeView` 放进一个离屏窗口子视图，透明度压到最低，
- *   用户看不到它，拖动时由系统弹出音量 HUD。
+ * - 亮度：读写 `UIScreen.mainScreen.brightness`，离开页面恢复进入前的值。
+ * - 音量：读 `AVAudioSession.sharedInstance().outputVolume` 得到真实百分比，写通过离屏
+ *   `MPVolumeView` 的 `UISlider` 直接设绝对值（避免系统音量大弹窗遮挡，由 PiliPlus 居中胶囊展示）。
  * - 读屏：`UIAccessibilityIsVoiceOverRunning()`。
  */
 @OptIn(ExperimentalForeignApi::class)
@@ -44,12 +43,13 @@ private class IosPlaybackGestureSystem : PlaybackGestureSystem {
         screen.brightness = fraction.coerceIn(0.01f, 1f).toDouble()
     }
 
-    override fun adjustVolume(deltaFraction: Float) {
-        if (deltaFraction == 0f) return
+    override fun currentVolume(): Float =
+        runCatching { AVAudioSession.sharedInstance().outputVolume.coerceIn(0f, 1f) }.getOrDefault(0.5f)
+
+    override fun setVolume(fraction: Float) {
         val slider = volumeSlider() ?: return
-        val next = (slider.value + deltaFraction).coerceIn(0f, 1f)
-        slider.setValue(next, animated = false)
-        // 只有真的派发 valueChanged，系统音量与 HUD 才会跟着变。
+        val target = fraction.coerceIn(0f, 1f)
+        slider.setValue(target, animated = false)
         slider.sendActionsForControlEvents(UIControlEventValueChanged)
     }
 
@@ -59,7 +59,7 @@ private class IosPlaybackGestureSystem : PlaybackGestureSystem {
         UIScreen.mainScreen.brightness = original
     }
 
-    /** 懒创建离屏 `MPVolumeView` 并取出它的 `UISlider`；拿不到就返回 null（设备不支持时静默降级）。 */
+    /** 懒创建离屏 `MPVolumeView` 并取出它的 `UISlider`；放离屏容器可抑制系统音量框弹出。 */
     private fun volumeSlider(): UISlider? {
         val host = volumeHost ?: run {
             val window = (UIApplication.sharedApplication.windows
@@ -80,7 +80,6 @@ private class IosPlaybackGestureSystem : PlaybackGestureSystem {
         return volumeView?.subviews?.firstOrNull { it is UISlider } as? UISlider
     }
 
-    /** 页面离开时移除离屏视图，避免残留。 */
     fun dispose() {
         restoreBrightness()
         volumeHost?.removeFromSuperview()
@@ -114,3 +113,6 @@ internal actual fun rememberPlaybackScreenReaderEnabled(): Boolean {
     }
     return enabled
 }
+
+@Composable
+internal actual fun PlaybackFullscreenBackHandler(enabled: Boolean, onBack: () -> Unit) = Unit

@@ -21,8 +21,8 @@ import org.jetbrains.skia.EncodedImageFormat
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 
 /**
- * Wave 6 播放器控制层的无窗口渲染回归：1024×576 横屏，验证顶栏/中央/底栏都没有溢出，
- * 并把截图写到 `multiplatform/.artifacts/wave6-player/`（忽略目录，不进 Git）。
+ * Wave 6 PiliPlus 前端控制层无窗口渲染回归：
+ * 覆盖底栏播放/暂停键、双行等宽时间、长按倍速顶部胶囊、左右双击快进退、锁屏仅留锁按钮。
  */
 class PlaybackPlayerRenderTest {
     private val outDir = generateSequence(File("").absoluteFile) { it.parentFile }
@@ -32,19 +32,18 @@ class PlaybackPlayerRenderTest {
     private val title = "第 3 章 · 极限的定义与性质"
     private val subtitle = "12:00 - 13:40 · 主楼 401"
 
-    private fun landscapeController(): PlaybackPlayerController = PlaybackPlayerController(
-        engine = null,
-        initialState = PlaybackPlayerState(
+    private fun landscapeController(
+        initialState: PlaybackPlayerState = PlaybackPlayerState(
             phase = PlaybackPhase.Playing,
             positionMillis = 8 * 60 * 1000 + 12 * 1000,
             durationMillis = 45 * 60 * 1000,
             bufferedMillis = 20 * 60 * 1000,
             streamLabels = listOf("教师画面", "屏幕课件"),
         ),
-    )
+    ): PlaybackPlayerController = PlaybackPlayerController(engine = null, initialState = initialState)
 
     @Test
-    fun landscapeChromeFitsWithoutOverflow() = SwingUtilities.invokeAndWait {
+    fun landscapeChromeFitsWithBottomPlayPauseAndStackedTime() = SwingUtilities.invokeAndWait {
         val controller = landscapeController()
         val scene = playerScene(controller)
         try {
@@ -64,13 +63,12 @@ class PlaybackPlayerRenderTest {
                 assertTrue(bounds.width >= 44f && bounds.height >= 44f, "「$label」触区不小于 44.dp：$bounds")
             }
 
-            val timeText = nodes.firstNotNullOfOrNull { node ->
-                node.config.getOrNull(SemanticsProperties.Text)
-                    .orEmpty()
-                    .firstOrNull { it.text.endsWith("/ 45:00") }
-                    ?.text
-            }
-            assertEquals("08:12 / 45:00", timeText, "底栏时间文本必须显示当前/总时长")
+            // 暂停键必须在底栏左下角，而不是画面正中央！
+            val pauseBounds = described["暂停"]!!.boundsInRoot
+            assertTrue(pauseBounds.top > 450f && pauseBounds.left < 80f, "暂停键必须位于底栏左下角：$pauseBounds")
+
+            val timeNode = described["08:12 / 45:00"] ?: error("底栏缺少双行等宽时间语义 08:12 / 45:00")
+            assertTrue(timeNode.boundsInRoot.top > 450f, "时间应位于底栏：$timeNode")
 
             val progress = described["播放进度"] ?: error("进度条缺少读屏描述")
             assertTrue(progress.boundsInRoot.width > 900f, "进度条应铺满底栏可用宽度：${progress.boundsInRoot}")
@@ -89,6 +87,36 @@ class PlaybackPlayerRenderTest {
     }
 
     @Test
+    fun longPressBoostShowsTopBannerEvenWhenControlsHidden() = SwingUtilities.invokeAndWait {
+        val controller = landscapeController(
+            PlaybackPlayerState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                rate = 2f,
+                normalRate = 1f,
+                longPressBoosting = true,
+                controlsVisible = false,
+                fullscreen = true,
+                streamLabels = listOf("教师画面", "屏幕课件"),
+            ),
+        )
+        val scene = playerScene(controller)
+        try {
+            scene.render(1_000_000_000L).close()
+            scene.render(1_300_000_000L).close()
+            val nodes = scene.nodes()
+            val badge = nodes.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "2× 倍速中" }
+            } ?: error("长按倍速时必须持续显示顶部「2× 倍速中」标识")
+            assertTrue(badge.boundsInRoot.top < 150f, "倍速标识必须位于顶部而非画面正中：${badge.boundsInRoot}")
+            write(scene, "long-press-2x-1024x576.png", scene.image(1_400_000_000L))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun lockedFullscreenKeepsOnlyTheLockButton() = SwingUtilities.invokeAndWait {
         val controller = PlaybackPlayerController(
             engine = null,
@@ -99,6 +127,7 @@ class PlaybackPlayerRenderTest {
                 fullscreen = true,
                 locked = true,
                 controlsVisible = false,
+                lockRevealToken = 1,
                 streamLabels = listOf("教师画面", "屏幕课件"),
             ),
         )
@@ -108,7 +137,7 @@ class PlaybackPlayerRenderTest {
             val descriptions = scene.nodes().flatMap { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
             }
-            assertTrue("解锁" in descriptions, "锁屏后必须留下锁按钮")
+            assertTrue("解锁" in descriptions, "锁屏后唤出态必须留下锁按钮")
             assertFalse("返回" in descriptions, "锁屏后不能有返回")
             assertFalse("暂停" in descriptions, "锁屏后不能有播放键")
             assertFalse("倍速" in descriptions, "锁屏后不能有倍速")
