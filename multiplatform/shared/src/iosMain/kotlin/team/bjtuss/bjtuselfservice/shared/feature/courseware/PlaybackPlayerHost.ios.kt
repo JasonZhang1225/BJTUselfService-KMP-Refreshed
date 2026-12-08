@@ -28,6 +28,7 @@ import platform.darwin.NSObject
 actual val playbackPlaysInApp: Boolean = true
 actual val playbackRecordingDownloadAvailable: Boolean = false
 actual fun openPlaybackInSystemBrowser(html: String): Boolean = false
+actual fun playbackHlsEngineScript(): String? = null
 
 /** 预览页只允许首次加载，页面内任何跳转都拦掉。 */
 private class PreviewNavigationDelegate : NSObject(), WKNavigationDelegateProtocol {

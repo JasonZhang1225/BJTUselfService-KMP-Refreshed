@@ -15,6 +15,8 @@
 
 ## 进行中
 
+- **桌面课程回放「3 选 2」+ 网页播放器重构（未提交，分支 `t3/desktop-course-replay-overhaul`）**：全平台画面勾选一律限 2 路，课程 >2 路时桌面新增不受勾选限制的「下载全部画面」入口；`PlaybackPlayerWebTemplate.kt`（新）为 B 站桌面式单文件播放页（暗色影院布局、HUD、键鼠 5 秒/长按 250ms 加速 1.5-2-3、画中画、双路 0.3 秒平滑追齐/2 秒跳齐、缓冲联动）。**关键事实：Chromium 系（Edge/Chrome）不支持原生 HLS，旧模板"Safari/Chrome/Edge 均原生支持"注释有误**——页面改为 Safari 走原生 `<video src>`，其余浏览器内联 hls.js（npm tarball 1.7.4 light 版，sha512 已验，Apache-2.0 许可文本在 `shared/src/desktopMain/resources/playback/hls.js-LICENSE`），仍为零端口单文件本地页。删除 `PlaybackWebInteraction.kt` 及其失效的旧测试；新测试 `desktopTest/javascript/PlaybackWebPlayer.test.cjs`（node --test 21 项全过）。Gradle：四端编译 + iOS 模拟器目标编译通过；`:shared:desktopTest` 1933 项中 8 失败（7 项为既有 Windows 基线 + `AppRuntimeTest` 全量负载下偶发、隔离复跑两次通过）。真机/真实学校流的浏览器验收与 Edge/Chrome CORS 实测待做（学校 CDN `VodHlsNginx` 的 CORS 头只在 200 响应上可验证，错误页不带）。
+
 - 五个分支已纳入开发主线。桌面标题栏与播放器全屏在 `ShellLayout` 合并，保留宽屏作业详情路由。iOS 课程圆环保留分支的泛型图标修复及课前递减、课中递增语义。
 - `a40893e0` 已推送；远端仅 `main` 与 `feat/2.0.4-dev`。[KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48039556806) 的 Android APK、Windows MSI、macOS DMG 已通过，iOS 在 `:shared:compileKotlinIosArm64` 失败。`DesktopWindowChrome.kt:68` 在 commonMain 调用 JVM 的 `System.currentTimeMillis()`，`PlaybackGestureSystem.ios.kt:47` 的 `outputVolume` 未被当前 Kotlin/Native 绑定解析。更早的 iOS 失败另有 runner 下载连通性、已修的 `putIfAbsent` 编译问题、Release 链接堆耗尽以及未定位根因的 120 分钟超时。正式发布日期和下载直链待确定。
 - iOS 编译修复纳入 `feat/2.0.4-dev`。标题栏双击用跨平台单调时钟保留 500 ms 窗口，iOS 播放器补导入 `platform.AVFAudio.outputVolume`。用 Kotlin/Native 2.4.10 的 `konanc -produce library -Xmetadata-klib` 验证音量 API 在 `ios_arm64` 与 `ios_simulator_arm64` 均可解析。Windows 本机的 `:shared:desktopTest` 定向 21 项、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过。Mac SSH 超时，完整 Xcode 构建、IPA 链接、iOS 真机音量手势仍待验证。此前安全检查在同两处 iOS 编译错误及已知矮窗回顶测试上失败。
@@ -23,7 +25,7 @@
 
 ## 日常维护备忘
 
-- Windows 本机使用 `C:/Users/zjg/jdk21/jdk-21.0.8+9` 与 `C:/Users/zjg/Android/Sdk`。出 Windows 包时 `WINDOWS_PACKAGE_JAVA_HOME` 使用完整 JBR SDK。Windows 的 `python3` 是应用商店占位程序，生成应用内更新日志用 `python` 并设置 `PYTHONUTF8=1`。
+- Windows 本机使用 `C:/Users/zjg/jdk21/jdk-21.0.8+9` 与 `C:/Users/zjg/Android/Sdk`。出 Windows 包用的完整 JBR SDK 已固化在 `C:/Users/zjg/jdk21/jbrsdk-21.0.11-windows-x64-b1163.125`（与 CI kmp-package.yml 同版本，含 jpackage 与 WindowDecorations API），由用户级 `~/.gradle/gradle.properties` 的 `WINDOWS_PACKAGE_JAVA_HOME` 指向；`windowsApp/build.gradle.kts` 按 环境变量 → Gradle 属性 → Temurin 兜底 链解析，CI 仍走环境变量。升级 JBR 时同步改 kmp-package.yml 的 jbrsdk 文件名与本机该行。Windows 的 `python3` 是应用商店占位程序，生成应用内更新日志用 `python` 并设置 `PYTHONUTF8=1`。
 - Windows 全量桌面测试已有平台差异。包括 `DesktopAgentIntegrationTest` 3 项、`MacUninstallCleanerTest` 2 项及 `StorageMaintenanceTest` 软链接权限用例 1 项。宽屏无窗口渲染证据放在 `.artifacts/`。
 - macOS / iOS 构建和模拟器需要 Mac。Mac 仓库副本在 `~/bjtuss-wave6`，JDK 21 在 `~/.gradle/jdks/eclipse_adoptium-21`。
 - 物理实验、演示实验、物理在线需校园网。物理实验主域名失败或 6 秒超时会回退到现有 HTTP 地址。智慧教学直连 module 28 跳旧 CAS 时走本科服务平台 `jwcZhjx`。教务拒绝 443 连接时保留离线缓存。
