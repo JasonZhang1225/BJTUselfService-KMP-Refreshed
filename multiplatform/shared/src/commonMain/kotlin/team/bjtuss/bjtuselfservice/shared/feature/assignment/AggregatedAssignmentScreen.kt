@@ -1,20 +1,16 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
-import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
 import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.launch
-import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
-import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.files.*
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,12 +41,16 @@ internal fun AggregatedAssignmentWorkspace(
     onEnterCaptcha: (() -> Unit)? = null,
     manualLoadFailed: Boolean = false,
     onRetryManual: () -> Unit = {},
+    /** 会话级选中项；宽屏右栏、紧凑页内详情与首页跳转共用。null 表示没有显式选中。 */
+    selectedKey: String? = null,
+    onSelect: (String?) -> Unit = {},
+    /** 宽屏未显式选中时对首项的视觉预览：只加载详情，不写入选中状态。 */
+    onPreview: (AggregatedAssignment) -> Unit = {},
 ) {
     var filters by remember(store) { mutableStateOf(store?.load() ?: AggregateAssignmentFilters()) }
     var showFilters by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Clock.System.now().epochSeconds) }
     val list = rememberLazyListState()
-    var selectedKey by remember { mutableStateOf<String?>(null) }
     val completion = assignmentCompletionState()
     val (visible, ignored) = partitionIgnoredAssignments(filterAggregateAssignments(assignments, filters, now),
         completion.completedKeys, { it.schoolSubmitted }, { it.completionKey() })
@@ -67,6 +67,16 @@ internal fun AggregatedAssignmentWorkspace(
         if (filters.active) " · 已筛选" else ""
     val top = LocalTopBarClearance.current
     val bottom = LocalBottomBarClearance.current
+    val selected = selectedKey?.let { key -> assignments.firstOrNull { it.key == key } }
+    val displayed = if (searchActive) results else visible
+    // 选中项被当前筛选/搜索藏住时临时钉在列表顶部并说明原因；不清空用户的筛选。
+    val pinnedSelection = selected?.takeIf { item ->
+        displayed.none { it.key == item.key } && ignored.none { it.key == item.key }
+    }
+    val open: (AggregatedAssignment) -> Unit = { item ->
+        onSelect(item.key)
+        onOpen(item)
+    }
     val renderList: @Composable (Modifier) -> Unit = { listModifier ->
         AssignmentListWithScrollToTop(list, listModifier) { scrollModifier, overlayClearance ->
         TopScrollLazyColumn(state = list, modifier = scrollModifier.desktopTouchScroll(list),
@@ -75,6 +85,19 @@ internal fun AggregatedAssignmentWorkspace(
             if (completion.failure != null) item("completion-error") { AssignmentCompletionFeedback() }
             if (manualLoadFailed) item("manual-load-error") {
                 Box(Modifier.animateItem()) { ManualAssignmentLoadError(onRetryManual) }
+            }
+            pinnedSelection?.let { item ->
+                item("pinned:${item.key}") {
+                    Column(Modifier.animateItem().fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "当前选中的作业被筛选隐藏，已临时置顶。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                        AggregatedAssignmentCard(item, now, selected = true) { open(item) }
+                    }
+                }
             }
             if (searchActive) {
                 if (results.isEmpty()) item("search-empty") {
@@ -97,7 +120,7 @@ internal fun AggregatedAssignmentWorkspace(
                 item("summary") {
                     Box(Modifier.animateItem()) { HomeworkSummaryBanner(visible.size, subtitle, onOpenFilter = { showFilters = true }) }
                 }
-                if (visible.isEmpty()) item("empty") {
+                if (visible.isEmpty() && pinnedSelection == null) item("empty") {
                     Column(Modifier.animateItem().fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(assignmentEmptyTitle(assignments.isNotEmpty(), ignored.isNotEmpty(), filters.active),
                             style = MaterialTheme.typography.titleMedium)
@@ -106,37 +129,37 @@ internal fun AggregatedAssignmentWorkspace(
                 }
             }
             // 同一作业在列表与结果里沿用同一 key：打开搜索时匹配的卡片留在原地，其余淡出。
-            val open: (AggregatedAssignment) -> Unit = { item ->
-                if (expanded) selectedKey = item.key
-                onOpen(item)
-            }
-            items(if (searchActive) results else visible, key = { it.key }) { item ->
+            items(displayed.filterNot { it.key == pinnedSelection?.key }, key = { it.key }) { item ->
                 Box(Modifier.animateItem()) {
                     CompositionLocalProvider(LocalAssignmentSwipeToIgnore provides !searchActive) {
-                        AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey) { open(item) }
+                        AggregatedAssignmentCard(item, now, item.key == selectedKey) { open(item) }
                     }
                 }
             }
             if (!searchActive) ignoredAssignmentsSection(ignored, ignoredExpanded, { ignoredExpanded = !ignoredExpanded },
                 key = { it.key }) { item ->
-                AggregatedAssignmentCard(item, now, expanded && item.key == selectedKey) { open(item) }
+                AggregatedAssignmentCard(item, now, item.key == selectedKey) { open(item) }
             }
         }
         }
     }
     if (expanded) {
+        // 宽屏右栏：未显式选中（含选中项已删除）时预览筛选后的首项，只加载详情、不写入会话选中。
+        val preview = selected ?: visible.firstOrNull() ?: assignments.firstOrNull()
+        LaunchedEffect(selected, preview?.key) {
+            if (selected == null && preview != null) onPreview(preview)
+        }
         // Both panes scroll independently; neither may become an iOS primary scroller.
         CompositionLocalProvider(LocalNativeScrollControllerReporter provides null) {
             Row(modifier.fillMaxSize().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 renderList(Modifier.weight(0.4f).fillMaxHeight())
-                val selected = assignments.firstOrNull { it.key == selectedKey }
                 AssignmentDetailPane(
-                    selected,
+                    preview,
                     fileGateway,
-                    selected?.let(markdown),
+                    preview?.let(markdown),
                     Modifier.weight(0.6f).fillMaxHeight().padding(top = top + 8.dp, bottom = 8.dp),
                 ) {
-                    selected?.let { item -> key(item.key) { detailContent(item) } }
+                    preview?.let { item -> key(item.key) { detailContent(item) } }
                 }
             }
         }
@@ -239,17 +262,33 @@ internal fun AssignmentSyncDetails(
         }
 }
 
-/** Shared desktop detail frame and export actions for all three assignment sources. */
+/**
+ * 宽屏分栏右栏：直接落在 [team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas] 画布上，
+ * 不再套整块白色大圆角卡；顶部一条紧凑操作栏与左侧列表顶部齐平。
+ *
+ * 内层详情工作区自带顶栏净空，这里统一提供 0.dp，避免右栏为顶栏再让一次而出现大段空白。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssignmentDetailPane(item: AggregatedAssignment?, gateway: FileGateway,
     markdown: String?, modifier: Modifier, content: @Composable () -> Unit) {
-    ExpressiveDetailPane(modifier) {
-        if (item == null) {
-            ExpressiveEmptyStateCard("选择一项作业", "查看作业要求、截止时间和附件。", DetailPaneIcon.ASSIGNMENT)
-        } else Column(Modifier.fillMaxSize()) {
-            // 全部四种来源（含手动添加）在宽屏详情右栏共享同一条顶部「作业详情 + Markdown 导出 + 忽略」操作栏。
-            AssignmentMarkdownActions(item, gateway, markdown.orEmpty(), Modifier.padding(16.dp), showHeading = true)
+    if (item == null) {
+        ExpressiveEmptyStateCard("选择一项作业", "查看作业要求、截止时间和附件。", DetailPaneIcon.ASSIGNMENT, modifier)
+        return
+    }
+    Column(modifier.fillMaxSize()) {
+        // 全部四种来源（含手动添加）在宽屏详情右栏共享同一条顶部「作业详情 + Markdown 导出 + 忽略」操作栏。
+        // 左右内边距与下方详情工作区一致（24.dp），避免操作栏与卡片错位。
+        AssignmentMarkdownActions(
+            item, gateway, markdown.orEmpty(),
+            Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+            showHeading = true,
+        )
+        CompositionLocalProvider(
+            LocalTopBarClearance provides 0.dp,
+            LocalNativeScrollControllerReporter provides null,
+            LocalReportTopScroll provides null,
+        ) {
             Box(Modifier.weight(1f).fillMaxWidth()) { content() }
         }
     }
@@ -267,7 +306,12 @@ internal fun AssignmentMarkdownActions(item: AggregatedAssignment, gateway: File
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (showHeading) Text("作业详情", style = MaterialTheme.typography.titleLarge, modifier = Modifier.align(Alignment.CenterVertically))
+            if (showHeading) Text(
+                "作业详情",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp),
+            )
             TextButton(onClick = { clipboard.setText(AnnotatedString(markdown)); feedback = "已复制为 Markdown" }) { Text("复制为 Markdown") }
             OutlinedButton(enabled = gateway.isAvailable && !saving, onClick = {
                 scope.launch {
@@ -289,6 +333,6 @@ internal fun AssignmentMarkdownActions(item: AggregatedAssignment, gateway: File
                 feedback = if (ignored) "已忽略，不再计入截止提醒" else "已取消忽略"
             }
         }
-        feedback?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        feedback?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
     }
 }

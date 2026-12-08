@@ -28,16 +28,19 @@ internal fun rememberShellNavigator(
     nativeNavigationEnabled: Boolean,
     nativeTabBarEnabled: Boolean,
     windowClass: WindowClass,
+    aggregateAssignments: Boolean = true,
 ): ShellNavigator {
     val openRoute by rememberUpdatedState(onOpenNativeRoute)
     val selectTab by rememberUpdatedState(onSelectNativeTab)
     val closeRoute by rememberUpdatedState(onCloseNativeRoute)
+    val aggregate by rememberUpdatedState(aggregateAssignments)
     return remember(forcedRouteId) {
         ShellNavigator(platform, scope, forcedRouteId, { openRoute(it) }, { selectTab(it) }, { closeRoute() },
             nativeNavigationEnabled, nativeTabBarEnabled, windowClass)
     }.also {
         it.nativeNavigationEnabled = nativeNavigationEnabled
         it.windowClass = windowClass
+        it.aggregateAssignments = aggregate
     }
 }
 
@@ -69,6 +72,11 @@ internal class ShellNavigator(
      */
     var nativeNavigationEnabled: Boolean by mutableStateOf(initialNativeNavigationEnabled)
     var windowClass: WindowClass by mutableStateOf(initialWindowClass)
+    /**
+     * 当前是否开启作业聚合。侧栏归属与一级入口互跳都取决于它：开启时课程平台 / 物理在线 /
+     * CITEL 详情都算「作业」，关闭时手动作业归它自己的独立页。
+     */
+    var aggregateAssignments: Boolean by mutableStateOf(true)
 
     /** 宽屏（平板横屏/全屏、macOS）：二级页留在壳内；已由原生宿主持有的页面继续走宿主路由。 */
     val useNativeSecondaryRoutes: Boolean
@@ -80,11 +88,18 @@ internal class ShellNavigator(
     fun sectionFor(route: AppRoute): AppSection = when (route) {
         ClassroomDetailRoute -> AppSection.CLASSROOMS
         ClassroomOccupancyDetailRoute -> AppSection.CLASSROOM_OCCUPANCY
-        HomeworkDetailRoute -> AppSection.HOMEWORK
-        ManualAssignmentDetailRoute -> AppSection.ASSIGNMENTS
+        HomeworkDetailRoute ->
+            // 聚合开启时课程平台作业已并入「作业」；关闭时才回到它自己的入口。
+            if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.HOMEWORK
+        AssignmentDetailRoute -> AppSection.ASSIGNMENTS
+        ManualAssignmentDetailRoute ->
+            // 手动作业详情属于手动作业页：聚合开启时在「作业」里，关闭时在独立入口。
+            if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.MANUAL_ASSIGNMENTS
         ExamDetailRoute -> AppSection.EXAMS
-        PhyVlabDetailRoute -> AppSection.PHYVLAB
-        CitelDetailRoute -> AppSection.CITEL
+        PhyVlabDetailRoute ->
+            if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.PHYVLAB
+        CitelDetailRoute ->
+            if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.CITEL
         PlaybackDetailRoute -> AppSection.PLAYBACK
         PlaybackPlayerRoute -> AppSection.PLAYBACK
         CitelSettingsRoute, CitelBatchCacheRoute -> AppSection.CITEL
@@ -127,6 +142,35 @@ internal class ShellNavigator(
     }
 
     /**
+     * 设置里切换「作业聚合」后，把已不存在的当前页归位到新模式下仍有的入口，
+     * 避免侧栏高亮掉到「应用」或停在无法进入的页面。
+     *
+     * 这是一个幂等的不变量检查：只要当前路由在新模式下没有入口就归位；
+     * 由壳层在聚合开关变化时调用，也可在首帧直接安全调用。
+     */
+    fun realignAfterAggregateChange(aggregate: Boolean) {
+        aggregateAssignments = aggregate
+        if (forcedRouteId != null) return
+        val target = when (currentRoute) {
+            // 手动作业只在关闭聚合时独立存在。
+            AppSection.MANUAL_ASSIGNMENTS, ManualAssignmentDetailRoute ->
+                AppSection.ASSIGNMENTS.takeIf { aggregate }
+            // 聚合开关关闭后「作业」与它的详情都不再存在。
+            AppSection.ASSIGNMENTS, AssignmentDetailRoute ->
+                AppSection.HOMEWORK.takeUnless { aggregate }
+            // 聚合开启后三个来源并入「作业」。
+            AppSection.HOMEWORK, HomeworkDetailRoute,
+            AppSection.PHYVLAB, PhyVlabDetailRoute,
+            AppSection.CITEL, CitelDetailRoute ->
+                AppSection.ASSIGNMENTS.takeIf { aggregate }
+            else -> null
+        } ?: return
+        if (currentRoute == target) return
+        backStack.clear()
+        backStack.add(target)
+    }
+
+    /**
      * 系统返回与顶栏返回共用同一入口。邮箱详情/写信在宽屏留在页内时，
      * 返回应先收起内层状态，而不是直接弹出邮箱一级页。
      */
@@ -160,7 +204,8 @@ internal class ShellNavigator(
         val target = when {
             requested == AppSection.CLASSROOMS -> AppSection.CLASSROOM_OCCUPANCY
             preferences.aggregateAssignments &&
-                requested in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL) -> AppSection.ASSIGNMENTS
+                requested in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL,
+                    AppSection.MANUAL_ASSIGNMENTS) -> AppSection.ASSIGNMENTS
             else -> requested
         }
         if (target == AppSection.PHYVLAB && !preferences.isPhyVlabEnabled) return

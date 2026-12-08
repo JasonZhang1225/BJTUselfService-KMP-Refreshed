@@ -169,6 +169,14 @@ internal fun ShellLayout(ui: ShellUi) {
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    entry<AssignmentDetailRoute> {
+                        ShellDestination(
+                            ui = ui,
+                            route = AssignmentDetailRoute,
+                            expanded = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     entry<ManualAssignmentDetailRoute> {
                         ShellDestination(
                             ui = ui,
@@ -465,6 +473,14 @@ internal fun ShellLayout(ui: ShellUi) {
                         ShellDestination(
                             ui = ui,
                             route = HomeworkDetailRoute,
+                            expanded = false,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    entry<AssignmentDetailRoute> {
+                        ShellDestination(
+                            ui = ui,
+                            route = AssignmentDetailRoute,
                             expanded = false,
                             modifier = Modifier.fillMaxSize(),
                         )

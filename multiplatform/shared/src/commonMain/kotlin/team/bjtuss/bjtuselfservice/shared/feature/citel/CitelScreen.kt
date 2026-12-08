@@ -213,77 +213,80 @@ fun CitelDetailWorkspace(model: CitelModel, fileGateway: FileGateway, onOpen: (S
             CitelDetailLine("截止时间", task.dueTime?.let(::formatDeadlineEpoch) ?: "未提供")
             CitelDetailLine("提交状态", result?.displayStatus ?: state.submission?.status ?: task.submissionStatusText())
         }
-        if (task.programming) {
-            if (result != null) ProgrammingJudgeResult(result, autoRefreshing = testing && !holdNetwork && windowFocused && !state.programmingPollingPaused)
-            else if (accepted) Text("已通过（AC），无需再次提交。", color = MaterialTheme.colorScheme.primary)
+        if (task.programming && (result != null || accepted)) {
+            AssignmentDetailSectionCard(title = "判题结果") {
+                if (result != null) ProgrammingJudgeResult(result, autoRefreshing = testing && !holdNetwork && windowFocused && !state.programmingPollingPaused)
+                else Text("已通过（AC），无需再次提交。", color = MaterialTheme.colorScheme.primary)
+            }
         }
         if (task.programming) {
-            HorizontalDivider()
-            Text("题目全文", style = MaterialTheme.typography.titleMedium)
-            Text(if (cachedProblem == null) "获取后可离线查看题面和测试用例。" else
-                "缓存于 ${citelDateText(cachedProblem.fetchedAt)}，获取全文可更新用例与我的输出。",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button(onClick = { scope.launch { model.fetchProblem() } }, enabled = !holdNetwork && !state.problemBusy && !state.submissionBusy) {
-                    Text(if (state.problemBusy) "正在获取…" else "获取题目全文")
-                }
-                if (headerContent == null) {
-                    TextButton(enabled = markdown != null, onClick = {
-                        clipboard.setText(AnnotatedString(markdown.orEmpty())); exportMessage = "Markdown 已复制"
-                    }) { Text("复制 Markdown") }
-                    OutlinedButton(enabled = markdown != null && fileGateway.isAvailable && !exportBusy, onClick = {
+            AssignmentDetailSectionCard(title = "题目全文") {
+                Text(if (cachedProblem == null) "获取后可离线查看题面和测试用例。" else
+                    "缓存于 ${citelDateText(cachedProblem.fetchedAt)}，获取全文可更新用例与我的输出。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = { scope.launch { model.fetchProblem() } }, enabled = !holdNetwork && !state.problemBusy && !state.submissionBusy) {
+                        Text(if (state.problemBusy) "正在获取…" else "获取题目全文")
+                    }
+                    if (headerContent == null) {
+                        TextButton(enabled = markdown != null, onClick = {
+                            clipboard.setText(AnnotatedString(markdown.orEmpty())); exportMessage = "Markdown 已复制"
+                        }) { Text("复制 Markdown") }
+                        OutlinedButton(enabled = markdown != null && fileGateway.isAvailable && !exportBusy, onClick = {
+                            scope.launch {
+                                exportBusy = true
+                                try {
+                                    val saved = fileGateway.saveFile(FileContent(safeExportFileName("CITEL-${task.id}.md"),
+                                        "text/markdown", markdown.orEmpty().encodeToByteArray()))
+                                    exportMessage = saved.citelExportMessage()
+                                } catch (_: Exception) { exportMessage = "保存失败，请重试。"
+                                } finally { exportBusy = false }
+                            }
+                        }) { Text("保存 Markdown") }
+                    }
+                    OutlinedButton(enabled = cachedProblem != null && directoryGateway.isDirectoryExportAvailable && !exportBusy, onClick = {
                         scope.launch {
                             exportBusy = true
-                            try {
-                                val saved = fileGateway.saveFile(FileContent(safeExportFileName("CITEL-${task.id}.md"),
-                                    "text/markdown", markdown.orEmpty().encodeToByteArray()))
-                                exportMessage = saved.citelExportMessage()
-                            } catch (_: Exception) { exportMessage = "保存失败，请重试。"
+                            try { exportMessage = exportCitelProblem(task, cachedProblem!!, directoryGateway).citelExportMessage()
+                            } catch (_: Exception) { exportMessage = "导出失败，请重试。"
                             } finally { exportBusy = false }
                         }
-                    }) { Text("保存 Markdown") }
+                    }) { Text("导出文件夹") }
                 }
-                OutlinedButton(enabled = cachedProblem != null && directoryGateway.isDirectoryExportAvailable && !exportBusy, onClick = {
-                    scope.launch {
-                        exportBusy = true
-                        try { exportMessage = exportCitelProblem(task, cachedProblem!!, directoryGateway).citelExportMessage()
-                        } catch (_: Exception) { exportMessage = "导出失败，请重试。"
-                        } finally { exportBusy = false }
-                    }
-                }) { Text("导出文件夹") }
+                if (state.problemBusy || exportBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                state.problemMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                exportMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                OutlinedButton(enabled = markdown != null, onClick = { showProblem = !showProblem }) {
+                    Text(if (showProblem && markdown != null) "收起题目" else "点击查看题目")
+                }
+                if (showProblem && markdown != null) SelectionContainer { Text(markdown, style = MaterialTheme.typography.bodyMedium) }
             }
-            if (state.problemBusy || exportBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            state.problemMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            exportMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            OutlinedButton(enabled = markdown != null, onClick = { showProblem = !showProblem }) {
-                Text(if (showProblem && markdown != null) "收起题目" else "点击查看题目")
+        }
+        AssignmentDetailSectionCard(title = "提交与附件") {
+            if (task.programming) {
+                CitelDetailLine("评分", task.grade?.takeIf { it.isNotBlank() } ?: "暂无")
+            } else {
+                task.grade?.let { CitelDetailLine("评分", it) }
             }
-            if (showProblem && markdown != null) SelectionContainer { Text(markdown, style = MaterialTheme.typography.bodyMedium) }
-            HorizontalDivider()
-        }
-        if (task.programming) {
-            CitelDetailLine("评分", task.grade?.takeIf { it.isNotBlank() } ?: "暂无")
-        } else {
-            task.grade?.let { CitelDetailLine("评分", it) }
-        }
-        if (!task.completed) Text(task.deadlineStatus(now))
-        state.submissionMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-        if (state.submissionBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (state.programmingOptions != null && !accepted && !testing) {
-            Button(onClick = { showUpload = true }, enabled = !state.submissionBusy && fileGateway.isAvailable,
-                modifier = Modifier.fillMaxWidth()) { Text("上传代码") }
-        }
-        state.submission?.let { status ->
-            if (status.files.isNotEmpty()) {
-                Text("已提交文件", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                status.files.forEach { file -> Text(file.name, style = MaterialTheme.typography.bodyMedium) }
+            if (!task.completed) Text(task.deadlineStatus(now))
+            state.submissionMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            if (state.submissionBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.programmingOptions != null && !accepted && !testing) {
+                Button(onClick = { showUpload = true }, enabled = !state.submissionBusy && fileGateway.isAvailable,
+                    modifier = Modifier.fillMaxWidth()) { Text("上传代码") }
             }
-            if (status.editable) Button(onClick = { showUpload = true }, enabled = !state.submissionBusy && fileGateway.isAvailable,
-                modifier = Modifier.fillMaxWidth()) { Text(if (status.files.isEmpty()) "上传作业" else "管理提交文件") }
-            else Text("当前作业不允许修改。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            state.submission?.let { status ->
+                if (status.files.isNotEmpty()) {
+                    Text("已提交文件", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    status.files.forEach { file -> Text(file.name, style = MaterialTheme.typography.bodyMedium) }
+                }
+                if (status.editable) Button(onClick = { showUpload = true }, enabled = !state.submissionBusy && fileGateway.isAvailable,
+                    modifier = Modifier.fillMaxWidth()) { Text(if (status.files.isEmpty()) "上传作业" else "管理提交文件") }
+                else Text("当前作业不允许修改。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(onClick = { scope.launch { model.selectTask(task) } }, enabled = !state.submissionBusy) { Text("刷新提交状态") }
+            FilledTonalButton(onClick = { onOpen(task.url) }, enabled = !state.submissionBusy, modifier = Modifier.fillMaxWidth()) { Text("在网页中打开") }
         }
-        OutlinedButton(onClick = { scope.launch { model.selectTask(task) } }, enabled = !state.submissionBusy) { Text("刷新提交状态") }
-        FilledTonalButton(onClick = { onOpen(task.url) }, enabled = !state.submissionBusy, modifier = Modifier.fillMaxWidth()) { Text("在网页中打开") }
     }
     LaunchedEffect(state.submissionRevision) { showUpload = false }
     LaunchedEffect(accepted, testing) { if (accepted || testing) showUpload = false }

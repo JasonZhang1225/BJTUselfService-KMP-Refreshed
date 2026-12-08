@@ -680,8 +680,6 @@ private fun PhyVlabAssignmentDetailContent(
             if (page.description.isNotBlank()) {
                 PhyVlabDetailSection(
                     title = "作业要求",
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 ) {
                     Text(team.bjtuss.bjtuselfservice.shared.util.schoolRichTextToAnnotated(page.descriptionHtml.ifBlank { page.description }), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -689,26 +687,27 @@ private fun PhyVlabAssignmentDetailContent(
             if (page.submittedFiles.isNotEmpty()) {
                 PhyVlabDetailSection(
                     title = if (page.isDraft || page.canFinalize) "已保存文件（草稿，尚未最终提交）" else "已提交文件",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ) {
                     page.submittedFiles.forEach { file ->
                         Text("• " + file.fileName, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
-            if (page.canSubmit) {
+        }
+        AssignmentDetailSectionCard(title = "操作") {
+            val page = detail
+            if (page?.canSubmit == true) {
                 Button(onClick = { showFileEditor = true }, enabled = fileGatewayAvailable && !isSubmitting,
                     modifier = Modifier.fillMaxWidth()) {
                     Text(if (fileGatewayAvailable) "上传作业" else "当前平台未接入文件选择器")
                 }
             }
-            if (page.canFinalize) {
+            if (page?.canFinalize == true) {
                 FilledTonalButton(onClick = { scope.launch { if (onPrepareFinalization()) { confirmFinal = true } } }, enabled = !isSubmitting, modifier = Modifier.fillMaxWidth()) { Text("最终提交") }
             }
-        }
-        FilledTonalButton(onClick = onOpenWeb, modifier = Modifier.fillMaxWidth()) {
-            Text("在网页中打开")
+            FilledTonalButton(onClick = onOpenWeb, modifier = Modifier.fillMaxWidth()) {
+                Text("在网页中打开")
+            }
         }
     }
     LaunchedEffect(submissionRevision) { showFileEditor = false }
@@ -786,8 +785,6 @@ private fun PhyVlabTimeDetailSection(
     PhyVlabDetailSection(
         modifier = modifier,
         title = "时间",
-        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         openedAt?.let { PhyVlabDetailLine("开放", it) }
         dueAt?.let {
@@ -835,8 +832,6 @@ private fun PhyVlabSubmissionDetailSection(
     PhyVlabDetailSection(
         modifier = modifier,
         title = "提交与批改",
-        containerColor = MaterialTheme.colorScheme.nestedSurface,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         PhyVlabDetailLine("提交状态", phyVlabSubmissionStatusLabel(page))
         page.gradingStatus?.let { PhyVlabDetailLine("批改状态", it) }
@@ -851,13 +846,13 @@ private fun PhyVlabSubmissionDetailSection(
 private fun PhyVlabDetailSection(
     modifier: Modifier = Modifier,
     title: String,
-    containerColor: Color,
-    contentColor: Color,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // 统一四类作业详情的分段白卡：不再用彩色容器区分区块层级。
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = containerColor,
+        color = MaterialTheme.colorScheme.contentCard,
         contentColor = contentColor,
         shape = RoundedCornerShape(16.dp),
     ) {
@@ -865,7 +860,8 @@ private fun PhyVlabDetailSection(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 content()
             },
         )

@@ -158,6 +158,8 @@ internal class AccountRefresher(
                 AppSection.REPORT_CARD_DOWNLOAD,
                 AppSection.SETTINGS,
                 AppSection.CHANGELOG,
+                // 手动作业只存在本机，没有可刷新的学校端点。
+                AppSection.MANUAL_ASSIGNMENTS,
                 AppSection.MORE,
                 -> Unit
             }

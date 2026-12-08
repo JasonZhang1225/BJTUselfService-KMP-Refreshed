@@ -71,7 +71,12 @@ fun AuthenticatedAppShell(
     val navigator = rememberShellNavigator(
         platform, scope, forcedRouteId, onOpenNativeRoute, onSelectNativeTab, onCloseNativeRoute,
         nativeNavigationEnabled, nativeTabBarEnabled, windowClass,
+        aggregateAssignments = preferences.aggregateAssignments,
     )
+    // 聚合开关切换后，当前页可能已不存在（作业 ↔ 课程平台/手动作业），就地归位。
+    LaunchedEffect(navigator, preferences.aggregateAssignments) {
+        navigator.realignAfterAggregateChange(preferences.aggregateAssignments)
+    }
     val refresher = remember(session) { ShellRefresher(session) }
     val compactBottomNavSections = remember(preferences) { bottomNavSections(preferences) }
     val systemBottomInset = WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding()
@@ -135,7 +140,8 @@ fun AuthenticatedAppShell(
     }
     // 作业详情页（含聚合页跳到的物理在线/CITEL 详情）返回时保留搜索；离开作业相关页才关闭。
     val assignmentSearchRoutes = remember {
-        setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, HomeworkDetailRoute, ManualAssignmentDetailRoute, PhyVlabDetailRoute, CitelDetailRoute)
+        setOf(AppSection.ASSIGNMENTS, AssignmentDetailRoute, AppSection.HOMEWORK, HomeworkDetailRoute,
+            ManualAssignmentDetailRoute, PhyVlabDetailRoute, CitelDetailRoute)
     }
     LaunchedEffect(navigator.currentRoute) {
         if (navigator.currentRoute !in assignmentSearchRoutes) view.assignmentSearch.close()

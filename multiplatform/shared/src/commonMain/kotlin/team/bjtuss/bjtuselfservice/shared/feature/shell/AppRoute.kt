@@ -205,6 +205,8 @@ internal enum class AppSection(
     PHYVLAB("物理在线", "物理在线（仅能在校园网下访问）"),
     PHYSICS_LAB("物理实验同步"),
     CITEL("CITEL 作业"),
+    /** 关闭作业聚合后手动作业的独立入口；开启聚合时手动作业归在「作业」内，本入口隐藏。 */
+    MANUAL_ASSIGNMENTS("手动作业"),
     CALENDAR("校历下载"),
     REPORT_CARD_DOWNLOAD("成绩单下载"),
     SETTINGS("设置"),
@@ -229,6 +231,8 @@ internal fun bottomNavigationCandidates(showPhyVlab: Boolean, showPhysicsLab: Bo
             (showPhysicsLab || it != AppSection.PHYSICS_LAB) &&
             (showCitel || it != AppSection.CITEL) &&
             (aggregate || it != AppSection.ASSIGNMENTS) &&
+            // 手动作业只在关闭聚合时单独成页；开启时它在「作业」里，不再重复入口。
+            (!aggregate || it != AppSection.MANUAL_ASSIGNMENTS) &&
             (!aggregate || it !in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL))
     }
 
@@ -266,6 +270,13 @@ const val CLASSROOM_OCCUPANCY_DETAIL_ROUTE_ID = "CLASSROOM_OCCUPANCY_DETAIL"
 /** 作业详情的二级路由：独立于一级 section，仿教室详情。 */
 internal data object HomeworkDetailRoute : AppRoute
 const val HOMEWORK_DETAIL_ROUTE_ID = "HOMEWORK_DETAIL"
+
+/**
+ * 聚合模式下的作业详情二级路由：归属「作业」，只用于无法页面内分栏的紧凑原生壳（iPhone）。
+ * 可拉伸窗口一律走「作业」页内的选中状态，不推这条路由。
+ */
+internal data object AssignmentDetailRoute : AppRoute
+const val ASSIGNMENT_DETAIL_ROUTE_ID = "ASSIGNMENT_DETAIL"
 
 @kotlinx.serialization.Serializable
 internal data object ManualAssignmentDetailRoute : AppRoute
@@ -332,6 +343,8 @@ internal fun String.toAppRoute(): AppRoute? =
         ManualAssignmentDetailRoute
     } else if (this == HOMEWORK_DETAIL_ROUTE_ID) {
         HomeworkDetailRoute
+    } else if (this == ASSIGNMENT_DETAIL_ROUTE_ID) {
+        AssignmentDetailRoute
     } else if (this == EXAM_DETAIL_ROUTE_ID) {
         ExamDetailRoute
     } else if (this == PHYVLAB_DETAIL_ROUTE_ID) {
@@ -408,14 +421,21 @@ internal fun shouldOpenNativeSectionRoute(
     return route !in tabSections
 }
 
-internal fun HomeChangeDomain.toAppSection(): AppSection = when (this) {
+/**
+ * 首页「更新记录」按领域跳转的一级入口。
+ *
+ * 聚合开启时学校作业/物理在线/CITEL 都归「作业」，手动作业也在「作业」内；
+ * 关闭聚合时各自回原入口，手动作业回到它独立的「手动作业」页。
+ */
+internal fun HomeChangeDomain.toAppSection(aggregateAssignments: Boolean = true): AppSection = when (this) {
     HomeChangeDomain.GRADES -> AppSection.GRADES
     HomeChangeDomain.COURSES -> AppSection.SCHEDULE
     HomeChangeDomain.EXAMS -> AppSection.EXAMS
-    HomeChangeDomain.HOMEWORK -> AppSection.HOMEWORK
-    HomeChangeDomain.MANUAL_ASSIGNMENT -> AppSection.ASSIGNMENTS
-    HomeChangeDomain.PHYVLAB -> AppSection.PHYVLAB
-    HomeChangeDomain.CITEL -> AppSection.CITEL
+    HomeChangeDomain.HOMEWORK -> if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.HOMEWORK
+    HomeChangeDomain.MANUAL_ASSIGNMENT ->
+        if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.MANUAL_ASSIGNMENTS
+    HomeChangeDomain.PHYVLAB -> if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.PHYVLAB
+    HomeChangeDomain.CITEL -> if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.CITEL
     HomeChangeDomain.PHYSICS_LAB -> AppSection.PHYSICS_LAB
     HomeChangeDomain.PHYSICS_DEMO -> AppSection.MORE
 }

@@ -85,6 +85,10 @@ fun AggregatedAssignment.completionKey(): AssignmentCompletionKey? = when (sourc
     AssignmentSource.MANUAL -> manual?.completionKey()
 }
 
+/** 手动作业单独成页 / 首页提醒跳转时复用的聚合作业包装，key 与聚合列表一致。 */
+fun ManualAssignment.asAggregatedAssignment(): AggregatedAssignment =
+    AggregatedAssignment(AssignmentSource.MANUAL, "manual:$id", courseId, courseName, dueEpoch, completed, manual = this)
+
 /** 学校已提交的条目没有本地忽略操作；手动作业的完成与忽略独立。 */
 internal val AggregatedAssignment.schoolSubmitted: Boolean get() = source != AssignmentSource.MANUAL && submitted
 

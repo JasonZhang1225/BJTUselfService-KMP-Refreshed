@@ -47,6 +47,8 @@ internal fun ManualAssignmentDetailWorkspace(
     loadFailed: Boolean = false,
     /** 宽屏由外层 AssignmentDetailPane 顶栏统一渲染「忽略这项作业」，正文区不再重复出现。 */
     showIgnoreInBody: Boolean = true,
+    /** 窄屏二级页把 Markdown/忽略操作栏作为滚动内容首项，与左右分栏共用同一套导出入口。 */
+    headerContent: (@Composable () -> Unit)? = null,
     extraActions: (@Composable () -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
@@ -83,6 +85,7 @@ internal fun ManualAssignmentDetailWorkspace(
             }
             return@TopScrollLazyColumn
         }
+        headerContent?.let { header -> item("header") { header() } }
         item("summary") {
             AssignmentDetailHeroCard(
                 courseLabel = item.courseName.ifBlank { "未指定课程" },
@@ -93,9 +96,16 @@ internal fun ManualAssignmentDetailWorkspace(
                 deadlineLabel = formatManualAssignmentDeadline(item.dueEpoch),
             )
         }
+        item("info") {
+            AssignmentDetailSectionCard(title = "作业信息") {
+                Text("课程 · ${item.courseName.ifBlank { "未指定课程" }}", style = MaterialTheme.typography.bodyLarge)
+                Text("截止时间 · ${formatManualAssignmentDeadline(item.dueEpoch)}", style = MaterialTheme.typography.bodyLarge)
+                Text("完成状态 · ${item.statusLabel}", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
         item("content") {
-            // 与物理在线「作业要求」同层级：宽屏右栏内嵌次级卡面，紧凑独立页为明亮 contentCard。
-            AssignmentDetailSectionCard(title = "作业内容", selectable = true, nestedInPane = expanded) {
+            // 与物理在线「作业要求」同层级：统一明亮 contentCard 分组卡。
+            AssignmentDetailSectionCard(title = "作业内容", selectable = true) {
                 Text(
                     item.project.ifBlank { "未填写内容。" },
                     style = MaterialTheme.typography.bodyLarge,
@@ -103,64 +113,65 @@ internal fun ManualAssignmentDetailWorkspace(
             }
         }
         item("actions") {
-            // 对齐课程平台 / 物理在线底部直出操作按钮，不再多套「操作」「编辑」两层嵌套空盒。
-            AssignmentDetailActionBar(
-                primary = {
-                    AssignmentDetailPrimaryButton(
-                        label = if (saving) "正在保存…" else if (item.completed) "取消完成" else "标记完成",
-                        enabled = !saving && model != null,
-                        onClick = {
-                            val target = model ?: return@AssignmentDetailPrimaryButton
-                            saving = true
-                            feedback = null
-                            scope.launch {
-                                try {
-                                    feedback = when (target.setCompleted(item, !item.completed)) {
-                                        ManualAssignmentWrite.Applied -> null
-                                        ManualAssignmentWrite.NoticeFailed -> "状态已保存，首页更新记录未能保存。"
-                                        ManualAssignmentWrite.Stale -> "这项作业已更新，请查看当前状态后重试。"
-                                        else -> "无法保存完成状态，请重试。"
+            AssignmentDetailSectionCard(title = "操作") {
+                AssignmentDetailActionBar(
+                    primary = {
+                        AssignmentDetailPrimaryButton(
+                            label = if (saving) "正在保存…" else if (item.completed) "取消完成" else "标记完成",
+                            enabled = !saving && model != null,
+                            onClick = {
+                                val target = model ?: return@AssignmentDetailPrimaryButton
+                                saving = true
+                                feedback = null
+                                scope.launch {
+                                    try {
+                                        feedback = when (target.setCompleted(item, !item.completed)) {
+                                            ManualAssignmentWrite.Applied -> null
+                                            ManualAssignmentWrite.NoticeFailed -> "状态已保存，首页更新记录未能保存。"
+                                            ManualAssignmentWrite.Stale -> "这项作业已更新，请查看当前状态后重试。"
+                                            else -> "无法保存完成状态，请重试。"
+                                        }
+                                    } finally {
+                                        saving = false
                                     }
-                                } finally {
-                                    saving = false
                                 }
+                            },
+                        )
+                    },
+                    secondary = buildList {
+                        if (actions != null) {
+                            add {
+                                AssignmentDetailOutlinedButton(
+                                    label = "编辑",
+                                    enabled = !saving,
+                                    onClick = { actions.edit(item) },
+                                )
                             }
-                        },
-                    )
-                },
-                secondary = buildList {
-                    if (actions != null) {
-                        add {
-                            AssignmentDetailOutlinedButton(
-                                label = "编辑",
+                        }
+                        if (showIgnoreInBody) {
+                            add {
+                                AssignmentIgnoreDetailButton(item.completionKey(), undoTitle = item.title)
+                            }
+                        }
+                    },
+                    destructive = if (actions != null) {
+                        {
+                            AssignmentDetailDestructiveButton(
+                                label = "删除这项作业",
+                                confirmTitle = "删除这项作业？",
+                                confirmMessage = "删除后无法恢复，首页提醒和列表里的这项作业都会消失。",
                                 enabled = !saving,
-                                onClick = { actions.edit(item) },
+                                onConfirm = { actions.delete(item) },
                             )
                         }
-                    }
-                    if (showIgnoreInBody) {
-                        add {
-                            AssignmentIgnoreDetailButton(item.completionKey(), undoTitle = item.title)
-                        }
-                    }
-                },
-                destructive = if (actions != null) {
-                    {
-                        AssignmentDetailDestructiveButton(
-                            label = "删除这项作业",
-                            confirmTitle = "删除这项作业？",
-                            confirmMessage = "删除后无法恢复，首页提醒和列表里的这项作业都会消失。",
-                            enabled = !saving,
-                            onConfirm = { actions.delete(item) },
-                        )
-                    }
-                } else {
-                    null
-                },
-            )
-            AssignmentCompletionFeedback()
-            feedback?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        null
+                    },
+                )
+                AssignmentCompletionFeedback()
+                feedback?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
         if (extraActions != null) item("export") { extraActions() }

@@ -19,6 +19,7 @@
 > - **验证**：`:shared:desktopTest` 1867 项 7 失败（6 项已知 Windows 环境项 + `IndependentAssignmentScrollToTopTest` 在干净基线同样失败）；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleRelease` 通过；Mac 上 `:shared:compileKotlinIosArm64` + `:shared:compileKotlinIosSimulatorArm64` + `:shared:iosSimulatorArm64Test` 通过，`xcodebuild` Release 构建 `BUILD SUCCEEDED`。APK 已 `adb install -r` 到小米平板 `25091RP04C`（原版本同签名，登录与缓存保留），启动后停留首页、无崩溃。
 > - **三个工作树已合入**（cherry-pick，逐条落在本分支）：`t3/md3-expressive-ui-polish`（`c099f3b5`：登录页 Expressive 图形标识 + 色卡接入、非 iOS 选单 20.dp 圆角、移除 1.8.6 启动弹窗）、`t3/perf-home-refresh-smoothness`（`9b801613`：首页缓存展示与刷新体验）、`t3/fix-narrow-calendar-scrolling`（`65768d41`：桌面窄屏课表切周复用宽屏触摸板逻辑）。三条分支的 `memory.md` 改动未合入，状态统一在本文件收束。
 > - **文档收束**：新增 [`docs/releases/v2.0.4-KMP.md`](docs/releases/v2.0.4-KMP.md) 并重新生成 `BundledChangelog.kt`；看板 [`docs/plans/2.0.4-pending.md`](docs/plans/2.0.4-pending.md) 只留 Wave 6 播放器验证。`DESIGN.md` / `AGENTS.md` 本轮**未被代理改动**。
+> - **作业模块路由与宽窄自适应（2026-12-08，分支 `t3/assignment-routing-layout-and-visibility`，未提交）**：聚合开启时首页/列表点作业统一收敛到「作业」页内选中（`AuthenticatedSession.assignmentNavigation`）；宽屏分栏、可拉伸紧凑窗口页内详情（返回先回列表）、iPhone/Android 宿主 push 新增 `AssignmentDetailRoute`（归属「作业」）。关闭聚合时「应用」内新增独立「手动作业」入口（`MANUAL_ASSIGNMENTS`），课程平台页不再混入手动作业与「添加作业」。宽屏右栏去掉 `ExpressiveDetailPane` 大白卡，改 pageCanvas + 分段 `contentCard`，并修掉顶栏净空二次消费造成的大空白。详见「进行中」。
 
 > ## 待解决（唯一）
 >
@@ -38,6 +39,15 @@
 > - **登录与更新**（`c099f3b5`）：登录页 Expressive 图形标识接入色卡、非 iOS 选单统一 20.dp 圆角、删除 1.8.6 启动版本说明弹窗（历史 ack 字段保留，schema 不变）。
 
 ## 进行中 / 待处理
+
+- **作业模块路由与宽窄自适应重构（2026-12-08，分支 `t3/assignment-routing-layout-and-visibility`，未提交）**：按用户确认的 5 个决策点实施。
+  1. 路由：聚合开启时 `HomeworkDetailRoute` / `PhyVlabDetailRoute` / `CitelDetailRoute` / `ManualAssignmentDetailRoute` 的 `sectionFor` 全部归 `ASSIGNMENTS`；新增 `AssignmentDetailRoute`（`ASSIGNMENT_DETAIL`，仅 iPhone 玻璃壳与宿主 push 页使用）；首页点任意来源作业 = 选来源模型 + 写 `assignmentNavigation.selectedKey` + 切「作业」。
+  2. 状态：`AssignmentNavigationState`（selectedKey + 一次性原生 push 请求）挂在 `AuthenticatedSession`；宽屏 `selectedKey == null` 时右栏只预览首项（`onPreview` 不写状态），点击后缩窄锁定详情。
+  3. 手动作业：新增 `AppSection.MANUAL_ASSIGNMENTS` 与 `ManualAssignmentsWorkspace`（复用聚合作业的受控列表/详情）；关闭聚合时只在「应用」出现，课程平台页移除手动作业与「添加作业」；首页手动作业按开关分别跳「作业」/「手动作业」。
+  4. UI：宽屏右栏去 `ExpressiveDetailPane`，`AssignmentDetailPane` 直接落 pageCanvas，顶部 24.dp 紧凑操作栏 + Hero / 作业信息 / 作业要求分段 `contentCard`；右栏对子工作区提供 `LocalTopBarClearance = 0.dp`，修掉「忽略这项作业」下方大空白；CITEL / 物理在线 / 手动详情同步改为分段白卡。
+  5. 交互：可拉伸紧凑窗口（桌面 / iPad / Android）页内详情，`NavigationBackHandler` 清空选中回列表；窄屏 → 宽屏原地展开分栏。
+  - **验证**：`:shared:desktopTest` **1898 项 7 失败 1 跳过**（仍是已知 Windows 环境 6 项 + `IndependentAssignmentScrollToTopTest` 基线，无新增）；`:shared:compileKotlinDesktop`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:compileDebugKotlin`、`:androidApp:assembleDebug` 通过。新增 `AssignmentRoutingTest`（sectionFor / 首页领域映射 / 手动作业入口可见性 / realign / 一次性 push）与 `AssignmentDetailPaneRenderTest`（宽屏右栏首卡 top ≤ 160 防净空二次消费）。截图：`.artifacts/assignments/wide-detail-pane.png`、`wide-manual-detail-pane.png`。
+  - **未验证**：iOS 编译与模拟器/真机目视（Windows 主机无 Xcode / Mac）；`DESIGN.md` 未改（用户明确目视验收后再统一同步）。
 
 - **首页手动作业点按进详情（2026-12-07，分支 `t3/manual-assignment-detail-navigation`，本地提交 `fccda1b7`，未推送）**：修「首页下方日程/48 小时截止提醒里点手动作业只到作业一级页」。
   1. 日程：`homeDayEntries` 的 `openManual` 从无参改为 `(ManualAssignment) -> Unit`，日程行把具体 item 带回去；`HomeWorkspace` 暴露同签名回调。
