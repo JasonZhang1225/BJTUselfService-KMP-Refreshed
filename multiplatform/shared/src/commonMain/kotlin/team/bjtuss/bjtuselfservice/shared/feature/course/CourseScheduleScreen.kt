@@ -1145,7 +1145,7 @@ internal val CourseControlBarHeight = 44.dp
  * - 左：连接式周次切换（中格仍是打开课表/周次选择的入口；在本周时副标题写「本周」，
  *   不在本周时右侧出现「本周」轻徽标，一点回本周）；
  * - 右：课表类型（本学期 / 选课，配 ⇄ 图标）+「前往日期」胶囊；
- * - 窄屏（可用 < 340.dp）时动作另起一行紧凑排布，不挤掉周次标签。
+ * - 窄屏（可用 < 340.dp）或大字号（≥ 1.3×）时动作另起一行紧凑排布，不挤掉周次标签。
  * 功能与读屏语义不变：周次切换、回本周、选课课表、前往日期、导出仍在原入口。
  */
 @Composable
@@ -1164,14 +1164,16 @@ private fun CourseControlBar(
     val onCurrentWeek = state.currentWeek > 0 &&
         state.selectedWeek == state.currentWeek &&
         state.selectedNonTeachingWeekStart == null
-    val subtitle = listOfNotNull(weekRange, "本周".takeIf { onCurrentWeek }).joinToString(" · ")
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val stacked = maxWidth < 340.dp
+        // 窄屏或大字号（≥1.3×）时动作另起一行，让周次胶囊拿到整行宽度；
+        // 否则 393dp 手机在 1.5× 字号下中央格只剩几十 dp，任何字号都放不下「第 X 周 本周」。
+        val stacked = maxWidth < 340.dp ||
+            androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
         if (stacked) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CourseWeekNavigationGroup(
                     weekLabel = weekLabel,
-                    subtitle = subtitle.takeIf { it.isNotEmpty() },
+                    subtitle = weekRange,
                     canPrevious = canPrevious,
                     canNext = canNext,
                     onPrevious = onPrevious,
@@ -1179,6 +1181,7 @@ private fun CourseControlBar(
                     onOpenPicker = onOpenPicker,
                     modifier = Modifier.fillMaxWidth(),
                     dense = true,
+                    onCurrentWeek = onCurrentWeek,
                     onBackToCurrentWeek = onBackToCurrentWeek,
                 )
                 Row(
@@ -1198,7 +1201,7 @@ private fun CourseControlBar(
             ) {
                 CourseWeekNavigationGroup(
                     weekLabel = weekLabel,
-                    subtitle = subtitle.takeIf { it.isNotEmpty() },
+                    subtitle = weekRange,
                     canPrevious = canPrevious,
                     canNext = canNext,
                     onPrevious = onPrevious,
@@ -1206,6 +1209,7 @@ private fun CourseControlBar(
                     onOpenPicker = onOpenPicker,
                     modifier = Modifier.weight(1f),
                     dense = true,
+                    onCurrentWeek = onCurrentWeek,
                     onBackToCurrentWeek = onBackToCurrentWeek,
                 )
                 ScheduleTypeSwitch(state.scheduleType, onOpenPicker)
@@ -1264,6 +1268,8 @@ internal fun CourseWeekNavigationGroup(
      * 不再在它上面另放一条大号课表横幅（真机上因此叠出了两个「第 12 周」）。
      */
     dense: Boolean = false,
+    /** 当前选中的就是本周：紧凑态显示「第 X 周 本周」，完整态副文案后缀「· 本周」。 */
+    onCurrentWeek: Boolean = false,
     /**
      * 一键回到当前教学周；不在本周时中央格右侧出现「本周」轻徽标，已在本周时传 null。
      */
@@ -1271,6 +1277,11 @@ internal fun CourseWeekNavigationGroup(
 ) {
     val motion = rememberContentMotion()
     val colors = MaterialTheme.colorScheme
+    // 读屏始终播报完整信息（周次 + 日期区间 + 本周状态），不受视觉降档影响。
+    val fullAccessibilitySubtitle = listOfNotNull(
+        subtitle,
+        "本周".takeIf { onCurrentWeek },
+    ).joinToString(" · ").takeIf { it.isNotEmpty() }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val spread = motion.neighborRetreat.takeIf {
             maxWidth >= 280.dp && LocalDensity.current.fontScale < 1.3f
@@ -1296,52 +1307,18 @@ internal fun CourseWeekNavigationGroup(
                 index = 1, lastIndex = 2, motion = motion, interaction = sources[1],
                 spread = spread, pressedIndex = pressedIndex, enabled = true,
                 container = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
-                description = listOfNotNull(weekLabel, subtitle, "点按选择课表类型与周次").joinToString("，"),
+                description = listOfNotNull(weekLabel, fullAccessibilitySubtitle, "点按选择课表类型与周次")
+                    .joinToString("，"),
                 onClick = onOpenPicker, modifier = Modifier.weight(1f).fillMaxHeight(),
             ) {
                 if (dense) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    ) {
-                        Text(
-                            weekLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                        subtitle?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        if (onBackToCurrentWeek != null) {
-                            Text(
-                                "本周",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onPrimaryContainer,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .background(colors.onPrimaryContainer.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                                    .clickable(
-                                        role = Role.Button,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = onBackToCurrentWeek,
-                                    )
-                                    .semantics { contentDescription = "回到本周" }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
+                    // 真实宽度实测降档：宽屏保留日期区间，窄屏省日期干净显示「第 X 周 本周」，绝不省略成「…」。
+                    WeekNavDenseCenterContent(
+                        weekLabel = weekLabel,
+                        fullSubtitle = subtitle,
+                        onCurrentWeek = onCurrentWeek,
+                        onBackToCurrentWeek = onBackToCurrentWeek,
+                    )
                 } else {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1355,7 +1332,7 @@ internal fun CourseWeekNavigationGroup(
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
                         )
-                        subtitle?.let {
+                        fullAccessibilitySubtitle?.let {
                             Text(
                                 it,
                                 style = MaterialTheme.typography.bodySmall,

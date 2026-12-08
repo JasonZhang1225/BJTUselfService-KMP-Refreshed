@@ -6,6 +6,7 @@
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
+> - 课表周次胶囊自适应排版在分支 `t3/adaptive-timetable-week-capsule` 进行中（未提交）：按实测宽度在完整/紧凑/微调档间切换，窄屏省略日期但保留「本周」，大字号（≥1.3×）控制栏改两行。
 
 ## 本轮验证
 
@@ -15,6 +16,7 @@
 
 ## 进行中
 
+- 课表顶部周次胶囊自适应排版（分支 `t3/adaptive-timetable-week-capsule`，未提交）：新增 `feature/course/CourseWeekCapsuleAdaptive.kt`，用 `BoxWithConstraints` + `rememberTextMeasurer` 实测宽度选档——完整态保留日期区间；紧凑态省日期（本周显示「第 X 周 本周」）；微调态字号 -1~2sp 并收紧内边距，极窄格按 0.5sp 继续缩到主 11sp/副 8sp。`CourseControlBar` 在 `fontScale ≥ 1.3` 时改两行，避免大字号挤压。`CourseWeekCapsuleRenderTest` 覆盖各宽度、本周/非本周、第 13/20 周、跨月 12/28–1/3 与 1.5× 字号；渲染图在 `.artifacts/course-capsule/rendered/`。Windows 上相关测试与 Android/Windows/桌面编译通过；iOS/macOS 待 CI，模拟器尚未目视。
 - 五个分支已纳入开发主线。桌面标题栏与播放器全屏在 `ShellLayout` 合并，保留宽屏作业详情路由。iOS 课程圆环保留分支的泛型图标修复及课前递减、课中递增语义。
 - `a40893e0` 已推送；远端仅 `main` 与 `feat/2.0.4-dev`。[KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48039556806) 的 Android APK、Windows MSI、macOS DMG 已通过，iOS 在 `:shared:compileKotlinIosArm64` 失败。`DesktopWindowChrome.kt:68` 在 commonMain 调用 JVM 的 `System.currentTimeMillis()`，`PlaybackGestureSystem.ios.kt:47` 的 `outputVolume` 未被当前 Kotlin/Native 绑定解析。更早的 iOS 失败另有 runner 下载连通性、已修的 `putIfAbsent` 编译问题、Release 链接堆耗尽以及未定位根因的 120 分钟超时。正式发布日期和下载直链待确定。
 - iOS 编译修复纳入 `feat/2.0.4-dev`。标题栏双击用跨平台单调时钟保留 500 ms 窗口，iOS 播放器补导入 `platform.AVFAudio.outputVolume`。用 Kotlin/Native 2.4.10 的 `konanc -produce library -Xmetadata-klib` 验证音量 API 在 `ios_arm64` 与 `ios_simulator_arm64` 均可解析。Windows 本机的 `:shared:desktopTest` 定向 21 项、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过。Mac SSH 超时，完整 Xcode 构建、IPA 链接、iOS 真机音量手势仍待验证。此前安全检查在同两处 iOS 编译错误及已知矮窗回顶测试上失败。
