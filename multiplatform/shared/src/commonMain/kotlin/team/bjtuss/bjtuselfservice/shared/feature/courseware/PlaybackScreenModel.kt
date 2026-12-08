@@ -232,6 +232,19 @@ class PlaybackScreenModel(
         positions?.save(lessonKey, millis)
     }
 
+    /** 读取本机保存的长按倍速档位（1.5× / 2× / 3×），默认 2×。 */
+    fun loadBoostRate(): Float {
+        val raw = positions?.setting(PLAYBACK_BOOST_RATE_SETTING_KEY)?.toFloatOrNull()
+        return raw?.takeIf { it in team.bjtuss.bjtuselfservice.shared.feature.courseware.player.playbackBoostRates }
+            ?: team.bjtuss.bjtuselfservice.shared.feature.courseware.player.DEFAULT_PLAYBACK_BOOST_RATE
+    }
+
+    /** 保存用户在播放器“更多”菜单里选择的长按倍速档位。 */
+    fun saveBoostRate(rate: Float) {
+        if (rate !in team.bjtuss.bjtuselfservice.shared.feature.courseware.player.playbackBoostRates) return
+        positions?.saveSetting(PLAYBACK_BOOST_RATE_SETTING_KEY, rate.toString())
+    }
+
     fun close() {
         scope.cancel()
     }

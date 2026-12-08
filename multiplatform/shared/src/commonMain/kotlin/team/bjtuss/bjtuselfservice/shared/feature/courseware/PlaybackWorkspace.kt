@@ -50,6 +50,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -508,34 +509,53 @@ private fun PlaybackStreamChooser(
     var compositeQuality by remember { mutableStateOf(PlaybackCompositeQuality.HIGH) }
     var enqueuedFeedback by remember(detail.lesson.stableKey) { mutableStateOf(false) }
     var enqueueing by remember { mutableStateOf(false) }
-    var selectedKinds by remember(detail.lesson.stableKey) { mutableStateOf(detail.defaultKinds.toSet()) }
+    var selectedKinds by remember(detail.lesson.stableKey) { mutableStateOf(detail.defaultKinds.take(2).toSet()) }
     var browserFeedback by remember(detail.lesson.stableKey) { mutableStateOf<String?>(null) }
+    var limitNotice by remember(detail.lesson.stableKey) { mutableStateOf(false) }
+    val downloadAvailable = playbackRecordingDownloadAvailable
+    // 移动端仅支持在线播放（最多并排 2 路），选满 2 路后禁止继续勾选第 3 路；桌面端允许全选下载。
+    val maxSelectableStreams = if (downloadAvailable) null else MAX_IN_APP_PLAYBACK_STREAMS
     val selected = detail.streams.filter { it.kind in selectedKinds }
-    val toPlay = selected.take(2)
+    val toPlay = selected.take(MAX_IN_APP_PLAYBACK_STREAMS)
     val canComposite = model.taskManager.canComposite
     val willComposite = selected.size == 2 && canComposite && compositeEnabled
 
-    val downloadAvailable = playbackRecordingDownloadAvailable
     Text("选择画面", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     Text(
         if (downloadAvailable) {
             "预览取自第 10 分钟左右。可多选：选两路时与网页一样并排同步播放，下载时每一路单独保存。"
         } else {
-            "预览取自第 10 分钟左右。可多选：选两路时与网页一样并排同步播放。本端仅支持在线播放，录像下载请使用 Windows 或 Mac。"
+            "预览取自第 10 分钟左右。最多同时选择 2 路并排同步播放。本端仅支持在线播放，录像下载请使用 Windows 或 Mac。"
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         detail.streams.forEach { stream ->
+            val isSelected = stream.kind in selectedKinds
+            val blockedByLimit = !isSelected && maxSelectableStreams != null && selectedKinds.size >= maxSelectableStreams
             PlaybackStreamCard(
                 stream = stream,
-                selected = stream.kind in selectedKinds,
+                selected = isSelected,
+                blockedByLimit = blockedByLimit,
                 onToggle = {
-                    selectedKinds = if (stream.kind in selectedKinds) selectedKinds - stream.kind else selectedKinds + stream.kind
+                    val next = togglePlaybackStreamSelection(selectedKinds, stream.kind, maxSelectableStreams)
+                    if (next == selectedKinds && !isSelected) {
+                        limitNotice = true
+                    } else {
+                        selectedKinds = next
+                        limitNotice = false
+                    }
                 },
             )
         }
+    }
+    if (limitNotice && maxSelectableStreams != null) {
+        Text(
+            "最多同时选择 $maxSelectableStreams 路画面，请先取消一路已选画面再切换。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -662,14 +682,21 @@ private fun PlaybackStreamChooser(
 }
 
 @Composable
-private fun PlaybackStreamCard(stream: PlaybackStream, selected: Boolean, onToggle: () -> Unit) {
+private fun PlaybackStreamCard(
+    stream: PlaybackStream,
+    selected: Boolean,
+    blockedByLimit: Boolean = false,
+    onToggle: () -> Unit,
+) {
     val shape = RoundedCornerShape(14.dp)
     Surface(
         shape = shape,
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (LocalExpressiveDetailPane.current) MaterialTheme.colorScheme.nestedSurface else MaterialTheme.colorScheme.contentCard,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier = Modifier.widthIn(min = 180.dp, max = 260.dp),
+        modifier = Modifier
+            .widthIn(min = 180.dp, max = 260.dp)
+            .alpha(if (blockedByLimit) 0.56f else 1f),
     ) {
         Column {
             // 预览在原生视图里会吞掉点击，上面盖一层透明点击区。
@@ -681,7 +708,11 @@ private fun PlaybackStreamCard(stream: PlaybackStream, selected: Boolean, onTogg
                         .expressiveToggle(selected, shape, Role.Checkbox) { onToggle() }
                         .semantics {
                             this.selected = selected
-                            contentDescription = "${stream.kind.label}，${if (selected) "已选" else "未选"}"
+                            contentDescription = when {
+                                selected -> "${stream.kind.label}，已选"
+                                blockedByLimit -> "${stream.kind.label}，最多选 2 路"
+                                else -> "${stream.kind.label}，未选"
+                            }
                         },
                 )
             }
@@ -694,10 +725,31 @@ private fun PlaybackStreamCard(stream: PlaybackStream, selected: Boolean, onTogg
                     Text(stream.kind.label, fontWeight = FontWeight.SemiBold)
                     Text(stream.kind.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(if (selected) "✓ 已选" else "选择", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        selected -> "✓ 已选"
+                        blockedByLimit -> "最多 2 路"
+                        else -> "选择"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
+}
+
+internal const val MAX_IN_APP_PLAYBACK_STREAMS = 2
+
+/** 画面路数勾选规则：已选再点取消；设置了 [maxSelectable]（如移动端 2 路）时，选满后禁止再勾选新路。 */
+internal fun togglePlaybackStreamSelection(
+    selected: Set<PlaybackStreamKind>,
+    target: PlaybackStreamKind,
+    maxSelectable: Int?,
+): Set<PlaybackStreamKind> = when {
+    target in selected -> selected - target
+    maxSelectable != null && selected.size >= maxSelectable -> selected
+    else -> selected + target
 }
 
 @Composable

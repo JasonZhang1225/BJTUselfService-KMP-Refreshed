@@ -114,20 +114,24 @@ internal fun ShellLayout(ui: ShellUi) {
     } else if (navigator.windowClass == WindowClass.Expanded) {
         val reduceMotion = LocalReduceMotion.current
         var sidebarExpanded by rememberSaveable { mutableStateOf(true) }
+        // 播放页全屏时连 App 侧栏一起隐藏，让画面真正铺满整窗；退出全屏或离开播放页恢复。
+        val playerImmersive = ui.view.playbackFullscreen.value
         // 照抄 FlClash `app_manager.dart:AppSidebarContainer` + `home.dart:_HomeShell`：
         // 整窗 Row 四边贴齐窗口（`Modifier.fillMaxSize()`，不再有 18.dp 外框与大间距），
         // 侧栏是通高导航轨（上/下/左贴边，右缘 0.5.dp 分隔线），系统安全区只由内部消费一次。
         Row(modifier = Modifier.fillMaxSize()) {
-            AppSidebar(
-                profile = profile,
-                section = section,
-                showPhyVlab = phyVlabEnabled,
-                sections = compactBottomNavSections,
-                onSectionSelected = { target -> navigateToSection(target) },
-                modifier = Modifier.fillMaxHeight(),
-                expanded = sidebarExpanded,
-                onExpandedChange = { sidebarExpanded = it },
-            )
+            if (!playerImmersive) {
+                AppSidebar(
+                    profile = profile,
+                    section = section,
+                    showPhyVlab = phyVlabEnabled,
+                    sections = compactBottomNavSections,
+                    onSectionSelected = { target -> navigateToSection(target) },
+                    modifier = Modifier.fillMaxHeight(),
+                    expanded = sidebarExpanded,
+                    onExpandedChange = { sidebarExpanded = it },
+                )
+            }
             val wideTransition = wideRouteTransition(reduceMotion)
             NavDisplay(
                 backStack = backStack,

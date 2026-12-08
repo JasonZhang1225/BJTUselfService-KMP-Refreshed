@@ -87,6 +87,8 @@ internal class ShellViewState(
     val phyVlabCaptchaOrigin = mutableStateOf<PhyVlabCaptchaOrigin?>(null)
     val showCourseCalendarExport = mutableStateOf(false)
     val classroomIntroBannerDismissed = mutableStateOf(session.classroomIntroBannerDismissed)
+    /** 独立播放页进入全屏时隐藏宽屏侧栏，退出或离页时恢复。 */
+    val playbackFullscreen = mutableStateOf(false)
 }
 
 internal val LocalShellUi = staticCompositionLocalOf<ShellUi> {

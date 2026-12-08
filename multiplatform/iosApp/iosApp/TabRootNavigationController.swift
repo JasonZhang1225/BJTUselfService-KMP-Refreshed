@@ -26,8 +26,13 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
     private var navigationBarGlassView: NativeNavigationBarGlassView?
     private var systemTitleVertical: Bool?
     private let glassState = NativeNavigationGlassState<ObjectIdentifier>()
+    private var playbackFullscreen = false
+    private var playbackFullscreenObserver: NSObjectProtocol?
     /// 二级页盖住底栏玻璃。玻璃留在原位，这里不负责把它收起或延后显示。
     var onNavigationWillShow: ((UINavigationController, UIViewController, Bool) -> Void)?
+
+    override var prefersStatusBarHidden: Bool { playbackFullscreen }
+    override var prefersHomeIndicatorAutoHidden: Bool { playbackFullscreen }
 
     init(
         session: AuthenticatedSession,
@@ -48,6 +53,33 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
         // 避免 Compose/UIKit 两套滚动模型互相错位。
         navigationBar.prefersLargeTitles = false
         installInteractivePopGesture(on: self)
+        playbackFullscreenObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("BJTUPlaybackFullscreenChanged"),
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let fullscreen = (notification.userInfo?["fullscreen"] as? Bool) ?? false
+            self?.applyPlaybackFullscreen(fullscreen)
+        }
+    }
+
+    deinit {
+        if let playbackFullscreenObserver {
+            NotificationCenter.default.removeObserver(playbackFullscreenObserver)
+        }
+    }
+
+    private func applyPlaybackFullscreen(_ fullscreen: Bool) {
+        guard playbackFullscreen != fullscreen else { return }
+        playbackFullscreen = fullscreen
+        refreshNavigationBarVisibility()
+        updateInteractivePopEnabled()
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        if let windowScene = viewIfLoaded?.window?.windowScene {
+            let mask: UIInterfaceOrientationMask = fullscreen ? .landscape : .all
+            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        }
     }
 
     @available(*, unavailable)
@@ -362,11 +394,11 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
     }
 
     private func shouldHideBar(for viewController: UIViewController) -> Bool {
-        navigationBarShouldBeHidden(for: viewController)
+        playbackFullscreen || navigationBarShouldBeHidden(for: viewController)
     }
 
     private func updateInteractivePopEnabled() {
-        interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1
+        interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1 && !playbackFullscreen
     }
 
     // MARK: - UINavigationControllerDelegate

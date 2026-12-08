@@ -12,9 +12,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import kotlinx.cinterop.ExperimentalForeignApi
+import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIApplication
 import team.bjtuss.bjtuselfservice.shared.data.homework.isSchoolPlaybackStreamUrl
 import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
+
+internal const val IOS_PLAYBACK_FULLSCREEN_NOTIFICATION = "BJTUPlaybackFullscreenChanged"
+internal const val IOS_PLAYBACK_FULLSCREEN_KEY = "fullscreen"
 
 /**
  * 画面层：两个 `AVPlayerLayer` 由 [IosPlaybackLayersView] 承载，Compose 控制层画在它上面。
@@ -32,7 +36,6 @@ actual fun PlaybackVideoSurface(controller: PlaybackPlayerController, modifier: 
         update = { view -> view.bind(players, state.layout, state.streamLabels.size) },
         onRelease = { view -> view.unbind() },
         properties = UIKitInteropProperties(
-            // 原生层只负责显示：放在 Compose 内容之下，触摸与读屏全部交给 Compose。
             placedAsOverlay = false,
             isNativeAccessibilityEnabled = false,
         ),
@@ -58,7 +61,6 @@ actual fun rememberPlaybackEngine(
     val engine = remember(safeStreams) {
         IosPlaybackEngine(safeStreams, resumeMillis) { position -> currentOnConfirmedPosition.value(position) }
     }
-    // 建立 AVPlayer 与周期观察会启动网络加载，放在一次性副作用里，不在组合路径上做。
     LaunchedEffect(engine) { engine.start() }
     DisposableEffect(engine) {
         onDispose { engine.release() }
@@ -67,18 +69,30 @@ actual fun rememberPlaybackEngine(
 }
 
 /**
- * 全屏常亮；退出全屏（或页面离开）恢复宿主原来的设置。
- *
- * 隐藏状态栏需要宿主 `UIViewController.prefersStatusBarHidden` 配合，Swift 侧本轮不改，
- * 因此这里不做状态栏处理，控制层由 Compose 按安全区自行留白。屏幕旋转也交给系统。
+ * iOS 真全屏桥接：保持屏幕常亮，并通过 `NSNotificationCenter` 通知原生宿主
+ * （`TabRootNavigationController` / `NativeNavigationController`）隐藏/恢复导航栏、底栏、
+ * 状态栏并切换横屏方向。退出全屏或页面离开时自动还原。
  */
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 actual fun PlaybackSystemChrome(fullscreen: Boolean) {
     val application = UIApplication.sharedApplication
     DisposableEffect(fullscreen) {
-        val previous = application.idleTimerDisabled
+        val previousIdle = application.idleTimerDisabled
         if (fullscreen) application.idleTimerDisabled = true
-        onDispose { application.idleTimerDisabled = previous }
+        postIosPlaybackFullscreen(fullscreen)
+        onDispose {
+            application.idleTimerDisabled = previousIdle
+            if (fullscreen) postIosPlaybackFullscreen(false)
+        }
     }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun postIosPlaybackFullscreen(fullscreen: Boolean) {
+    NSNotificationCenter.defaultCenter.postNotificationName(
+        aName = IOS_PLAYBACK_FULLSCREEN_NOTIFICATION,
+        `object` = null,
+        userInfo = mapOf(IOS_PLAYBACK_FULLSCREEN_KEY to fullscreen),
+    )
 }

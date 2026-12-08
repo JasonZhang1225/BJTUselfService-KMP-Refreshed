@@ -4,33 +4,34 @@ import android.media.AudioManager
 import android.provider.Settings
 import android.view.Window
 import android.view.accessibility.AccessibilityManager
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import kotlin.math.abs
-import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
- * Android 的全屏手势能力：窗口亮度、系统音量与读屏状态。
+ * Android 的播放器手势能力：窗口亮度、系统媒体绝对音量与读屏状态。
  *
- * 亮度只改当前 `Window` 的属性（不写系统设置）；`-1f` 表示跟随系统，退出播放器或退出全屏时恢复进入前的值。
- * 音量走 `AudioManager` 的 `STREAM_MUSIC`；设备音量由系统固定（`isVolumeFixed`）时整段空实现。
+ * - 亮度只改当前 `Window` 属性，退出播放器时恢复进入前的值（`-1f` 跟随系统）。
+ * - 音量使用 `AudioManager.setStreamVolume` 按真实百分比精准设置（`flags = 0` 不弹系统音量条，
+ *   由 PiliPlus 居中音量胶囊统一展示）。
  */
 private class AndroidPlaybackGestureSystem(
     private val window: Window?,
     private val audio: AudioManager?,
 ) : PlaybackGestureSystem {
-    /** 进入播放器前的窗口亮度；null 表示还没改过。 */
     private var originalBrightness: Float? = null
 
     override fun currentBrightness(): Float {
         val current = window?.attributes?.screenBrightness ?: return 1f
         if (current >= 0f) return current.coerceIn(0.01f, 1f)
-        // 跟随系统时用系统亮度做起点；读不到就从满亮度开始。
         val context = window?.context ?: return 1f
         val system = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 255)
         return (system / 255f).coerceIn(0.01f, 1f)
@@ -44,14 +45,21 @@ private class AndroidPlaybackGestureSystem(
         }
     }
 
-    override fun adjustVolume(deltaFraction: Float) {
+    override fun currentVolume(): Float {
+        val manager = audio ?: return 0.5f
+        val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return 0.5f
+        val current = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return (current.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+    }
+
+    override fun setVolume(fraction: Float) {
         val manager = audio ?: return
         if (manager.isVolumeFixed) return
         val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        if (max <= 0 || deltaFraction == 0f) return
-        val steps = ceil(abs(deltaFraction) * max).toInt().coerceAtLeast(1)
-        val direction = if (deltaFraction > 0f) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-        runCatching { manager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0) }
+        if (max <= 0) return
+        val targetIndex = (fraction.coerceIn(0f, 1f) * max).roundToInt().coerceIn(0, max)
+        runCatching { manager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0) }
     }
 
     override fun restoreBrightness() {
@@ -67,7 +75,6 @@ internal actual fun rememberPlaybackGestureSystem(): PlaybackGestureSystem {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val audio = remember(context) { context.getSystemService(AudioManager::class.java) }
-    // 退出页面时若还留着调过的亮度，恢复成进入前的值（-1f 跟随系统）。
     val system = remember(activity, audio) { AndroidPlaybackGestureSystem(activity?.window, audio) }
     DisposableEffect(system) {
         onDispose { system.restoreBrightness() }
@@ -86,4 +93,23 @@ internal actual fun rememberPlaybackScreenReaderEnabled(): Boolean {
         onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
     }
     return enabled
+}
+
+@Composable
+internal actual fun PlaybackFullscreenBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val componentActivity = remember(context) { context.findActivity() as? ComponentActivity } ?: return
+    val currentOnBack by rememberUpdatedState(onBack)
+    val callback = remember(componentActivity) {
+        object : OnBackPressedCallback(enabled) {
+            override fun handleOnBackPressed() {
+                currentOnBack()
+            }
+        }
+    }
+    callback.isEnabled = enabled
+    DisposableEffect(componentActivity, callback) {
+        componentActivity.onBackPressedDispatcher.addCallback(callback)
+        onDispose { callback.remove() }
+    }
 }

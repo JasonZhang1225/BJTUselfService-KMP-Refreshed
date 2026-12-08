@@ -356,6 +356,9 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
         activeController?.openNativeRouteFromHost(routeId)
     }
 
+    override var childForStatusBarHidden: UIViewController? { activeController }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { activeController }
+
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         guard let index = tabBar.items?.firstIndex(where: { $0 === item }),
               tabRouteIds.indices.contains(index)
@@ -468,6 +471,9 @@ private final class AdaptiveAppTabBarController: UITabBarController, NativeTabsH
             navigation.openNativeRouteFromHost(routeId)
         }
     }
+
+    override var childForStatusBarHidden: UIViewController? { selectedViewController }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { selectedViewController }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

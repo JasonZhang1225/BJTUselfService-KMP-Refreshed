@@ -83,6 +83,7 @@ internal class PlaybackSeekGeneration {
 }
 
 internal const val PLAYBACK_RESUME_METADATA_PREFIX = "playback.resume."
+internal const val PLAYBACK_BOOST_RATE_SETTING_KEY = "playback.boost_rate"
 
 class PlaybackPositionStore(private val cache: CacheStore, private val accountScope: String) {
     internal fun load(lessonKey: String): Int =

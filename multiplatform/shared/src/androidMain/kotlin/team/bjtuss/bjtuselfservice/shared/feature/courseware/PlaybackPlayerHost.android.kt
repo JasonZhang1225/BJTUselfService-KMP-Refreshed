@@ -92,6 +92,8 @@ private class PlaybackPreviewPlayer(private val url: String) {
     private var sourceWidth = 0
     private var sourceHeight = 0
     private var stopped = false
+    /** 与正式播放器同理：PREPARED 状态 pause 会报 -38。 */
+    private var started = false
 
     fun attach(target: TextureView, texture: SurfaceTexture) {
         view = target
@@ -130,7 +132,12 @@ private class PlaybackPreviewPlayer(private val url: String) {
                 setOnInfoListener { player, what, _ ->
                     if (player === media && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                         frameShown = true
-                        view?.postDelayed({ runCatching { player.start() } }, 150)
+                        view?.postDelayed({
+                            runCatching {
+                                player.start()
+                                started = true
+                            }
+                        }, 150)
                     }
                     false
                 }
@@ -162,7 +169,8 @@ private class PlaybackPreviewPlayer(private val url: String) {
 
     fun detach(target: TextureView) {
         if (view !== target) return
-        runCatching { media?.pause() }
+        if (started) runCatching { media?.pause() }
+        started = false
         media?.setSurface(null)
         surface?.release()
         surface = null
@@ -171,6 +179,7 @@ private class PlaybackPreviewPlayer(private val url: String) {
 
     fun release() {
         stopped = true
+        started = false
         runCatching { media?.release() }
         media = null
         surface?.release()

@@ -47,7 +47,11 @@ internal class AndroidPlaybackEngine(
     private var layout = PLAYBACK_LAYOUT_ALL
     private var errorMessage: String? = null
     private var seekInFlight = false
+    /** 每次 seek 一个编号；seek 途中用户又点播放/暂停时，旧 seek 收尾不能覆盖新的播放意图。 */
+    private var seekGeneration = 0
     private var lastSeekAt = Long.MIN_VALUE
+    /** seek 落定后短时间内的防回跳窗口：HLS 刚切完关键帧前 MediaPlayer.currentPosition 可能回吐旧帧。 */
+    private var seekSettleUntil = Long.MIN_VALUE
     private var lastConfirmed = -1
     private var pendingResume = resumeMillis.coerceAtLeast(0)
     private var resumeApplied = pendingResume == 0
@@ -75,7 +79,24 @@ internal class AndroidPlaybackEngine(
 
     override fun play() {
         if (released) return
+        val failed = tracks.filter { it.error != null }
+        if (failed.isNotEmpty()) {
+            // 和 iOS 引擎一致：错误页点“播放/重试”时换新解码器。只重载出错的从路，
+            // 主路还在播时不要无故打断另一路。
+            if (master?.error != null) {
+                reloadFrom(positionMillis)
+            } else {
+                failed.forEach { it.reload() }
+                wantPlaying = true
+                seekGeneration++
+                applyPlaying()
+                publish()
+            }
+            return
+        }
         wantPlaying = true
+        errorMessage = null
+        seekGeneration++
         applyPlaying()
         publish()
     }
@@ -83,6 +104,7 @@ internal class AndroidPlaybackEngine(
     override fun pause() {
         if (released) return
         wantPlaying = false
+        seekGeneration++
         applyPlaying()
         confirmPosition(force = true)
         publish()
@@ -91,11 +113,20 @@ internal class AndroidPlaybackEngine(
     override fun seekTo(millis: Int) {
         if (released || tracks.isEmpty()) return
         val target = if (durationMillis > 0) millis.coerceIn(0, durationMillis) else millis.coerceAtLeast(0)
+        if (master?.error != null) {
+            // 主路已进错误态：MediaPlayer 不能再 seek，由 play() 重载后从 target 续播。
+            positionMillis = target
+            return
+        }
         val resumeAfter = wantPlaying
+        val generation = ++seekGeneration
         seekInFlight = true
         lastSeekAt = SystemClock.uptimeMillis()
+        // 立刻乐观锚定目标位置，避免 seek 期间的 tick/applyPlaying 快照把进度条闪回旧位置。
+        positionMillis = target
         wantPlaying = false
         applyPlaying()
+        publish()
         scope.launch {
             val primary = master?.seekAndWait(target) ?: false
             if (primary) {
@@ -103,9 +134,13 @@ internal class AndroidPlaybackEngine(
                 if (second != null) second.seekAndWait(target.coerceAtMost(second.mediaDuration.coerceAtLeast(0)))
             }
             if (released) return@launch
-            if (primary) positionMillis = target
+            if (primary) {
+                positionMillis = target
+                seekSettleUntil = SystemClock.uptimeMillis() + SEEK_SETTLE_MILLIS
+            }
             seekInFlight = false
-            wantPlaying = resumeAfter && primary
+            // 播完重播时控制器先 seekTo(0) 再 play()；期间点过播放/暂停就以新意图为准。
+            if (generation == seekGeneration) wantPlaying = resumeAfter && primary
             resumeApplied = true
             applyPlaying()
             publish()
@@ -128,7 +163,7 @@ internal class AndroidPlaybackEngine(
     override fun selectAudio(index: Int) {
         if (released) return
         audioIndex = index.coerceIn(0, tracks.lastIndex.coerceAtLeast(0))
-        tracks.forEach { it.volume(if (it.index == audioIndex) 1f else 0f) }
+        applyAudioLevels()
         publish()
     }
 
@@ -169,6 +204,28 @@ internal class AndroidPlaybackEngine(
     private fun onTrackChanged() {
         if (released) return
         applyPlaying()
+        applyAudioLevels()
+        publish()
+    }
+
+    /** 默认只让选中的一路出声；两路同时出声会有回声，和网页播放器一致。 */
+    private fun applyAudioLevels() {
+        tracks.forEach { track ->
+            track.volume(if (track.index == audioIndex) 1f else 0f)
+        }
+    }
+
+    /** 错误态重载：保留当前画面与目标位置，换掉 MediaPlayer 后由正常就绪流程续播。 */
+    private fun reloadFrom(position: Int) {
+        errorMessage = null
+        seekGeneration++
+        seekInFlight = false
+        wantPlaying = true
+        positionMillis = position.coerceAtLeast(0)
+        tracks.forEach { it.reload() }
+        pendingResume = positionMillis
+        resumeApplied = pendingResume == 0
+        applyPlaying()
         publish()
     }
 
@@ -187,7 +244,14 @@ internal class AndroidPlaybackEngine(
         if (released) return
         val master = master
         if (master != null && master.prepared) {
-            if (!seekInFlight) positionMillis = if (master.completed) master.mediaDuration else master.position
+            if (!seekInFlight) {
+                val reported = if (master.completed) master.mediaDuration else master.position
+                val settling = SystemClock.uptimeMillis() < seekSettleUntil
+                if (!settling || abs(reported - positionMillis) <= SEEK_SETTLE_TOLERANCE_MILLIS) {
+                    if (settling) seekSettleUntil = Long.MIN_VALUE
+                    positionMillis = reported
+                }
+            }
         }
         val prepared = tracks.filter { it.prepared }
         if (prepared.isNotEmpty()) {
@@ -251,6 +315,7 @@ internal class AndroidPlaybackEngine(
         phase = phase(),
         positionMillis = positionMillis.coerceAtLeast(0),
         durationMillis = durationMillis.coerceAtLeast(0),
+        bufferedMillis = (master?.bufferedMillis ?: 0).coerceIn(0, durationMillis.coerceAtLeast(0)),
         rate = rate,
         audioIndex = audioIndex,
         layout = layout,
@@ -278,6 +343,9 @@ internal class AndroidPlaybackEngine(
         const val TICK_INTERVAL_MILLIS = 400L
         /** 跳转完成后的一小段时间里不写续播位置，避免媒体回调的旧位置盖掉目标位置。 */
         const val SEEK_GRACE_MILLIS = 1_000L
+        /** seek 完成后等待 HLS 首帧时间戳稳定的最大宽限，防止进度条闪回旧位置。 */
+        const val SEEK_SETTLE_MILLIS = 900L
+        const val SEEK_SETTLE_TOLERANCE_MILLIS = 5_000
     }
 }
 
@@ -291,6 +359,8 @@ internal class AndroidPlaybackTrack(
     var prepared = false
         private set
     var mediaDuration = 0
+        private set
+    var bufferedMillis = 0
         private set
     var appliedRate = 1f
         private set
@@ -308,6 +378,9 @@ internal class AndroidPlaybackTrack(
     private var sourceHeight = 0
     private var surfaceReadyAt = 0L
     private var wantPlaying = false
+    /** 真正 start() 过且还没 pause/播完/出错。MediaPlayer 在 PREPARED 状态 pause 会报 -38。 */
+    private val gate = PlaybackMediaGate()
+    private var volumeLevel = 0f
     private var released = false
     private var pendingSeek: CompletableDeferred<Boolean>? = null
 
@@ -328,14 +401,14 @@ internal class AndroidPlaybackTrack(
         if (media == null) createMedia() else media?.setSurface(surface)
         previous?.release()
         fit(target.width, target.height)
-        if (prepared && wantPlaying) runCatching { media?.start() }
+        if (prepared && wantPlaying) startMedia()
         onChange()
     }
 
     fun detach(target: TextureView) {
         // 全屏切换/重建 View 时旧 View 的迟到回调不能拆掉新 Surface。
         if (view !== target) return
-        if (prepared) runCatching { media?.pause() }
+        pauseMedia()
         media?.setSurface(null)
         surface?.release()
         surface = null
@@ -353,20 +426,44 @@ internal class AndroidPlaybackTrack(
     fun play(value: Boolean) {
         wantPlaying = value
         if (!prepared) return
-        runCatching {
-            if (value && surface != null) {
-                media?.start()
-                completed = false
-            } else if (!value) {
-                media?.pause()
-            }
+        if (value) {
+            if (surface != null) startMedia()
+        } else {
+            pauseMedia()
         }
         // 不在这里回调 onChange：调用方（引擎）会紧跟一次 publish，互相回调会递归。
     }
 
+    /**
+     * 只在真正开始过之后才 start/pause。
+     *
+     * `MediaPlayer.pause()` 只允许在 STARTED/PAUSED 状态调用；在首帧就绪但用户还没点播放的
+     * PREPARED 状态调用会让系统向 OnErrorListener 回报 `error (-38, 0)`（INVALID_OPERATION），
+     * 页面就误显示“画面加载失败”。`start()` 同理只在需要时调用，避免重复启动。
+     */
+    private fun startMedia() {
+        val player = media ?: return
+        if (!gate.needsStart(prepared, wantPlaying, surface != null)) return
+        runCatching {
+            player.start()
+            gate.markStarted()
+            completed = false
+        }
+    }
+
+    private fun pauseMedia() {
+        val player = media ?: return
+        if (!gate.canPause(prepared)) return
+        runCatching {
+            player.pause()
+            gate.markStopped()
+        }
+    }
+
     fun volume(level: Float) {
+        volumeLevel = level.coerceIn(0f, 1f)
         if (!prepared) return
-        runCatching { media?.setVolume(level, level) }
+        runCatching { media?.setVolume(volumeLevel, volumeLevel) }
     }
 
     fun rate(value: Float): Boolean {
@@ -415,6 +512,7 @@ internal class AndroidPlaybackTrack(
     fun release() {
         released = true
         wantPlaying = false
+        gate.markStopped()
         pendingSeek?.complete(false)
         pendingSeek = null
         runCatching { media?.release() }
@@ -426,18 +524,37 @@ internal class AndroidPlaybackTrack(
         view = null
     }
 
+    /** 错误态重载：保留 Surface，换一个新 MediaPlayer 重新 prepare。 */
+    fun reload() {
+        if (released) return
+        pendingSeek?.complete(false)
+        pendingSeek = null
+        runCatching { media?.release() }
+        media = null
+        prepared = false
+        gate.markStopped()
+        buffering = false
+        completed = false
+        error = null
+        mediaDuration = 0
+        bufferedMillis = 0
+        appliedRate = 1f
+        createMedia()
+    }
+
     private fun createMedia() {
         if (released || surface == null) return
         error = null
         try {
             media = MediaPlayer().apply {
                 setSurface(surface)
-                setVolume(0f, 0f)
+                setVolume(volumeLevel, volumeLevel)
                 setOnErrorListener { player, what, extra ->
                     if (player === media) {
                         // 带上系统错误码，用户反馈时能区分“网络不可达”和“编解码器不支持”。
                         error = "画面加载失败（$what/$extra），请检查网络后重试。"
                         prepared = false
+                        gate.markStopped()
                         buffering = false
                         pendingSeek?.complete(false)
                         pendingSeek = null
@@ -456,7 +573,8 @@ internal class AndroidPlaybackTrack(
                     if (it === media) {
                         mediaDuration = it.duration.coerceAtLeast(0)
                         prepared = true
-                        it.setVolume(0f, 0f)
+                        gate.markStopped()
+                        it.setVolume(volumeLevel, volumeLevel)
                         onChange()
                     }
                 }
@@ -464,13 +582,14 @@ internal class AndroidPlaybackTrack(
                     if (it === media) {
                         pendingSeek?.complete(true)
                         pendingSeek = null
-                        if (wantPlaying && surface != null) runCatching { it.start() }
+                        if (wantPlaying && surface != null) startMedia()
                         onChange()
                     }
                 }
                 setOnCompletionListener {
                     if (it === media) {
                         completed = true
+                        gate.markStopped()
                         wantPlaying = false
                         onChange()
                     }
@@ -482,6 +601,12 @@ internal class AndroidPlaybackTrack(
                         else -> Unit
                     }
                     false
+                }
+                setOnBufferingUpdateListener { player, percent ->
+                    if (player === media && mediaDuration > 0) {
+                        val clamped = percent.coerceIn(0, 100)
+                        bufferedMillis = ((mediaDuration.toLong() * clamped) / 100L).toInt()
+                    }
                 }
                 setDataSource(url)
                 prepareAsync()

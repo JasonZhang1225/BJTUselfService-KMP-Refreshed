@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
  */
 private object DesktopPlaybackGestureSystem : PlaybackGestureSystem {
     override fun setScreenBrightness(fraction: Float) = Unit
-    override fun adjustVolume(deltaFraction: Float) = Unit
+    override fun setVolume(fraction: Float) = Unit
     override fun restoreBrightness() = Unit
 }
 
@@ -17,3 +17,6 @@ internal actual fun rememberPlaybackGestureSystem(): PlaybackGestureSystem = Des
 
 @Composable
 internal actual fun rememberPlaybackScreenReaderEnabled(): Boolean = false
+
+@Composable
+internal actual fun PlaybackFullscreenBackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
