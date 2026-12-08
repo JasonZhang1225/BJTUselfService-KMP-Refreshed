@@ -40,7 +40,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -319,7 +318,8 @@ fun PlaybackDetailWorkspace(
     val state by model.state.collectAsState()
     val tasks by model.taskManager.tasks.collectAsState()
     var showTasks by remember { mutableStateOf(false) }
-    DisposableEffect(model) { onDispose { model.clearSelection() } }
+    // 不要把“离开组合”当成“用户放弃了这节课”：推入播放器（iOS 原生路由）或返回详情页
+    // 都会让本页暂时离开组合。选中课节由 selectCourse()/重新选课负责清理。
     if (showTasks) {
         PlaybackTasksPage(tasks, model.taskManager, modifier.padding(top = LocalTopBarClearance.current).padding(16.dp))
         return
@@ -335,7 +335,10 @@ fun PlaybackDetailWorkspace(
             .padding(16.dp)
             .padding(top = LocalTopBarClearance.current, bottom = LocalBottomBarClearance.current),
     ) {
-        if (lesson == null) return@TopScrollColumn
+        if (lesson == null) {
+            PlaybackPlaceholder("请选择课节后查看回放")
+            return@TopScrollColumn
+        }
         PlaybackDetailBody(state, lesson, course, model, fileGateway,
             onOpenTasks = { showTasks = true },
             onRetryDetail = { course?.let { model.selectLesson(it, lesson.stableKey) } },

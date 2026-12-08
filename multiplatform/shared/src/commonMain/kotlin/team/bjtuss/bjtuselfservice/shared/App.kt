@@ -30,6 +30,7 @@ import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStoreHandle
 import team.bjtuss.bjtuselfservice.shared.feature.common.FocusVisibleGate
 import team.bjtuss.bjtuselfservice.shared.feature.shell.NativeHostState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_PLAYER_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.feature.theme.expressiveShapes
 import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
@@ -186,7 +187,10 @@ fun AuthenticatedDestinationApp(
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.pageCanvas) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().then(
-                    if (currentPlatform().family == PlatformFamily.IOS && !hostState.systemManagedContentBounds) {
+                    if (currentPlatform().family == PlatformFamily.IOS &&
+                        !hostState.systemManagedContentBounds &&
+                        routeId != PLAYBACK_PLAYER_ROUTE_ID
+                    ) {
                         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     } else Modifier,
                 )) {

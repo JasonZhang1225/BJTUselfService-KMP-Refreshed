@@ -14,22 +14,28 @@ import platform.AVFAudio.AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.AVPlayerItemAccessLogEvent
 import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemErrorLogEvent
 import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemStatus
 import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
+import platform.AVFoundation.AVPlayerItemStatusUnknown
+import platform.AVFoundation.AVPlayerTimeControlStatus
 import platform.AVFoundation.AVPlayerTimeControlStatusPaused
 import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
 import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
 import platform.AVFoundation.AVURLAsset
-import platform.AVFoundation.addPeriodicTimeObserverForInterval
+import platform.AVFoundation.accessLog
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
+import platform.AVFoundation.errorLog
 import platform.AVFoundation.isPlaybackBufferEmpty
 import platform.AVFoundation.isPlaybackLikelyToKeepUp
 import platform.AVFoundation.pause
 import platform.AVFoundation.playImmediatelyAtRate
-import platform.AVFoundation.removeTimeObserver
+import platform.AVFoundation.reasonForWaitingToPlay
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.setAutomaticallyWaitsToMinimizeStalling
@@ -43,13 +49,19 @@ import platform.CoreMedia.CMTime
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMake
 import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSUnderlyingErrorKey
 import platform.Foundation.NSURL
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.dispatch_after
 import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_time
 import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackStream
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTuning
+import team.bjtuss.bjtuselfservice.shared.logging.AppLog
 
 /**
  * iOS 播放引擎：每路录像一个 `AVPlayer`（最多两路）。
@@ -91,10 +103,29 @@ internal class IosPlaybackEngine(
     private var seekGeneration = 0L
     private var seekTargetMillis = 0
 
-    private var timeObserver: Any? = null
     private val notificationObservers = mutableListOf<Any>()
     private var driftMismatches = 0
     private var lastCorrectionUptime = Double.NEGATIVE_INFINITY
+
+    /**
+     * `addPeriodicTimeObserverForInterval` 只在播放时间轴推进/跳转时回调；
+     * 未起播时它不触发，而 `resumeApplied` 又由 tick 里的 `applyResume()` 设置，
+     * 于是「等 tick → 等起播」互相等待。这里改用与播放时间轴无关的主队列定时 tick。
+     */
+    private var tickGeneration = 0L
+    private var waitingTicks = 0
+    private var stalledTicks = 0
+    private var lastWatchedPositionMillis = 0
+
+    // 仅 Debug 诊断：证明/排除「周期观察器不触发 → 状态机永不推进」一类卡死。
+    private var tickLogCounter = 0
+    private var diagnosticsTicks = 0
+    private var lastDiagnosticStatuses: List<AVPlayerItemStatus> = emptyList()
+    private var lastDiagnosticTimeControls: List<AVPlayerTimeControlStatus> = emptyList()
+    private var lastItemErrorDescriptions = List(2) { "" }
+    private var lastPlayerErrorDescriptions = List(2) { "" }
+    private val loggedErrorEvents = IntArray(2)
+    private val loggedAccessEvents = IntArray(2)
 
     /** 画面层在渲染前读取；`start()` 之前为空，`release()` 之后也为空。 */
     internal val activePlayers: List<AVPlayer> get() = slots.map { it.player }
@@ -110,6 +141,17 @@ internal class IosPlaybackEngine(
     internal fun start() {
         if (started || released) return
         started = true
+        waitingTicks = 0
+        stalledTicks = 0
+        lastWatchedPositionMillis = 0
+        ReplayDebug.log("engine.start streams=${streams.size} resumeMillis=$resumeMillis audioIndex=$audioIndex")
+        streams.forEachIndexed { index, stream ->
+            ReplayDebug.log(
+                "engine.stream[$index] kind=${stream.kind} label=${stream.kind.label} " +
+                    "rawUrl=${stream.hlsUrl} parseable=${NSURL.URLWithString(stream.hlsUrl) != null}",
+            )
+        }
+        startDiagnostics()
         if (!createSlots()) return
         attachObservers()
         IosPlaybackEngineRegistry.attach(this)
@@ -122,6 +164,7 @@ internal class IosPlaybackEngine(
         streams.forEachIndexed { index, stream ->
             val url = NSURL.URLWithString(stream.hlsUrl)
             if (url == null) {
+                ReplayDebug.log("slot[$index] NSURL parse failed rawUrl=${stream.hlsUrl}")
                 fail("视频地址无效，请返回重试。")
                 return false
             }
@@ -132,6 +175,10 @@ internal class IosPlaybackEngine(
             player.setAutomaticallyWaitsToMinimizeStalling(false)
             player.setVolume(1f)
             player.setMuted(index != audioIndex)
+            ReplayDebug.log(
+                "slot[$index] created url=${url.absoluteString} muted=${index != audioIndex} " +
+                    "item=$item player=$player",
+            )
             created += Slot(player, item)
         }
         if (created.isEmpty() || released) {
@@ -147,6 +194,9 @@ internal class IosPlaybackEngine(
         detachObservers()
         slots.forEach { detachSlot(it) }
         slots = emptyList()
+        waitingTicks = 0
+        stalledTicks = 0
+        lastWatchedPositionMillis = positionMillis.coerceAtLeast(0)
         if (!createSlots()) return
         attachObservers()
         errorMessage = null
@@ -160,8 +210,9 @@ internal class IosPlaybackEngine(
         seekTargetMillis = target
         val time = timeAt(target)
         slots.forEachIndexed { index, slot ->
-            slot.player.seekToTime(time, ZERO_TIME, ZERO_TIME) { finished ->
-                if (finished) onSeekCompleted(index, generation, target)
+            slot.player.seekToTime(time, ZERO_TIME, ZERO_TIME) { _ ->
+                // finished=false 也必须清 seeking，否则 seek 失败会永久卡在缓冲/转圈。
+                onSeekCompleted(index, generation, target)
             }
         }
         publish()
@@ -177,6 +228,8 @@ internal class IosPlaybackEngine(
         // 播完后再次“播放”等同于重播：先回 0，等 seek 落定再起播。
         if (phase == PlaybackPhase.Ended) seekTo(0)
         intentPlaying = true
+        stalledTicks = 0
+        lastWatchedPositionMillis = positionMillis()
         activateAudioSession()
         startPlaybackIfReady()
         publish()
@@ -185,6 +238,7 @@ internal class IosPlaybackEngine(
     override fun pause() {
         if (released) return
         intentPlaying = false
+        stalledTicks = 0
         slots.forEach { it.player.pause() }
         if (phase == PlaybackPhase.Playing || phase == PlaybackPhase.Buffering) phase = PlaybackPhase.Ready
         publish()
@@ -201,8 +255,9 @@ internal class IosPlaybackEngine(
         lastCorrectionUptime = NSProcessInfo.processInfo.systemUptime
         val time = timeAt(target)
         slots.forEachIndexed { index, slot ->
-            slot.player.seekToTime(time, ZERO_TIME, ZERO_TIME) { finished ->
-                if (finished) onSeekCompleted(index, generation, target)
+            slot.player.seekToTime(time, ZERO_TIME, ZERO_TIME) { _ ->
+                // finished=false 也必须清 seeking，否则 seek 失败会永久卡在缓冲/转圈。
+                onSeekCompleted(index, generation, target)
             }
         }
         if (slots.isEmpty()) seeking = false
@@ -241,6 +296,7 @@ internal class IosPlaybackEngine(
         released = true
         intentPlaying = false
         seeking = false
+        ReplayDebug.log("engine.release streams=${streams.size}")
         detachObservers()
         slots.forEach { detachSlot(it) }
         slots = emptyList()
@@ -250,8 +306,7 @@ internal class IosPlaybackEngine(
     }
 
     private fun detachObservers() {
-        timeObserver?.let { observer -> slots.firstOrNull()?.player?.removeTimeObserver(observer) }
-        timeObserver = null
+        stopTicking()
         val center = NSNotificationCenter.defaultCenter
         notificationObservers.forEach { center.removeObserver(it) }
         notificationObservers.clear()
@@ -270,21 +325,64 @@ internal class IosPlaybackEngine(
             master.item,
             NSOperationQueue.mainQueue,
         ) { _ -> fail("播放中断，请重试。") }
-        timeObserver = master.player.addPeriodicTimeObserverForInterval(
-            CMTimeMakeWithSeconds(TICK_SECONDS, 1000),
+        startTicking()
+        ReplayDebug.log(
+            "observers.attached slots=${slots.size} tickMillis=${TICK_INTERVAL_NANOS / 1_000_000} " +
+                "notificationQueue=main",
+        )
+    }
+
+    /** 启动与播放时间轴解耦的主队列 tick；`release()` / 重建 item 时停掉旧循环。 */
+    private fun startTicking() {
+        if (released) return
+        val generation = ++tickGeneration
+        scheduleTick(generation)
+    }
+
+    private fun scheduleTick(generation: Long) {
+        if (released || generation != tickGeneration) return
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, TICK_INTERVAL_NANOS),
             dispatch_get_main_queue(),
-        ) { _ -> onTick() }
+        ) {
+            if (released || generation != tickGeneration) return@dispatch_after
+            onTick()
+            scheduleTick(generation)
+        }
+    }
+
+    private fun stopTicking() {
+        tickGeneration++
     }
 
     private fun onTick() {
         if (released) return
         if (phase == PlaybackPhase.Error) return
         val master = slots.firstOrNull() ?: return
+        tickLogCounter++
+        if (tickLogCounter <= 10 || tickLogCounter % 10 == 0) {
+            ReplayDebug.log(
+                "tick.fired #$tickLogCounter phase=$phase intent=$intentPlaying seeking=$seeking " +
+                    "resumeApplied=$resumeApplied statuses=${slots.map { ReplayDebug.itemStatus(it.item.status) }} " +
+                    "tc=${ReplayDebug.timeControl(master.player.timeControlStatus())} " +
+                    "pos=${positionMillis()}",
+            )
+        }
         if (slots.any { it.item.status == AVPlayerItemStatusFailed }) {
             fail("画面加载失败，请返回重试。")
             return
         }
         val ready = slots.all { it.item.status == AVPlayerItemStatusReadyToPlay }
+        if (ready) {
+            waitingTicks = 0
+        } else {
+            waitingTicks++
+            // 永不 ready（坏流、被拦截、服务器挂起）时不能无限转圈。
+            if (waitingTicks >= LOAD_TIMEOUT_TICKS) {
+                fail("视频加载超时，请检查网络后重试。")
+                return
+            }
+        }
         if (!resumeApplied) {
             if (!ready) {
                 phase = PlaybackPhase.Loading
@@ -309,11 +407,36 @@ internal class IosPlaybackEngine(
                 status == AVPlayerTimeControlStatusPlaying -> PlaybackPhase.Playing
                 else -> PlaybackPhase.Buffering
             }
+            updateStallWatchdog()
+            if (phase == PlaybackPhase.Error) return
         } else if (ready && phase != PlaybackPhase.Ended) {
             phase = PlaybackPhase.Ready
         }
         confirmPosition()
         publish()
+    }
+
+    /** 起播后长时间位置不前进（流挂起或网络断开）时给出错误，而不是一直缓冲。 */
+    private fun updateStallWatchdog() {
+        if (!intentPlaying) {
+            stalledTicks = 0
+            return
+        }
+        if (seeking) {
+            stalledTicks = 0
+            lastWatchedPositionMillis = seekTargetMillis
+            return
+        }
+        val position = positionMillis()
+        if (abs(position - lastWatchedPositionMillis) >= PROGRESS_EPSILON_MILLIS) {
+            lastWatchedPositionMillis = position
+            stalledTicks = 0
+            return
+        }
+        stalledTicks++
+        if (stalledTicks >= STALL_TIMEOUT_TICKS) {
+            fail("播放长时间没有进度，请检查网络后重试。")
+        }
     }
 
     private fun startPlaybackIfReady() {
@@ -344,6 +467,8 @@ internal class IosPlaybackEngine(
         if (index != 0) return
         seeking = false
         seekTargetMillis = target
+        stalledTicks = 0
+        lastWatchedPositionMillis = target
         if (slots.size > 1) {
             // 同步 seek 的落点受关键帧影响，主路落定后再按实际位置校准从路一次。
             val actual = slots[0].player.currentTime().millisOrZero()
@@ -389,6 +514,7 @@ internal class IosPlaybackEngine(
         if (released) return
         intentPlaying = false
         seeking = false
+        stalledTicks = 0
         slots.forEach { it.player.pause() }
         phase = PlaybackPhase.Ended
         lastConfirmedMillis = 0
@@ -398,8 +524,16 @@ internal class IosPlaybackEngine(
 
     private fun fail(message: String) {
         if (released) return
+        ReplayDebug.log(
+            "engine.fail message=$message phase=$phase slots=${slots.size} " +
+                "statuses=${slots.map { ReplayDebug.itemStatus(it.item.status) }} " +
+                "itemErrors=${slots.map { ReplayDebug.error(it.item.error) }} " +
+                "playerErrors=${slots.map { ReplayDebug.error(it.player.error) }}",
+        )
+        stopTicking()
         intentPlaying = false
         seeking = false
+        stalledTicks = 0
         errorMessage = message
         phase = PlaybackPhase.Error
         slots.forEach { it.player.pause() }
@@ -439,23 +573,130 @@ internal class IosPlaybackEngine(
         return shortest
     }
 
-    private fun activateAudioSession() {
-        runCatching {
-            AVAudioSession.sharedInstance().apply {
-                setCategory(AVAudioSessionCategoryPlayback, mode = AVAudioSessionModeMoviePlayback, options = 0uL, error = null)
-                setActive(true, error = null)
+    private fun startDiagnostics() {
+        if (!AppLog.enabled) return
+        ReplayDebug.log(
+            "diagnostics.start intervalSeconds=$DIAGNOSTICS_INTERVAL_SECONDS maxTicks=$DIAGNOSTICS_MAX_TICKS",
+        )
+        scheduleDiagnosticsTick()
+    }
+
+    /** 与播放时间轴无关的主队列轮询，只读状态并打日志，不参与状态机。 */
+    private fun scheduleDiagnosticsTick() {
+        if (released) return
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, DIAGNOSTICS_INTERVAL_NANOS),
+            dispatch_get_main_queue(),
+        ) { diagnosticsTick() }
+    }
+
+    private fun diagnosticsTick() {
+        if (released) return
+        diagnosticsTicks++
+        val tick = diagnosticsTicks
+        val master = slots.firstOrNull()
+        val statuses = slots.map { it.item.status }
+        val timeControls = slots.map { it.player.timeControlStatus() }
+        ReplayDebug.log(
+            "diag[$tick] phase=$phase intent=$intentPlaying seeking=$seeking resumeApplied=$resumeApplied " +
+                "slots=${slots.size} pos=${positionMillis()} duration=$durationMillis " +
+                "masterReason=${master?.player?.reasonForWaitingToPlay ?: "none"}",
+        )
+        slots.forEachIndexed { index, slot ->
+            val itemError = ReplayDebug.error(slot.item.error)
+            val playerError = ReplayDebug.error(slot.player.error)
+            ReplayDebug.log(
+                "diag[$tick] slot[$index] status=${ReplayDebug.itemStatus(slot.item.status)} " +
+                    "tc=${ReplayDebug.timeControl(slot.player.timeControlStatus())} " +
+                    "bufferEmpty=${slot.item.isPlaybackBufferEmpty()} " +
+                    "likelyKeepUp=${slot.item.isPlaybackLikelyToKeepUp()} " +
+                    "itemError=$itemError playerError=$playerError",
+            )
+            if (itemError != lastItemErrorDescriptions[index]) {
+                lastItemErrorDescriptions = lastItemErrorDescriptions.toMutableList().also { it[index] = itemError }
+                ReplayDebug.log("diag[$tick] slot[$index] item.error.changed -> $itemError")
             }
+            if (playerError != lastPlayerErrorDescriptions[index]) {
+                lastPlayerErrorDescriptions = lastPlayerErrorDescriptions.toMutableList().also { it[index] = playerError }
+                ReplayDebug.log("diag[$tick] slot[$index] player.error.changed -> $playerError")
+            }
+            logErrorLogEvents(tick, index, slot.item)
+            logAccessLogEvents(tick, index, slot.item)
+        }
+        if (statuses != lastDiagnosticStatuses) {
+            lastDiagnosticStatuses = statuses
+            ReplayDebug.log("diag[$tick] item.status.changed -> ${statuses.map(ReplayDebug::itemStatus)}")
+        }
+        if (timeControls != lastDiagnosticTimeControls) {
+            lastDiagnosticTimeControls = timeControls
+            ReplayDebug.log("diag[$tick] timeControlStatus.changed -> ${timeControls.map(ReplayDebug::timeControl)}")
+        }
+        if (tick < DIAGNOSTICS_MAX_TICKS) {
+            scheduleDiagnosticsTick()
+        } else {
+            ReplayDebug.log("diagnostics.stop ticks=$tick")
         }
     }
 
+    private fun logErrorLogEvents(tick: Int, index: Int, item: AVPlayerItem) {
+        val events = item.errorLog()?.events ?: return
+        if (events.size <= loggedErrorEvents[index]) return
+        for (eventIndex in loggedErrorEvents[index] until events.size) {
+            when (val event = events[eventIndex]) {
+                is AVPlayerItemErrorLogEvent -> ReplayDebug.log(
+                    "diag[$tick] errorLog[$index][$eventIndex] uri=${event.URI} " +
+                        "server=${event.serverAddress} httpStatus=${event.errorStatusCode} " +
+                        "domain=${event.errorDomain} comment=${event.errorComment}",
+                )
+                else -> ReplayDebug.log("diag[$tick] errorLog[$index][$eventIndex] event=$event")
+            }
+        }
+        loggedErrorEvents[index] = events.size
+    }
+
+    private fun logAccessLogEvents(tick: Int, index: Int, item: AVPlayerItem) {
+        val events = item.accessLog()?.events ?: return
+        if (events.size <= loggedAccessEvents[index]) return
+        for (eventIndex in loggedAccessEvents[index] until events.size) {
+            when (val event = events[eventIndex]) {
+                is AVPlayerItemAccessLogEvent -> ReplayDebug.log(
+                    "diag[$tick] accessLog[$index][$eventIndex] uri=${event.URI} " +
+                        "server=${event.serverAddress} requests=${event.numberOfMediaRequests} " +
+                        "stalls=${event.numberOfStalls} observedBitrate=${event.observedBitrate} " +
+                        "indicatedBitrate=${event.indicatedBitrate} startupTime=${event.startupTime} " +
+                        "durationWatched=${event.durationWatched}",
+                )
+                else -> ReplayDebug.log("diag[$tick] accessLog[$index][$eventIndex] event=$event")
+            }
+        }
+        loggedAccessEvents[index] = events.size
+    }
+
+    private fun activateAudioSession() {
+        val result = runCatching {
+            AVAudioSession.sharedInstance().apply {
+                val categoryApplied = setCategory(
+                    AVAudioSessionCategoryPlayback,
+                    mode = AVAudioSessionModeMoviePlayback,
+                    options = 0uL,
+                    error = null,
+                )
+                val activated = setActive(true, error = null)
+                categoryApplied to activated
+            }
+        }
+        ReplayDebug.log("audio.activate result=${result.getOrNull()} failure=${result.exceptionOrNull()}")
+    }
+
     private fun deactivateAudioSession() {
-        runCatching {
+        val result = runCatching {
             AVAudioSession.sharedInstance().setActive(
                 false,
                 withOptions = AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation,
                 error = null,
             )
         }
+        ReplayDebug.log("audio.deactivate result=${result.getOrNull()} failure=${result.exceptionOrNull()}")
     }
 
     private fun detachSlot(slot: Slot) {
@@ -466,11 +707,59 @@ internal class IosPlaybackEngine(
     private fun timeAt(millis: Int) = CMTimeMakeWithSeconds(millis.coerceAtLeast(0) / 1000.0, 1000)
 
     private companion object {
-        const val TICK_SECONDS = 0.5
+        const val TICK_INTERVAL_NANOS = 500_000_000L
+        /** 40 × 0.5s：20 秒仍无一路 ready 就报错，避免无限转圈。 */
+        const val LOAD_TIMEOUT_TICKS = 40
+        /** 60 × 0.5s：起播/缓冲中位置 30 秒不前进视为流挂起。 */
+        const val STALL_TIMEOUT_TICKS = 60
+        const val PROGRESS_EPSILON_MILLIS = 100
         const val DRIFT_TOLERANCE_MILLIS = 300
         const val DRIFT_STRIKES = 2
         const val DRIFT_COOLDOWN_SECONDS = 1.0
+        const val DIAGNOSTICS_INTERVAL_SECONDS = 1.0
+        const val DIAGNOSTICS_INTERVAL_NANOS = 1_000_000_000L
+        const val DIAGNOSTICS_MAX_TICKS = 180
         val ZERO_TIME: CValue<CMTime> = CMTimeMake(0, 1)
+    }
+}
+
+/** Debug 诊断日志；`AppLog` 在 Release 默认关闭，不会留下播放地址与错误细节。 */
+private object ReplayDebug {
+    private const val TAG = "ReplayDebug"
+
+    fun log(message: String) {
+        if (!AppLog.enabled) return
+        // 只用 println：Kotlin/Native 把 Kotlin String 传给 ObjC 变参 NSLog("%@") 会 SIGTRAP。
+        AppLog.d(TAG, message)
+    }
+
+    fun itemStatus(status: AVPlayerItemStatus): String = when (status) {
+        AVPlayerItemStatusUnknown -> "unknown(0)"
+        AVPlayerItemStatusReadyToPlay -> "readyToPlay(1)"
+        AVPlayerItemStatusFailed -> "failed(2)"
+        else -> "unknownStatus($status)"
+    }
+
+    fun timeControl(status: AVPlayerTimeControlStatus): String = when (status) {
+        AVPlayerTimeControlStatusPaused -> "paused(0)"
+        AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate -> "waiting(1)"
+        AVPlayerTimeControlStatusPlaying -> "playing(2)"
+        else -> "unknownTimeControl($status)"
+    }
+
+    fun error(error: NSError?): String {
+        if (error == null) return "none"
+        val text = StringBuilder()
+        appendError(text, error, 0)
+        return text.toString()
+    }
+
+    private fun appendError(text: StringBuilder, error: NSError, depth: Int) {
+        if (text.isNotEmpty()) text.append(" <- ")
+        text.append("domain=${error.domain} code=${error.code} desc=${error.localizedDescription}")
+        if (depth >= 2) return
+        val underlying = error.userInfo?.get(NSUnderlyingErrorKey) as? NSError ?: return
+        appendError(text, underlying, depth + 1)
     }
 }
 
