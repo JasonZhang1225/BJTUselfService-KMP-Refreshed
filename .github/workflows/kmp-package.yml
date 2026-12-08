@@ -551,6 +551,14 @@ jobs:
           du -sh ~/.konan ~/.konan/dependencies ~/.gradle/caches 2>/dev/null || true
           ls -d ~/.konan/kotlin-native-prebuilt-* 2>/dev/null || echo "no kotlin-native-prebuilt under ~/.konan"
 
+      - name: Configure Gradle memory for iOS packaging
+        run: |
+          echo "Runner memory (bytes): $(sysctl -n hw.memsize)"
+          # Kotlin/Native links in the Gradle JVM. Share this override with the
+          # Gradle invocation inside xcodebuild and limit concurrent workers on this runner.
+          printf 'GRADLE_OPTS=%s -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1\n' \
+            "$GRADLE_OPTS" >> "$GITHUB_ENV"
+
       # 单独跑一次框架链接：既让 xcodebuild 里的 embedAndSignAppleFrameworkForXcode
       # 变成增量，又能在超时时明确区分「K/N 编译/链接慢」和「xcodebuild 阶段卡住」。
       # 任务名随配置变化：linkDebugFrameworkIosArm64 / linkReleaseFrameworkIosArm64。
