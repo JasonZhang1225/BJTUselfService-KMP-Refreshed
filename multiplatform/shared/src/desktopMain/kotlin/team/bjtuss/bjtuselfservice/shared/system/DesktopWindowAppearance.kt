@@ -313,11 +313,11 @@ object DesktopWindowAppearance {
                 if (!JBR.isWindowDecorationsSupported()) return null
                 val decorations = JBR.getWindowDecorations() ?: return null
                 val titleBar = decorations.createCustomTitleBar() ?: return null
-                // JBR 的高度是设备像素：150% 缩放下必须给 48，否则拖拽区/按钮只有 21dp 高。
-                val scale = runCatching {
-                    frame.graphicsConfiguration.defaultTransform.scaleX.toFloat()
-                }.getOrDefault(1f)
-                titleBar.setHeight(HEIGHT_DP * scale)
+                // JBR 的 setHeight 用的是「用户空间」单位（与 AWT 逻辑像素 1:1），
+                // 不要乘 DPI 缩放。实测 JBR 21.0.11（150% 缩放）：
+                // setHeight(32) → 关闭按钮红底 31 逻辑像素高，与原生 DWM 的 28 接近；
+                // setHeight(48) → 47 逻辑像素高，等于把按钮放大一倍，会向下压住顶栏胶囊。
+                titleBar.setHeight(HEIGHT_DP)
                 titleBar.putProperty("controls.dark", dark)
                 decorations.setCustomTitleBar(frame, titleBar)
                 return JbrTitleBar(titleBar).also { it.dark = dark }
