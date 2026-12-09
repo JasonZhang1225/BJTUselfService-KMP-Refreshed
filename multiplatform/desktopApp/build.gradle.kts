@@ -480,14 +480,15 @@ abstract class FinalizeMacDmg : DefaultTask() {
                 "convert",
                 rwDmg.absolutePath,
                 "-format",
-                "UDZO",
-                "-imagekey",
-                "zlib-level=9",
+                "ULMO",
                 "-o",
                 convertedDmg.absolutePath,
             )
         }.assertNormalExitValue()
 
+        execOperations.exec {
+            commandLine("hdiutil", "verify", convertedDmg.absolutePath)
+        }.assertNormalExitValue()
         convertedDmg.copyTo(sourceDmg, overwrite = true)
         applyFinderIcon(sourceDmg, volumeIcon.get().asFile)
     }
