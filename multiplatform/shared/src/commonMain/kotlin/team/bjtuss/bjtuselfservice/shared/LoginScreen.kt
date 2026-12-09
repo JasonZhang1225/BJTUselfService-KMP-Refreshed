@@ -14,15 +14,18 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.CancellationException
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -42,12 +45,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -81,12 +87,14 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
@@ -96,6 +104,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -1070,54 +1079,68 @@ fun LoginScreen(
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .platformLoginKeyboardAvoidance(enabled = !busy)
-                    .then(dismissKeyboardModifier)
-                    .verticalScroll(scroll, enabled = !busy)
-                    .desktopTouchScroll(scroll, enabled = !busy)
-                    // iOS 宿主已全屏延伸到状态栏后方；这里补回状态栏内边距，
-                    // 保持与此前“宿主位于状态栏下方”一致的居中布局。Android 维持原状。
-                    .then(
-                        if (platform.family == PlatformFamily.IOS) {
-                            Modifier.statusBarsPadding()
-                        } else {
-                            Modifier
-                        },
+            // 紧凑端按视口高度分两档：iPhone SE 3 这类矮屏（< 700.dp）收紧品牌区、
+            // 表单与底部次要操作，让默认态内容完整落在一屏内。滚动容器保留作为
+            // 验证码、错误提示和软键盘弹出时的兜底；判定只读屏幕约束，不读 ime 内边距，
+            // 避免常规高度设备一弹键盘就切换档位、整页跳动。
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isCompactHeight = maxHeight < 700.dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .platformLoginKeyboardAvoidance(enabled = !busy)
+                        .then(dismissKeyboardModifier)
+                        .verticalScroll(scroll, enabled = !busy)
+                        .desktopTouchScroll(scroll, enabled = !busy)
+                        // iOS 宿主已全屏延伸到状态栏后方；这里补回状态栏内边距，
+                        // 保持与此前“宿主位于状态栏下方”一致的居中布局。Android 维持原状。
+                        .then(
+                            if (platform.family == PlatformFamily.IOS) {
+                                Modifier.statusBarsPadding()
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    // 底部净空只作为滚动内容末尾的留白，滚动视口本身一直到底边。
+                    Spacer(Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
+                    LoginIntroduction(
+                        windowClass = windowClass,
+                        modifier = Modifier.fillMaxWidth(),
+                        compactHeight = isCompactHeight,
                     )
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Spacer(Modifier.height(16.dp))
-                LoginIntroduction(windowClass, Modifier.fillMaxWidth())
-                Spacer(Modifier.height(20.dp))
-                LoginCard(
-                    compact = true,
-                    state = state,
-                    username = username,
-                    password = password,
-                    canRememberCredentials = canRememberCredentials,
-                    rememberCredentials = rememberCredentials,
-                    storageReady = storageReady,
-                    storageMessage = storageMessage,
-                    automationMessage = automationMessage,
-                    onUsernameChange = onUsernameChange,
-                    onPasswordChange = onPasswordChange,
-                    onRememberCredentialsChange = onRememberCredentialsChange,
-                    onLogin = onLogin,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(16.dp))
-                LoginAboutAndUpdateActions(
-                    checkingUpdate = checkingUpdate,
-                    onOpenVersionInfo = onOpenVersionInfo,
-                    onCheckUpdate = onCheckUpdate,
-                    onOpenRepository = onOpenRepository,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(16.dp))
-                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.bottomSystemBars))
+                    Spacer(Modifier.height(if (isCompactHeight) 14.dp else 20.dp))
+                    LoginCard(
+                        compact = true,
+                        compactHeight = isCompactHeight,
+                        state = state,
+                        username = username,
+                        password = password,
+                        canRememberCredentials = canRememberCredentials,
+                        rememberCredentials = rememberCredentials,
+                        storageReady = storageReady,
+                        storageMessage = storageMessage,
+                        automationMessage = automationMessage,
+                        onUsernameChange = onUsernameChange,
+                        onPasswordChange = onPasswordChange,
+                        onRememberCredentialsChange = onRememberCredentialsChange,
+                        onLogin = onLogin,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(if (isCompactHeight) 10.dp else 16.dp))
+                    LoginAboutAndUpdateActions(
+                        checkingUpdate = checkingUpdate,
+                        onOpenVersionInfo = onOpenVersionInfo,
+                        onCheckUpdate = onCheckUpdate,
+                        onOpenRepository = onOpenRepository,
+                        modifier = Modifier.fillMaxWidth(),
+                        compactHeight = isCompactHeight,
+                    )
+                    Spacer(Modifier.height(if (isCompactHeight) 10.dp else 16.dp))
+                    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.bottomSystemBars))
+                }
             }
         }
     }
@@ -1141,67 +1164,137 @@ internal fun LoginAboutAndUpdateActions(
     onCheckUpdate: () -> Unit,
     onOpenRepository: (String) -> Unit,
     modifier: Modifier = Modifier,
+    compactHeight: Boolean = false,
 ) {
     val largeText = LocalDensity.current.fontScale >= 1.15f
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // 矮屏 + 正常字号才压低次要操作；大字号设备优先保证文字不被裁切，宁可多滚动。
+    val tight = compactHeight && !largeText
+    val rowSpacing = if (tight) 6.dp else 8.dp
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
         if (largeText) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LoginVersionButton(onOpenVersionInfo)
-                LoginCheckUpdateButton(checkingUpdate, onCheckUpdate)
+            Column(verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
+                LoginVersionButton(tight, onOpenVersionInfo)
+                LoginCheckUpdateButton(tight, checkingUpdate, onCheckUpdate)
             }
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LoginVersionButton(onOpenVersionInfo)
-                LoginCheckUpdateButton(checkingUpdate, onCheckUpdate)
+            Row(horizontalArrangement = Arrangement.spacedBy(rowSpacing)) {
+                LoginVersionButton(tight, onOpenVersionInfo)
+                LoginCheckUpdateButton(tight, checkingUpdate, onCheckUpdate)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(
+        Row(horizontalArrangement = Arrangement.spacedBy(rowSpacing)) {
+            LoginRepositoryLink(
+                label = "GitHub",
+                icon = RepositoryBrandIcons.GitHub,
+                tight = tight,
                 onClick = { onOpenRepository("https://github.com/${AppUpdateChecker.REPO}") },
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Icon(RepositoryBrandIcons.GitHub, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("GitHub")
-            }
-            TextButton(
+            )
+            LoginRepositoryLink(
+                label = "Gitee",
+                icon = RepositoryBrandIcons.Gitee,
+                tight = tight,
                 onClick = { onOpenRepository("https://gitee.com/${AppUpdateChecker.GITEE_REPO}") },
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Icon(RepositoryBrandIcons.Gitee, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Gitee")
-            }
+            )
         }
     }
 }
 
+/**
+ * 矮屏的版本 / 检查更新胶囊：视觉高度 36.dp、`labelMedium`、弱化描边与文字色，
+ * 明显低于主「登录」按钮（46.dp）。只在正常字号下启用，大字号沿用 48.dp 触区。
+ */
 @Composable
-private fun LoginVersionButton(onOpenVersionInfo: () -> Unit) {
+private fun LoginSecondaryActionButton(
+    tight: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = if (tight) 36.dp else 48.dp),
+        contentPadding = if (tight) {
+            PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+        } else {
+            ButtonDefaults.ContentPadding
+        },
+        border = if (tight) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        } else {
+            ButtonDefaults.outlinedButtonBorder
+        },
+        colors = if (tight) {
+            ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            ButtonDefaults.outlinedButtonColors()
+        },
+        content = { content() },
+    )
+}
+
+@Composable
+private fun LoginVersionButton(tight: Boolean, onOpenVersionInfo: () -> Unit) {
+    LoginSecondaryActionButton(
+        tight = tight,
         onClick = onOpenVersionInfo,
-        modifier = Modifier.heightIn(min = 48.dp),
+        modifier = Modifier.testTag("login-version-action"),
     ) {
-        Text("版本 v${AppUpdateChecker.CURRENT_VERSION}", maxLines = 1)
+        Text(
+            "版本 v${AppUpdateChecker.CURRENT_VERSION}",
+            maxLines = 1,
+            style = if (tight) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
 @Composable
 private fun LoginCheckUpdateButton(
+    tight: Boolean,
     checkingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
 ) {
-    OutlinedButton(
+    LoginSecondaryActionButton(
+        tight = tight,
         onClick = onCheckUpdate,
         enabled = !checkingUpdate,
-        modifier = Modifier.heightIn(min = 48.dp),
+        modifier = Modifier.testTag("login-check-update-action"),
     ) {
         // 两种文案都占同一个最小宽度：更短的「检查更新」不会把这一行缩窄。
         Text(
             if (checkingUpdate) "正在检查更新…" else "检查更新",
             maxLines = 1,
-            modifier = Modifier.widthIn(min = 96.dp),
+            modifier = Modifier.widthIn(min = if (tight) 84.dp else 96.dp),
+            style = if (tight) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun LoginRepositoryLink(
+    label: String,
+    icon: ImageVector,
+    tight: Boolean,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = if (tight) 36.dp else 48.dp),
+        contentPadding = if (tight) {
+            PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+        } else {
+            ButtonDefaults.TextButtonContentPadding
+        },
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(if (tight) 16.dp else 18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = if (tight) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
         )
     }
 }
@@ -1446,36 +1539,39 @@ private fun DrawScope.drawShapeInBox(path: Path, color: Color) {
 private fun LoginIntroduction(
     windowClass: WindowClass,
     modifier: Modifier,
+    compactHeight: Boolean = false,
 ) {
     val compact = windowClass != WindowClass.Expanded
     // 1.5× 字号时横向品牌单元会把标题挤窄；改为上下排，保持标题完整、可换行。
     val stackBrand = !compact || LocalDensity.current.fontScale >= 1.3f
+    // 矮屏整体收紧一档：徽章 -12.dp、标题字号 -4.sp、上下留白减半。
     val badgeSize = when (windowClass) {
-        WindowClass.Compact -> 84.dp
-        WindowClass.Medium -> 96.dp
+        WindowClass.Compact -> if (compactHeight) 72.dp else 84.dp
+        WindowClass.Medium -> if (compactHeight) 84.dp else 96.dp
         WindowClass.Expanded -> 104.dp
     }
     val titleSize = when (windowClass) {
-        WindowClass.Compact -> 34.sp
-        WindowClass.Medium -> 40.sp
+        WindowClass.Compact -> if (compactHeight) 30.sp else 34.sp
+        WindowClass.Medium -> if (compactHeight) 36.sp else 40.sp
         WindowClass.Expanded -> 48.sp
     }
     val titleLineHeight = when (windowClass) {
-        WindowClass.Compact -> 40.sp
-        WindowClass.Medium -> 48.sp
+        WindowClass.Compact -> if (compactHeight) 36.sp else 40.sp
+        WindowClass.Medium -> if (compactHeight) 42.sp else 48.sp
         WindowClass.Expanded -> 56.sp
     }
+    val verticalPadding = if (compactHeight) 4.dp else if (compact) 8.dp else 16.dp
     Column(
         modifier = modifier.padding(
             horizontal = if (compact) 4.dp else 8.dp,
-            vertical = if (compact) 8.dp else 16.dp,
+            vertical = verticalPadding,
         ),
     ) {
         if (stackBrand) {
             LoginBrandBadge(Modifier.size(badgeSize))
-            Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
+            Spacer(Modifier.height(if (compactHeight) 8.dp else if (compact) 12.dp else 16.dp))
             LoginBrandTitle(titleSize, titleLineHeight)
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(if (compactHeight) 2.dp else 4.dp))
             LoginBrandSubtitle()
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1483,7 +1579,7 @@ private fun LoginIntroduction(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f, fill = false)) {
                     LoginBrandTitle(titleSize, titleLineHeight)
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(if (compactHeight) 2.dp else 4.dp))
                     LoginBrandSubtitle()
                 }
             }
@@ -1734,6 +1830,7 @@ private fun PasswordVisibilityIcon(visible: Boolean, tint: Color) {
 @Composable
 private fun LoginCard(
     compact: Boolean,
+    compactHeight: Boolean = false,
     state: LoginState,
     username: String,
     password: String,
@@ -1753,6 +1850,8 @@ private fun LoginCard(
         state is LoginState.SubmittingCredentials ||
         state is LoginState.LinkingAcademicSystem
     val canLogin = username.isNotBlank() && password.isNotBlank() && !busy
+    val innerPadding = if (compactHeight) 14.dp else if (compact) 18.dp else 24.dp
+    val itemSpacing = if (compactHeight) 10.dp else if (compact) 12.dp else 16.dp
 
     Card(
         modifier = modifier,
@@ -1760,10 +1859,18 @@ private fun LoginCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.contentCard),
     ) {
         Column(
-            modifier = Modifier.padding(if (compact) 18.dp else 24.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+            modifier = Modifier.padding(innerPadding),
+            verticalArrangement = Arrangement.spacedBy(itemSpacing),
         ) {
-            Text("登录", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "登录",
+                style = if (compactHeight) {
+                    MaterialTheme.typography.headlineSmall
+                } else {
+                    MaterialTheme.typography.headlineMedium
+                },
+                fontWeight = FontWeight.Bold,
+            )
             Text(
                 "输入学号和密码。学校要求验证码时，请看图手动输入。",
                 style = MaterialTheme.typography.bodyMedium,
@@ -1802,6 +1909,8 @@ private fun LoginCard(
                     if (canLogin) onLogin()
                 },
                 modifier = Modifier.fillMaxWidth(),
+                fieldHeight = if (compactHeight) 46.dp else 56.dp,
+                fieldSpacing = if (compactHeight) 10.dp else 16.dp,
             )
 
             if (canRememberCredentials) {
@@ -1834,7 +1943,10 @@ private fun LoginCard(
             Button(
                 onClick = onLogin,
                 enabled = canLogin,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = if (compactHeight) 46.dp else 50.dp)
+                    .testTag("login-submit"),
             ) {
                 Text(if (busy) "正在登录…" else "登录")
             }
@@ -1852,6 +1964,7 @@ private fun LoginCard(
 }
 
 /** Android 以及原生 macOS helper 不可用时的 Compose 回退。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComposeCredentialFields(
     username: String,
@@ -1861,55 +1974,168 @@ internal fun ComposeCredentialFields(
     onPasswordChange: (String) -> Unit,
     onPasswordImeAction: () -> Unit,
     modifier: Modifier = Modifier,
+    fieldHeight: Dp = 56.dp,
+    fieldSpacing: Dp = 16.dp,
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
     val passwordFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+    // 矮屏用 BasicTextField + DecorationBox 收窄垂直内边距；默认高度仍沿用 M3
+    // OutlinedTextField，保持常规设备观感不变。两种实现都不固定外部高度，
+    // 大字号时随内容自然长高，不会裁切文字。
+    val compact = fieldHeight < 56.dp
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(fieldSpacing),
     ) {
-        OutlinedTextField(
-            value = username,
-            onValueChange = onUsernameChange,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().credentialFieldKeyboardAvoidance(),
-            label = { Text("学号") },
-            singleLine = true,
-            keyboardOptions = usernameKeyboardOptions().copy(imeAction = ImeAction.Next),
-            keyboardActions = KeyboardActions(
-                onNext = { passwordFocusRequester.requestFocus() },
-            ),
-        )
-        OutlinedTextField(
-            value = password,
-            onValueChange = onPasswordChange,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().focusRequester(passwordFocusRequester).credentialFieldKeyboardAvoidance(),
-            label = { Text("密码") },
-            singleLine = true,
-            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = if (showsPasswordVisibilityToggle) {
-                {
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        PasswordVisibilityIcon(
-                            visible = passwordVisible,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        if (compact) {
+            LoginCompactCredentialField(
+                value = username,
+                onValueChange = onUsernameChange,
+                enabled = enabled,
+                label = "学号",
+                fieldHeight = fieldHeight,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("login-username-field")
+                    .credentialFieldKeyboardAvoidance(),
+                keyboardOptions = usernameKeyboardOptions().copy(imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(
+                    onNext = { passwordFocusRequester.requestFocus() },
+                ),
+            )
+            LoginCompactCredentialField(
+                value = password,
+                onValueChange = onPasswordChange,
+                enabled = enabled,
+                label = "密码",
+                fieldHeight = fieldHeight,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("login-password-field")
+                    .focusRequester(passwordFocusRequester)
+                    .credentialFieldKeyboardAvoidance(),
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = if (showsPasswordVisibilityToggle) {
+                    {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            PasswordVisibilityIcon(
+                                visible = passwordVisible,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-            } else {
-                null
-            },
-            keyboardOptions = passwordKeyboardOptions().copy(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(
-                onGo = {
-                    focusManager.clearFocus(force = true)
-                    onPasswordImeAction()
+                } else {
+                    null
                 },
-            ),
-        )
+                keyboardOptions = passwordKeyboardOptions().copy(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        focusManager.clearFocus(force = true)
+                        onPasswordImeAction()
+                    },
+                ),
+            )
+        } else {
+            OutlinedTextField(
+                value = username,
+                onValueChange = onUsernameChange,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().testTag("login-username-field").credentialFieldKeyboardAvoidance(),
+                label = { Text("学号") },
+                singleLine = true,
+                keyboardOptions = usernameKeyboardOptions().copy(imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(
+                    onNext = { passwordFocusRequester.requestFocus() },
+                ),
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = onPasswordChange,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().testTag("login-password-field").focusRequester(passwordFocusRequester).credentialFieldKeyboardAvoidance(),
+                label = { Text("密码") },
+                singleLine = true,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = if (showsPasswordVisibilityToggle) {
+                    {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            PasswordVisibilityIcon(
+                                visible = passwordVisible,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                keyboardOptions = passwordKeyboardOptions().copy(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        focusManager.clearFocus(force = true)
+                        onPasswordImeAction()
+                    },
+                ),
+            )
+        }
     }
+}
+
+/**
+ * 矮屏登录输入框。用 `BasicTextField` + M3 `DecorationBox` 自定义较小的垂直内边距：
+ * 文字按 `bodyLarge`（16.sp，满足 ≥15.sp）垂直居中，不固定外部高度，放大字号时自然长高。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoginCompactCredentialField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean,
+    label: String,
+    fieldHeight: Dp,
+    modifier: Modifier = Modifier,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    // 默认行高 24.dp；46.dp 时上下各 11.dp，48.dp 时上下各 12.dp。
+    val verticalPadding = ((fieldHeight - 24.dp) / 2).coerceAtLeast(4.dp)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        modifier = modifier,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+        ),
+        singleLine = true,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        interactionSource = interactionSource,
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        decorationBox = { innerTextField ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                value = value,
+                innerTextField = innerTextField,
+                enabled = enabled,
+                singleLine = true,
+                visualTransformation = visualTransformation,
+                interactionSource = interactionSource,
+                label = { Text(label) },
+                trailingIcon = trailingIcon,
+                colors = OutlinedTextFieldDefaults.colors(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = verticalPadding,
+                    end = 16.dp,
+                    bottom = verticalPadding,
+                ),
+            )
+        },
+    )
 }
 
 @Composable
