@@ -28,6 +28,7 @@ import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
 import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.accessLog
+import platform.AVFoundation.canPlayFastForward
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
 import platform.AVFoundation.errorLog
@@ -35,6 +36,7 @@ import platform.AVFoundation.isPlaybackBufferEmpty
 import platform.AVFoundation.isPlaybackLikelyToKeepUp
 import platform.AVFoundation.pause
 import platform.AVFoundation.playImmediatelyAtRate
+import platform.AVFoundation.rate
 import platform.AVFoundation.reasonForWaitingToPlay
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
@@ -50,6 +52,7 @@ import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMake
 import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.Foundation.NSError
+import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
@@ -106,6 +109,11 @@ internal class IosPlaybackEngine(
     private val notificationObservers = mutableListOf<Any>()
     private var driftMismatches = 0
     private var lastCorrectionUptime = Double.NEGATIVE_INFINITY
+    /** 最近一次改速前的播放位置与时间，用于识别改速后瞬间“跳到片尾”的假完播。 */
+    private var lastRateChangeUptime = Double.NEGATIVE_INFINITY
+    private var positionBeforeLastRateChangeMillis = 0
+    private var rateAtLastChange = 1f
+    private var seekGenerationAtRateChange = 0L
 
     /**
      * `addPeriodicTimeObserverForInterval` 只在播放时间轴推进/跳转时回调；
@@ -225,8 +233,18 @@ internal class IosPlaybackEngine(
             reload(snapshot.positionMillis)
             return
         }
-        // 播完后再次“播放”等同于重播：先回 0，等 seek 落定再起播。
-        if (phase == PlaybackPhase.Ended) seekTo(0)
+        // 播完后再次“播放”等同于重播：只有确实在片尾才回 0；中途的假 Ended 从当前位置继续。
+        if (phase == PlaybackPhase.Ended) {
+            val duration = durationMillis.takeIf { it > 0 } ?: mediaDurationMillis()
+            val position = positionMillis()
+            if (playbackReachedEnd(duration, position)) {
+                ReplayDebug.log("play.restartFromStart pos=$position duration=$duration")
+                seekTo(0)
+            } else {
+                ReplayDebug.log("play.falseEndedRecovered pos=$position duration=$duration")
+                phase = PlaybackPhase.Buffering
+            }
+        }
         intentPlaying = true
         stalledTicks = 0
         lastWatchedPositionMillis = positionMillis()
@@ -266,13 +284,26 @@ internal class IosPlaybackEngine(
 
     override fun setRate(rate: Float) {
         if (released || !rate.isFinite() || rate <= 0f) return
-        normalRate = rate
+        positionBeforeLastRateChangeMillis = positionMillis()
+        lastRateChangeUptime = NSProcessInfo.processInfo.systemUptime
+        seekGenerationAtRateChange = seekGeneration
+        val maxRate = maxSupportedRate()
+        val applied = rate.coerceAtMost(maxRate)
+        normalRate = applied
+        rateAtLastChange = applied
         val wasPlaying = intentPlaying
         slots.forEach { slot ->
             // 暂停时写 rate 会直接开始播放，所以暂停只改 defaultRate，恢复播放时再用它起播。
-            slot.player.setDefaultRate(rate)
-            if (wasPlaying) slot.player.setRate(rate)
+            slot.player.setDefaultRate(applied)
+            if (wasPlaying) slot.player.setRate(applied)
         }
+        ReplayDebug.log(
+            "rate.set requested=$rate applied=$applied max=$maxRate wasPlaying=$wasPlaying " +
+                "pos=${positionMillis()} duration=$durationMillis " +
+                "canFastForward=${slots.map { it.item.canPlayFastForward }} " +
+                "statuses=${slots.map { ReplayDebug.itemStatus(it.item.status) }} " +
+                "rates=${slots.map { it.player.rate }} tc=${slots.map { ReplayDebug.timeControl(it.player.timeControlStatus()) }}",
+        )
         publish()
     }
 
@@ -319,12 +350,12 @@ internal class IosPlaybackEngine(
             AVPlayerItemDidPlayToEndTimeNotification,
             master.item,
             NSOperationQueue.mainQueue,
-        ) { _ -> onEnded() }
+        ) { notification -> onEnded(notification) }
         notificationObservers += center.addObserverForName(
             AVPlayerItemFailedToPlayToEndTimeNotification,
             master.item,
             NSOperationQueue.mainQueue,
-        ) { _ -> fail("播放中断，请重试。") }
+        ) { notification -> onFailedToPlayToEnd(notification) }
         startTicking()
         ReplayDebug.log(
             "observers.attached slots=${slots.size} tickMillis=${TICK_INTERVAL_NANOS / 1_000_000} " +
@@ -363,7 +394,8 @@ internal class IosPlaybackEngine(
         if (tickLogCounter <= 10 || tickLogCounter % 10 == 0) {
             ReplayDebug.log(
                 "tick.fired #$tickLogCounter phase=$phase intent=$intentPlaying seeking=$seeking " +
-                    "resumeApplied=$resumeApplied statuses=${slots.map { ReplayDebug.itemStatus(it.item.status) }} " +
+                    "resumeApplied=$resumeApplied maxRate=${maxSupportedRate()} " +
+                    "statuses=${slots.map { ReplayDebug.itemStatus(it.item.status) }} " +
                     "tc=${ReplayDebug.timeControl(master.player.timeControlStatus())} " +
                     "pos=${positionMillis()}",
             )
@@ -443,6 +475,15 @@ internal class IosPlaybackEngine(
         if (released || !intentPlaying || seeking || !resumeApplied) return
         if (slots.isEmpty() || slots.any { it.item.status != AVPlayerItemStatusReadyToPlay }) return
         if (phase == PlaybackPhase.Ended) return
+        val maxRate = maxSupportedRate()
+        if (normalRate > maxRate) {
+            ReplayDebug.log("rate.clampForStart requested=$normalRate applied=$maxRate")
+            normalRate = maxRate
+            rateAtLastChange = maxRate
+            positionBeforeLastRateChangeMillis = positionMillis()
+            lastRateChangeUptime = NSProcessInfo.processInfo.systemUptime
+            seekGenerationAtRateChange = seekGeneration
+        }
         slots.forEach { slot ->
             // 只在真正暂停时起播；缓冲等待（waiting）中重复调用会打乱 AVPlayer 自己的填缓冲节奏。
             if (slot.player.timeControlStatus() == AVPlayerTimeControlStatusPaused) {
@@ -460,6 +501,11 @@ internal class IosPlaybackEngine(
         val time = timeAt(resumeMillis)
         slots.forEach { it.player.seekToTime(time, ZERO_TIME, ZERO_TIME) }
         seekTargetMillis = resumeMillis
+        // 续播本身把主轨跳到 resumeMillis；把它作为新的“改速前位置”基准，避免假完播回退到片头。
+        positionBeforeLastRateChangeMillis = resumeMillis
+        rateAtLastChange = normalRate
+        lastRateChangeUptime = NSProcessInfo.processInfo.systemUptime
+        seekGenerationAtRateChange = seekGeneration
     }
 
     private fun onSeekCompleted(index: Int, generation: Long, target: Int) {
@@ -510,8 +556,72 @@ internal class IosPlaybackEngine(
         onConfirmedPosition(position)
     }
 
-    private fun onEnded() {
+    private fun onEnded(notification: NSNotification?) {
         if (released) return
+        val master = slots.firstOrNull() ?: return
+        val eventItem = notification?.`object` as? AVPlayerItem
+        val matchesMaster = eventItem != null && eventItem.isEqual(master.item)
+        val position = master.player.currentTime().millisOrNull() ?: -1
+        // 完播以主轨自身时长为准；durationMillis 是双路最短时长，只用于进度条与 seek 上界。
+        val duration = master.item.duration.millisOrNull()?.takeIf { it > 0 } ?: durationMillis
+        val nearEnd = playbackReachedEnd(duration, position)
+        ReplayDebug.log(
+            "ended.received match=$matchesMaster intent=$intentPlaying seeking=$seeking " +
+                "phase=$phase pos=$position duration=$duration nearEnd=$nearEnd " +
+                "rates=${slots.map { it.player.rate }} tc=${slots.map { ReplayDebug.timeControl(it.player.timeControlStatus()) }} " +
+                "statuses=${slots.map { ReplayDebug.itemStatus(it.item.status) }} " +
+                "canFastForward=${slots.map { it.item.canPlayFastForward }} " +
+                "masterReason=${master.player.reasonForWaitingToPlay ?: "none"}",
+        )
+        if (!matchesMaster) {
+            ReplayDebug.log("ended.ignored reason=notification-item-mismatch")
+            return
+        }
+        if (phase == PlaybackPhase.Ended) return
+        if (!intentPlaying || seeking) {
+            ReplayDebug.log("ended.ignored reason=intent=$intentPlaying seeking=$seeking")
+            return
+        }
+        if (!nearEnd &&
+            master.player.timeControlStatus() == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
+        ) {
+            ReplayDebug.log("ended.ignored reason=waiting-to-play")
+            startPlaybackIfReady()
+            return
+        }
+        if (!nearEnd) {
+            // AVPlayer/HLS 在改速或缓冲时可能误发完播通知；中途绝不进 Ended，下一次 tick 会继续起播。
+            ReplayDebug.log("ended.ignored reason=not-near-end remaining=${duration - position}")
+            startPlaybackIfReady()
+            return
+        }
+        val sinceRateChange = NSProcessInfo.processInfo.systemUptime - lastRateChangeUptime
+        val remainingBeforeRateChange = duration - positionBeforeLastRateChangeMillis
+        val advancedSinceRateChange = position - positionBeforeLastRateChangeMillis
+        val maxAdvancedSinceRateChange =
+            sinceRateChange.coerceAtLeast(0.0) * (rateAtLastChange + 0.25) * 1000.0 + 2_000.0
+        val recentRateJump = seekGeneration == seekGenerationAtRateChange &&
+            sinceRateChange in 0.0..RATE_CHANGE_END_GUARD_SECONDS &&
+            remainingBeforeRateChange > RATE_CHANGE_END_MIN_REMAINING_MILLIS
+        // 没有 seek 却比 3× 上限还快地从改速前位置冲到片尾，只可能是 AVPlayer 跳到片尾的假完播。
+        val impossibleAdvance = seekGeneration == seekGenerationAtRateChange &&
+            sinceRateChange >= 0.0 &&
+            advancedSinceRateChange > maxAdvancedSinceRateChange
+        if (recentRateJump || impossibleAdvance) {
+            val rollback = positionBeforeLastRateChangeMillis.coerceIn(0, (duration - 1_000).coerceAtLeast(0))
+            ReplayDebug.log(
+                "ended.ignored reason=rate-change-jump recent=$recentRateJump impossible=$impossibleAdvance " +
+                    "since=${sinceRateChange}s advanced=$advancedSinceRateChange " +
+                    "maxAdvanced=${maxAdvancedSinceRateChange.roundToInt()} remainingBefore=$remainingBeforeRateChange " +
+                    "rollback=$rollback",
+            )
+            seekTo(rollback)
+            positionBeforeLastRateChangeMillis = rollback
+            rateAtLastChange = normalRate
+            lastRateChangeUptime = NSProcessInfo.processInfo.systemUptime
+            seekGenerationAtRateChange = seekGeneration
+            return
+        }
         intentPlaying = false
         seeking = false
         stalledTicks = 0
@@ -519,7 +629,25 @@ internal class IosPlaybackEngine(
         phase = PlaybackPhase.Ended
         lastConfirmedMillis = 0
         onConfirmedPosition(0)
+        ReplayDebug.log("ended.confirmed pos=$position duration=$duration")
         publish()
+    }
+
+    private fun onFailedToPlayToEnd(notification: NSNotification?) {
+        if (released) return
+        val master = slots.firstOrNull() ?: return
+        val eventItem = notification?.`object` as? AVPlayerItem
+        val matchesMaster = eventItem != null && eventItem.isEqual(master.item)
+        ReplayDebug.log(
+            "failedToPlayToEnd.received match=$matchesMaster phase=$phase " +
+                "pos=${positionMillis()} duration=$durationMillis " +
+                "itemError=${ReplayDebug.error(master.item.error)} playerError=${ReplayDebug.error(master.player.error)}",
+        )
+        if (!matchesMaster) {
+            ReplayDebug.log("failedToPlayToEnd.ignored reason=notification-item-mismatch")
+            return
+        }
+        fail("播放中断，请重试。")
     }
 
     private fun fail(message: String) {
@@ -546,6 +674,7 @@ internal class IosPlaybackEngine(
             positionMillis = positionMillis(),
             durationMillis = durationMillis,
             rate = normalRate,
+            maxRate = maxSupportedRate(),
             audioIndex = audioIndex,
             layout = layout,
             streamLabels = labels,
@@ -571,6 +700,17 @@ internal class IosPlaybackEngine(
             shortest = if (shortest == 0) millis else minOf(shortest, millis)
         }
         return shortest
+    }
+
+    /**
+     * `AVPlayerItem.canPlayFastForward` 只表示 >2× 的能力；1–2× 在 readyToPlay 后始终可播。
+     * 学校 HLS 没有 I-frame-only 变体时该值为 false，此时 3× 会触发系统异常/假完播，
+     * 统一钳到 2×，并把 2× 作为前端可选的最高档。
+     */
+    private fun maxSupportedRate(): Float {
+        val ready = slots.filter { it.item.status == AVPlayerItemStatusReadyToPlay }
+        if (ready.isEmpty()) return MAX_PLAYBACK_RATE
+        return if (ready.all { it.item.canPlayFastForward }) MAX_PLAYBACK_RATE else SAFE_HLS_FAST_FORWARD_RATE
     }
 
     private fun startDiagnostics() {
@@ -599,7 +739,7 @@ internal class IosPlaybackEngine(
         val timeControls = slots.map { it.player.timeControlStatus() }
         ReplayDebug.log(
             "diag[$tick] phase=$phase intent=$intentPlaying seeking=$seeking resumeApplied=$resumeApplied " +
-                "slots=${slots.size} pos=${positionMillis()} duration=$durationMillis " +
+                "slots=${slots.size} pos=${positionMillis()} duration=$durationMillis maxRate=${maxSupportedRate()} " +
                 "masterReason=${master?.player?.reasonForWaitingToPlay ?: "none"}",
         )
         slots.forEachIndexed { index, slot ->
@@ -716,6 +856,9 @@ internal class IosPlaybackEngine(
         const val DRIFT_TOLERANCE_MILLIS = 300
         const val DRIFT_STRIKES = 2
         const val DRIFT_COOLDOWN_SECONDS = 1.0
+        /** 改速后这段时间内不可能从中途正常播到片尾；配合下面的剩余时长阈值识别跳尾假完播。 */
+        const val RATE_CHANGE_END_GUARD_SECONDS = 5.0
+        const val RATE_CHANGE_END_MIN_REMAINING_MILLIS = 20_000
         const val DIAGNOSTICS_INTERVAL_SECONDS = 1.0
         const val DIAGNOSTICS_INTERVAL_NANOS = 1_000_000_000L
         const val DIAGNOSTICS_MAX_TICKS = 180

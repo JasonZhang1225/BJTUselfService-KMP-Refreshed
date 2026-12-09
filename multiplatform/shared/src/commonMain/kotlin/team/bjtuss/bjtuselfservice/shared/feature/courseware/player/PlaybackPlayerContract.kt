@@ -46,12 +46,30 @@ val playbackBoostRates: List<Float> = listOf(1.5f, 2f, 3f)
 /** 倍速菜单档位（与 PiliPlus `Pref.speedList` 对齐）。 */
 val playbackRateOptions: List<Float> = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
 
+/** 常规最高倍速。 */
+const val MAX_PLAYBACK_RATE: Float = 3f
+
+/** iOS HLS 不支持大于 2× 快进时的安全上限（1–2× 在 readyToPlay 后始终可播）。 */
+const val SAFE_HLS_FAST_FORWARD_RATE: Float = 2f
+
+/** 距片尾多少毫秒内才允许判定为“播放完毕”，防止中途缓冲/变速误弹重播。 */
+const val PLAYBACK_END_TOLERANCE_MILLIS: Int = 2_000
+
+/** 只有在时长有效且播放头已到片尾容差内时，才可能是真正的完播。 */
+internal fun playbackReachedEnd(
+    durationMillis: Int,
+    positionMillis: Int,
+    toleranceMillis: Int = PLAYBACK_END_TOLERANCE_MILLIS,
+): Boolean = durationMillis > 0 && positionMillis >= durationMillis - toleranceMillis
+
 /** 引擎回报给前端的快照；不含任何界面状态（控制层、锁屏等由控制器自己维护）。 */
 data class PlaybackEngineState(
     val phase: PlaybackPhase = PlaybackPhase.Idle,
     val positionMillis: Int = 0,
     val durationMillis: Int = 0,
     val rate: Float = 1f,
+    /** 当前流可安全使用的最高倍速；iOS HLS 不支持 >2× 时回报 2f。 */
+    val maxRate: Float = MAX_PLAYBACK_RATE,
     val audioIndex: Int = 0,
     val layout: Int = PLAYBACK_LAYOUT_ALL,
     val streamLabels: List<String> = emptyList(),
@@ -113,6 +131,8 @@ data class PlaybackPlayerState(
     val bufferedMillis: Int = 0,
     val rate: Float = 1f,
     val normalRate: Float = 1f,
+    /** 当前流可安全使用的最高倍速；容量由引擎回报，移动端据此隐藏不可用档位。 */
+    val maxRate: Float = MAX_PLAYBACK_RATE,
     /** 长按加速使用的目标倍速（1.5× / 2× / 3×），默认 2×，可在「更多」面板调整。 */
     val boostRate: Float = DEFAULT_PLAYBACK_BOOST_RATE,
     /** 长按倍速进行中：只要手指按住就一直为 true，顶部倍速胶囊常驻显示，松手才消失。 */
@@ -177,13 +197,25 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
     private fun applyEngineState(snapshot: PlaybackEngineState) {
         val reportedPosition = snapshot.positionMillis.coerceAtLeast(0)
         val effectivePosition = resolveEnginePosition(reportedPosition)
+        var clampRateTo: Float? = null
         mutableState.update { current ->
+            val maxRate = snapshot.maxRate.coerceAtLeast(1f)
+            val normalRate = current.normalRate.coerceAtMost(maxRate)
+            val boostRate = current.boostRate.coerceAtMost(maxRate)
+            val rate = snapshot.rate.coerceAtMost(maxRate)
+            if (current.normalRate > maxRate) {
+                // 长按中只压当前临时倍速，不要把用户的正常倍速提前写进引擎（松手后再恢复）。
+                clampRateTo = if (current.longPressBoosting) rate else normalRate
+            }
             current.copy(
                 phase = snapshot.phase,
                 positionMillis = effectivePosition,
                 durationMillis = snapshot.durationMillis.coerceAtLeast(0),
                 bufferedMillis = snapshot.bufferedMillis.coerceAtLeast(0),
-                rate = snapshot.rate,
+                rate = rate,
+                maxRate = maxRate,
+                normalRate = normalRate,
+                boostRate = boostRate,
                 audioIndex = snapshot.audioIndex,
                 layout = snapshot.layout,
                 streamLabels = snapshot.streamLabels.ifEmpty { current.streamLabels },
@@ -192,6 +224,8 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
                 controlsVisible = if (snapshot.phase == PlaybackPhase.Ended || snapshot.phase == PlaybackPhase.Error) true else current.controlsVisible,
             )
         }
+        // 引擎上报的流容量比当前正常倍速低时，立即把实际播放速度压回安全上限。
+        clampRateTo?.let { engine?.setRate(it) }
     }
 
     private fun resolveEnginePosition(reportedPosition: Int): Int {
@@ -212,7 +246,9 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
 
     fun play() {
         val current = mutableState.value
-        if (current.phase == PlaybackPhase.Ended) {
+        if (current.phase == PlaybackPhase.Ended &&
+            playbackReachedEnd(current.durationMillis, current.positionMillis)
+        ) {
             engine?.seekTo(0)
         }
         engine?.play()
@@ -232,22 +268,24 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
 
     /** 正常倍速；长按加速请用 [boost]，不要改 normalRate。 */
     fun setRate(rate: Float) {
-        if (rate !in playbackRateOptions) return
-        engine?.setRate(rate)
+        val maxRate = mutableState.value.maxRate
+        if (rate !in playbackRateOptions || rate > maxRate) return
+        // 先更新前端，再让引擎回报实际值；引擎可能因 HLS 能力把 >2× 钳到 2×。
         mutableState.update { it.copy(normalRate = rate, rate = rate) }
+        engine?.setRate(rate)
     }
 
     /** 设置长按倍速档位（1.5× / 2× / 3×）；不改变正常播放倍速。 */
     fun setBoostRate(rate: Float) {
-        if (rate !in playbackBoostRates) return
+        if (rate !in playbackBoostRates || rate > mutableState.value.maxRate) return
+        val boosting = mutableState.value.longPressBoosting
         mutableState.update { current ->
-            if (current.longPressBoosting) {
-                engine?.setRate(rate)
-                current.copy(boostRate = rate, rate = rate)
-            } else {
-                current.copy(boostRate = rate)
-            }
+            current.copy(
+                boostRate = rate,
+                rate = if (boosting) rate else current.rate,
+            )
         }
+        if (boosting) engine?.setRate(rate)
     }
 
     /** 打开或关闭「学习手势」半透明教学遮罩。 */
@@ -273,8 +311,14 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
     fun boost(active: Boolean, rate: Float = mutableState.value.boostRate) {
         val current = mutableState.value
         if (active && current.locked) return
-        val target = if (active) rate else current.normalRate
-        engine?.setRate(target)
+        val target = if (active) {
+            rate.coerceAtMost(current.maxRate).takeIf { it in playbackBoostRates }
+                ?: playbackBoostRates.lastOrNull { it <= current.maxRate }
+                ?: current.boostRate
+        } else {
+            current.normalRate
+        }
+        // 先更新前端，引擎回报的 rate 才是实际可用的倍速（iOS 可能把 3× 钳到 2×）。
         mutableState.update {
             it.copy(
                 rate = target,
@@ -282,6 +326,7 @@ class PlaybackPlayerController(engine: PlaybackEngine?, initialState: PlaybackPl
                 hint = if (active) PlaybackHint(PlaybackHintKind.Rate, "${playbackRateLabelFor(target)}倍速中") else null,
             )
         }
+        engine?.setRate(target)
     }
 
     fun seekTo(millis: Int) {

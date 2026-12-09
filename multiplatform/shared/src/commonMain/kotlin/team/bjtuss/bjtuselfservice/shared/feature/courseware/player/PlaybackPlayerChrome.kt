@@ -579,6 +579,7 @@ private fun PlaybackBottomOverlay(
             if (menu == PlaybackMenu.Rate) {
                 PlaybackRatePanel(
                     selected = state.normalRate,
+                    maxRate = state.maxRate,
                     maxHeight = ratePanelMaxHeight,
                     onSelect = { rate ->
                         onInteract()
@@ -863,6 +864,7 @@ private fun PlaybackMiniBottomProgress(
 @Composable
 private fun PlaybackRatePanel(
     selected: Float,
+    maxRate: Float,
     maxHeight: Dp,
     onSelect: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -875,7 +877,7 @@ private fun PlaybackRatePanel(
             .verticalScroll(rememberScrollState())
             .padding(vertical = 4.dp),
     ) {
-        playbackRateOptions.forEach { rate ->
+        playbackRateOptions.filter { it <= maxRate }.forEach { rate ->
             val active = rate == selected
             Row(
                 Modifier
@@ -1121,7 +1123,7 @@ private fun PlaybackMoreContent(
         }
 
         PlaybackMoreSection(title = "长按倍速") {
-            val rates = playbackBoostRates
+            val rates = playbackBoostRates.filter { it <= state.maxRate }
             PlaybackCapsuleRow(
                 labels = rates.map { playbackRateLabelFor(it) },
                 selectedIndex = rates.indexOf(state.boostRate).coerceAtLeast(0),
@@ -1130,6 +1132,13 @@ private fun PlaybackMoreContent(
                     controller.setBoostRate(rates[index])
                 },
             )
+            if (state.maxRate < MAX_PLAYBACK_RATE) {
+                Text(
+                    text = "当前视频最高支持 ${playbackRateLabelFor(state.maxRate)} 快进，已自动隐藏更高档位。",
+                    color = PlaybackPlayerTokens.foregroundSecondary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = PlaybackPlayerTokens.captionSize),
+                )
+            }
         }
 
         Row(

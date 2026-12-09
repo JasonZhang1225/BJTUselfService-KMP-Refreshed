@@ -228,6 +228,83 @@ class PlaybackPlayerControllerTest {
     }
 
     @Test
+    fun falseEndedMidVideoResumesWithoutSeekingToZero() {
+        val engine = engine()
+        val controller = PlaybackPlayerController(engine)
+        engine.emit(
+            PlaybackEngineState(
+                phase = PlaybackPhase.Ended,
+                positionMillis = 300_000,
+                durationMillis = 600_000,
+            ),
+        )
+        controller.play()
+        assertTrue(engine.calls.none { it.startsWith("seekTo") }, "中途假 Ended 不能把进度重置到 00:00")
+        assertTrue("play" in engine.calls)
+    }
+
+    @Test
+    fun playbackReachedEndOnlyAcceptsValidTailPositions() {
+        assertFalse(playbackReachedEnd(durationMillis = 0, positionMillis = 0))
+        assertFalse(playbackReachedEnd(durationMillis = 600_000, positionMillis = 300_000))
+        assertTrue(playbackReachedEnd(durationMillis = 600_000, positionMillis = 598_500))
+        assertTrue(playbackReachedEnd(durationMillis = 600_000, positionMillis = 600_000))
+    }
+
+    @Test
+    fun engineMaxRateClampsNormalAndLongPressRates() {
+        val engine = engine()
+        val controller = PlaybackPlayerController(engine)
+        engine.emit(
+            PlaybackEngineState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                maxRate = SAFE_HLS_FAST_FORWARD_RATE,
+            ),
+        )
+        assertEquals(SAFE_HLS_FAST_FORWARD_RATE, controller.state.value.maxRate)
+        controller.setRate(3f)
+        assertNull(engine.lastRate, "超过流能力的 3× 不应下发给引擎")
+        controller.setRate(1.5f)
+        assertEquals(1.5f, engine.lastRate)
+        controller.setBoostRate(3f)
+        assertEquals(2f, controller.state.value.boostRate, "不可用的 3× 长按档位应被拒绝")
+        controller.boost(true, 3f)
+        assertTrue(controller.state.value.longPressBoosting)
+        assertEquals(2f, controller.state.value.rate)
+        assertEquals(2f, engine.lastRate)
+        controller.boost(false)
+        assertEquals(1.5f, engine.lastRate)
+    }
+
+    @Test
+    fun maxRateDowngradeClampsSelectedNormalRate() {
+        val engine = engine()
+        val controller = PlaybackPlayerController(engine)
+        engine.emit(
+            PlaybackEngineState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                maxRate = MAX_PLAYBACK_RATE,
+            ),
+        )
+        controller.setRate(3f)
+        assertEquals(3f, engine.lastRate)
+        engine.emit(
+            PlaybackEngineState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                maxRate = SAFE_HLS_FAST_FORWARD_RATE,
+            ),
+        )
+        assertEquals(2f, controller.state.value.normalRate)
+        assertEquals(2f, engine.lastRate, "能力下降后应把实际播放速度压回 2×")
+    }
+
+    @Test
     fun secondStreamAndBufferedProgress() {
         val engine = engine()
         val controller = PlaybackPlayerController(engine)

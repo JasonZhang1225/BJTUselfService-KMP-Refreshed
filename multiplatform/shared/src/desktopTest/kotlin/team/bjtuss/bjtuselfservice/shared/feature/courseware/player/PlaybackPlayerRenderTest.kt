@@ -265,6 +265,33 @@ class PlaybackPlayerRenderTest {
     }
 
     @Test
+    fun cappedHlsHidesUnsupportedThreeTimesBoost() = SwingUtilities.invokeAndWait {
+        val controller = landscapeController(
+            PlaybackPlayerState(
+                phase = PlaybackPhase.Playing,
+                positionMillis = 60_000,
+                durationMillis = 600_000,
+                streamLabels = listOf("教师画面", "屏幕/课件"),
+                maxRate = SAFE_HLS_FAST_FORWARD_RATE,
+                morePanelVisible = true,
+            ),
+        )
+        val scene = playerScene(controller, width = 667, height = 375)
+        try {
+            scene.render(1_000_000_000L).close()
+            scene.render(1_300_000_000L).close()
+            val texts = scene.nodes().flatMap { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+            }
+            assertTrue("1.5×" in texts && "2×" in texts, "应保留可用的 1.5×/2× 档：$texts")
+            assertFalse("3×" in texts, "不支持 >2× 的流不能继续展示 3× 档：$texts")
+            assertTrue(texts.any { it.contains("最高支持 2×") }, "应告知用户 3× 已被安全钳制：$texts")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun portraitMoreUsesBottomSheetAndKeepsEveryCapsuleReadable() = SwingUtilities.invokeAndWait {
         val controller = landscapeController(
             PlaybackPlayerState(
