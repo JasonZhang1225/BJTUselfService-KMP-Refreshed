@@ -391,6 +391,22 @@ class CoursewarePlaybackTest {
         override fun clearSession() = Unit
     }
 
+    @Test
+    fun masterPlaylistPicksLowestVariantOnlyForPreview() {
+        val body = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080
+            high/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=640x360
+            low/index.m3u8
+        """.trimIndent()
+        val url = "https://lmt6.bjtu.edu.cn:8880/vod/a/master.m3u8"
+        val normal = assertIs<HlsParsedPlaylist.Master>(parseHlsPlaylist(body, url))
+        assertEquals("https://lmt6.bjtu.edu.cn:8880/vod/a/high/index.m3u8", normal.variantUrl)
+        val preview = assertIs<HlsParsedPlaylist.Master>(parseHlsPlaylist(body, url, preferLowestVariant = true))
+        assertEquals("https://lmt6.bjtu.edu.cn:8880/vod/a/low/index.m3u8", preview.variantUrl)
+    }
+
     private fun legacyInitializationResponses() = arrayOf(
         legacyResponse("<html></html>"),
         legacyResponse("""{"sessionId":"session-value"}"""),

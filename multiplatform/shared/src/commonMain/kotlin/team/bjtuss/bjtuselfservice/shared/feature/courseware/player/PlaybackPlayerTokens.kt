@@ -22,6 +22,12 @@ internal object PlaybackPlayerTokens {
     /** 错误态/遮罩底色 `0x99000000`。 */
     val scrim = Color(0x99000000)
 
+    /** 「更多」侧边抽屉的遮罩层。 */
+    val drawerScrim = Color(0x66000000)
+
+    /** 「更多」侧边抽屉的暗色半透明底；视频在抽屉后仍隐约可见。 */
+    val drawerSurface = Color(0xEE0D0D12)
+
     /** 顶部/底部渐变深色端 `0xBF000000`（PiliPlus `AppBarAni`）。 */
     val gradient = Color(0xBF000000)
 
@@ -80,6 +86,8 @@ internal object PlaybackPlayerTokens {
     const val slideMillis = 100
     /** PiliPlus `AnimatedOpacity(duration: 150ms)` HUD 淡入淡出。 */
     const val hudFadeMillis = 150
+    /** 「更多」侧边抽屉滑入滑出时长。 */
+    const val drawerSlideMillis = 220
     /** PiliPlus `PlayOrPauseButton` 200ms 图标形变动画。 */
     const val playPauseMorphMillis = 200
 }

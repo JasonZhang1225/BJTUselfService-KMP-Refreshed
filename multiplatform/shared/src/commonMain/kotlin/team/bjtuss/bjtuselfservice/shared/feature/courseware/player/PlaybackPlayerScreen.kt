@@ -58,10 +58,15 @@ fun PlaybackPlayerScreen(
         onDispose { latestFullscreenChange.value(false) }
     }
 
-    // 教学遮罩打开或全屏状态下按系统返回键：先关遮罩 / 退全屏，不直接关闭播放页。
-    PlaybackFullscreenBackHandler(enabled = state.showGestureGuide || state.fullscreen) {
-        if (state.showGestureGuide) controller.setShowGestureGuide(false)
-        else controller.setFullscreen(false)
+    // 教学遮罩 / 「更多」抽屉打开或全屏状态下按系统返回键：按层级逐次关闭，不直接离开播放页。
+    PlaybackFullscreenBackHandler(
+        enabled = state.showGestureGuide || state.morePanelVisible || state.fullscreen,
+    ) {
+        when {
+            state.showGestureGuide -> controller.setShowGestureGuide(false)
+            state.morePanelVisible -> controller.setMorePanelVisible(false)
+            else -> controller.setFullscreen(false)
+        }
     }
 
     // 切到全屏时由平台实现隐藏系统栏、锁横屏（手机）与常亮。

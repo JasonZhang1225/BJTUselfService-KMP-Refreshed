@@ -2,6 +2,9 @@ import BJTUShared
 import Foundation
 import UIKit
 
+/// 与 shared/.../feature/shell/AppRoute.kt 的 `PLAYBACK_PLAYER_ROUTE_ID` 一致。
+private let playbackPlayerRouteId = "PLAYBACK_PLAYER"
+
 /// 单个一级入口的原生导航栈：根页面与 push 后的二级页都使用稳定的 UIKit 行内标题，
 /// Compose 只负责正文，系统导航栏统一承载标题、同步状态和页面动作。
 final class TabRootNavigationController: UINavigationController, UINavigationControllerDelegate, UIGestureRecognizerDelegate, NativeChromeHosting {
@@ -203,7 +206,12 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
                 self?.selectTab(targetRouteId)
             }
         )
-        let destination = usesSystemBars ? SafeAreaComposeHost(content: composeDestination, nativeHostState: nativeHostState) : composeDestination
+        // 播放页视频要铺满整屏（横屏左右安全区交给页内控制条自己让开）；
+        // 其他页继续由安全区宿主约束正文，避免内容压到刘海/圆角。
+        let edgeToEdgePlayer = routeId == playbackPlayerRouteId
+        let destination = (usesSystemBars && !edgeToEdgePlayer)
+            ? SafeAreaComposeHost(content: composeDestination, nativeHostState: nativeHostState)
+            : composeDestination
         if usesSystemBars { destination.navigationItem.style = nativeBarIsVertical(in: traitCollection) ? .browser : .navigator }
         destination.restorationIdentifier = routeId
         let destinationTitle = NativeShellKt.nativeRouteTitle(routeId: routeId)

@@ -7,6 +7,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailScroll
 import team.bjtuss.bjtuselfservice.shared.feature.common.LocalExpressiveDetailPane
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +41,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,8 +50,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -319,7 +320,8 @@ fun PlaybackDetailWorkspace(
     val state by model.state.collectAsState()
     val tasks by model.taskManager.tasks.collectAsState()
     var showTasks by remember { mutableStateOf(false) }
-    DisposableEffect(model) { onDispose { model.clearSelection() } }
+    // 不要把“离开组合”当成“用户放弃了这节课”：推入播放器（iOS 原生路由）或返回详情页
+    // 都会让本页暂时离开组合。选中课节由 selectCourse()/重新选课负责清理。
     if (showTasks) {
         PlaybackTasksPage(tasks, model.taskManager, modifier.padding(top = LocalTopBarClearance.current).padding(16.dp))
         return
@@ -335,7 +337,10 @@ fun PlaybackDetailWorkspace(
             .padding(16.dp)
             .padding(top = LocalTopBarClearance.current, bottom = LocalBottomBarClearance.current),
     ) {
-        if (lesson == null) return@TopScrollColumn
+        if (lesson == null) {
+            PlaybackPlaceholder("请选择课节后查看回放")
+            return@TopScrollColumn
+        }
         PlaybackDetailBody(state, lesson, course, model, fileGateway,
             onOpenTasks = { showTasks = true },
             onRetryDetail = { course?.let { model.selectLesson(it, lesson.stableKey) } },
@@ -512,9 +517,11 @@ private fun PlaybackStreamChooser(
     var selectedKinds by remember(detail.lesson.stableKey) { mutableStateOf(detail.defaultKinds.take(2).toSet()) }
     var browserFeedback by remember(detail.lesson.stableKey) { mutableStateOf<String?>(null) }
     var limitNotice by remember(detail.lesson.stableKey) { mutableStateOf(false) }
+    // 三路预览并发抓取；缓存命中时首次组合就是 Ready，不再转圈。
+    val previewFrames = rememberPlaybackPreviewFrames(detail.streams.map { it.hlsUrl })
     val downloadAvailable = playbackRecordingDownloadAvailable
-    // 移动端仅支持在线播放（最多并排 2 路），选满 2 路后禁止继续勾选第 3 路；桌面端允许全选下载。
-    val maxSelectableStreams = if (downloadAvailable) null else MAX_IN_APP_PLAYBACK_STREAMS
+    // 所有平台画面勾选一律限 2 路（与平板端共用同一套校验）；课程超过 2 路时由“下载全部画面”批量入口兜底。
+    val maxSelectableStreams = MAX_IN_APP_PLAYBACK_STREAMS
     val selected = detail.streams.filter { it.kind in selectedKinds }
     val toPlay = selected.take(MAX_IN_APP_PLAYBACK_STREAMS)
     val canComposite = model.taskManager.canComposite
@@ -523,7 +530,7 @@ private fun PlaybackStreamChooser(
     Text("选择画面", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     Text(
         if (downloadAvailable) {
-            "预览取自第 10 分钟左右。可多选：选两路时与网页一样并排同步播放，下载时每一路单独保存。"
+            "预览取自第 10 分钟左右。最多同时选择 2 路并排同步播放；下载时所选每路单独保存。"
         } else {
             "预览取自第 10 分钟左右。最多同时选择 2 路并排同步播放。本端仅支持在线播放，录像下载请使用 Windows 或 Mac。"
         },
@@ -533,11 +540,12 @@ private fun PlaybackStreamChooser(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         detail.streams.forEach { stream ->
             val isSelected = stream.kind in selectedKinds
-            val blockedByLimit = !isSelected && maxSelectableStreams != null && selectedKinds.size >= maxSelectableStreams
+            val blockedByLimit = !isSelected && selectedKinds.size >= maxSelectableStreams
             PlaybackStreamCard(
                 stream = stream,
                 selected = isSelected,
                 blockedByLimit = blockedByLimit,
+                preview = previewFrames[stream.hlsUrl] ?: PlaybackPreviewFrameState.Loading,
                 onToggle = {
                     val next = togglePlaybackStreamSelection(selectedKinds, stream.kind, maxSelectableStreams)
                     if (next == selectedKinds && !isSelected) {
@@ -550,7 +558,7 @@ private fun PlaybackStreamChooser(
             )
         }
     }
-    if (limitNotice && maxSelectableStreams != null) {
+    if (limitNotice) {
         Text(
             "最多同时选择 $maxSelectableStreams 路画面，请先取消一路已选画面再切换。",
             style = MaterialTheme.typography.bodySmall,
@@ -622,16 +630,32 @@ private fun PlaybackStreamChooser(
             }
         }
     }
-    if (selected.size > 2) {
-        Text(
-            if (downloadAvailable) {
-                "一次最多并排播放两路，将播放前两路；下载会分别保存全部所选。"
-            } else {
-                "一次最多并排播放两路，将播放前两路。"
+    if (downloadAvailable && detail.streams.size > 2) {
+        OutlinedButton(
+            onClick = {
+                enqueueing = true
+                scope.launch {
+                    val result = model.download(
+                        detail = detail,
+                        streams = detail.streams,
+                        gateway = fileGateway,
+                        courseName = courseName,
+                        composite = false,
+                        quality = compositeQuality,
+                    )
+                    enqueuedFeedback = result is PlaybackEnqueueResult.Started
+                    enqueueing = false
+                }
             },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+            enabled = !enqueueing && fileGateway.isStreamingSaveAvailable,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "下载全部画面（${detail.streams.size} 路）· 每路单独保存",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
     if (downloadAvailable && selected.size == 2) {
         if (canComposite) {
@@ -682,26 +706,77 @@ private fun PlaybackStreamChooser(
 }
 
 @Composable
-private fun PlaybackStreamCard(
+internal fun PlaybackStreamCard(
     stream: PlaybackStream,
     selected: Boolean,
     blockedByLimit: Boolean = false,
+    preview: PlaybackPreviewFrameState = PlaybackPreviewFrameState.Loading,
     onToggle: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
+    val containerColor = when {
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        LocalExpressiveDetailPane.current -> MaterialTheme.colorScheme.nestedSurface
+        else -> MaterialTheme.colorScheme.contentCard
+    }
+    val titleColor = when {
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        blockedByLimit -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f)
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val secondaryColor = when {
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+        blockedByLimit -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val statusColor = when {
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        blockedByLimit -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f)
+        else -> MaterialTheme.colorScheme.primary
+    }
     Surface(
         shape = shape,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else if (LocalExpressiveDetailPane.current) MaterialTheme.colorScheme.nestedSurface else MaterialTheme.colorScheme.contentCard,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        color = containerColor,
+        // 未选/禁用也保留克制描边，避免第 3 张卡片的边界“蒸发”。
+        border = if (selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+        },
         modifier = Modifier
             .widthIn(min = 180.dp, max = 260.dp)
-            .alpha(if (blockedByLimit) 0.56f else 1f),
+            .semantics { contentDescription = "画面卡片：${stream.kind.label}" },
     ) {
         Column {
-            // 预览在原生视图里会吞掉点击，上面盖一层透明点击区。
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))) {
-                PlaybackFramePreview(stream.hlsUrl, stream.kind.label, Modifier.fillMaxSize())
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                    .testTag("playback-preview"),
+            ) {
+                PlaybackStreamPreviewContent(preview, stream.kind.label)
+                if (blockedByLimit) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)),
+                    )
+                    Surface(
+                        modifier = Modifier.align(Alignment.Center),
+                        shape = RoundedCornerShape(percent = 50),
+                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.68f),
+                        contentColor = Color.White,
+                    ) {
+                        Text(
+                            "已选满 2 路",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                // 预览在原生视图里会吞掉点击，上面盖一层透明点击区。
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -716,23 +791,46 @@ private fun PlaybackStreamCard(
                         },
                 )
             }
-            Row(
-                Modifier.fillMaxWidth().expressiveToggle(selected, shape, Role.Checkbox) { onToggle() }.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // 第一行只放标题与状态；副标题独占第二行整宽，勾选前后卡片高度不变。
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .expressiveToggle(selected, shape, Role.Checkbox) { onToggle() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stream.kind.label, fontWeight = FontWeight.SemiBold)
-                    Text(stream.kind.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stream.kind.label,
+                        modifier = Modifier.weight(1f),
+                        fontWeight = FontWeight.SemiBold,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            selected -> "✓ 已选"
+                            blockedByLimit -> "最多 2 路"
+                            else -> "选择"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor,
+                        maxLines = 1,
+                    )
                 }
                 Text(
-                    when {
-                        selected -> "✓ 已选"
-                        blockedByLimit -> "最多 2 路"
-                        else -> "选择"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    stream.kind.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }

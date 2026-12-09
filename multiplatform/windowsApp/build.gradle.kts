@@ -202,8 +202,11 @@ compose.desktop {
         mainClass = "team.bjtuss.bjtuselfservice.windows.MainKt"
         // 必须用 JBR SDK 打包：Windows 自定义标题栏依赖 JBR 的 WindowDecorations API，
         // 普通 JDK（含 Android Studio 自带 JBR，它没有 jpackage）只会回退系统标题栏。
-        // 本机兜底仍是完整 Temurin JDK（能构建安装包，但产物没有 JBR 标题栏）。
+        // 查找顺序：环境变量 → 用户级 gradle.properties 的 WINDOWS_PACKAGE_JAVA_HOME
+        //（本机固定位置见 ~/.gradle/gradle.properties，CI 由 kmp-package.yml 注入环境变量）→
+        // 兜底仍是完整 Temurin JDK（能构建安装包，但产物没有 JBR 标题栏）。
         javaHome = providers.environmentVariable("WINDOWS_PACKAGE_JAVA_HOME")
+            .orElse(providers.gradleProperty("WINDOWS_PACKAGE_JAVA_HOME"))
             .orElse("C:/Users/zjg/jdk21/jdk-21.0.8+9")
             .get()
         jvmArgs += listOf(
@@ -240,6 +243,7 @@ compose.desktop {
 }
 
 val realJavaHomePath = providers.environmentVariable("WINDOWS_PACKAGE_JAVA_HOME")
+    .orElse(providers.gradleProperty("WINDOWS_PACKAGE_JAVA_HOME"))
     .orElse("C:/Users/zjg/jdk21/jdk-21.0.8+9")
     .get()
     .trimEnd('/', '\\')
