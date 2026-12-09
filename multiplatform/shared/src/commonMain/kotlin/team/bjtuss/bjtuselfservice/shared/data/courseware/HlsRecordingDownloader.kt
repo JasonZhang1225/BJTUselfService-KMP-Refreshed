@@ -46,34 +46,49 @@ data class HlsDownloadProgress(
 
 /**
  * 解析一级 HLS 播放列表。学校录播（VodHlsNginx）直接给媒体列表：每 10 秒一个 .ts 分片、
- * `EXT-X-PLAYLIST-TYPE:VOD`、不加密。遇到主列表时返回 null 并由调用方读取第一个变体。
+ * `EXT-X-PLAYLIST-TYPE:VOD`、不加密。遇到主列表时按 [preferLowestVariant] 选择变体：
+ * 预览选低码率少下字节，正式下载保持原来的第一个（通常是最高清）。
  */
-internal fun parseHlsPlaylist(body: String, playlistUrl: String): HlsParsedPlaylist {
+internal fun parseHlsPlaylist(
+    body: String,
+    playlistUrl: String,
+    preferLowestVariant: Boolean = false,
+): HlsParsedPlaylist {
     val lines = body.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
     if (lines.firstOrNull() != "#EXTM3U") throw HlsDownloadException(HlsDownloadFailure.MALFORMED_PLAYLIST)
     val segments = mutableListOf<String>()
     var duration = 0.0
-    var variant: String? = null
+    val variants = mutableListOf<Pair<String, Long>>()
     var expectVariantUri = false
+    var bandwidth = Long.MAX_VALUE
     for (line in lines) {
         when {
             line.startsWith("#EXT-X-KEY") && !line.contains("METHOD=NONE") ->
                 throw HlsDownloadException(HlsDownloadFailure.UNSUPPORTED)
-            line.startsWith("#EXT-X-STREAM-INF") -> expectVariantUri = true
+            line.startsWith("#EXT-X-STREAM-INF") -> {
+                expectVariantUri = true
+                bandwidth = BANDWIDTH_ATTRIBUTE.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    ?: Long.MAX_VALUE
+            }
             line.startsWith("#EXTINF:") ->
                 duration += line.removePrefix("#EXTINF:").substringBefore(',').toDoubleOrNull() ?: 0.0
             line.startsWith("#") -> Unit
             expectVariantUri -> {
-                if (variant == null) variant = resolveHlsUri(playlistUrl, line)
+                variants += resolveHlsUri(playlistUrl, line) to bandwidth
                 expectVariantUri = false
             }
             else -> segments += resolveHlsUri(playlistUrl, line)
         }
     }
-    variant?.let { if (segments.isEmpty()) return HlsParsedPlaylist.Master(it) }
+    if (variants.isNotEmpty() && segments.isEmpty()) {
+        val chosen = if (preferLowestVariant) variants.minByOrNull { it.second } else variants.first()
+        return HlsParsedPlaylist.Master(checkNotNull(chosen).first)
+    }
     if (segments.isEmpty()) throw HlsDownloadException(HlsDownloadFailure.MALFORMED_PLAYLIST)
     return HlsParsedPlaylist.Media(HlsMediaPlaylist(segments, duration))
 }
+
+private val BANDWIDTH_ATTRIBUTE = Regex("""BANDWIDTH=(\d+)""")
 
 internal sealed interface HlsParsedPlaylist {
     data class Master(val variantUrl: String) : HlsParsedPlaylist
@@ -161,7 +176,11 @@ class HlsRecordingDownloader(
         require(count in 1..DEFAULT_SEGMENT_CONCURRENCY)
         return HlsRecordingDownloader(transport, retryDelayMillis, segmentSource, count)
     }
-    suspend fun resolvePlaylist(playlistUrl: String, onRetry: (Int, Long) -> Unit = { _, _ -> }): HlsMediaPlaylist {
+    suspend fun resolvePlaylist(
+        playlistUrl: String,
+        onRetry: (Int, Long) -> Unit = { _, _ -> },
+        preferLowestVariant: Boolean = false,
+    ): HlsMediaPlaylist {
         if (!isSchoolPlaybackStreamUrl(playlistUrl)) throw HlsDownloadException(HlsDownloadFailure.UNSUPPORTED)
         var url = playlistUrl
         repeat(2) {
@@ -170,7 +189,7 @@ class HlsRecordingDownloader(
             } catch (error: HlsDownloadException) {
                 throw HlsDownloadException(error.reason, "playlist: ${redactUrlQuery(url)}")
             }
-            when (val parsed = parseHlsPlaylist(body.decodeToString(), url)) {
+            when (val parsed = parseHlsPlaylist(body.decodeToString(), url, preferLowestVariant)) {
                 is HlsParsedPlaylist.Master -> url = parsed.variantUrl
                 is HlsParsedPlaylist.Media -> return parsed.playlist
             }

@@ -48,6 +48,12 @@ enum VideoFrameHelper {
                 bitRate: bitRate
             ))
         }
+        // 课程回放预览：App 已从学校 HLS 取回并转封装好单个分片，这里只解本地 MP4 的第一帧。
+        // 参数：thumbnail <输入.mp4> <输出.jpg> <最大宽度>
+        if args.count == 5, args[1] == "thumbnail" {
+            guard let maxWidth = Double(args[4]), maxWidth >= 16 else { exit(64) }
+            exit(thumbnail(input: URL(fileURLWithPath: args[2]), output: URL(fileURLWithPath: args[3]), maxWidth: maxWidth))
+        }
         guard args.count == 5,
               let url = URL(string: args[1]),
               url.scheme == "https",
@@ -56,6 +62,29 @@ enum VideoFrameHelper {
               let seconds = Double(args[2]),
               let maxWidth = Double(args[4]), maxWidth > 0 else { exit(64) }
         exit(capture(url: url, seconds: seconds, output: URL(fileURLWithPath: args[3]), maxWidth: maxWidth))
+    }
+
+    /// 本地 MP4 首帧：不做播放器缓冲，解出一帧后进程直接退出，解码资源随之释放。
+    private static func thumbnail(input: URL, output: URL, maxWidth: Double) -> Int32 {
+        let asset = AVURLAsset(url: input)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxWidth, height: maxWidth)
+        // 分片首帧的 PTS 可能略晚于 0，放宽到 2 秒；预览不需要精确到帧。
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 2, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 2, preferredTimescale: 600)
+        do {
+            let cgImage = try generator.copyCGImage(at: .zero, actualTime: nil)
+            guard let destination = CGImageDestinationCreateWithURL(
+                output as CFURL, UTType.jpeg.identifier as CFString, 1, nil
+            ) else { return 3 }
+            CGImageDestinationAddImage(
+                destination, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary
+            )
+            return CGImageDestinationFinalize(destination) ? 0 : 3
+        } catch {
+            return 2
+        }
     }
 
     /// 父进程消失（强退/崩溃）时结束自身，避免脱离托管的编码进程。

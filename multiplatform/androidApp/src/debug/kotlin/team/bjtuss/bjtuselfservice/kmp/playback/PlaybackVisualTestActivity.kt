@@ -118,7 +118,7 @@ class PlaybackVisualTestActivity : ComponentActivity() {
                             } else Column(Modifier.verticalScroll(rememberScrollState())) {
                                 if (!playing) streams.forEach { stream ->
                                     Text(stream.kind.label)
-                                    PlaybackFramePreview(stream.hlsUrl, stream.kind.label, Modifier.fillMaxWidth().height(150.dp))
+                                    PlaybackStreamPreview(stream.hlsUrl, stream.kind.label, Modifier.fillMaxWidth().height(150.dp))
                                 }
                                 Button(onClick = { playing = !playing }) { Text(if (playing) "停止" else "播放两路") }
                                 if (playing) PlaybackPlayerScreen(
