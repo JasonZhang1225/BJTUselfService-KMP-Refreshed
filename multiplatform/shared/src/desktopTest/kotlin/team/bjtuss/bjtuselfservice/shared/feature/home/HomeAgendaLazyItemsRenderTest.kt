@@ -78,7 +78,8 @@ class HomeAgendaLazyItemsRenderTest {
             }
         }
         try {
-            val label = "今天没有后续课程。"
+            // 空态改为小花横幅后，主行是随机歌词；副行「今天全天无课」是稳定的课表事实。
+            val label = "今天全天无课"
             scene.render(System.nanoTime()).close()
             assertTrue(scene.matchingText(label).isEmpty())
             hasSchedule.value = true

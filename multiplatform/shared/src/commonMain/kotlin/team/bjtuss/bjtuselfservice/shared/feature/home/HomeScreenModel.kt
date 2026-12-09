@@ -22,6 +22,12 @@ data class HomeUiState(
 class HomeScreenModel(private val repository: HomeStatusRepository,
     private val accountWork: AccountWork? = null,
 ) {
+    /**
+     * 首页空闲文案的会话级状态：洗牌队列、当前分桶与游标都随模型存活，
+     * 切换底部 Tab 或页面重建后不会突然换句。
+     */
+    internal val idleQuotes = HomeIdleQuoteDeck()
+
     private val mutableState = accountWork.accountState(HomeUiState())
     val state: StateFlow<HomeUiState> = mutableState.asStateFlow()
     private val refreshMutex = Mutex()

@@ -83,6 +83,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -411,6 +412,7 @@ fun HomeWorkspace(
                             onSessionPresence = { present ->
                                 if (hasSessionNow.value != present) hasSessionNow.value = present
                             },
+                            idleQuotes = model.idleQuotes,
                         )
                     }
                 }
@@ -433,6 +435,16 @@ fun HomeWorkspace(
                         Box(Modifier.fillMaxWidth().padding(top = dueSoonGap)) {
                             HomeDueSoonSection(
                                 dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual,
+                                // 有后续课程时 48 小时卡退居其次；副行降级为「点小花换一句」，
+                                // 绝不再叠一条独立空态横幅。
+                                idleScene = homeIdleSceneForDeadline(
+                                    day = nowInstant.toLocalDateTime(SchoolTimeZone).date,
+                                    courseCount = 0,
+                                    ddlCount = dueSoonItems.size,
+                                    factBucket = null,
+                                    hasFollowUpCourses = true,
+                                ),
+                                idleDeck = model.idleQuotes,
                             )
                         }
                     }
@@ -490,18 +502,55 @@ private fun HomeAnchorSection(
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
     onOpenManual: (ManualAssignment) -> Unit,
     onSessionPresence: (Boolean) -> Unit,
+    idleQuotes: HomeIdleQuoteDeck,
 ) {
     val schoolNow = rememberHomeSchoolTime(nowInstant, SchoolTimeZone)
     val schedule = LocalHomeSchedule.current
     val schoolMinute = schoolNow.hour * 60 + schoolNow.minute
     val sessions = remember(schedule, schoolNow.date, schoolMinute) { schedule.nowSessions(schoolNow) }
     SideEffect { onSessionPresence(sessions.isNotEmpty()) }
+    // 今日课表事实：只用于文案副行与分桶，不参与 Hero 优先级。
+    val todayCourseCount = remember(schedule, schoolNow.date) {
+        homeCoursesOnDate(schedule, schoolNow.date).size +
+            homePhysicsLabsOnDate(schedule, schoolNow.date).size
+    }
+    val factBucket = remember(schoolNow.date, schoolMinute, todayCourseCount, sessions.isEmpty()) {
+        homeIdleBucket(
+            date = schoolNow.date,
+            minuteOfDay = schoolMinute,
+            courseCount = todayCourseCount,
+            allCoursesEnded = sessions.isEmpty(),
+            hasFollowUpCourses = sessions.isNotEmpty(),
+        )
+    }
     when (homeAnchor(sessions.isNotEmpty(), dueSoonItems.size)) {
         HomeAnchor.SESSION -> HomeNowSection(sessions, schoolNow)
         HomeAnchor.DEADLINES -> HomeDueSoonSection(
             dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual, hero = true,
+            // 小花与催交文案直接嵌在 48 小时卡片顶部色块内，不再另叠空态横幅。
+            idleScene = homeIdleSceneForDeadline(
+                day = schoolNow.date,
+                courseCount = todayCourseCount,
+                ddlCount = dueSoonItems.size,
+                factBucket = factBucket,
+                hasFollowUpCourses = sessions.isNotEmpty(),
+            ),
+            idleDeck = idleQuotes,
         )
-        HomeAnchor.EMPTY -> if (showEmpty) HomeEmptyStatus("今天没有后续课程。")
+        HomeAnchor.EMPTY -> if (showEmpty) {
+            val scene = homeIdleSceneForEmpty(
+                date = schoolNow.date,
+                minuteOfDay = schoolMinute,
+                courseCount = todayCourseCount,
+                allCoursesEnded = sessions.isEmpty(),
+            )
+            if (scene != null) {
+                HomeIdleEmptyBanner(scene, idleQuotes)
+            } else {
+                // 课表时间无法确认时保留原来的保守文案，不臆测「全天无课」。
+                HomeEmptyStatus("今天没有后续课程。")
+            }
+        }
     }
 }
 
@@ -634,6 +683,8 @@ private fun HomeDueSoonSection(
     onOpenManual: (ManualAssignment) -> Unit,
     reminderLabel: String = "截止",
     hero: Boolean = false,
+    idleScene: HomeIdleScene? = null,
+    idleDeck: HomeIdleQuoteDeck? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val role = if (reminderLabel == "截止") SemanticRole.DEADLINE else SemanticRole.STARTING
@@ -641,22 +692,59 @@ private fun HomeDueSoonSection(
     Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
         val headerColor = if (hero) colors.heroCard else colors.contentCard
         GroupedCardRow(GroupedCardPosition.FIRST, color = headerColor) {
+            val deck = idleDeck
+            val scene = idleScene.takeIf { deck != null && role == SemanticRole.DEADLINE }
+            val quote = if (deck != null && scene != null) rememberHomeIdleQuote(deck, scene) else null
+            var tapSignal by remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val tone = rememberSemanticTone(role, headerColor)
-                if (hero) {
-                    Text("48 小时内截止", style = MaterialTheme.typography.titleMedium, color = tone.text)
-                    Text(
-                        "${items.size} 项待完成",
-                        style = if (LocalDensity.current.fontScale >= 1.3f) MaterialTheme.typography.headlineMediumEmphasized
-                            else MaterialTheme.typography.displaySmallEmphasized,
-                        color = colors.onPrimaryContainer,
-                    )
-                } else {
-                    Text("48 小时内有 ${items.size} 项待完成作业$reminderLabel",
-                        style = MaterialTheme.typography.titleMedium, color = tone.text)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (hero) {
+                            Text("48 小时内截止", style = MaterialTheme.typography.titleMedium, color = tone.text)
+                            Text(
+                                "${items.size} 项待完成",
+                                style = if (LocalDensity.current.fontScale >= 1.3f) MaterialTheme.typography.headlineMediumEmphasized
+                                    else MaterialTheme.typography.displaySmallEmphasized,
+                                color = colors.onPrimaryContainer,
+                            )
+                        } else {
+                            Text("48 小时内有 ${items.size} 项待完成作业$reminderLabel",
+                                style = MaterialTheme.typography.titleMedium, color = tone.text)
+                        }
+                        Text("最近$reminderLabel · ${items.first().time}", style = MaterialTheme.typography.bodyMedium,
+                            color = if (hero) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                    }
+                    if (quote != null && scene != null) {
+                        HomeDeadlineFlowerButton(
+                            bucket = scene.bucket,
+                            tapSignal = tapSignal,
+                            onClick = {
+                                tapSignal++
+                                quote.advance()
+                            },
+                        )
+                    }
                 }
-                Text("最近$reminderLabel · ${items.first().time}", style = MaterialTheme.typography.bodyMedium,
-                    color = if (hero) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                if (quote != null && scene != null) {
+                    Spacer(Modifier.height(6.dp))
+                    HomeIdleQuoteBox(
+                        quoteTemplate = quote.template,
+                        courseCount = scene.courseCount,
+                        ddlCount = scene.ddlCount,
+                        secondaryText = scene.secondaryText,
+                        hero = hero,
+                        headerColor = headerColor,
+                        onTap = {
+                            tapSignal++
+                            quote.advance()
+                        },
+                    )
+                }
             }
         }
         preview.forEach { item ->
