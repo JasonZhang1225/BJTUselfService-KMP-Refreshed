@@ -6,6 +6,7 @@ import {
   bad, requireId, requireInt, requireObject, requireProtocol,
   validatePairRequest, validateScopes, validateSnapshot, validateTaskRequest, validateTaskResult,
   MANUAL_ASSIGNMENT_SCHEMA_VERSION, validateManualAssignmentPut, validateManualAssignmentDelete,
+  USER_STATE_SCHEMA_VERSION, validateUserStatePut,
 } from "./protocol.js";
 import { SCOPE_SOURCES, commandAllowed, permittedSources } from "./query.js";
 
@@ -108,6 +109,75 @@ function requireManualScope(device) {
   if (device && !parseJson(device.scopes_json, []).includes("assignments")) {
     throw new ProtocolError(403, "scope_denied", "设备未获得作业范围授权");
   }
+}
+
+/** 远程快照来源名 → Agent 数据集里的作业来源名。 */
+const ASSIGNMENT_WIRE = Object.freeze({ homework: "course_platform", phyvlab: "phyvlab", citel: "citel" });
+
+/**
+ * 按具体来源合并作业范围。physicsLab 只提供约课信息，作业条目已经带有 enrollment，
+ * 因此不把 physicsLab 当作作业条目来源。来源状态仍由调用方统一合并。
+ */
+function mergeAssignmentScope(picks) {
+  const items = [];
+  const seen = new Set();
+  const infoBySource = new Map();
+  for (const { source, snap } of picks) {
+    const wire = ASSIGNMENT_WIRE[source];
+    if (!wire) continue;
+    const section = snap.body.data?.assignments;
+    if (!section) continue;
+    const info = (section.sources ?? []).find((entry) => entry.source === wire);
+    if (info && !infoBySource.has(wire)) infoBySource.set(wire, info);
+    for (const item of section.items ?? []) {
+      if (item?.source !== wire || seen.has(item.id)) continue;
+      seen.add(item.id);
+      items.push(item);
+    }
+  }
+  for (const wire of Object.values(ASSIGNMENT_WIRE)) {
+    if (!infoBySource.has(wire)) infoBySource.set(wire, { source: wire, label: wire, enabled: false });
+  }
+  const order = ["course_platform", "phyvlab", "citel"];
+  return { sources: order.map((wire) => infoBySource.get(wire)), items };
+}
+
+/** 按具体来源合并课表范围；课程、物理实验、演示实验各自取最新设备。 */
+function mergeScheduleScope(picks) {
+  const sessions = [];
+  const seen = new Set();
+  const froms = [];
+  const tos = [];
+  let base = null;
+  for (const { source, snap } of picks) {
+    const section = snap.body.data?.schedule;
+    if (!section) continue;
+    if (!base || source === "courses") base = section;
+    if (section.from) froms.push(section.from);
+    if (section.to) tos.push(section.to);
+    for (const session of section.sessions ?? []) {
+      if (session?.source !== source) continue;
+      const key = [session.source, session.kind, session.date, session.start, session.end, session.title].join("\u0000");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      sessions.push(session);
+    }
+  }
+  if (!base) return null;
+  sessions.sort((a, b) => String(a.date ?? "").localeCompare(String(b.date ?? "")) ||
+    String(a.start ?? "").localeCompare(String(b.start ?? "")) ||
+    String(a.end ?? "").localeCompare(String(b.end ?? "")) ||
+    String(a.title ?? "").localeCompare(String(b.title ?? "")));
+  froms.sort();
+  tos.sort();
+  return {
+    from: froms[0] ?? base.from,
+    to: tos[tos.length - 1] ?? base.to,
+    currentWeek: base.currentWeek ?? null,
+    academicCalendar: base.academicCalendar ?? "inferred",
+    weeks: base.weeks ?? [],
+    sessions,
+  };
 }
 
 export class RemoteService {
@@ -334,11 +404,111 @@ export class RemoteService {
     throw manualRevisionConflict();
   }
 
+  /** 手动作业可用时返回未删除条目；缺少迁移时返回空数组，不影响快照/Dashboard 的其余部分。 */
+  async manualItemsIfReady() {
+    if (!await this.manualStorageReady(false)) return [];
+    return this.manualItems(false);
+  }
+
+  // ---------- 轻量用户态：作业忽略/完成覆盖与回放续播，按 key 的 LWW ----------
+
+  async userSyncReady(required = true) {
+    const row = await this.q("SELECT value FROM template_meta WHERE key = 'user_sync_schema'").first();
+    if (row?.value === String(USER_STATE_SCHEMA_VERSION)) return true;
+    if (!required) return false;
+    if (row) throw new ProtocolError(426, "user_state_schema_mismatch", "用户态同步格式不一致，请更新服务端");
+    throw new ProtocolError(503, "user_state_storage_unavailable", "请更新服务端并执行 0007 数据库迁移");
+  }
+
+  async assignmentOverrideRows(includeCleared = true) {
+    const sql = `SELECT assignment_key, state, updated_at FROM user_assignment_overrides
+      ${includeCleared ? "" : "WHERE state <> 'cleared'"} ORDER BY assignment_key`;
+    return (await this.q(sql).all()).results ?? [];
+  }
+
+  async playbackProgressRows() {
+    const { results } = await this.q("SELECT lesson_key, position_ms, duration_ms, updated_at FROM playback_progress ORDER BY lesson_key").all();
+    return results ?? [];
+  }
+
+  /** 设备只能读取自己的作业覆盖；没有 assignments 范围时仍可同步回放进度。 */
+  async userState(device = null) {
+    await this.userSyncReady();
+    const allowed = !device || parseJson(device.scopes_json, []).includes("assignments");
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      schemaVersion: USER_STATE_SCHEMA_VERSION,
+      assignmentOverrides: allowed
+        ? (await this.assignmentOverrideRows()).map((row) => ({
+          assignmentKey: row.assignment_key, state: row.state, updatedAt: row.updated_at,
+        }))
+        : [],
+      playbackProgress: (await this.playbackProgressRows()).map((row) => ({
+        lessonKey: row.lesson_key, positionMs: row.position_ms,
+        durationMs: row.duration_ms ?? null, updatedAt: row.updated_at,
+      })),
+    };
+  }
+
+  /** 全部覆盖（含 cleared 墓碑）；查询用它压掉旧快照里已清除的 ignored 标记。 */
+  async assignmentOverrides() {
+    if (!await this.userSyncReady(false)) return [];
+    return (await this.assignmentOverrideRows(true)).map((row) => ({
+      assignmentKey: row.assignment_key, state: row.state, updatedAt: row.updated_at,
+    }));
+  }
+
+  /** 只返回仍然有效的覆盖（ignored/completed），用于计数。 */
+  async activeAssignmentOverrides() {
+    return (await this.assignmentOverrides()).filter((entry) => entry.state !== "cleared");
+  }
+
+  async mergeUserState(body, device = null) {
+    const input = validateUserStatePut(body);
+    if (device && input.assignmentOverrides.length && !parseJson(device.scopes_json, []).includes("assignments")) {
+      throw new ProtocolError(403, "scope_denied", "设备未获得作业范围授权");
+    }
+    await this.userSyncReady();
+    const chunks = (items, size) => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
+    for (const group of chunks(input.assignmentOverrides, 50)) {
+      await this.db.batch(group.map((entry) => this.q(`INSERT INTO user_assignment_overrides (assignment_key, state, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(assignment_key) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+          WHERE excluded.updated_at > user_assignment_overrides.updated_at
+             OR (excluded.updated_at = user_assignment_overrides.updated_at
+                 AND excluded.state > user_assignment_overrides.state)`,
+      entry.assignmentKey, entry.state, entry.updatedAt)));
+    }
+    for (const group of chunks(input.playbackProgress, 50)) {
+      await this.db.batch(group.map((entry) => this.q(`INSERT INTO playback_progress (lesson_key, position_ms, duration_ms, updated_at)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(lesson_key) DO UPDATE SET position_ms = excluded.position_ms,
+            duration_ms = excluded.duration_ms, updated_at = excluded.updated_at
+          WHERE excluded.updated_at > playback_progress.updated_at
+             OR (excluded.updated_at = playback_progress.updated_at
+                 AND excluded.position_ms > playback_progress.position_ms)`,
+      entry.lessonKey, entry.positionMs, entry.durationMs, entry.updatedAt)));
+    }
+    // 两个资源都按更新时间保留最近条目，避免长期积累；清除墓碑也参与排序。
+    await this.db.batch([
+      this.q(`DELETE FROM user_assignment_overrides WHERE assignment_key NOT IN (
+          SELECT assignment_key FROM user_assignment_overrides ORDER BY updated_at DESC, assignment_key DESC LIMIT ?)`,
+        LIMITS.userAssignmentOverrideRows),
+      this.q(`DELETE FROM playback_progress WHERE lesson_key NOT IN (
+          SELECT lesson_key FROM playback_progress ORDER BY updated_at DESC, lesson_key DESC LIMIT ?)`,
+        LIMITS.playbackProgressRows),
+    ]);
+    return this.userState(device);
+  }
+
   /** Only Agent reads overlay the manual resource; the owner snapshot remains byte-shape compatible. */
   async latestQuerySnapshot(command, requireManual = false) {
     const result = await this.latestSnapshot();
-    if (!["homework", "calendar"].includes(command) || !await this.manualStorageReady(requireManual)) return result;
-    return { ...result, manualAssignments: await this.manualItems(false) };
+    if (!["homework", "calendar"].includes(command)) return result;
+    const extras = {};
+    if (await this.manualStorageReady(requireManual)) extras.manualAssignments = await this.manualItems(false);
+    if (await this.userSyncReady(false)) extras.assignmentOverrides = await this.assignmentOverrides();
+    return Object.keys(extras).length ? { ...result, ...extras } : result;
   }
 
   // ---------- 附件：每台设备各管各的，不看其他设备 ----------
@@ -612,8 +782,9 @@ export class RemoteService {
   }
 
   /**
-   * 合并后的最新快照：每个上云范围取“该范围数据同步时间最新”的那台设备的快照（同步时间相同取生成较晚的），
-   * 并按那台设备当前授权再过滤——关闭的范围立即不可读。电脑和手机谁刚刷新过就用谁的。
+   * 合并后的最新快照：同一上云范围里，按具体数据来源分别取同步时间最新的那台设备，
+   * 再合并成该范围的数据。这样手机只刷新了作业时，不会把电脑较新的 CITEL / 物理在线数据顶掉。
+   * 每台设备仍只保留自己的整包快照；授权一旦撤销，对应来源立即不可读。
    */
   async latestSnapshot() {
     await this.ensureQueriesAllowed();
@@ -628,30 +799,76 @@ export class RemoteService {
     const union = SCOPES.filter((scope) => devices.some((d) => parseJson(d.scopes_json, []).includes(scope)));
     const primary = (await this.taskDevice()) ?? [...devices].sort((x, y) => (y.last_seen_at ?? 0) - (x.last_seen_at ?? 0))[0];
     const view = { ...this.deviceView(primary), scopes: union };
+
+    /** 某范围某来源的候选快照：设备当前仍授权该范围，且快照里确实带了这个范围。 */
+    const candidates = (scope) => snaps.filter((s) =>
+      s.allowed.includes(scope) && (s.body.scopes ?? []).includes(scope) && s.body.data?.[scope] !== undefined);
+    const sourceAt = (snap, source) => snap.body.sources?.[source]?.fetchedAt ?? 0;
+    const pick = (scope, source) => {
+      let list = candidates(scope);
+      if (!list.length) return null;
+      // 作业来源在 App 里被关闭时不应仅凭旧的同步时间赢得合并，否则会把另一台设备的条目顶掉。
+      if (scope === "assignments" && ASSIGNMENT_WIRE[source]) {
+        const wire = ASSIGNMENT_WIRE[source];
+        const enabled = list.filter((snap) => {
+          const info = snap.body.data?.assignments?.sources?.find((entry) => entry.source === wire);
+          return !info || info.enabled !== false;
+        });
+        if (enabled.length) list = enabled;
+      }
+      list.sort((x, y) => (sourceAt(y, source) - sourceAt(x, source)) ||
+        (y.row.generated_at - x.row.generated_at) || (y.row.received_at - x.row.received_at));
+      return list[0];
+    };
+
     const data = {};
-    const sources = {};
     const origins = {};
+    const sourceOrigins = [];
     const used = new Set();
+    const scopePicks = new Map();
+
     for (const scope of SCOPES) {
-      const freshness = (snap) => Math.max(0, ...SCOPE_SOURCES[scope].map((s) => snap.body.sources?.[s]?.fetchedAt ?? 0));
-      const chosen = snaps.filter((s) => s.allowed.includes(scope) && (s.body.scopes ?? []).includes(scope) && s.body.data?.[scope] !== undefined)
-        .sort((x, y) => (freshness(y) - freshness(x)) || (y.row.generated_at - x.row.generated_at))[0];
-      if (!chosen) continue;
-      data[scope] = chosen.body.data[scope];
-      origins[scope] = chosen.device.device_name;
-      used.add(chosen);
-      for (const source of SCOPE_SOURCES[scope]) {
-        const state = chosen.body.sources?.[source];
+      const picks = SCOPE_SOURCES[scope].map((source) => ({ source, snap: pick(scope, source) })).filter((p) => p.snap);
+      if (!picks.length) continue;
+      // 所有来源都来自同一份快照时直接保留原对象，避免丢失该范围里未来新增的字段。
+      const uniqueSnaps = new Set(picks.map((p) => p.snap));
+      let section = null;
+      if (uniqueSnaps.size === 1) section = picks[0].snap.body.data[scope];
+      else if (scope === "assignments") section = mergeAssignmentScope(picks);
+      else if (scope === "schedule") section = mergeScheduleScope(picks);
+      else section = picks[0].snap.body.data[scope];
+      if (section === null || section === undefined) continue;
+
+      data[scope] = section;
+      scopePicks.set(scope, picks);
+      for (const { source, snap } of picks) {
+        used.add(snap);
+        sourceOrigins.push({ scope, source, deviceName: snap.device.device_name });
+      }
+      // 顶层 origins 保持字符串：取该范围里最新来源所在设备，便于旧页面/插件直接展示。
+      const latest = [...picks].sort((x, y) => (sourceAt(y.snap, y.source) - sourceAt(x.snap, x.source)) ||
+        (y.snap.row.generated_at - x.snap.row.generated_at))[0];
+      origins[scope] = latest.snap.device.device_name;
+    }
+
+    // 逐来源状态取实际合并进数据的那些来源；被关闭的来源不能凭旧时间冒充最新状态。
+    const sources = {};
+    for (const picks of scopePicks.values()) {
+      for (const { source, snap } of picks) {
+        const state = snap.body.sources?.[source];
         if (state && (sources[source] === undefined || (state.fetchedAt ?? 0) > (sources[source].fetchedAt ?? 0))) sources[source] = state;
       }
     }
+
     if (!Object.keys(data).length) return { device: view, devices: devices.map((d) => this.deviceView(d)), snapshot: null };
+    const usedList = [...used];
     return {
       device: view,
       devices: devices.map((d) => this.deviceView(d)),
       // 顶层的序号与时间取最近收到的那份；每台设备的快照另列在 parts。
-      snapshot: { ...latestMeta([...used]), schemaVersion: 2, scopes: Object.keys(data), data, sources, origins,
-        parts: [...used].map((u) => ({ deviceId: u.device.device_id, deviceName: u.device.device_name, ...latestMeta([u]) })) },
+      snapshot: { ...latestMeta(usedList), schemaVersion: 2, scopes: SCOPES.filter((scope) => data[scope] !== undefined),
+        data, sources, origins, sourceOrigins,
+        parts: usedList.map((u) => ({ deviceId: u.device.device_id, deviceName: u.device.device_name, ...latestMeta([u]) })) },
     };
   }
 
@@ -734,6 +951,10 @@ export class RemoteService {
     const deletions = [this.q("DELETE FROM snapshots"), this.q("DELETE FROM tasks"), this.q("DELETE FROM attachments")];
     if (await this.q("SELECT value FROM template_meta WHERE key = 'manual_assignment_schema'").first()) {
       deletions.push(this.q("DELETE FROM manual_assignments"));
+    }
+    if (await this.q("SELECT value FROM template_meta WHERE key = 'user_sync_schema'").first()) {
+      deletions.push(this.q("DELETE FROM user_assignment_overrides"));
+      deletions.push(this.q("DELETE FROM playback_progress"));
     }
     await this.db.batch(deletions);
     return { cleared: true };

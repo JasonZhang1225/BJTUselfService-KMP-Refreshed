@@ -12,12 +12,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.toLocalDateTime
@@ -73,6 +78,14 @@ class AppSessionRemoteExecutor(
     override fun currentAccountScope(): String? = readySession()?.profile?.studentId
 
     override fun manualAssignmentFeed(): HomeChangeFeedRepository? = readySession()?.homeChangeFeed
+
+    override fun assignmentCompletionStore() = readySession()?.assignmentCompletionStore
+
+    override fun playbackPositionStore() = readySession()?.playbackModel?.positions
+
+    /** 本机忽略的学校作业 key，供数据集/快照与 App 列表使用同一口径。 */
+    private fun ignoredOverrideKeys(): Set<String> = readySession()?.assignmentCompletionStore?.state?.value?.completedKeys
+        .orEmpty().mapNotNull { it.remoteKey }.toSet()
 
     override suspend fun refreshAll(remote: Boolean): RefreshReport? {
         val coordinator = readySession()?.refreshCoordinator ?: return null
@@ -133,7 +146,8 @@ class AppSessionRemoteExecutor(
                     .mapValues { (_, state) -> AgentSourceState(state.fetchedAt, if (report == null) null else state.status, if (report == null) null else state.reason) }
                 val weeks = snapshot.academicWeeks.map { AgentWeek(it.week, it.startDate.toString()) }
                 val (from, to) = agentScheduleWindow(live.query, weeks, instant.epochSeconds)
-                val dataset = buildAgentDataset(snapshot, remoteDatasetParts(scopes), from, to, instant, gradesAllowed = true)
+                val dataset = buildAgentDataset(snapshot, remoteDatasetParts(scopes), from, to, instant,
+                    gradesAllowed = true, ignoredOverrideKeys = ignoredOverrideKeys())
                 val result = runAgentQuery(dataset, sources, live.query, instant.epochSeconds, if (live.latest) "live_latest" else "live_local")
                 RemoteQueryOutcome(if (report?.allSucceeded == false) RemoteTaskStatus.PARTIAL else RemoteTaskStatus.SUCCEEDED, result)
             }
@@ -145,7 +159,8 @@ class AppSessionRemoteExecutor(
     private fun assignmentData(account: String): AgentAssignmentData? {
         val instant = now()
         val today = instant.toLocalDateTime(AGENT_TIME_ZONE).date
-        return buildAgentDataset(loadAgentSnapshot(cache, account, today), setOf(AgentDatasetPart.ASSIGNMENTS), today, today, instant).assignments
+        return buildAgentDataset(loadAgentSnapshot(cache, account, today), setOf(AgentDatasetPart.ASSIGNMENTS), today, today, instant,
+            ignoredOverrideKeys = ignoredOverrideKeys()).assignments
     }
 
     override suspend fun prepareAssignmentDetails(scopes: Set<RemoteScope>) {
@@ -181,7 +196,8 @@ class AppSessionRemoteExecutor(
             runCatching {
                 val instant = now()
                 val snapshot = loadAgentSnapshot(cache, account, instant.toLocalDateTime(AGENT_TIME_ZONE).date)
-                buildRemoteSnapshotContent(snapshot, scopes, lastStates, { cachedSourceSyncTime(cache, account, it) }, instant)
+                buildRemoteSnapshotContent(snapshot, scopes, lastStates, { cachedSourceSyncTime(cache, account, it) }, instant,
+                    ignoredOverrideKeys = ignoredOverrideKeys())
             }.getOrNull()
         }
     }
@@ -236,6 +252,58 @@ class RemoteAgentController(
      * 电脑端关闭后台同步时，跟随当前会话的刷新：每次 App 内刷新完成（来源 APP）就上传一次，与手机端一致。
      * 后台同步开着时定时器已负责上报，这里不重复上传。
      */
+    private var lightJob: Job? = null
+    private var lightPending = false
+    private var lastLightRequestAt = 0L
+    private var lastPlaybackRequestAt = 0L
+
+    /**
+     * 轻量同步请求：默认防抖 2.5 秒，只同步手动作业 + 学校作业忽略 + 回放续播，不碰学校快照。
+     * [minIntervalMillis] 用于进入页面/回前台时的拉取冷却，避免频繁切换页面打满 Site。
+     */
+    fun requestLightSync(delayMillis: Long = 2_500, minIntervalMillis: Long = 0) {
+        val now = clock() * 1000
+        if (minIntervalMillis > 0 && now - lastLightRequestAt < minIntervalMillis) return
+        lastLightRequestAt = now
+        if (lightJob?.isActive == true) {
+            lightPending = true
+            return
+        }
+        lightJob = scope.launch {
+            delay(delayMillis)
+            do {
+                lightPending = false
+                runCatching { runner.runLightSync() }
+                if (lightPending) delay(500)
+            } while (lightPending)
+        }
+    }
+
+    /** 回放位置：播放中最多每 60 秒上传一次；暂停/离开页面用 [force] 立即同步。 */
+    fun requestPlaybackSync(force: Boolean = false) {
+        val now = clock() * 1000
+        if (!force && now - lastPlaybackRequestAt < 60_000) return
+        lastPlaybackRequestAt = now
+        requestLightSync(delayMillis = if (force) 800 else 2_500)
+    }
+
+    /** 本机忽略/手动作业的变更会触发轻量同步；回放位置事件走独立节流。 */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun followLocalState(sessions: Flow<AuthenticatedSession?>) {
+        scope.launch {
+            sessions.flatMapLatest { session ->
+                if (session == null) emptyFlow()
+                else merge(
+                    session.assignmentCompletionStore?.state?.drop(1)?.map { "assignments" } ?: emptyFlow(),
+                    session.manualAssignmentModel?.state?.drop(1)?.map { "assignments" } ?: emptyFlow(),
+                    session.playbackModel?.positions?.changes?.map { "playback" } ?: emptyFlow(),
+                )
+            }.collect { reason ->
+                if (reason == "playback") requestPlaybackSync(false) else requestLightSync()
+            }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     fun followAppRefreshes(sessions: Flow<AuthenticatedSession?>) {
         if (mobile) return

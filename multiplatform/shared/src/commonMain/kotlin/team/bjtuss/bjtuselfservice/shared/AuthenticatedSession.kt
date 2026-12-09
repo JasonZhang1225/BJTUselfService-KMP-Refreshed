@@ -160,6 +160,9 @@ class AuthenticatedSession(
 
     private val appResumeGenerationState = MutableStateFlow(0L)
     private val appForegroundGenerationState = MutableStateFlow(0L)
+    /** 轻量用户态（忽略/回放）的拉取信号：进入前台或页面激活时递增，不触发学校刷新。 */
+    private val lightSyncGenerationState = MutableStateFlow(0L)
+    val lightSyncGeneration: StateFlow<Long> = lightSyncGenerationState.asStateFlow()
     private val appResumeMutex = Mutex()
     private var claimedAppResumeGeneration = 0L
     private var claimedAppForegroundGeneration = 0L
@@ -175,6 +178,7 @@ class AuthenticatedSession(
 
     /** 短暂切换窗口不访问网络；后台满 15 分钟后，回前台全局刷新一次。 */
     fun notifyAppBecameActive() {
+        lightSyncGenerationState.update { it + 1L }
         if (foregroundRefreshPolicy.foreground()) appForegroundGenerationState.update { it + 1L }
     }
 
@@ -201,6 +205,7 @@ class AuthenticatedSession(
 
     /** Page navigation may recover expired school requests without triggering a full CITEL sync. */
     fun notifyPageBecameActive() {
+        lightSyncGenerationState.update { it + 1L }
         appResumeGenerationState.update { it + 1L }
     }
 

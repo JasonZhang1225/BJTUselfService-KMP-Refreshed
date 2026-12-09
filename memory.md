@@ -3,6 +3,7 @@
 > ## 顶部摘要（2026-12-09）
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
+> - Sites 同步收口在 `feat/remote-site-template-refresh`（基于 2.0.4 开发线），统一 **2.0.4-Alpha / 模板 2.0.4**，未提交；第一批 Dashboard/MCP/按来源合并/安装提示词 + 第二批 P1-2/P1-1/P2-1（0007 用户态、App 轻量同步）已完成，`npm test` 120 项、模板构建/打包、App 共享测试与桌面/Windows/Android 编译已通过。
 > - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。保留 iOS 回放分支作为后续实机迭代工作树。
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
@@ -18,6 +19,7 @@
 
 ## 进行中
 
+- **Sites 同步封箱（`feat/remote-site-template-refresh`，未提交）**：统一发布版本 `2.0.4-Alpha`、模板指纹 `2.0.4`；Dashboard 首屏未来 7 天 DDL、默认未交、状态（含已忽略）/来源/搜索筛选、默认隐藏未预约实验、手动作业增改完成删除、30 秒增量刷新保留筛选/展开/滚动；MCP 18 个工具（含手动作业写入与单条 `get_assignment`），`get_homework` 支持 limit/keyword，`get_status` 带版本与忽略计数；`latestSnapshot()` 按具体来源合并并跳过已关闭来源。新增 `0007_user_sync_state.sql` 与 `/api/v1/{device,owner}/user-state`：学校作业忽略/完成覆盖与回放续播按 key LWW，`cleared`/`position_ms=0` 为墓碑；Dashboard/MCP 将 ignored 排除出未交与 DDL，回放最多 500 条、覆盖最多 2000 条。App 端：`AssignmentCompletionStore` 增加可持久化的毫秒时间戳与远端合并，`PlaybackPositionStore` 增加同步条目/墓碑，`RemoteUserStateSync` 走轻量通道；手动作业/忽略改动防抖 2.5 秒上传，回放暂停/离开页面立即、播放中每 60 秒节流，进入作业/回放页与回前台 30–45 秒冷却拉取；`RemoteSetupGuide` 已同步 18 工具与 0007。验证：`npm test` 120 项全过、`npm run build` 与 `package-template.mjs` 通过；App `:shared:desktopTest` 1,967 项中 1,959 通过、1 跳过、7 个 Windows 环境/既有矮窗触区失败（`DesktopAgentIntegrationTest` 3、`MacUninstallCleanerTest` 2、`StorageMaintenanceTest` 1、`IndependentAssignmentScrollToTopTest` 1），新增/定向同步测试全过；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。iOS/macOS 原生构建与真实 Site/D1 部署、真机验证仍未做。
 - 桌面包压缩试验。DMG 由 UDZO/zlib 9 改用 ULMO/LZMA，转换后先运行 `hdiutil verify`；MSI 的内嵌 CAB 改用 WiX 高压缩级别，沿用现有安装器结构。基线 #176 的实际 DMG 为 91,297,806 字节，MSI 为 97,923,072 字节。本机用其同一批 288 个文件通过 `makecab` 重打，MSZIP 96,334,745 字节 / 29.0 秒，LZX 81,205,630 字节 / 141.4 秒，LZX 解包后逐文件 SHA-256 与原文件一致。定向 `:shared:desktopTest --tests '*SecurityReleaseConfigTest*'` 通过。待 #176 结束后触发新构建，对比真实包大小与耗时。
 
 - 课程回放各端限选两路。桌面浏览器播放器支持 Safari 原生 HLS、Chromium 内联 hls.js、双路同步和键鼠控制。iOS 修复起播卡死与长按倍速误判结束，早先的真机验证见原始提交。本轮三端改用离屏预览解码，补了缓存和卡片布局，合并后仍需 iOS/macOS 打包与真实流验收。课表胶囊在窄屏省略日期并适配动态字号，登录页和首页课程卡兼顾 SE 矮屏。

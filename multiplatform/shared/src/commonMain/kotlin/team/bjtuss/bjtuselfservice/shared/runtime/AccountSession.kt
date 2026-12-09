@@ -177,6 +177,7 @@ internal fun AppRuntime.obtainAccountSession(
     val holder = MobileSessionHolder()
     val mobileRemote = createMobileRemoteAgent(platform, graph.cacheStore, securityCoordinator, graph.refreshCoordinator, holder, graphWork)
     mobileRemote?.controller?.cleanupCoordinator = cleanupCoordinator
+    mobileRemote?.controller?.followLocalState(session)
     try {
         // 图书馆保留独立登录链路和仅内存的数据策略，凭据随本账号会话更新。
         val libraryProtocol = LibraryLoginProtocol(

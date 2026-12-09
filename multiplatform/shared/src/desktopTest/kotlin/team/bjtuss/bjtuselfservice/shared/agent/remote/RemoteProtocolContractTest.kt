@@ -54,7 +54,23 @@ class RemoteProtocolContractTest {
         assertTrue("PROTOCOL_VERSION = $REMOTE_PROTOCOL_VERSION;" in protocol)
         assertTrue("SNAPSHOT_SCHEMA_VERSION = $REMOTE_SNAPSHOT_SCHEMA_VERSION;" in protocol)
         assertTrue("MANUAL_ASSIGNMENT_SCHEMA_VERSION = $REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION;" in protocol)
+        assertTrue("USER_STATE_SCHEMA_VERSION = $REMOTE_USER_STATE_SCHEMA_VERSION;" in protocol)
         assertEquals(setOf("schedule", "exams", "assignments"), RemoteScope.DEFAULT.map { it.wire }.toSet())
+    }
+
+    @Test
+    fun userStateRoundTripsWithTheSiteFieldNames() {
+        val state = RemoteUserState(
+            assignmentOverrides = listOf(RemoteAssignmentOverride("course_platform:10:20", "ignored", 1_792_540_800_000)),
+            playbackProgress = listOf(RemotePlaybackProgress("playback:12:34", 120_000, 300_000, 1_792_540_800_001)),
+        )
+        val encoded = remoteJson.encodeToJsonElement(RemoteUserState.serializer(), state).jsonObject
+        assertEquals(setOf("protocolVersion", "schemaVersion", "assignmentOverrides", "playbackProgress"), encoded.keys)
+        val override = encoded.getValue("assignmentOverrides").jsonArray.single().jsonObject
+        assertEquals(setOf("assignmentKey", "state", "updatedAt"), override.keys)
+        val progress = encoded.getValue("playbackProgress").jsonArray.single().jsonObject
+        assertEquals(setOf("lessonKey", "positionMs", "durationMs", "updatedAt"), progress.keys)
+        assertEquals(state, remoteJson.decodeFromJsonElement(RemoteUserState.serializer(), encoded))
     }
 
     @Test

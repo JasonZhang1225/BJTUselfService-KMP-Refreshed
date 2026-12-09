@@ -67,6 +67,7 @@
         "total": 8,
         "pending": 6,
         "overdue": 1,
+        "ignored": 0,
         "submitted": 1,
         "shown": 8,
         "hiddenUnbooked": 1,
@@ -78,6 +79,7 @@
             "total": 3,
             "pending": 1,
             "overdue": 1,
+            "ignored": 0,
             "submitted": 1,
             "shown": 3
           },
@@ -88,6 +90,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -98,6 +101,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -108,6 +112,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           }
@@ -304,6 +309,7 @@
         "total": 8,
         "pending": 6,
         "overdue": 1,
+        "ignored": 0,
         "submitted": 1,
         "shown": 6,
         "hiddenUnbooked": 1,
@@ -315,6 +321,7 @@
             "total": 3,
             "pending": 1,
             "overdue": 1,
+            "ignored": 0,
             "submitted": 1,
             "shown": 1
           },
@@ -325,6 +332,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -335,6 +343,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -345,6 +354,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           }
@@ -511,6 +521,7 @@
         "total": 9,
         "pending": 7,
         "overdue": 1,
+        "ignored": 0,
         "submitted": 1,
         "shown": 9,
         "hiddenUnbooked": 0,
@@ -522,6 +533,7 @@
             "total": 3,
             "pending": 1,
             "overdue": 1,
+            "ignored": 0,
             "submitted": 1,
             "shown": 3
           },
@@ -532,6 +544,7 @@
             "total": 3,
             "pending": 3,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 3
           },
@@ -542,6 +555,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -552,6 +566,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           }
@@ -778,6 +793,7 @@
         "total": 4,
         "pending": 3,
         "overdue": 0,
+        "ignored": 0,
         "submitted": 1,
         "shown": 4,
         "hiddenUnbooked": 0,
@@ -789,6 +805,7 @@
             "total": 1,
             "pending": 0,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 1,
             "shown": 1
           },
@@ -799,6 +816,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           },
@@ -809,6 +827,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           },
@@ -819,6 +838,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           }
@@ -956,6 +976,7 @@
         "total": 2,
         "pending": 2,
         "overdue": 0,
+        "ignored": 0,
         "submitted": 0,
         "shown": 2,
         "hiddenUnbooked": 0,
@@ -967,6 +988,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           }
@@ -1077,6 +1099,7 @@
         "total": 1,
         "pending": 1,
         "overdue": 0,
+        "ignored": 0,
         "submitted": 0,
         "shown": 1,
         "hiddenUnbooked": 0,
@@ -1088,6 +1111,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           }
@@ -1183,6 +1207,7 @@
         "total": 2,
         "pending": 2,
         "overdue": 0,
+        "ignored": 0,
         "submitted": 0,
         "shown": 2,
         "hiddenUnbooked": 1,
@@ -1194,6 +1219,7 @@
             "total": 0,
             "pending": 0,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 0
           },
@@ -1204,6 +1230,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -1214,6 +1241,7 @@
             "total": 0,
             "pending": 0,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 0
           },
@@ -1224,6 +1252,7 @@
             "total": 0,
             "pending": 0,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 0
           }
@@ -2238,30 +2267,35 @@
         },
         "assignments": {
           "available": true,
+          "ignored": 0,
           "bySource": [
             {
               "source": "course_platform",
               "label": "课程平台",
               "enabled": true,
-              "total": 3
+              "total": 3,
+              "ignored": 0
             },
             {
               "source": "phyvlab",
               "label": "物理在线",
               "enabled": true,
-              "total": 3
+              "total": 3,
+              "ignored": 0
             },
             {
               "source": "citel",
               "label": "CITEL",
               "enabled": true,
-              "total": 2
+              "total": 2,
+              "ignored": 0
             },
             {
               "source": "manual",
               "label": "手动",
               "enabled": true,
-              "total": 1
+              "total": 1,
+              "ignored": 0
             }
           ]
         },
@@ -2286,7 +2320,7 @@
     "name": "非法状态值",
     "parseError": {
       "code": "bad_request",
-      "message": "status 只能是 pending, unsubmitted, overdue, submitted, all"
+      "message": "status 只能是 pending, unsubmitted, overdue, ignored, submitted, all"
     }
   },
   {

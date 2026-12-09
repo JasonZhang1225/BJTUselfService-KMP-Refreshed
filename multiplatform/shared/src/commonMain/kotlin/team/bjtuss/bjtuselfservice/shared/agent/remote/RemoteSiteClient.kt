@@ -21,6 +21,7 @@ import kotlinx.serialization.json.intOrNull
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 
 private const val MANUAL_ASSIGNMENTS_PATH = "/api/v1/device/manual-assignments"
+private const val USER_STATE_PATH = "/api/v1/device/user-state"
 
 internal const val MANUAL_ASSIGNMENT_UNSUPPORTED = "manual_endpoint_unsupported"
 
@@ -95,6 +96,10 @@ interface RemoteSiteClient {
         manualAssignmentUpgrade(MANUAL_ASSIGNMENT_UNSUPPORTED)
     suspend fun deleteManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentDelete): RemoteCall<ManualAssignment> =
         manualAssignmentUpgrade(MANUAL_ASSIGNMENT_UNSUPPORTED)
+    suspend fun getUserState(binding: RemoteManualBinding? = null): RemoteCall<RemoteUserState> =
+        RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "user_state_unsupported")
+    suspend fun putUserState(binding: RemoteManualBinding, state: RemoteUserState): RemoteCall<RemoteUserState> =
+        RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "user_state_unsupported")
     suspend fun listAttachments(): RemoteCall<RemoteAttachmentList> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
     suspend fun putAttachment(meta: RemoteAttachmentMeta): RemoteCall<Unit> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
     suspend fun putAttachmentChunk(key: String, index: Int, bytes: ByteArray): RemoteCall<Unit> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
@@ -142,6 +147,12 @@ class KtorRemoteSiteClient(
 
     override suspend fun deleteManualAssignment(binding: RemoteManualBinding, request: RemoteManualAssignmentDelete) =
         call(HttpMethod.Delete, MANUAL_ASSIGNMENTS_PATH, request, RemoteManualAssignmentDelete.serializer(), JsonObject.serializer(), manualBinding = binding).decodeManualWrite()
+
+    override suspend fun getUserState(binding: RemoteManualBinding?): RemoteCall<RemoteUserState> =
+        call(HttpMethod.Get, USER_STATE_PATH, "", String.serializer(), RemoteUserState.serializer(), raw = true, manualBinding = binding)
+
+    override suspend fun putUserState(binding: RemoteManualBinding, state: RemoteUserState): RemoteCall<RemoteUserState> =
+        call(HttpMethod.Put, USER_STATE_PATH, state, RemoteUserState.serializer(), RemoteUserState.serializer(), manualBinding = binding)
 
     override suspend fun listAttachments() =
         call(HttpMethod.Get, "/api/v1/device/attachments", "", String.serializer(), RemoteAttachmentList.serializer(), raw = true)

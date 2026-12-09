@@ -170,7 +170,7 @@ class AgentAssignmentDetailService(
         val (source, number) = splitId(id)
         return when (source) {
             "course_platform" -> {
-                val item = homework.load().homework.firstOrNull { it.id == number } ?: missing()
+                val item = homework.load().homework.firstOrNull { it.upId == number || it.id == number } ?: missing()
                 val detail = (homework.loadDetail(item) as? HomeworkDetailResult.Success)?.detail ?: network("读取作业详情")
                 val attachment = detail.attachments.firstOrNull { it.id.toString() == attachmentId } ?: missing()
                 when (val result = homework.downloadTeacherAttachment(item.upId, attachment)) {
@@ -204,7 +204,7 @@ class AgentAssignmentDetailService(
         val (source, number) = splitId(id)
         return when (source) {
             "course_platform" -> {
-                val item = homework.load().homework.firstOrNull { it.id == number } ?: missing()
+                val item = homework.load().homework.firstOrNull { it.upId == number || it.id == number } ?: missing()
                 val detail = (homework.loadDetail(item) as? HomeworkDetailResult.Success)?.detail ?: network("读取作业详情")
                 AgentAssignmentDetail(id, text(detail.content),
                     detail.attachments.map { AgentAttachmentInfo(it.id.toString(), it.fileName, it.sizeBytes.takeIf { size -> size > 0 }) },

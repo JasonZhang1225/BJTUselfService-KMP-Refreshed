@@ -227,6 +227,59 @@ class RemoteAgentControllerTest {
     }
 
     @Test
+    fun lightSyncPushesIgnoreWithoutUploadingASchoolSnapshot() = runBlocking {
+        val work = AccountWork()
+        executor.work = work
+        val completion = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore(cache, "20990001")
+        executor.completionStore = completion
+        try {
+            assertNull(controller.pair(pairingFixture("https://site.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, consent = true))
+            assertTrue(completion.setCompleted(
+                team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionKey(
+                    team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSource.COURSE_PLATFORM, 10, 20,
+                ), true,
+            ))
+            controller.requestLightSync(delayMillis = 0)
+            kotlinx.coroutines.withTimeout(5_000) {
+                while (client.userStatePuts.isEmpty()) kotlinx.coroutines.delay(10)
+            }
+            assertTrue(client.snapshots.isEmpty(), "轻量同步不生成学校快照")
+            val sent = client.userStatePuts.last().assignmentOverrides.single()
+            assertEquals("course_platform:10:20", sent.assignmentKey)
+            assertEquals("ignored", sent.state)
+        } finally {
+            completion.close()
+            executor.completionStore = null
+            work.stop()
+            work.join()
+        }
+    }
+
+    @Test
+    fun rapidLightSyncRequestsAreDebouncedAndCoalesced() = runBlocking {
+        val work = AccountWork()
+        executor.work = work
+        val completion = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore(cache, "20990001")
+        executor.completionStore = completion
+        try {
+            assertNull(controller.pair(pairingFixture("https://site.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, consent = true))
+            repeat(5) { controller.requestLightSync(delayMillis = 250) }
+            kotlinx.coroutines.delay(100)
+            assertEquals(0, client.userStateGets.get(), "防抖窗口内不发请求")
+            kotlinx.coroutines.withTimeout(5_000) {
+                while (client.userStateGets.get() == 0) kotlinx.coroutines.delay(10)
+            }
+            kotlinx.coroutines.delay(300)
+            assertTrue(client.userStateGets.get() <= 2, "连续请求最多补一次，不逐个发送")
+        } finally {
+            completion.close()
+            executor.completionStore = null
+            work.stop()
+            work.join()
+        }
+    }
+
+    @Test
     fun snapshotContentFollowsScopesAndCarriesRealSyncTimes() {
         cache.saveCachedProfile(StudentProfile("测试同学", "20990001", "本科生", "测试学院"))
         val snapshot = loadAgentSnapshot(cache, "20990001", LocalDate(2026, 10, 21))

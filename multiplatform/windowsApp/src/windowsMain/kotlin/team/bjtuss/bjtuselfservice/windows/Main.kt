@@ -105,6 +105,7 @@ fun main(args: Array<String>) {
     // 关闭“后台定时同步”时，像手机端一样在每次 App 内刷新完成后上传。
     appRuntime.bindRemoteAgent(remoteController)
     remoteController.followAppRefreshes(appRuntime.session)
+    remoteController.followLocalState(appRuntime.session)
     // 开机启动时按“静默启动”决定是否只留在托盘；没有托盘时总是显示窗口，不留无窗口进程。
     val startupHost = WindowsStartupHost()
     appRuntime.bindDeviceCleanup { startupHost.clearLocalSettings() }

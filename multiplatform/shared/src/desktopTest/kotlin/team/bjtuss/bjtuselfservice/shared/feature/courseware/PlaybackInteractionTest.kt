@@ -56,6 +56,36 @@ class PlaybackInteractionTest {
         assertFalse(seeks.accepts(latest))
     }
 
+    @Test fun playbackProgressSyncEntriesUsePerLessonLwwAndKeepZeroTombstone() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver).value
+        val cache = CacheStore(driver)
+        try {
+            var now = 1_000L
+            val store = PlaybackPositionStore(cache, "playback-sync", nowMillis = { now })
+            val lesson = "playback:12:34"
+            store.save(lesson, 120_000)
+            val local = store.syncEntries().single()
+            assertEquals(lesson, local.lessonKey)
+            assertEquals(120_000, local.positionMs)
+            assertEquals(1_000, local.updatedAt)
+
+            now = 2_000
+            assertFalse(store.mergeRemote(listOf(PlaybackProgressEntry(lesson, 5_000, updatedAt = 999))))
+            assertEquals(120_000, store.load(lesson), "更旧进度不能覆盖")
+            assertTrue(store.mergeRemote(listOf(PlaybackProgressEntry(lesson, 0, durationMs = 300_000, updatedAt = 2_001))))
+            assertEquals(0, store.load(lesson))
+            val cleared = PlaybackPositionStore(cache, "playback-sync").syncEntries().single()
+            assertEquals(0, cleared.positionMs)
+            assertEquals(2_001, cleared.updatedAt)
+
+            // 另一台设备读到的是同一份 map；本机重启后仍能看到清除墓碑。
+            assertEquals(lesson, PlaybackPositionStore(cache, "playback-sync").syncEntries().single().lessonKey)
+        } finally {
+            cache.close()
+        }
+    }
+
     @Test fun resumePositionIsScopedAndRemovedOnCompletionAndCleanup() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         CacheDatabaseSql.Schema.create(driver).value

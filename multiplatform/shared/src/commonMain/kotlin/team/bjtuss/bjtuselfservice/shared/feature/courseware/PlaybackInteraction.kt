@@ -2,6 +2,13 @@ package team.bjtuss.bjtuselfservice.shared.feature.courseware
 
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlin.time.Clock
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 
 /** Shared tuning for Android and the generated browser player. Times are milliseconds. */
@@ -92,12 +99,96 @@ internal class PlaybackSeekGeneration {
 
 internal const val PLAYBACK_RESUME_METADATA_PREFIX = "playback.resume."
 internal const val PLAYBACK_BOOST_RATE_SETTING_KEY = "playback.boost_rate"
+private const val PLAYBACK_SYNC_METADATA_KEY = "playback.progress.v1"
+private const val PLAYBACK_SYNC_LIMIT = 500
 
-class PlaybackPositionStore(private val cache: CacheStore, private val accountScope: String) {
+/** 可跨设备同步的续播条目；positionMs=0 是看完后的清除墓碑，仍参与 LWW。 */
+@Serializable
+data class PlaybackProgressEntry(
+    val lessonKey: String,
+    val positionMs: Int,
+    val durationMs: Int? = null,
+    val updatedAt: Long,
+)
+
+class PlaybackPositionStore(
+    private val cache: CacheStore,
+    private val accountScope: String,
+    private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val mutableChanges = MutableSharedFlow<PlaybackProgressEntry>(extraBufferCapacity = 8)
+    /** 本机确认过的位置变化；控制器只在这些事件上做节流上传。 */
+    val changes: SharedFlow<PlaybackProgressEntry> = mutableChanges.asSharedFlow()
+    private var entries: MutableMap<String, PlaybackProgressEntry>? = null
+    private var lastPersistAt = 0L
+
     internal fun load(lessonKey: String): Int =
         cache.metadata(accountScope, PLAYBACK_RESUME_METADATA_PREFIX + lessonKey)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
     internal fun save(lessonKey: String, millis: Int) {
+        val normalized = millis.coerceAtLeast(0)
+        writeResume(lessonKey, normalized)
+        val entry = PlaybackProgressEntry(
+            lessonKey = lessonKey,
+            positionMs = normalized,
+            durationMs = entries()[lessonKey]?.durationMs,
+            updatedAt = nowMillis(),
+        )
+        val next = entries().toMutableMap().also { it[lessonKey] = entry }
+        // 播放中每 2 秒确认一次位置，只有暂停/看完或每 30 秒才把整张同步表写回缓存；
+        // 续播位置本身仍按旧行为立即写，不丢进度。
+        val stamp = entry.updatedAt
+        if (lastPersistAt == 0L || normalized == 0 || stamp - lastPersistAt >= 30_000) {
+            persist(next)
+            lastPersistAt = stamp
+        } else {
+            entries = next
+        }
+        mutableChanges.tryEmit(entry)
+    }
+
+    /** 可上传的条目（含 0 清除墓碑）；最多保留最近 500 条。 */
+    internal fun syncEntries(): List<PlaybackProgressEntry> = entries().values
+        .sortedBy { it.lessonKey }
+        .take(PLAYBACK_SYNC_LIMIT)
+
+    /** Site 上的进度按 lessonKey LWW 合并；返回是否改动了本机。 */
+    internal fun mergeRemote(remote: List<PlaybackProgressEntry>): Boolean {
+        val current = entries().toMutableMap()
+        var changed = false
+        for (entry in remote) {
+            if (entry.lessonKey.isBlank() || entry.positionMs < 0) continue
+            val local = current[entry.lessonKey]
+            if (local != null && entry.updatedAt <= local.updatedAt) continue
+            current[entry.lessonKey] = entry
+            writeResume(entry.lessonKey, entry.positionMs)
+            changed = true
+        }
+        if (changed) persist(current)
+        return changed
+    }
+
+    private fun entries(): MutableMap<String, PlaybackProgressEntry> {
+        entries?.let { return it }
+        val loaded = runCatching {
+            val saved = cache.metadata(accountScope, PLAYBACK_SYNC_METADATA_KEY) ?: return@runCatching mutableMapOf()
+            json.decodeFromString(ListSerializer(PlaybackProgressEntry.serializer()), saved)
+                .associateByTo(mutableMapOf()) { it.lessonKey }
+        }.getOrDefault(mutableMapOf())
+        entries = loaded
+        return loaded
+    }
+
+    private fun persist(next: Map<String, PlaybackProgressEntry>) {
+        val kept = next.values.sortedByDescending { it.updatedAt }.take(PLAYBACK_SYNC_LIMIT)
+        val keptMap = kept.associateByTo(mutableMapOf()) { it.lessonKey }
+        entries = keptMap
+        cache.putMetadata(accountScope, PLAYBACK_SYNC_METADATA_KEY,
+            json.encodeToString(ListSerializer(PlaybackProgressEntry.serializer()), kept))
+    }
+
+    private fun writeResume(lessonKey: String, millis: Int) {
         val key = PLAYBACK_RESUME_METADATA_PREFIX + lessonKey
         if (millis <= 0) cache.deleteMetadata(accountScope, key)
         else cache.putMetadata(accountScope, key, millis.toString())

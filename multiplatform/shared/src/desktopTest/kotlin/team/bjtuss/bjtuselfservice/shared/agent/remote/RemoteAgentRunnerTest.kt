@@ -63,6 +63,9 @@ internal class FakeSiteClient : RemoteSiteClient {
         RemoteCall.Ok(RemotePairResponse(1, "dev_testDevice01", "bjtud_testtokentesttokentesttoken", "bind_x", listOf("schedule")))
     var lastPair: RemotePairRequest? = null
     var healthResponse: RemoteCall<RemoteHealth> = RemoteCall.Ok(RemoteHealth(1, "1.8.6", "1.8.6-KMP"))
+    var userStateResponse: RemoteCall<RemoteUserState> = RemoteCall.Ok(RemoteUserState())
+    val userStatePuts = CopyOnWriteArrayList<RemoteUserState>()
+    val userStateGets = AtomicInteger()
 
     override suspend fun health(): RemoteCall<RemoteHealth> = healthResponse
 
@@ -95,6 +98,17 @@ internal class FakeSiteClient : RemoteSiteClient {
         results += requestId to result
         return RemoteCall.Ok(RemoteTaskResultAck(requestId, accepted = true, duplicate = false))
     }
+
+    override suspend fun getUserState(binding: RemoteManualBinding?): RemoteCall<RemoteUserState> {
+        userStateGets.incrementAndGet()
+        return userStateResponse
+    }
+
+    override suspend fun putUserState(binding: RemoteManualBinding, state: RemoteUserState): RemoteCall<RemoteUserState> {
+        userStatePuts += state
+        userStateResponse = RemoteCall.Ok(state)
+        return RemoteCall.Ok(state)
+    }
 }
 
 internal class FakeExecutor(var account: String? = "20990001") : RemoteRefreshExecutor {
@@ -107,8 +121,11 @@ internal class FakeExecutor(var account: String? = "20990001") : RemoteRefreshEx
     val contentReads = AtomicInteger()
     val origins = CopyOnWriteArrayList<Boolean>()
     var reportStatus = RefreshStatus.SUCCESS
+    var completionStore: team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore? = null
 
     override fun currentAccountScope(): String? = account
+
+    override fun assignmentCompletionStore() = completionStore
 
     override suspend fun refreshAll(remote: Boolean): RefreshReport? {
         if (account == null) return null

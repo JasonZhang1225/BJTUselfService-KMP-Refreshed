@@ -188,17 +188,16 @@ class SecurityReleaseConfigTest {
         listOf("package.json", "plugin/plugin.json").forEach { path ->
             assertTrue("\"version\": \"$version\"" in templateDir.resolve(path).readText(), path)
         }
-        assertTrue("TEMPLATE_VERSION = \"$version\"" in templateDir.resolve("src/protocol.js").readText())
+        assertTrue("TEMPLATE_VERSION = \"2.0.4\"" in templateDir.resolve("src/protocol.js").readText())
+        assertTrue("RELEASE_VERSION = \"$version\"" in templateDir.resolve("src/protocol.js").readText())
         val setup = templateDir.resolve("SETUP.md").readText()
-        assertTrue("模板 $version" in setup)
-        assertTrue("13 个工具" in setup)
-        assertTrue("0003_attachments.sql" in setup)
-        assertTrue("0004_device_polling.sql" in setup)
-        assertTrue("0005_manual_assignments.sql" in setup)
+        assertTrue("发布版本 $version" in setup)
+        assertTrue("18 个工具" in setup)
         assertTrue("0006_manual_assignment_completion.sql" in setup)
+        assertTrue("0007_user_sync_state.sql" in setup)
         val readme = templateDir.resolve("README.md").readText()
-        assertTrue("模板版本 $version" in readme)
-        assertTrue("当前最新为 `0006`" in readme)
+        assertTrue("模板指纹 2.0.4" in readme)
+        assertTrue("当前最新为 `0007`" in readme)
     }
 
     @Test

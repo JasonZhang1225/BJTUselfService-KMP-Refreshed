@@ -1,5 +1,6 @@
 import { ProtocolError, SNAPSHOT_SCHEMA_VERSION } from "./protocol.js";
-import { AgentQueryError, COMMANDS, agentQueryError, parseAgentQuery, runAgentQuery, withManualAssignments } from "./agent-query.js";
+import { AgentQueryError, COMMANDS, agentQueryError, parseAgentQuery, runAgentQuery,
+  withAssignmentOverrides, withManualAssignments } from "./agent-query.js";
 
 export const SCOPE_SOURCES = Object.freeze({
   schedule: ["courses", "physicsLab", "physicsDemo"], exams: ["exams"],
@@ -70,6 +71,9 @@ export function querySnapshot(payload, command, args, now) {
   const sources = Object.fromEntries(Object.entries(payload.snapshot?.sources ?? {})
     .map(([name, s]) => [name, { fetchedAt: s.fetchedAt ?? null, status: s.status ?? null, reason: s.reason ?? null }]));
   const data = payload.snapshot?.data ?? {};
-  const dataset = Array.isArray(manual) && (manualAllowed || scopes.includes("assignments")) ? withManualAssignments(data, manual) : data;
+  const withManual = Array.isArray(manual) && (manualAllowed || scopes.includes("assignments"))
+    ? withManualAssignments(data, manual) : data;
+  const dataset = Array.isArray(payload.assignmentOverrides)
+    ? withAssignmentOverrides(withManual, payload.assignmentOverrides) : withManual;
   return { ...runAgentQuery(dataset, sources, query, now, "cloud_snapshot"), remote };
 }

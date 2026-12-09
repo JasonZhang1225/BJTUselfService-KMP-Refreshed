@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlin.time.Clock
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
@@ -34,6 +36,45 @@ data class AssignmentCompletionKey(
     val assignmentId: Int,
     val programming: Boolean = false,
     val manualId: String? = null,
+) {
+    /**
+     * 与 Site 轻量用户态约定的 key：来源 + 学校课程 ID + 作业 ID（CITEL 再区分编程题/书面作业）。
+     * 课程 ID 与作业 ID 都是学校侧稳定值，跨设备/重装后仍能对上；本地 SQLite 主键不进入 key。
+     */
+    val remoteKey: String?
+        get() = when (source) {
+            AssignmentSource.COURSE_PLATFORM -> "course_platform:$courseId:$assignmentId"
+            AssignmentSource.PHYVLAB -> "phyvlab:$courseId:$assignmentId"
+            AssignmentSource.CITEL -> "citel:$courseId:$assignmentId:${if (programming) "p" else "w"}"
+            AssignmentSource.MANUAL -> null
+        }
+
+    companion object {
+        fun fromRemoteKey(value: String): AssignmentCompletionKey? {
+            val parts = value.split(':')
+            if (parts.size < 3) return null
+            val source = when (parts[0]) {
+                "course_platform" -> AssignmentSource.COURSE_PLATFORM
+                "phyvlab" -> AssignmentSource.PHYVLAB
+                "citel" -> AssignmentSource.CITEL
+                else -> return null
+            }
+            val courseId = parts[1].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val assignmentId = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            if (source == AssignmentSource.CITEL && parts.size != 4) return null
+            if (source != AssignmentSource.CITEL && parts.size != 3) return null
+            val programming = source == AssignmentSource.CITEL && parts[3] == "p"
+            return AssignmentCompletionKey(source, courseId, assignmentId, programming)
+        }
+    }
+}
+
+/** 轻量用户态里的一条学校作业覆盖；毫秒时间戳用于逐 key LWW。 */
+@Serializable
+data class AssignmentCompletionSyncEntry(
+    val key: AssignmentCompletionKey,
+    val state: String,
+    val updatedAt: Long,
 )
 
 fun Homework.completionKey() = AssignmentCompletionKey(AssignmentSource.COURSE_PLATFORM, courseId, upId)
@@ -59,6 +100,8 @@ data class AssignmentCompletionState(
 internal interface AssignmentCompletionPersistence {
     fun load(): Set<AssignmentCompletionKey>
     fun save(keys: Set<AssignmentCompletionKey>)
+    fun loadSync(): List<AssignmentCompletionSyncEntry> = emptyList()
+    fun saveSync(entries: List<AssignmentCompletionSyncEntry>) {}
 }
 
 /**
@@ -69,10 +112,13 @@ class AssignmentCompletionStore internal constructor(
     private val persistence: AssignmentCompletionPersistence,
     private val saveScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val accountWork: team.bjtuss.bjtuselfservice.shared.runtime.AccountWork? = null,
+    private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     constructor(cache: CacheStore, accountScope: String, saveScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default), accountWork: team.bjtuss.bjtuselfservice.shared.runtime.AccountWork? = null) : this(CacheAssignmentCompletionPersistence(cache, accountScope), saveScope, accountWork)
 
     private val mutex = Mutex()
+    /** 学校作业的逐 key 覆盖时间戳；包含 cleared 墓碑，随本地忽略状态一起持久化。 */
+    private val syncEntries = mutableMapOf<AssignmentCompletionKey, AssignmentCompletionSyncEntry>()
     private val mutableState = accountWork.accountState(AssignmentCompletionState())
     val state: StateFlow<AssignmentCompletionState> = mutableState.asStateFlow()
     private val mutableUndo = accountWork.accountState<AssignmentIgnoreUndo?>(null)
@@ -145,9 +191,64 @@ class AssignmentCompletionStore internal constructor(
         if (!current.loaded) return@withLock false
         val next = if (completed) current.completedKeys + key else current.completedKeys - key
         if (next == current.completedKeys) return@withLock true
+        val nextSync = syncEntries.toMutableMap()
+        key.remoteKey?.let { remoteKey ->
+            nextSync[key] = AssignmentCompletionSyncEntry(
+                key = key,
+                state = if (completed) "ignored" else "cleared",
+                updatedAt = nowMillis(),
+            )
+        }
         try {
             persistence.save(next)
+            persistence.saveSync(nextSync.values.toList())
+            syncEntries.clear()
+            syncEntries.putAll(nextSync)
             mutableState.update { it.copy(completedKeys = next, loaded = true, failure = null) }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            mutableState.update { it.copy(failure = AssignmentCompletionFailure.SAVE) }
+            false
+        }
+    }
+
+    /** 待上传的学校作业覆盖：包含 cleared 墓碑，手动作业不进入该资源。 */
+    internal fun syncEntries(): List<AssignmentCompletionSyncEntry> = syncEntries.values
+        .filter { it.key.remoteKey != null }
+        .sortedBy { it.key.remoteKey }
+
+    internal suspend fun syncEntriesSnapshot(): List<AssignmentCompletionSyncEntry> = accountWork.inAccount {
+        mutex.withLock { syncEntries() }
+    }
+
+    /** 拉取 Site 上的覆盖并按 key LWW 合并；返回是否改动了本机状态。 */
+    suspend fun mergeRemote(entries: List<AssignmentCompletionSyncEntry>): Boolean = accountWork.inAccount {
+        mergeRemoteInAccount(entries)
+    }
+
+    private suspend fun mergeRemoteInAccount(entries: List<AssignmentCompletionSyncEntry>): Boolean = mutex.withLock {
+        val current = mutableState.value
+        if (!current.loaded) return@withLock false
+        var nextKeys = current.completedKeys
+        val nextSync = syncEntries.toMutableMap()
+        var changed = false
+        for (entry in entries) {
+            if (entry.key.remoteKey == null || entry.state !in setOf("ignored", "completed", "cleared")) continue
+            val local = nextSync[entry.key]
+            if (local != null && entry.updatedAt <= local.updatedAt) continue
+            nextSync[entry.key] = entry
+            nextKeys = if (entry.state == "cleared") nextKeys - entry.key else nextKeys + entry.key
+            changed = true
+        }
+        if (!changed) return@withLock false
+        try {
+            persistence.save(nextKeys)
+            persistence.saveSync(nextSync.values.toList())
+            syncEntries.clear()
+            syncEntries.putAll(nextSync)
+            mutableState.update { it.copy(completedKeys = nextKeys, loaded = true, failure = null) }
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -159,6 +260,19 @@ class AssignmentCompletionStore internal constructor(
 
     private fun loadState(): Boolean = try {
         val loaded = persistence.load().toSet()
+        val now = nowMillis()
+        val nextSync = persistence.loadSync()
+            .filter { it.key.remoteKey != null }
+            .associateByTo(mutableMapOf()) { it.key }
+        // 旧版本只存了忽略集合，没有时间戳：首次升级给一个当前时间，随后才能参与 LWW。
+        for (key in loaded) {
+            if (nextSync[key] == null && key.remoteKey != null) {
+                nextSync[key] = AssignmentCompletionSyncEntry(key, "ignored", now)
+            }
+        }
+        syncEntries.clear()
+        syncEntries.putAll(nextSync)
+        runCatching { persistence.saveSync(nextSync.values.toList()) }
         mutableState.update { it.copy(completedKeys = loaded, loaded = true, failure = null) }
         true
     } catch (cancelled: CancellationException) {
@@ -185,7 +299,17 @@ private class CacheAssignmentCompletionPersistence(
         cache.putMetadata(account, KEY, json.encodeToString(keys))
     }
 
+    override fun loadSync(): List<AssignmentCompletionSyncEntry> {
+        val saved = cache.metadata(account, SYNC_KEY) ?: return emptyList()
+        return json.decodeFromString(ListSerializer(AssignmentCompletionSyncEntry.serializer()), saved)
+    }
+
+    override fun saveSync(entries: List<AssignmentCompletionSyncEntry>) {
+        cache.putMetadata(account, SYNC_KEY, json.encodeToString(ListSerializer(AssignmentCompletionSyncEntry.serializer()), entries))
+    }
+
     companion object {
         private const val KEY = "assignment.manualCompletion.v1"
+        private const val SYNC_KEY = "assignment.completionSync.v1"
     }
 }

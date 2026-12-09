@@ -17,7 +17,7 @@ export const RANGES = Object.freeze(["today", "tomorrow", "this_week", "next_wee
 export const CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open"]);
 export const DEFAULT_CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount"]);
 export const ASSIGNMENT_SOURCES = Object.freeze(["course_platform", "phyvlab", "citel", "manual"]);
-export const HOMEWORK_STATUSES = Object.freeze(["pending", "unsubmitted", "overdue", "submitted", "all"]);
+export const HOMEWORK_STATUSES = Object.freeze(["pending", "unsubmitted", "overdue", "ignored", "submitted", "all"]);
 export const EXAM_STATUSES = Object.freeze(["upcoming", "all"]);
 export const MAX_RANGE_DAYS = 120;
 export const STALE_AFTER_HOURS = 4;
@@ -281,13 +281,36 @@ export function withManualAssignments(dataset, manualItems) {
   return { ...dataset, assignments: { items, sources } };
 }
 
+/**
+ * 把 Site 上按 key 合并后的学校作业覆盖叠加到数据集。
+ * 只改 ignored/manualCompleted 标记，不改学校原始提交状态；手动作业由独立资源表达完成。
+ */
+export function withAssignmentOverrides(dataset, overrides) {
+  if (!Array.isArray(overrides) || overrides.length === 0) return dataset;
+  const states = new Map(overrides
+    .filter((entry) => entry?.state === "ignored" || entry?.state === "completed" || entry?.state === "cleared")
+    .map((entry) => [entry.assignmentKey, entry.state]));
+  if (states.size === 0) return dataset;
+  const items = (dataset.assignments?.items ?? []).map((item) => {
+    // 新 App 快照带 overrideKey（含课程与 CITEL 题型）；旧快照退回作业 id。
+    const state = states.get(item.overrideKey ?? item.id);
+    if (!state) return item;
+    // 新快照可能自带 ignored 标记；cleared 必须把它压回未忽略，否则旧设备会复活。
+    return { ...item, ignored: state !== "cleared", manualCompleted: state === "completed" };
+  });
+  return { ...dataset, assignments: { ...(dataset.assignments ?? {}), items } };
+}
+
 function homeworkStatus(item, now) {
+  // 用户在本机或另一台设备忽略/标记完成的学校作业：既不是未交，也不能挤占 DDL。
+  if (item.ignored === true) return "ignored";
   if (item.submitted) return "submitted";
   if (item.due && item.due.epoch <= now) return "overdue";
   return "pending";
 }
 
 function homeworkStatusLabel(item, status) {
+  if (status === "ignored") return item.manualCompleted === true ? "已标记完成" : "已忽略";
   if (item.source === "manual") {
     if (status === "submitted") return "已完成";
     return status === "overdue" ? "已截止未完成" : "未完成";
@@ -309,12 +332,14 @@ function homeworkBody(dataset, query, now) {
   const hiddenUnbooked = query.includeUnbooked ? 0 : inScope.filter((it) => it.enrollment === "not_booked").length;
   const considered = inScope.filter((it) => query.includeUnbooked || it.enrollment !== "not_booked");
   const withStatus = considered.map((it) => [it, homeworkStatus(it, now)]);
-  const shown = withStatus.filter(([, s]) => status === "all" ? true : status === "unsubmitted" ? s !== "submitted" : s === status)
+  const shown = withStatus.filter(([, s]) => status === "all" ? true
+    : status === "unsubmitted" ? (s === "pending" || s === "overdue") : s === status)
     .sort((a, b) => ((a[0].due?.epoch ?? Infinity) - (b[0].due?.epoch ?? Infinity)) || cmp(a[0].title, b[0].title) || cmp(a[0].id, b[0].id));
   const counts = (list) => ({
     total: list.length,
     pending: list.filter(([, s]) => s === "pending").length,
     overdue: list.filter(([, s]) => s === "overdue").length,
+    ignored: list.filter(([, s]) => s === "ignored").length,
     submitted: list.filter(([, s]) => s === "submitted").length,
   });
   const summary = {
@@ -530,9 +555,11 @@ function statusBody(dataset) {
       schedule,
       assignments: {
         available: !!dataset.assignments,
+        ignored: (dataset.assignments?.items ?? []).filter((it) => it.ignored === true).length,
         bySource: (dataset.assignments?.sources ?? []).map((info) => ({
           source: info.source, label: info.label, enabled: info.enabled,
           total: dataset.assignments.items.filter((it) => it.source === info.source).length,
+          ignored: dataset.assignments.items.filter((it) => it.source === info.source && it.ignored === true).length,
         })),
       },
       exams: { available: !!dataset.exams, total: dataset.exams?.items?.length ?? 0 },

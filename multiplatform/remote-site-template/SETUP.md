@@ -1,92 +1,63 @@
-# 私人 Site 和插件：一次交付流程（模板 2.0.4-Alpha）
+# 私人 Site 和插件：一次交付流程（发布版本 2.0.4-Alpha；模板指纹 2.0.4）
 
-本文给搭建助手执行，支持**新建私人 Site**与**从旧版本增量更新已有 Site**。每个用户复用同一模板，但有自己的 Site、DB、canonical 插件和设备授权。搭建与升级中不要求用户提前登录 Site、取身份 ID、取配对码或给助手本机存储权限。用户交互集中在最后交付 Site、插件安装/连接入口及操作说明。
+本文给搭建助手执行。先做 **Step 0 环境判定**，再只走 A 或 B 一条分支。每个用户复用同一模板，但有自己的 Site、DB、canonical 插件和设备授权。搭建与升级中不要求用户提前登录 Site、取身份 ID、取配对码或给助手本机存储权限。
 
-## 1. 准备和注册
+> 版本字段各有用途：`releaseVersion="2.0.4-Alpha"` 是发布版本，`templateVersion="2.0.4"` 是模板指纹；本版本两者已收口对齐。当前 MCP 提供 18 个工具。
 
-- 读取当前 Sites skill 的发布流程、身份与机密、Site MCP 文档，以及 Plugin Creator 的 Sites MCP 和 App-backed plugin skill 更新文档。以当前工具返回值为准。
-- 模板源码入口为 `https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed` 的 `main` 分支、`multiplatform/remote-site-template/` 目录。可用 Git 稀疏检出只读取该目录；复制到仓库之外的独立 Site 目录，不能连带 `.git` 或在维护仓库内直接执行 Site 同步。安装文档与查询约定均读取该 main 分支目录内的版本。
-- 在独立空目录或已有 Site 的独立工作目录使用本模板。它是无第三方 Node 依赖的 Worker ESM，Node >=22.5；无需安装整个 KMP 工程、Vinext 或其他框架。不要改写 src 查询实现。
-- 检查 `.openai/hosting.json`：保留 `d1: "DB"`、`capabilities: ["mcp"]`、无 static。只有确认确实是全新站点（不存在匹配的已有可用 Site，且工作副本尚无 `project_id`）时才 `create_site` 一次，并立即将返回的 ID 写入该实例 manifest。维护模板不写用户 ID。
-- **先查已有 Sites，宽松匹配并默认走增量更新（不要轻易新建）**：执行任何建站操作前，即使提示词里用户没有贴旧 Site 链接或 `project_id`，也必须先列出用户当前账号下的 Sites。满足以下**任意一条**即按下方「已有 Site 的增量更新」直接升级原 Site，完整保留原 Site、DB、插件与所有设备数据，**禁止再创建第二份 Site 或第二份插件**：
-  1. 用户明确指定了已有 Site / URL / `project_id`；
-  2. 账号下存在**名字相同或相近**的私人 Site（如名称或标题含“交大自由行”/`BJTUselfService`/`bjtuss`/“私人查询”等）；
-  3. 账号下存在**模板结构相似**的私人 Site（如 `hosting.json` 含 `d1: "DB"` 与 `capabilities: ["mcp"]`、文件布局含类似 `src/`/`migrations/`/`drizzle/`、D1 含 `template_meta`/`devices`/`snapshots`/`tasks` 等核心表、或提供 `/api/v1/health` 接口）。旧版站点在文件清单、工具数（如 `11` 个与 `13` 个）、版本号格式或插件状态上与 `2.0.4-Alpha` 有差异属升级前的正常现象，**名字相同或模板相似就算同一套站点**，直接增量更新，不得以此为由新建站点。
-  - 若账号下只有这一份匹配 Site，直接增量更新，不要再额外打断用户确认或重新 `create_site`；若恰好存在多份同名/相似候选 Site 且难以区分，优先选择最近活跃或已有绑定数据的那一份，实在无法判断时问用户选哪一份，不新建第三份。
-  - **兼容已发布客户端旧提示词的冲突说明**：若用户粘贴的客户端提示词里仍写有“没有提供旧 Site 时新建一份 / 用户未指定旧 Site 则新建”等旧文案，**不得据此强行新建第二份站点**；该措辞本意是“没有旧 Site 时才新建”。只要按本节检查出已有名称或模板相似的 Site，一律优先在原 Site 上增量更新。
-  - 仅当确认当前 Sites 列表中**没有任何名字或模板相似的已有 Site**，或用户在本轮对话中明确要求另建一个全新 Site 时，才新建一次；创建响应不明时先核实原操作，不能重复创建。
+## 发布来源与 Sites SHA
 
-### 已有 Site 的增量更新（升级指导）
+Sites 保存或发布版本时，`commit_sha` 必须等于该 Site 绑定源分支当前远端 HEAD；部署归档必须来自同一提交。旧 SHA 配新归档可能复用旧 Site 版本，不能证明新文件已上线。未提交或未推送的本地改动不能直接发布。
 
-当用户指定了已有 Site，或按上述宽松条件在 Sites 列表中匹配到名字相同/相近、模板结构相似的已有 Site（如从 `0.x` / `1.8.6-Beta` / `1.8.6-KMP` / `2.0.0-KMP` / `2.0.1-KMP` 等任意旧模板升级至 `2.0.4-Alpha`）时，严格执行以下增量步骤，**禁止新建重复站点、销毁重建数据库或更换实例身份**：
+- **普通用户从正式 Release 模板包部署**：下载对应 Release 包，在仓库外的独立目录解包；不需要检出维护仓库或开发分支。原地升级仍须先把现有 Site 的原 `project_id` 合入实例 manifest。使用 Site 官方 source helper，或确认授权后运行 `scripts/sync-site.mjs`；以发布流程返回并核实的目标分支 SHA 为准。
+- **开发者从仓库分支升级**：从用户指定的本地分支准备源码，不拉取远端旧代码。目标提交必须先推送到 Site 绑定的源分支，再使用该分支实际 HEAD 构建归档。工作区有未提交改动时先停止发布；若 Site 绑定分支受保护，遵循仓库 PR/审批规则。
+- `scripts/sync-site.mjs` 会在独立 Site checkout 中运行测试、构建、创建提交并推送；它不是只读打包工具。只有用户明确授权提交/推送后才能运行，绝不在维护仓库内运行该脚本。
+- 未获授权、目标源分支不明、Sites 返回 `stale_commit_sha` 或 SHA 与预期不一致时，停止在发布前并报告原因；不要拿旧 SHA 重试新归档。
 
-1. **打开已有源码并增量覆盖模板文件**：按 Sites 源码流程拉取/打开用户原有 Site 源码，**完整保留** `.openai/hosting.json` 中的原有 `project_id`、`d1: "DB"` 与 `capabilities: ["mcp"]`（以及本地已有的运行时环境变量/机密，绝不覆盖）；用 `2.0.4-Alpha` 模板覆盖以下全部模板文件与目录：`src/`、`fixtures/`、`migrations/`、`drizzle/`、`plugin/`、`scripts/`、`test/`、`package.json`、`README.md`、`SETUP.md`、`agent-query-contract.md`、`.gitignore`、`.env.example`（其中 `fixtures/` 是测试与契约校验必需的共享样例，必须一并同步，否则新增测试会因缺少样例失败）。
-2. **保留原有拥有者与有效机密**：保留 DB 中已固定的 `OWNER_USER_ID`（如已设置不得替换或覆写），并保留已配置的 `OWNER_PRIVATE_BOOTSTRAP` 与 `SITE_DEVICE_ACCESS`；仅当缺少其中一项时按第 2 节补齐。不要无故轮换已有 `SITE_DEVICE_ACCESS`，以免已配对设备立即断连。
-3. **只按顺序补跑未执行的 DB 增量迁移**：先在原 D1 数据库检查当前迁移版本（`SELECT value FROM template_meta WHERE key = 'schema_migration'`）与现有表结构，再严格按序号**仅执行尚未落库的迁移文件**（`migrations/` 与 `drizzle/` 内容对应；构建产物保留 `dist/.openai/drizzle/`）：
-   - `0001_init.sql`：基础表（`template_meta`、`pairing_codes`、`devices`、`snapshots`、`tasks`）
-   - `0002_multi_device.sql`：多设备支持（`devices.device_kind` 列）
-   - `0003_attachments.sql`：作业附件与分块表（`attachments`、`attachment_chunks`、`attachments_lookup` 索引）
-   - `0004_device_polling.sql`：独立记录设备最近轮询时间和轮询周期。
-   - `0005_manual_assignments.sql`：新增独立手动作业资源与墓碑表。缺少此迁移时手动作业接口返回 `503 manual_storage_unavailable`。
-   - `0006_manual_assignment_completion.sql`：原地添加完成状态，旧行默认为未完成，保留修订、正文与墓碑。手动作业资源升为 schema 2。App 遇到旧 Site 或未执行迁移的 Site 会显示「请更新服务端」，快照上传仍使用原有格式。
-   - 例：当前为 `0003` 时依次补跑 `0004`、`0005`、`0006`。确认 `template_meta.schema_migration` 为 `'0006'`，`manual_assignment_schema` 为 `'2'`。原有设备、快照、任务和令牌保留，无需重新配对。
-4. **验证、部署原 Site 并同步升级同一个 canonical 插件**：按第 3 节运行 `npm test`、`npm run build` 并部署回原 Site；验证 `GET /api/v1/health` 返回 `releaseVersion: "2.0.4-Alpha"`（`templateVersion: "2.0.4"`）。随后按第 4 节打开同一个 canonical `plugin_id`，保留原 App 绑定，增量更新 `plugin/skills/bjtuss-remote/SKILL.md` 与插件版本并核对 `/mcp` 的 13 个工具，不新建第二个插件。
-5. **无需重新配对已绑设备**：增量升级不会失效既有设备令牌与快照；告知用户原有已配对的电脑和手机可继续直接同步，只有新加设备时才需到 Site 重新生成配对信息。
+## Step 0：先判定全新安装还是原地升级
 
-## 2. 发布前配置，两项都由助手完成
+执行任何建站操作前，必须先列出当前账号下的 Sites，并检查用户提供的链接/`project_id`、现有源码和 D1。满足以下任意一条即判定为**已有 Site**，走分支 A；只有确认账号下没有匹配项且用户本轮明确要新建时，才走分支 B。
 
-确认 Sites 当前返回的访问范围只有拥有者本人。保留平台私人访问控制，不通过公开站点解决机器访问。
+- 用户明确指定了已有 Site / URL / `project_id`；
+- 账号下存在**名字相同或相近**的私人 Site（名称或标题含“交大自由行”/`BJTUselfService`/`bjtuss`/“私人查询”等）；
+- 账号下存在**模板结构相似**的私人 Site（`.openai/hosting.json` 含 `d1: "DB"` 与 `capabilities: ["mcp"]`，文件布局含 `src/`/`migrations/`/`drizzle/`，D1 含 `template_meta`/`devices`/`snapshots`/`tasks` 等核心表，或提供 `/api/v1/health`）。
 
-用 Sites 环境变量工具设置：
+**兼容已发布客户端旧提示词的冲突说明**：旧提示词里可能写“没有提供旧 Site 时新建一份”。只要按本节检查出已有名称或模板相似的 Site，一律优先在原 Site 上增量更新，**不得据此新建第二份 Site 或第二份插件**。多份候选难以区分时优先最近活跃或已有绑定数据的那份；仍无法判断时问用户，不新建第三份。
 
-此时读取 `get_site` 不带 `include_mcp_connection`；MCP 尚未发布时请求连接信息会被拒绝，不能因此要求用户登录。发布成功后才读取 MCP 连接信息。
+## 分支 A：已有 Site 原地升级
 
-| 键 | 内容 |
-| --- | --- |
-| `OWNER_PRIVATE_BOOTSTRAP` | 字符串 `true`；首次来自可信 Sites 边界的用户身份原子固定在 DB，其他用户不能冒领，机器服务令牌不能初始化身份 |
-| `SITE_DEVICE_ACCESS` | 读取同一 Site 的 get_site 返回的 siwc_bypass_bearer_token，原值设为 secret；只交给同一 Site，不记录到源码、HTML、manifest、聊天或本地明文文件 |
+严格禁止：重置/清空/重建 D1，覆盖或轮换已有密钥、Token、`project_id`、`OWNER_USER_ID`、`OWNER_PRIVATE_BOOTSTRAP`、`SITE_DEVICE_ACCESS`，新建第二份 Site 或插件。原有设备令牌、快照和手动作业必须保留。
 
-不为新实例添加 OWNER_TOKEN；不要求用户浏览器登录后手动取得 OWNER_USER_ID。升级若已有 OWNER_USER_ID 则保留，不能替换已有拥有者。
+### 已有 Site 的增量更新
 
-若工具未返回服务访问材料，先查当前 Sites 支持的取得方式；确定不可用时报告“设备连接授权配置受平台能力阻塞”。不要向用户反复索要登录，不以猜测值发布成可用状态，也不轮换凭据来测试。
+1. **读取并保留原 Site 身份**：从 `Sites.get_site` 或现有 Site 源码读取原 `project_id`。模板自带 `.openai/hosting.json` 不含 `project_id`，避免把模板维护者或其他用户的身份分发出去。只在仓库外的实例/部署副本中合入刚读到的原值；不得猜测、替换或把它写回共享模板。`d1: "DB"` 与 `capabilities: ["mcp"]` 保持原样。
+2. **只替换模板运行文件**：使用本版本更新 `src/`、`fixtures/`、`migrations/`、`drizzle/`、`scripts/`、`test/`、`package.json`、`README.md`、`SETUP.md`、`UPGRADE.md`、`PROMPT.md`、`agent-query-contract.md`、`.gitignore`、`.env.example` 和新版 `plugin/skills/bjtuss-remote/SKILL.md`。不得用本地 `plugin/plugin.json` 覆盖线上清单：它仅是开发插件清单。正式 canonical 插件要保留原 `plugin_id`、App 绑定、名称、描述和图标，只更新原清单的插件版本与新版 Skill。
+3. **只补跑未执行的 D1 迁移**：先查 `SELECT value FROM template_meta WHERE key = 'schema_migration'`。只按序号执行**尚未落库**的文件；已执行的文件绝不能重跑（`0002/0004/0006` 的 `ALTER TABLE` 不幂等）。`0001_init.sql` 基础表、`0002_multi_device.sql` 多设备、`0003_attachments.sql` 附件、`0004_device_polling.sql` 轮询、`0005_manual_assignments.sql` 手动作业、`0006_manual_assignment_completion.sql` 完成状态、`0007_user_sync_state.sql` 轻量用户态（作业忽略与回放续播）。最新版本应保持 `schema_migration` 为 `0007`、`user_sync_schema` 为 `1`、`manual_assignment_schema` 为 `2`。0007 只新增表和索引，已有设备、快照、任务与手动作业保留。
+4. **构建同一提交的部署包**：运行 `npm test`、`npm run build`。核对实例 `.openai/hosting.json` 与 `dist/.openai/hosting.json` 中的 `project_id` 均为原值。核实 Site 绑定源分支及其最新远端 HEAD；仅当目标提交已推送且归档由同一提交生成时才进入发布。未提交改动不能直接发布；需要提交或推送时先取得用户明确授权。
+5. **发布并核对版本**：使用原 Site 的 `project_id` 部署。`GET /api/v1/health` 必须返回 `releaseVersion: "2.0.4-Alpha"`、`templateVersion: "2.0.4"`；MCP `get_status.version.templateVersion` 必须是 `2.0.4`，并返回手动作业计数。Dashboard 页脚显示 `版本 2.0.4-Alpha · 模板 2.0.4`；`/mcp` 提供 18 个工具。版本字段未匹配时不报告升级完成。
+6. **更新原 canonical 插件**：使用原 `plugin_id`，保留正式清单与 App 绑定，只把插件版本更新为 `2.0.4-Alpha` 并同步 Skill。不新建第二个插件，不要求已配对设备重新配对。
 
-## 3. 构建与发布
+## 分支 B：空白环境全新安装
 
-- `npm test`、`npm run build`。构建产物为 `dist/server/index.js` 和 `dist/.openai/hosting.json`，保留所有相对导入模块与 `dist/.openai/drizzle/` 迁移。源 manifest 与构建产物的 project_id 必须相同。
-- 优先使用当前 Sites source helper；辅助脚本不在当前环境时，不安装或搜索其他登录工具，直接使用模板自带的脚本：
+1. 普通用户从正式 Release 模板包解到仓库外的独立目录；开发者也应使用独立 Site checkout，不能把维护仓库直接变成 Site checkout。Node >= 22.5，无第三方依赖。
+2. 检查 `.openai/hosting.json`：模板不含 `project_id`；保留 `d1: "DB"`、`capabilities: ["mcp"]`、无 static。确认是全新站点后才 `create_site` 一次，并立即把返回的 `project_id` 写入实例 manifest；维护模板不写用户 ID。
+3. 用 Sites 环境变量工具设置两个机密：`OWNER_PRIVATE_BOOTSTRAP=true`（首次可信身份固定）和 `SITE_DEVICE_ACCESS`（本站 `get_site` 返回的 `siwc_bypass_bearer_token`，只交给同一 Site，不写入源码、聊天或本地明文）。新实例不添加 `OWNER_TOKEN`。
+4. 运行 `npm test`、`npm run build`，用 `node scripts/package-site.mjs <源码目录外的绝对路径.tar.gz>` 打包。归档根必须有 `.openai/hosting.json` 和 `dist/server/index.js`。保存/发布仍要求归档提交 SHA 等于 Site 绑定分支当前 HEAD。
+5. 发布后读取同一 Site 的 canonical 插件 `plugin_id`，只创建/更新该插件的正式清单版本与 `plugin/skills/bjtuss-remote/SKILL.md`；核对 `/mcp` 的 18 个工具。不新建第二个插件，不上传本地 stdio 桥作为云插件。
+6. 验证 `GET /api/v1/health` 返回 `releaseVersion: "2.0.4-Alpha"`、`templateVersion: "2.0.4"`；没有设备/快照是正常待配对状态。
 
-  ```text
-  node scripts/sync-site.mjs <源码目录外的绝对部署归档路径.tar.gz>
-  ```
+## 共同步骤：构建、发布与最终交付
 
-  以 `exec_command(tty: true, yield_time_ms: 1000)` 启动，出现 `Ready for Site credential JSON on stdin (input is hidden).` 后，用 `write_stdin` 传入一行 JSON：`{"credential": <create_site 或 create_source_repository_write_credential 返回的完整凭据对象>}`，末尾加换行。不要把凭据替换为聊天文字、文件或命令参数。脚本自己完成测试、构建、源码 commit/push 和打包，输出最终 project_id、commit_sha、archive，原样传给私人发布工具。它只支持当前已验证的 work_proxy 和 http_extra_header 模式；拒绝时报告实际能力缺口，不启动用户登录。
-- 归档根必须有 `.openai/hosting.json` 和 `dist/server/index.js`；不能只对 dist 内部打包成 server/index.js。脚本已固定并校验此布局。单独打包可运行 `npm run package:site -- <源码目录外的绝对路径.tar.gz>`。
-- 已有站点升级或新建站点均保持为 owner-private，使用私人发布工具；环境变量变更后必须部署才生效。保留返回的版本和部署 ID；仅非终态继续查部署状态，不重复保存/发布。
-- 不要求用户在本步骤登录。用户首次打开私人 Site 时由平台处理登录，首次可信请求固定拥有者。
-
-## 4. 同一个 canonical 插件
-
-- 发布 MCP 后，调用 `get_site(include_mcp_connection: true)`，复制其实际 plugin_id；不要调用 create_plugin 再建第二个插件。
-- 通过 Plugin Creator get_plugin_files 先列文件再读 manifest，保留真实插件 ID、App 绑定、MCP 配置、名称、描述和界面配置。只附加或更新 `plugin/skills/bjtuss-remote/SKILL.md`，按原格式更新版本，用当前 release ID 做更新保护，再读回检查。
-- 不上传本模板本地 stdio 桥作为云插件。插件工具应来自本站 `/mcp` 的 13 个工具。
-- 检查 MCP 发现和工具目录；如当前会话有本站工具，执行只读 get_status。没有设备/快照是正常待配对状态，不是需要登录学校、刷新或重装插件的理由。
-- 当前会话没有新工具时，如实记录待加载，不能仅凭 tools/list 声称完整宿主查询通过。不要自建 OAuth、调用 codex mcp login 或不断开新对话。只在最后交付时按 Sites 返回 ID 展示一次插件安装/连接 UI。
-
-## 5. 最终只交付一次
-
-给用户真实已部署的 Site URL、同一插件的安装/连接入口，以及以下说明：
-
-1. 打开 Site，用自己的 ChatGPT 账号登录。
-2. 在“连接设备”中点击“生成配对信息”，复制完整内容；它含本站地址和连接授权，十分钟有效且配对码只能使用一次，请勿转发到聊天。
-3. 在支持此流程的新版交大自由行 App → Agent 和 ChatGPT 插件，只粘贴完整配对长码，无需填写地址，选择允许上云的数据并确认。
-4. 之后可在 ChatGPT 中查询快照。仅用手机 ChatGPT 查询电脑数据，不需要再把手机 App 配对；手机也需要上传自己的缓存时才单独配对。
-
-助手不请求 owner/connection 或 owner/pairings，不提前生成配对码，不让用户在搭建过程中往返登录。旧版 App 不能解析完整配对信息时应明确需要新版客户端，不能让用户把凭据手工交给助手修改系统存储。
+- 构建产物为 `dist/server/index.js` 和 `dist/.openai/hosting.json`，保留相对导入模块与 `dist/.openai/drizzle/` 迁移；源 manifest 与构建产物的 `project_id` 必须相同。
+- 优先使用当前 Sites source helper；不可用时使用 `node scripts/sync-site.mjs <源码目录外的绝对部署归档路径.tar.gz>`。该脚本会在独立 Site checkout 中运行测试与构建、提交所有准备好的文件并推送到凭据指定的分支。先核对远端仓库与分支，并取得用户对提交/推送的明确授权，再从 stdin 提供 Sites 凭据；不要把凭据替换成聊天文字、文件或命令参数。
+- 站点保持 owner-private；环境变量变更后必须重新部署才生效。发布响应不明确时先核实原操作，不重复创建或发布。提交 SHA 不匹配时检查真实远端 HEAD，不要用旧 SHA 发布新归档。
+- 最终只交付一次：Site URL、同一个私人插件的安装/连接入口，以及操作说明：打开 Site 登录 → 点击“生成配对信息” → 在新版交大自由行 App 的“Agent 和 ChatGPT 插件”中只粘贴完整配对长码 → 选择上云范围并确认。不要替用户生成、领取或在聊天展示配对码/配对信息；已升级的旧设备无需重配。
+- 若有真实平台阻塞，报告具体失败步骤和原因，不要让用户用重复登录试错。
 
 ## 错误恢复
 
 - 401/403：保留步骤，用户在最终 Site 页面登录/连接；不能轮换、重建或重装来试错。
-- owner_auth_not_configured / device_access_not_configured：部署助手修正机密配置，页面停止自动重试；不能建议用户重复登录。
-- health 网络或认证失败：报告该错误；只在读到真实旧版本时要求升级。
+- `owner_auth_not_configured` / `device_access_not_configured`：部署助手修正机密配置；页面停止自动重试，不要求用户重复登录。
+- `stale_commit_sha`：确认绑定的源分支及实际远端 HEAD；仅在已获授权并成功推送后，用新 HEAD 和同提交归档重试。
+- health 网络或认证失败：报告错误；只在 `templateVersion` 与预期不符时判定模板未升级成功。
 - 配对过期：用户在 Site 自行重新生成，不必回到搭建对话。
 - 部署成功、插件发布/连接、设备配对、首次上传分别报告，不能互相替代验证。

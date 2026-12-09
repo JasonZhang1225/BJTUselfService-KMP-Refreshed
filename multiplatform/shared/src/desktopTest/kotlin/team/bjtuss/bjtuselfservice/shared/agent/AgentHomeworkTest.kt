@@ -169,7 +169,7 @@ class AgentHomeworkTest {
         assertEquals("preview", result.submission!!.state)
         assertFalse(result.submission!!.replaces)
         assertNull(result.submission!!.verified)
-        assertEquals("course_platform:7", result.id)
+        assertEquals("course_platform:107", result.id, "Agent id 使用学校 upId，跨设备稳定")
     }
 
     @Test

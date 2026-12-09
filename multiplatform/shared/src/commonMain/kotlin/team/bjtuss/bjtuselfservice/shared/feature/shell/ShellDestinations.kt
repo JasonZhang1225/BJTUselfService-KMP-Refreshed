@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
@@ -170,6 +171,18 @@ internal fun ShellDestination(
     val libraryReminder = data.libraryReminder
     val staggeredClassTimes = data.staggeredClassTimes
     val remoteAgent = team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController.current
+        ?: session.remoteAgent
+    LaunchedEffect(remoteAgent, session) {
+        session.lightSyncGeneration.drop(1).collect {
+            remoteAgent?.requestLightSync(delayMillis = 0, minIntervalMillis = 30_000)
+        }
+    }
+    LaunchedEffect(remoteAgent, route) {
+        if (route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, AppSection.MANUAL_ASSIGNMENTS,
+                AssignmentDetailRoute, ManualAssignmentDetailRoute, AppSection.PLAYBACK, PlaybackDetailRoute)) {
+            remoteAgent?.requestLightSync(delayMillis = 0, minIntervalMillis = 45_000)
+        }
+    }
         ?: session.remoteAgent
     var homeTodayRequest by ui.view.homeTodayRequest
     var homeTodaySelected by ui.view.homeTodaySelected
@@ -828,19 +841,31 @@ internal fun ShellDestination(
                 LaunchedEffect(Unit) { if (backStack.lastOrNull() == PlaybackPlayerRoute) popBackStack() }
                 Box(Modifier.fillMaxSize().background(Color.Black))
             } else {
+                LaunchedEffect(remoteAgent, request.lessonKey) {
+                    remoteAgent?.requestLightSync(delayMillis = 0, minIntervalMillis = 45_000)
+                }
                 DisposableEffect(playbackModel) {
-                    onDispose { playbackModel.stopPlayer() }
+                    onDispose {
+                        playbackModel.stopPlayer()
+                        remoteAgent?.requestPlaybackSync(force = true)
+                    }
                 }
                 PlaybackPlayerScreen(
                     request = request,
                     onBack = {
                         playbackModel.stopPlayer()
+                        remoteAgent?.requestPlaybackSync(force = true)
                         popBackStack()
                     },
                     modifier = modifier.fillMaxSize(),
                     initialBoostRate = playbackModel.loadBoostRate(),
                     onBoostRateChange = playbackModel::saveBoostRate,
-                    onConfirmedPosition = { millis -> playbackModel.savePosition(request.lessonKey, millis) },
+                    onConfirmedPosition = { millis ->
+                        playbackModel.savePosition(request.lessonKey, millis)
+                        // 播放中最多每 60 秒上传一次；暂停/离开页面再强制同步。
+                        remoteAgent?.requestPlaybackSync(false)
+                    },
+                    onPause = { remoteAgent?.requestPlaybackSync(force = true) },
                     onFullscreenChange = { fullscreen -> ui.view.playbackFullscreen.value = fullscreen },
                 )
             }

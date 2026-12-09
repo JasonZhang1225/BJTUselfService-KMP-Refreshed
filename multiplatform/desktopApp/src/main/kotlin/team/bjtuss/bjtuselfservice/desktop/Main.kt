@@ -111,6 +111,7 @@ fun main(args: Array<String>) {
     // 关闭“后台定时同步”时，像手机端一样在每次 App 内刷新完成后上传。
     appRuntime.bindRemoteAgent(remoteController)
     remoteController.followAppRefreshes(appRuntime.session)
+    remoteController.followLocalState(appRuntime.session)
 
     // 开机登录项带 --background 启动：用户开了静默启动就不弹窗口，点程序坞图标再打开（同一个窗口）。
     val startupHost = MacLaunchAgentStartupHost()

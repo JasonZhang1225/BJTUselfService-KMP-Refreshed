@@ -84,6 +84,12 @@ interface RemoteRefreshExecutor {
     /** 这轮的附件计划；未登录或不支持时返回 null，不增不删。 */
     suspend fun attachmentPlan(scopes: Set<RemoteScope>): RemoteAttachmentPlan? = null
 
+    /** 当前会话的学校作业忽略状态；轻量同步用，缺省表示该宿主不支持。 */
+    fun assignmentCompletionStore(): team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore? = null
+
+    /** 当前会话的课程回放续播位置；轻量同步用，缺省表示该宿主不支持。 */
+    fun playbackPositionStore(): team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackPositionStore? = null
+
     /** 读取要上传的附件；超过 5 MB 返回 null。 */
     suspend fun readAttachment(ref: RemoteAttachmentRef): FileContent? = null
 }
@@ -92,6 +98,13 @@ sealed interface RemoteUploadOutcome {
     data class Uploaded(val sequence: Long, val duplicate: Boolean) : RemoteUploadOutcome
     data class Failed(val failure: RemoteCall.Failure) : RemoteUploadOutcome
     data class Skipped(val reason: String) : RemoteUploadOutcome
+}
+
+/** 轻量同步不上传学校快照，因此单独区分“已完成”和失败。 */
+sealed interface RemoteLightSyncOutcome {
+    data object Synced : RemoteLightSyncOutcome
+    data class Failed(val failure: RemoteCall.Failure) : RemoteLightSyncOutcome
+    data class Skipped(val reason: String) : RemoteLightSyncOutcome
 }
 
 /**
@@ -122,6 +135,7 @@ class RemoteAgentRunner(
     val status: StateFlow<RemoteAgentStatus> = statusState.asStateFlow()
 
     private val uploadMutex = Mutex()
+    private val lightMutex = Mutex()
     private val bindingLock = AccountMutationLock()
     private var bindingGeneration = 0L
     private val resultMutex = Mutex()
@@ -337,6 +351,76 @@ class RemoteAgentRunner(
             else throw cancelled
         }
     }
+
+    /**
+     * 只同步手动作业与轻量用户态（学校作业忽略、回放续播），不刷新学校、不生成/上传快照。
+     * 用于用户改完一条数据后 2–3 秒内的即时同步，以及进入作业/回放页时的拉取。
+     */
+    suspend fun runLightSync(): RemoteLightSyncOutcome {
+        val work = executor.currentAccountWork()
+        val (config, generation) = bindingLock.withLock { configFlow.value to bindingGeneration }
+        return try {
+            work.inAccount { runLightSyncInAccount(config, generation) }
+        } catch (cancelled: CancellationException) {
+            if (work != null && !work.isActive && kotlin.coroutines.coroutineContext.isActive) RemoteLightSyncOutcome.Skipped("account_changed")
+            else throw cancelled
+        }
+    }
+
+    private suspend fun runLightSyncInAccount(config: RemoteAgentConfig, generation: Long): RemoteLightSyncOutcome =
+        lightMutex.withLock {
+            if (!config.runnable) return@withLock RemoteLightSyncOutcome.Skipped("disabled")
+            val account = executor.currentAccountScope() ?: return@withLock RemoteLightSyncOutcome.Skipped("not_signed_in")
+            if (account != config.accountScope) {
+                refreshPhase()
+                return@withLock RemoteLightSyncOutcome.Skipped("account_mismatch")
+            }
+            if (!admitBinding(config, generation)) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
+            val api = client() ?: return@withLock RemoteLightSyncOutcome.Skipped("not_paired")
+            val site = requireNotNull(config.siteUrl)
+            var matchesAccount = false
+            if (!admitBinding(config, generation) {
+                matchesAccount = store.siteAccountMatches(site, account)
+                if (matchesAccount) store.pinSiteAccount(site, account)
+            }) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
+
+            val feed = executor.manualAssignmentFeed()?.takeIf { RemoteScope.ASSIGNMENTS in config.scopeSet }
+            val manual = if (feed == null) RemoteCall.Ok(Unit) else if (!matchesAccount) {
+                RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, RemoteErrorCode.BINDING_MISMATCH, "此 Site 已绑定其他学校账号")
+            } else syncRemoteManualAssignments(api, config, store.cache, feed) { block -> admitBinding(config, generation, block) }
+            if (manual == null || !admitBinding(config, generation)) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
+            var failure: RemoteCall.Failure? = null
+            if (manual is RemoteCall.Failure) {
+                if (manual.kind == RemoteFailureKind.UNAUTHORIZED || manual.kind == RemoteFailureKind.PROTOCOL_MISMATCH) {
+                    handleTerminal(manual)
+                    return@withLock RemoteLightSyncOutcome.Failed(manual)
+                }
+                // 手动作业冲突不能阻塞独立的忽略/回放同步；记录后继续，最后再报告失败。
+                if (!manual.isManualUpgrade()) failure = manual
+            }
+
+            val user = if (!matchesAccount) null else syncRemoteUserState(
+                api, config, executor.assignmentCompletionStore(), executor.playbackPositionStore(),
+            ) { block -> admitBinding(config, generation, block) }
+            if (user == null || !admitBinding(config, generation)) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
+            if (user is RemoteCall.Failure) {
+                if (user.kind == RemoteFailureKind.UNAUTHORIZED || user.kind == RemoteFailureKind.PROTOCOL_MISMATCH) {
+                    handleTerminal(user)
+                    return@withLock RemoteLightSyncOutcome.Failed(user)
+                }
+                // 旧模板/缺少 0007 时静默降级；下一次全量同步仍会提示手动作业或模板版本。
+                if (user.code !in setOf("user_state_unsupported", RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH,
+                        RemoteErrorCode.USER_STATE_STORAGE_UNAVAILABLE, "user_state_local_storage")) {
+                    failure = failure ?: user
+                }
+            }
+            if (failure != null) {
+                recordError(describe(failure))
+                return@withLock RemoteLightSyncOutcome.Failed(failure)
+            }
+            recordError(null)
+            RemoteLightSyncOutcome.Synced
+        }
 
     private suspend fun runUploadCycleInAccount(
         config: RemoteAgentConfig, generation: Long, refreshFirst: Boolean, remote: Boolean, report: RefreshReport?,
