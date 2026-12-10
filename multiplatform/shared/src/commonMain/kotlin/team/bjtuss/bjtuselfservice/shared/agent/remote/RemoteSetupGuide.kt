@@ -27,7 +27,7 @@ $REMOTE_TEMPLATE_URL
 全新安装：按 SETUP.md 分支 B 建 Site、设置首次可信用户身份与本站设备访问机密、构建发布，并复用该 Site 的 canonical 私人插件。
 
 发布后核对：
-- GET /api/v1/health 返回 releaseVersion="$REMOTE_TEMPLATE_RELEASE"、templateVersion="2.0.4"。
+- GET /api/v1/health（完整路径，缺少 /api/v1 前缀会返回 404）返回 releaseVersion="$REMOTE_TEMPLATE_RELEASE"、templateVersion="2.0.4"。
 - MCP get_status.version.templateVersion="2.0.4"，且 /mcp 提供 18 个工具。
 - Dashboard 页脚显示发布版本与模板指纹。
 

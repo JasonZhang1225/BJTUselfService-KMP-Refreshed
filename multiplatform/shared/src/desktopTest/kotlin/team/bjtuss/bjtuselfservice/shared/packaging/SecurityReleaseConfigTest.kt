@@ -198,6 +198,13 @@ class SecurityReleaseConfigTest {
         val readme = templateDir.resolve("README.md").readText()
         assertTrue("模板指纹 2.0.4" in readme)
         assertTrue("当前最新为 `0007`" in readme)
+        listOf("PROMPT.md", "SETUP.md", "UPGRADE.md", "README.md").forEach { path ->
+            val doc = templateDir.resolve(path).readText()
+            assertTrue("/api/v1/health" in doc, path)
+            assertFalse(Regex("(?<!api/v1)/health").containsMatchIn(doc), path)
+            assertFalse("2.0.5-Alpha" in doc, path)
+            assertFalse("2.0.4.1" in doc, path)
+        }
     }
 
     @Test

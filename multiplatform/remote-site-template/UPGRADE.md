@@ -53,7 +53,7 @@ Sites 保存/发布版本时会校验：`commit_sha` 必须等于该 Site 绑定
 1. 在实例副本运行 `npm test`、`npm run build`，确认测试和构建通过。
 2. 核对 Sites 绑定源分支及其当前 HEAD；按上文准备同一提交的部署归档。提交/推送由用户授权的流程完成，未授权则不发布。
 3. 部署回原 Site 后核对：
-   - `GET /api/v1/health`：`releaseVersion="2.0.4-Alpha"`，`templateVersion="2.0.4"`。
+   - `GET /api/v1/health`（完整路径，缺少 `/api/v1` 前缀会返回 404）：`releaseVersion="2.0.4-Alpha"`，`templateVersion="2.0.4"`。
    - `get_status`：`version.templateVersion="2.0.4"`，手动作业计数与 `ignored` 正常。
    - Dashboard 页脚：`版本 2.0.4-Alpha · 模板 2.0.4`；`/mcp` 提供 18 个工具。
    - `GET/PUT /api/v1/owner/user-state` 可用，`schema_migration=0007`；D1 设备、同步快照与手动作业保留。
@@ -66,7 +66,7 @@ Sites 保存/发布版本时会校验：`commit_sha` 必须等于该 Site 绑定
 3. 用 Sites 环境变量工具设置两个机密：`OWNER_PRIVATE_BOOTSTRAP=true`（首次可信身份固定）和 `SITE_DEVICE_ACCESS`（本站 `get_site` 返回的 `siwc_bypass_bearer_token`，只交给同一 Site，不写入源码、聊天或本地明文）。新实例不添加 `OWNER_TOKEN`。
 4. 运行 `npm test`、`npm run build`，用 `node scripts/package-site.mjs <源码目录外的绝对路径.tar.gz>` 打包。发布时遵守 Site 绑定分支的 HEAD/SHA 约束；`scripts/sync-site.mjs` 会提交并推送，只有用户明确授权后才能运行。归档根必须有 `.openai/hosting.json` 和 `dist/server/index.js`。
 5. 发布后读取该 Site 的 canonical 插件 `plugin_id`，更新对应插件版本与 `plugin/skills/bjtuss-remote/SKILL.md`；核对 `/mcp` 的 18 个工具。不上传本地 stdio 桥作为云插件。
-6. 验证 `GET /api/v1/health` 返回 `releaseVersion="2.0.4-Alpha"`、`templateVersion="2.0.4"`；没有设备/快照是正常待配对状态。
+6. 验证 `GET /api/v1/health`（完整路径，缺少 `/api/v1` 前缀会返回 404）返回 `releaseVersion="2.0.4-Alpha"`、`templateVersion="2.0.4"`；没有设备/快照是正常待配对状态。
 
 ## 共同步骤：构建、发布与最终交付
 

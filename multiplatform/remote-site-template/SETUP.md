@@ -33,7 +33,7 @@ Sites 保存或发布版本时，`commit_sha` 必须等于该 Site 绑定源分�
 2. **只替换模板运行文件**：使用本版本更新 `src/`、`fixtures/`、`migrations/`、`drizzle/`、`scripts/`、`test/`、`package.json`、`README.md`、`SETUP.md`、`UPGRADE.md`、`PROMPT.md`、`agent-query-contract.md`、`.gitignore`、`.env.example` 和新版 `plugin/skills/bjtuss-remote/SKILL.md`。不得用本地 `plugin/plugin.json` 覆盖线上清单：它仅是开发插件清单。正式 canonical 插件要保留原 `plugin_id`、App 绑定、名称、描述和图标，只更新原清单的插件版本与新版 Skill。
 3. **只补跑未执行的 D1 迁移**：先查 `SELECT value FROM template_meta WHERE key = 'schema_migration'`。只按序号执行**尚未落库**的文件；已执行的文件绝不能重跑（`0002/0004/0006` 的 `ALTER TABLE` 不幂等）。`0001_init.sql` 基础表、`0002_multi_device.sql` 多设备、`0003_attachments.sql` 附件、`0004_device_polling.sql` 轮询、`0005_manual_assignments.sql` 手动作业、`0006_manual_assignment_completion.sql` 完成状态、`0007_user_sync_state.sql` 轻量用户态（作业忽略与回放续播）。最新版本应保持 `schema_migration` 为 `0007`、`user_sync_schema` 为 `1`、`manual_assignment_schema` 为 `2`。0007 只新增表和索引，已有设备、快照、任务与手动作业保留。
 4. **构建同一提交的部署包**：运行 `npm test`、`npm run build`。核对实例 `.openai/hosting.json` 与 `dist/.openai/hosting.json` 中的 `project_id` 均为原值。核实 Site 绑定源分支及其最新远端 HEAD；仅当目标提交已推送且归档由同一提交生成时才进入发布。未提交改动不能直接发布；需要提交或推送时先取得用户明确授权。
-5. **发布并核对版本**：使用原 Site 的 `project_id` 部署。`GET /api/v1/health` 必须返回 `releaseVersion: "2.0.4-Alpha"`、`templateVersion: "2.0.4"`；MCP `get_status.version.templateVersion` 必须是 `2.0.4`，并返回手动作业计数。Dashboard 页脚显示 `版本 2.0.4-Alpha · 模板 2.0.4`；`/mcp` 提供 18 个工具。版本字段未匹配时不报告升级完成。
+5. **发布并核对版本**：使用原 Site 的 `project_id` 部署。`GET /api/v1/health`（完整路径，缺少 `/api/v1` 前缀会返回 404）必须返回 `releaseVersion: "2.0.4-Alpha"`、`templateVersion: "2.0.4"`；MCP `get_status.version.templateVersion` 必须是 `2.0.4`，并返回手动作业计数。Dashboard 页脚显示 `版本 2.0.4-Alpha · 模板 2.0.4`；`/mcp` 提供 18 个工具。版本字段未匹配时不报告升级完成。
 6. **更新原 canonical 插件**：使用原 `plugin_id`，保留正式清单与 App 绑定，只把插件版本更新为 `2.0.4-Alpha` 并同步 Skill。不新建第二个插件，不要求已配对设备重新配对。
 
 ## 分支 B：空白环境全新安装
@@ -43,7 +43,7 @@ Sites 保存或发布版本时，`commit_sha` 必须等于该 Site 绑定源分�
 3. 用 Sites 环境变量工具设置两个机密：`OWNER_PRIVATE_BOOTSTRAP=true`（首次可信身份固定）和 `SITE_DEVICE_ACCESS`（本站 `get_site` 返回的 `siwc_bypass_bearer_token`，只交给同一 Site，不写入源码、聊天或本地明文）。新实例不添加 `OWNER_TOKEN`。
 4. 运行 `npm test`、`npm run build`，用 `node scripts/package-site.mjs <源码目录外的绝对路径.tar.gz>` 打包。归档根必须有 `.openai/hosting.json` 和 `dist/server/index.js`。保存/发布仍要求归档提交 SHA 等于 Site 绑定分支当前 HEAD。
 5. 发布后读取同一 Site 的 canonical 插件 `plugin_id`，只创建/更新该插件的正式清单版本与 `plugin/skills/bjtuss-remote/SKILL.md`；核对 `/mcp` 的 18 个工具。不新建第二个插件，不上传本地 stdio 桥作为云插件。
-6. 验证 `GET /api/v1/health` 返回 `releaseVersion: "2.0.4-Alpha"`、`templateVersion: "2.0.4"`；没有设备/快照是正常待配对状态。
+6. 验证 `GET /api/v1/health`（完整路径，缺少 `/api/v1` 前缀会返回 404）返回 `releaseVersion: "2.0.4-Alpha"`、`templateVersion: "2.0.4"`；没有设备/快照是正常待配对状态。
 
 ## 共同步骤：构建、发布与最终交付
 

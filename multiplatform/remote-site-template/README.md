@@ -37,6 +37,8 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 ## 接口（JSON，`/api/v1`）
 
+健康检查的完整路径是 `GET /api/v1/health`；缺少 `/api/v1` 前缀会返回 404。
+
 设备接口带 `Authorization: Bearer <设备令牌>`，可带 `X-BJTU-Protocol: 1`；拥有者接口带 `Authorization: Bearer <OWNER_TOKEN>`。
 
 | 方法与路径 | 调用方 | 说明 |

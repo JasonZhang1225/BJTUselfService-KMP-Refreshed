@@ -16,7 +16,7 @@
 - 模板自带 `.openai/hosting.json` 不含 `project_id`。从现有 Site 读取原 `project_id`，只合入实例/部署副本；构建后核对源 manifest 与 `dist/.openai/hosting.json` 保持同一原 ID。不要把用户 ID 写回分发模板。
 - `plugin/plugin.json` 是本地开发插件清单，不是线上 canonical 清单。严禁整文件覆盖线上清单；保留原插件身份、App 绑定、名称和图标，只更新原插件版本及新版 `SKILL.md`。
 - 只替换 `UPGRADE.md` 列出的模板文件；保留设备、快照与手动作业。先查 `template_meta.schema_migration`，只补跑未执行的迁移；0006 升级需要执行 `0007_user_sync_state.sql`。
-- 发布后核对 `/api/v1/health`：`releaseVersion="2.0.4-Alpha"`、`templateVersion="2.0.4"`；`get_status.version.templateVersion="2.0.4"`；Dashboard 页脚同时显示发布版本和模板指纹。
+- 发布后核对 `GET /api/v1/health`（完整路径，缺少 `/api/v1` 前缀会返回 404）：`releaseVersion="2.0.4-Alpha"`、`templateVersion="2.0.4"`；`get_status.version.templateVersion="2.0.4"`；Dashboard 页脚同时显示发布版本和模板指纹；`/mcp` 提供 18 个工具。
 
 **全新安装**
 - 按 `SETUP.md` 分支 B：确认无匹配 Site 后创建一次 owner-private Site，写入新 `project_id`，配置实例机密并创建 canonical 插件。
