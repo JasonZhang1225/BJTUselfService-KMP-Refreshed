@@ -27,7 +27,8 @@ import java.awt.Color as AwtColor
  * - 注册主窗口，把 Compose 主题的 `pageCanvas` 同步到 AWT 窗口、contentPane、
  *   rootPane、SkiaLayer 及其内部重量级 Canvas/所有子 Component；
  * - Windows 通过 JBR `Window$WindowDecorations` 接管自定义标题栏，并同步 DWM 边框/深色属性；
- * - macOS 通过 `JRootPane` 的三个 `apple.awt.*` client property 启用全窗口内容与透明标题栏。
+ * - macOS 通过 `JRootPane` 的三个 `apple.awt.*` client property 启用全窗口内容与透明标题栏，
+ *   双击顶部空白时用 [toggleMacZoom] 走 AppKit 原生缩放（不进入全屏空间）。
  *
  * 所有原生调用都允许失败：失败时回退系统标题栏，不出现双标题栏。
  *
@@ -113,6 +114,29 @@ object DesktopWindowAppearance {
             }
         }
     }
+
+    /**
+     * macOS 双击窗口顶部空白时的原生缩放（AppKit `zoom:`）。
+     *
+     * AWT 把 `Frame.MAXIMIZED_BOTH` 映射到 `NSWindow zoom:`：只在浮动与「系统最大窗口
+     * 区域」之间切换，不进入独立的全屏桌面空间（`WindowPlacement.Fullscreen`）。
+     * 其它 extended state 位（如最小化）原样保留。只在 macOS 上生效。
+     */
+    fun toggleMacZoom(window: Window) {
+        if (!isMac()) return
+        val frame = window as? Frame ?: return
+        runOnEdt {
+            frame.extendedState = macZoomExtendedState(frame.extendedState)
+        }
+    }
+
+    /** 纯状态变换，便于在非 macOS 测试机上验证「绝不进入全屏」的边界。 */
+    internal fun macZoomExtendedState(current: Int): Int =
+        if (current and Frame.MAXIMIZED_BOTH == Frame.MAXIMIZED_BOTH) {
+            current and Frame.MAXIMIZED_BOTH.inv()
+        } else {
+            current or Frame.MAXIMIZED_BOTH
+        }
 
     private fun windowHandleOf(window: Window): Long? {
         val handle = (window as? androidx.compose.ui.awt.ComposeWindow)?.windowHandle ?: return null

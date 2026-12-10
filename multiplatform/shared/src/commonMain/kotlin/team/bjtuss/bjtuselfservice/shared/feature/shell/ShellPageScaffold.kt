@@ -338,8 +338,15 @@ internal fun DestinationPage(
             denseTopBar -> 40.dp
             else -> 52.dp
         }
-        // macOS 宽屏原生标题栏拖拽区：页面画布仍从 y=0 开始，顶栏内容与滚动首项让开。
+        // 宽屏顶栏的顶部留白：Windows 为 32.dp（避让原生 caption 按钮），
+        // macOS 宽屏为 6.dp 呼吸边距；页面画布仍从 y=0 开始。
         val desktopTopInset = LocalDesktopPageTopInset.current
+        // macOS 宽屏把主内容顶栏当作窗口标题条：标题和按钮之间的空白可拖动窗口、
+        // 左键双击切换缩放；按钮自身先消费按下事件，不会被误判成窗口手势。
+        val desktopWindowChrome = LocalDesktopWindowChromeState.current
+        val macDesktopTitleBar = platform.family == PlatformFamily.MacOS &&
+            !platform.isWindows &&
+            desktopWindowChrome.nativeTitleBarActive
         val topBarClearance = when {
             useTopUnderlap && !keepsTopBarInset -> measuredTopInset
             useFloatingFadeTopBar -> topSystemBarInset + desktopTopInset + floatingToolbarHeight
@@ -468,6 +475,7 @@ internal fun DestinationPage(
                     showMergedBusySpinner = !topEdgeRefreshProgress,
                     onRefresh = if (refreshable) effectiveRefreshAction else null,
                     onStatusClick = onStatusClick ?: failureStatusClick,
+                    titleBarDrag = macDesktopTitleBar,
                     onBack = if (showBack && !nativeTitleBarActive) {
                         onBack ?: popBackStack
                     } else {

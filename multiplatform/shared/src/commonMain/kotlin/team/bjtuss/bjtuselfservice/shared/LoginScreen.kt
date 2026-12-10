@@ -230,7 +230,10 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.MacTitleBarHeight
+import team.bjtuss.bjtuselfservice.shared.feature.shell.MacTrafficLightsDragExclusion
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PlatformWindowTitleBar
+import team.bjtuss.bjtuselfservice.shared.feature.shell.desktopTitleBarDrag
 import team.bjtuss.bjtuselfservice.shared.runtime.AppRuntime
 import team.bjtuss.bjtuselfservice.shared.runtime.accountCommit
 import kotlinx.coroutines.ensureActive
@@ -1142,6 +1145,26 @@ fun LoginScreen(
                     Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.bottomSystemBars))
                 }
             }
+        }
+        // macOS 宽屏登录页没有自己的标题栏行：在红黄绿灯之后补一条透明拖拽带，
+        // 盖在正文之上但不改变布局，让登录界面也能拖动窗口、双击缩放。
+        if (windowClass == WindowClass.Expanded &&
+            platform.family == PlatformFamily.MacOS &&
+            !platform.isWindows &&
+            desktopChrome.nativeTitleBarActive &&
+            !desktopChrome.fullscreen
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(MacTitleBarHeight)
+                    .desktopTitleBarDrag(
+                        chrome = desktopChrome,
+                        ignoreStartWidth = MacTrafficLightsDragExclusion,
+                        primaryButtonOnly = true,
+                    ),
+            )
         }
     }
 }

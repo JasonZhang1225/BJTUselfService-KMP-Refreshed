@@ -51,7 +51,7 @@ class DesktopWindowChromeMetricsTest {
     }
 
     @Test
-    fun macWideReservesTrafficLightSpaceAndDropsItInFullscreen() {
+    fun macWideKeepsTrafficLightSpaceInSidebarAndAlignsPageTopBarWithWindowTop() {
         val windowed = desktopWindowChromeMetrics(
             platform = mac,
             windowClass = WindowClass.Expanded,
@@ -59,8 +59,11 @@ class DesktopWindowChromeMetricsTest {
             showBrand = true,
         )
         assertEquals(0.dp, windowed.titleBarRowHeight)
+        // 红黄绿灯只在左侧侧栏上方：侧栏仍让 32.dp。
         assertEquals(32.dp, windowed.sidebarTopInset)
-        assertEquals(32.dp, windowed.pageTopInset)
+        // 右侧主内容不再复述整条原生标题栏，只留 6.dp 呼吸边距。
+        assertEquals(MacPageToolbarTopInset, windowed.pageTopInset)
+        assertEquals(6.dp, windowed.pageTopInset)
 
         val fullscreen = desktopWindowChromeMetrics(
             platform = mac,

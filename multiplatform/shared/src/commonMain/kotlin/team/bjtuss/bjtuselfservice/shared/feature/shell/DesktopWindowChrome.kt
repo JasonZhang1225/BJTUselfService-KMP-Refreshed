@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -48,25 +49,57 @@ class DesktopWindowChromeState {
      * 因此收不到 `WM_NCHITTEST → HTCAPTION`，原生拖动/双击失效。这里由 Windows 宿主
      * 注入拖动与最大化动作：拖动用 `window.setLocation`（JBR 的 caption 按钮与悬停
      * Snap Layouts 仍由系统原生处理；拖到屏幕边缘的 Aero Snap 不再支持），双击切换
-     * 最大化/还原。macOS 保持 null，交给系统原生标题栏。
+     * 最大化/还原。
+     *
+     * macOS：全窗口内容下标题条是一条透明拖拽带，Compose 内容盖在它上面时原生拖动与
+     * 双击缩放都不可靠。macOS 宿主同样注入一套动作，双击在浮动与 `Frame.MAXIMIZED_BOTH`
+     * （AppKit `zoom:`，不是独立全屏空间）之间切换。
      */
-    var dragWindowBy: ((Float, Float) -> Unit)? = null
-    var toggleMaximize: (() -> Unit)? = null
+    var dragWindowBy: ((Float, Float) -> Unit)? by mutableStateOf(null)
+    var toggleMaximize: (() -> Unit)? by mutableStateOf(null)
+
+    /**
+     * 拖拽时的屏幕指针位置（可选，优先于 AWT 事件坐标）。
+     *
+     * macOS 的 Skiko 把鼠标拖拽转成 Compose `Move` 时，`nativeEvent` 可能为空，
+     * [pointerScreenPosition] 因此拿不到 AWT 的 `locationOnScreen`；macOS 宿主注入
+     * `MouseInfo.getPointerInfo().location`，始终返回当前物理指针位置。Windows 不需要，
+     * 保持 null，继续使用 AWT 事件自带的屏幕坐标。
+     */
+    var pointerScreenPositionFallback: (() -> Offset?)? by mutableStateOf(null)
 }
 
 /**
- * 标题条拖拽：可拖动区（Windows 宽/窄、登录页）用。
+ * 标题条拖拽：可拖动区（Windows 宽/窄、macOS 宽/窄与登录页）用。
  * 双击在 500 ms 内、位移不超过 8 dp 时切换最大化/还原。
+ *
+ * 按钮、输入框等子组件会先消费按下事件；这里看到 `down.isConsumed` 就直接放行，
+ * 绝不把顶栏按钮的点击/双击误判成窗口拖拽。macOS 的红黄绿灯区域由
+ * [ignoreStartWidth] 让开（交通灯是原生按钮，宽度约 80.dp）；[primaryButtonOnly]
+ * 保证右键菜单和辅助键不会拖动窗口。
  */
 @Composable
-internal fun Modifier.desktopTitleBarDrag(chrome: DesktopWindowChromeState): Modifier {
-    if (chrome.dragWindowBy == null) return this
+internal fun Modifier.desktopTitleBarDrag(
+    chrome: DesktopWindowChromeState,
+    ignoreStartWidth: Dp = 0.dp,
+    primaryButtonOnly: Boolean = false,
+): Modifier {
+    if (chrome.dragWindowBy == null || chrome.fullscreen) return this
     val dpi = LocalDensity.current.density
-    return pointerInput(chrome, dpi) {
+    val ignoreStartPx = with(LocalDensity.current) { ignoreStartWidth.toPx() }
+    return pointerInput(chrome, dpi, ignoreStartPx, primaryButtonOnly) {
         var lastDownAt: TimeSource.Monotonic.ValueTimeMark? = null
         var lastDown = Offset.Zero
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            // 子组件（顶栏按钮、搜索框等）已经接管这次按下：不拖动、不双击、不消费。
+            if (down.isConsumed) return@awaitEachGesture
+            if (primaryButtonOnly && !currentEvent.buttons.isPrimaryPressed) {
+                return@awaitEachGesture
+            }
+            if (ignoreStartPx > 0f && down.position.x < ignoreStartPx) {
+                return@awaitEachGesture
+            }
             val now = TimeSource.Monotonic.markNow()
             val previousDownAt = lastDownAt
             val doubleClick = previousDownAt != null && now - previousDownAt <= 500.milliseconds &&
@@ -89,7 +122,9 @@ internal fun Modifier.desktopTitleBarDrag(chrome: DesktopWindowChromeState): Mod
                     change.consume()
                     break
                 }
-                val screen = pointerScreenPosition(event)
+                // macOS 优先用宿主提供的 MouseInfo 坐标：Skiko 的拖拽 Move 事件
+                // 可能不带 AWT 原生事件，而 MouseInfo 始终是当前物理指针位置。
+                val screen = chrome.pointerScreenPositionFallback?.invoke() ?: pointerScreenPosition(event)
                 if (screen != null) {
                     val previous = lastScreen
                     if (previous != null) {
@@ -109,11 +144,12 @@ internal fun Modifier.desktopTitleBarDrag(chrome: DesktopWindowChromeState): Mod
 val LocalDesktopWindowChromeState = staticCompositionLocalOf { DesktopWindowChromeState() }
 
 /**
- * 页面顶栏交互内容需要额外让出的高度。
+ * 宽屏主内容顶栏需要相对窗口顶边额外下移的高度。
  *
- * 只在 macOS 宽屏且原生透明标题栏生效时为 32.dp：页面画布仍从 y=0 开始，
- * 但标题/同步胶囊必须落在原生标题栏拖拽区下方，否则点击会被窗口拖拽吞掉。
- * Windows 宽屏由侧栏和主内容区各自消费 32.dp，不经过这个 local。
+ * - Windows 宽屏：32.dp，给原生 caption 按钮留位；侧栏另消费同样的 32.dp。
+ * - macOS 宽屏：仅 6.dp 呼吸边距。红黄绿灯只压在左侧侧栏上，右侧主内容不再为
+ *   整条原生标题栏留出一大块空白；标题与右上角操作按钮落在窗口顶部约 58.dp 高的
+ *   统一工具栏带内（52.dp 内容行 + 6.dp 顶边距）。
  */
 internal val LocalDesktopPageTopInset = staticCompositionLocalOf { 0.dp }
 
@@ -122,15 +158,21 @@ internal data class DesktopWindowChromeMetrics(
     val titleBarRowHeight: Dp = 0.dp,
     /** 宽屏侧栏顶部为红黄绿灯/原生拖拽区预留的高度。 */
     val sidebarTopInset: Dp = 0.dp,
-    /** 宽屏主内容顶栏交互内容需要下移的高度。 */
+    /** 宽屏主内容顶栏相对窗口顶边下移的高度。 */
     val pageTopInset: Dp = 0.dp,
     /** macOS 窄屏标题栏是否居中显示应用名。 */
     val showBrandInTitleBar: Boolean = false,
 )
 
 private val DesktopTitleBarHeight = 32.dp
-private val MacTitleBarHeight = 28.dp
+internal val MacTitleBarHeight = 28.dp
 private val MacTrafficLightInset = 32.dp
+
+/** macOS 宽屏主内容顶栏与窗口顶边的呼吸间距；与 52.dp 顶栏合成统一顶部工具栏带。 */
+internal val MacPageToolbarTopInset = 6.dp
+
+/** macOS 红黄绿灯占用的左上角宽度；Compose 自绘拖拽区从这里之后开始。 */
+internal val MacTrafficLightsDragExclusion = 80.dp
 
 internal fun desktopWindowChromeMetrics(
     platform: PlatformInfo,
@@ -151,8 +193,11 @@ internal fun desktopWindowChromeMetrics(
         }
 
         macDesktop -> if (windowClass == WindowClass.Expanded) {
-            val inset = if (chrome.fullscreen) 0.dp else MacTrafficLightInset
-            DesktopWindowChromeMetrics(sidebarTopInset = inset, pageTopInset = inset)
+            // 原生全屏时红绿灯和标题条一起消失，两种留白都收回 0。
+            DesktopWindowChromeMetrics(
+                sidebarTopInset = if (chrome.fullscreen) 0.dp else MacTrafficLightInset,
+                pageTopInset = if (chrome.fullscreen) 0.dp else MacPageToolbarTopInset,
+            )
         } else {
             DesktopWindowChromeMetrics(
                 titleBarRowHeight = MacTitleBarHeight,
@@ -209,7 +254,17 @@ internal fun PlatformWindowTitleBar(
     val height = metrics.titleBarRowHeight
     if (height <= 0.dp) return
     val macDesktop = platform.family == PlatformFamily.MacOS && !platform.isWindows
-    val dragModifier = if (platform.isWindows) Modifier.desktopTitleBarDrag(chrome) else Modifier
+    // Windows 窄屏的整条 32.dp 都是拖拽条；macOS 窄屏让开左侧红黄绿灯后，
+    // 标题行其余空白与居中应用名都参与窗口拖动和双击缩放。
+    val dragModifier = when {
+        platform.isWindows -> Modifier.desktopTitleBarDrag(chrome)
+        macDesktop -> Modifier.desktopTitleBarDrag(
+            chrome,
+            ignoreStartWidth = MacTrafficLightsDragExclusion,
+            primaryButtonOnly = true,
+        )
+        else -> Modifier
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
