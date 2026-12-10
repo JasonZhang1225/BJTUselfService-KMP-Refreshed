@@ -4,7 +4,7 @@
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - 审计修复分支 `feat/remote-site-template-refresh` 已合入 `feat/2.0.4-dev`，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认；私人 Site 已于 2026-12-10 原地升级（Site 版本 11，源码 `56f7fb21`，最终树等价 `668e086f`），仍待随开发分支合入 `main`。
-> - 12 月 10 日 `t3/macos-topbar-align-zoom`（macOS 宽屏顶栏贴合与双击缩放）与 `t3/unify-home-morphing-flower-quotes`（首页空闲态小花与趣味文案）已合入 `feat/2.0.4-dev`。
+> - 12 月 10 日 `t3/macos-topbar-align-zoom`（macOS 宽屏顶栏贴合与双击缩放）与 `t3/unify-home-morphing-flower-quotes`（首页空闲态小花与趣味文案）已合入 `feat/2.0.4-dev`。合入后本地三端编译、Android Debug 打包通过，桌面测试仅余既有 7 项 Windows 环境/矮窗失败；等待 KMP package 四端打包结果。
 > - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。保留 iOS 回放分支作为后续实机迭代工作树。
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
@@ -13,6 +13,7 @@
 
 ## 本轮验证
 
+- 12 月 10 日三分支合入后：`./gradlew :shared:desktopTest :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug --offline --no-configuration-cache --continue` 的桌面、Windows 编译与 Android Debug 打包通过；桌面 2,003 项中 7 失败、1 跳过，均为既有 Windows 环境差异（`DesktopAgentIntegrationTest` 3、`MacUninstallCleanerTest` 2、`StorageMaintenanceTest` 1）与既有 `IndependentAssignmentScrollToTopTest` 矮窗回归。`multiplatform/remote-site-template` 的 `npm test` 133 项全通过。
 - 12 月 10 日 Site 验收（v8）：`npm test` 120 项通过，`npm run build` 通过；部署后 `/api/v1/health` 为 200。`/dashboard` owner 会话验证未来 7 天 DDL、未交分组、手动作业入口和全部筛选下的已忽略分组；手动作业测试项创建、完成、删除均为 200，最后保留删除墓碑；用户态 API 读写通过并清除临时忽略状态。`get_homework` 默认 limit=50，`get_status` 返回模板 2.0.4。MCP 源码列表本地列出 18 个工具，线上 `/mcp` 直连受私人访问层 401 阻挡。插件版本回退被平台拒绝，需平台支持的 release rollback 才能完成插件对齐。
 - 私人 Site `bjtu-agent-remote-baizhou-2026` 随后再次原地升级到审计修复树：Site 版本 11，源码 `56f7fb21cd5075aed8a87d966ad37d0078bc1416`，最终树与 `668e086f` 逐文件一致（仅 `.openai/hosting.json` 保留原 `project_id`），部署 `appgdep_6b1a4a29476481918243a91e410adf7f` 成功。D1 `sqlite_master` 确认 `user_assignment_overrides`、`playback_progress` 及两条 `updated_at` 索引；`template_meta` 为 `0007` / `user_sync_schema=1` / `manual_assignment_schema=2`。health 200（`2.0.4-Alpha / 2.0.4`）；owner `user-state` 读写 200；测试回放写入后已物理清理，`playback_progress` 为空；临时忽略 `course_platform:7368` 后 `get_calendar` 截止 3→2，清除后恢复 3；6 台设备、6 份快照、14 个附件保留，老设备令牌摘要未变。仅拥有者的临时 schema 探针已回退，线上插件未动。
 - 审计分支：`npm test` 133 项全通过，`npm run build` 通过，`package-template.mjs` 以 Git for Windows GNU tar 打包并校验；桌面浏览器回放 JS 27 项全通过。 `:shared:desktopTest` 定向 333 项（332 通过、1 个 Windows 原生回放预览测试跳过）；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 均通过。iOS 两个 ARM64 目标通过摘要 API 类型检查，Windows 设备面板的 Android 模拟器 ADB 超时，恢复后仍离线。
