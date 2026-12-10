@@ -1281,3 +1281,19 @@
 - 发布：GitHub Actions `44734983730` 四端打包及 GitHub Release 成功，实际附件标识 `build157.1`。Gitee 自动同步上传 APK 后在 IPA 上传超时，本机从 GitHub 下载 IPA 并复用 Downloads 中的 DMG/MSI 补传。匿名下载四个 Gitee 附件的字节内容与 GitHub SHA-256 一致。仓库和两边 Release Notes 均写入四端直链。
 - 验证：`python3 scripts/sync-bundled-changelog.py --check`、Site 模板 `npm test`（86 项）、镜像脚本单测（16 项）。本地此前执行的 `:shared:desktopTest` 共 1619 项（1618 通过，1 跳过），Android Debug 与 macOS、Windows、iOS 两个目标的 Kotlin 编译通过。正式包由 Actions 生成。
 - 未验证：未安装本次正式包实测。本地 iOS 签名模拟器构建在用户明确要求后取消，模拟器已关闭，未安装或启动 App。
+
+## 2026-12-09 线上私人 Site 与 canonical 插件升级至 2.0.4-Alpha
+
+- 改动：把已部署的私人 Site「交大自由行｜私人远程查询」（`appgprj_6ad9b56e35188191a19f3988ced54e6d`）从 2.0.1-KMP 增量升级到 2.0.4-Alpha。按 SETUP 的宽松匹配规则确认唯一匹配 Site，在独立目录 `.artifacts/site-deploy-2026-12-09/.sites-checkout` 打开原源码，用本地 `multiplatform/remote-site-template` 覆盖 `src/`、`fixtures/`、`migrations/`、`drizzle/`、`plugin/`、`scripts/`、`test/` 及文档/清单，保留 `.openai/hosting.json` 的 `project_id`、D1 绑定与 MCP 能力，以及环境变量 `OWNER_PRIVATE_BOOTSTRAP=true`、secret `SITE_DEVICE_ACCESS`。同一 canonical 插件 `plugin_asdk_app_sites_966721eea194819196243f9e6759b1a1` 更新到 2.0.4-Alpha，Skill 同步为本地 2.0.4 版本，App 绑定、名称、描述、logo 与界面配置原样保留，未新建第二个 Site 或插件。
+- 部署：Sites 源码推送 `e00df19b0c2ae3425bc514d258de586c0e6c2861`，saved version `appgprj_6ad9b56e35188191a19f3988ced54e6d~appgver_2b516177a60881919673f5b3ebeaca71`，deployment `appgdep_6b1949c35f4c8191b2da83322f2d6af1` 终态 `succeeded`、`has_mcp=true`。插件 release `pluginrel_6b194a4bd3dc8191820bf29f1c28e5d7`。站点 URL 不变：https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site 。
+- 验证：独立 Site 目录 `node --no-warnings --test test/*.test.js` 107/107 通过，`node scripts/build.mjs` 成功且产物含 0005/0006 迁移。发布后 D1 `template_meta.schema_migration=0006`、`manual_assignment_schema=2`，`owner_user_id` 保留（平台在发布时自动按 drizzle 目录补跑迁移，未手工改库）。带服务令牌读取 `GET /api/v1/health` 实测 HTTP 200，`{"templateVersion":"2.0.4","releaseVersion":"2.0.4-Alpha"}`。插件文件读回确认版本 2.0.4-Alpha、Skill 8014 字节、`.app.json` 绑定与 logo 未变。
+- 原因/决策：线上站点此前停在 2.0.1-KMP（迁移只到 0004，手动作业接口会返回「请更新服务端」），与 2.0.4 开发主线的 13 工具、手动作业 schema 2、数据总览页不一致；按模板 SETUP 走增量升级，保护既有绑定与数据，不重建实例。
+- 未验证：线上 MCP 工具调用需要用户登录的平台身份，服务访问令牌不能代替，未用令牌绕过；当前会话没有本站宿主工具，未执行 get_status 实调。已配对设备无需重新配对，但本次没有在真机 App 上实际上传/查询验证。公开模板 main 与 App 正式版不因本次私人部署改变。
+
+## 2026-12-10 原地升级私人 Site 至 0007（Site v8，2.0.4-Alpha）
+
+- 改动：在原 Site（`appgprj_6ad9b56e35188191a19f3988ced54e6d`）基于其 `e00df19b0c2ae3425bc514d258de586c0e6c2861` 增量提交 `5bf3a0dd668c16852bf0ee72e846554e59ac26b3` 并部署。保留 Site ID、owner-only 访问策略、D1 `DB` 与 MCP 能力；D1 自动从 `0006` 升至 `0007`，保留 6 台设备、6 份快照、14 个附件。
+- 部署：Site version 8，deployment `appgdep_6b198f5ba9a081918d6669d2f28b755e`，状态 `succeeded`，URL `https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`。
+- 验证：独立 Site 副本 `npm test` 120/120 通过，`npm run build` 通过。登录浏览器实测 `/api/v1/health` 200、`releaseVersion=2.0.4-Alpha`、`templateVersion=2.0.4`；`/dashboard` 显示未来 7 天 DDL 和手动作业入口，全部筛选下可见已忽略分组。手动作业创建、完成、删除均返回 200，测试项以删除墓碑留存；`/api/v1/owner/user-state` 读写成功并清除临时忽略状态。`get_homework` 默认 limit=50，`get_status` 报告模板 2.0.4。源码 MCP 列表含 18 个工具；部署后的 `/mcp` 匿名直连被私有访问层 401 拦截，未绕过登录。
+- 原因/决策：在指定测试分支 `feat/remote-site-template-refresh`（`28ee152a2d67bd01298a940fd51eb609942a4f1d`）的独立副本构建离线包并更新 Site 自有源码仓库；没有触碰 GitHub `main`，没有清空/重置 D1，也没有轮换设备 Token。
+- 未完成：canonical 插件仍为 `2.0.5-Alpha`，新 SKILL 未同步。Plugin Creator 的 `update_plugin` 明确拒绝从当前版本降到 `2.0.4-Alpha`（`Plugin version must be greater than the current version`）；需要平台支持的历史 release 回滚才可按原版本号对齐。线上 MCP 的 18 工具列表未通过宿主连接单独验收。

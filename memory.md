@@ -1,14 +1,17 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-09）
+> ## 顶部摘要（2026-12-10）
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。保留 iOS 回放分支作为后续实机迭代工作树。
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
+> - 12 月 10 日：原私人 Site 原地升至 **2.0.4-Alpha**（站点版本 8；基于 Site 源码 `e00df19` 增量提交 `5bf3a0d`，部署 `appgdep_6b198f5ba9a081918d6669d2f28b755e`）。保留 owner-only 受众、Site ID、D1 `DB` 绑定和 MCP 能力；D1 从 `0006` 增量迁移到 `0007`，原 6 台设备、6 份快照和 14 个附件仍在，`manual_assignment_schema=2`、`user_sync_schema=1`。浏览器 owner 会话验证 `/api/v1/health` 返回 200 与 `releaseVersion=2.0.4-Alpha`、`templateVersion=2.0.4`。正式插件 `plugin_asdk_app_sites_966721eea194819196243f9e6759b1a1` 仍是 `2.0.5-Alpha`；Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。未触碰 GitHub `main`，未轮换设备 Token。
 
 ## 本轮验证
+
+- 12 月 10 日 Site 验收：`npm test` 120 项通过，`npm run build` 通过；部署后 `/api/v1/health` 为 200。`/dashboard` owner 会话验证未来 7 天 DDL、未交分组、手动作业入口和全部筛选下的已忽略分组；手动作业测试项创建、完成、删除均为 200，最后保留删除墓碑；用户态 API 读写通过并清除临时忽略状态。`get_homework` 默认 limit=50，`get_status` 返回模板 2.0.4。MCP 源码列表本地列出 18 个工具，线上 `/mcp` 直连受私人访问层 401 阻挡。插件版本回退被平台拒绝，需平台支持的 release rollback 才能完成插件对齐。
 
 - 12 月 9 日整合后，`:shared:desktopTest` 对回放、课表胶囊、登录、首页课程卡和打包配置运行定向测试，166 项中 165 通过、1 跳过；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 均通过。`node --test multiplatform/shared/src/desktopTest/javascript/PlaybackWebPlayer.test.cjs` 27 项全通过。iOS/macOS 原生构建由 KMP package 验证。
 - 保留 `t3/fix-ios-replay-playback-stuck` 并快进到最新开发提交。其余三个已合入的工作树和本地分支已清理，原截图和诊断归档在 `.artifacts/retired-2.0.4-worktrees-2026-12-09/`。
@@ -18,7 +21,7 @@
 
 ## 进行中
 
-- 桌面包压缩试验。DMG 由 UDZO/zlib 9 改用 ULMO/LZMA，转换后先运行 `hdiutil verify`；MSI 的内嵌 CAB 改用 WiX 高压缩级别，沿用现有安装器结构。基线 #176 的实际 DMG 为 91,297,806 字节，MSI 为 97,923,072 字节。本机用其同一批 288 个文件通过 `makecab` 重打，MSZIP 96,334,745 字节 / 29.0 秒，LZX 81,205,630 字节 / 141.4 秒，LZX 解包后逐文件 SHA-256 与原文件一致。定向 `:shared:desktopTest --tests '*SecurityReleaseConfigTest*'` 通过。待 #176 结束后触发新构建，对比真实包大小与耗时。
+- 桌面包压缩试验。DMG 由 UDZO/zlib 9 改用 ULMO/LZMA，转换后先运行 `hdiutil verify`；MSI 的内嵌 CAB 改用 WiX 高压缩级别，沿用现有安装器结构。基线 #176 的实际 DMG 为 91,297,806 字节，MSI 为 97,923,072 字节。本机用其同一批 288 个文件通过 `makecab` 重打，MSZIP 96,334,745 字节 / 29.0 秒，LZX 81,205,630 字节 / 141.4 秒，LZX 解包后逐文件 SHA-256 与原文件一致。定向 `:shared:desktopTest --tests '*SecurityReleaseConfigTest*'` 通过。#176 全部成功后推送 `50255d60` 并启动 [#177](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48224937688)。两种桌面包均成功。下载原文件实测 DMG 91,297,806 → 81,303,384 字节（−10.95%，以精确比率显示约 −10.9%），MSI 97,923,072 → 82,894,848 字节（−15.35%，约 −15.3%）。DMG 的 `hdiutil verify` 通过；MSI 的 288 个 CAB 文件由 MSZIP 切为 LZX。两轮 Windows 打包步骤 5分12秒 → 6分55秒，macOS 6分45秒 → 5分09秒，耗时受 runner 与缓存影响。未在本机交互安装测试。
 
 - 课程回放各端限选两路。桌面浏览器播放器支持 Safari 原生 HLS、Chromium 内联 hls.js、双路同步和键鼠控制。iOS 修复起播卡死与长按倍速误判结束，早先的真机验证见原始提交。本轮三端改用离屏预览解码，补了缓存和卡片布局，合并后仍需 iOS/macOS 打包与真实流验收。课表胶囊在窄屏省略日期并适配动态字号，登录页和首页课程卡兼顾 SE 矮屏。
 - Windows 打包 JBR 可由用户级 Gradle 属性 `WINDOWS_PACKAGE_JAVA_HOME` 指定，优先使用同名环境变量。
