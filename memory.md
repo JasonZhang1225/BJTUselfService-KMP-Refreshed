@@ -3,13 +3,15 @@
 > ## 顶部摘要（2026-12-10）
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
-> - 当前审计修复在 `feat/remote-site-template-refresh` 独立工作树，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认，私人 Site 尚未应用这批修复。
+> - 当前审计修复在 `feat/remote-site-template-refresh` 独立工作树，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认；私人 Site 已于 2026-12-10 原地升级（Site 版本 11，源码 `56f7fb21`，最终树等价 `668e086f`），分支仍待合入 `main`。
 > - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。保留 iOS 回放分支作为后续实机迭代工作树。
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
 
 ## 本轮验证
+
+- 私人 Site `bjtu-agent-remote-baizhou-2026` 原地升级：Site 版本 11，源码 `56f7fb21cd5075aed8a87d966ad37d0078bc1416`，最终树与 `668e086f` 逐文件一致（仅 `.openai/hosting.json` 保留原 `project_id`），部署 `appgdep_6b1a4a29476481918243a91e410adf7f` 成功。D1 `sqlite_master` 确认 `user_assignment_overrides`、`playback_progress` 及两条 `updated_at` 索引；`template_meta` 为 `0007` / `user_sync_schema=1` / `manual_assignment_schema=2`。health 200（`2.0.4-Alpha / 2.0.4`）；owner `user-state` 读写 200；测试回放写入后已物理清理，`playback_progress` 为空；临时忽略 `course_platform:7368` 后 `get_calendar` 截止 3→2，清除后恢复 3；6 台设备、6 份快照、14 个附件保留，老设备令牌摘要未变。仅拥有者的临时 schema 探针已回退，线上插件未动。
 
 - 审计分支：`npm test` 133 项全通过，`npm run build` 通过，`package-template.mjs` 以 Git for Windows GNU tar 打包并校验；桌面浏览器回放 JS 27 项全通过。 `:shared:desktopTest` 定向 333 项（332 通过、1 个 Windows 原生回放预览测试跳过）；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 均通过。iOS 两个 ARM64 目标通过摘要 API 类型检查，Windows 设备面板的 Android 模拟器 ADB 超时，恢复后仍离线。
 
@@ -21,7 +23,7 @@
 
 ## 进行中
 
-- **Sites / App 全链路审计修复（分支验收通过）**。Sites 修复 0007 分段与版本门控、Dashboard 编辑 CAS 与双击、空作业区和折叠保留、MCP 查询与校验、来源合并、用户态写入授权及覆盖裁剪。App 修复 upId 匹配、同步串行与防抖、迟到回执、用户态协议降级、本地回放进度持久化及专用授权。Site 在新版 App 首次配对时固定账号摘要，原有设备继续使用现有令牌。
+- **Sites / App 全链路审计修复（分支验收通过，私人 Site 已应用）**。Sites 修复 0007 分段与版本门控、Dashboard 编辑 CAS 与双击、空作业区和折叠保留、MCP 查询与校验、来源合并、用户态写入授权及覆盖裁剪。App 修复 upId 匹配、同步串行与防抖、迟到回执、用户态协议降级、本地回放进度持久化及专用授权。Site 在新版 App 首次配对时固定账号摘要，原有设备继续使用现有令牌。私人 Site 已于 2026-12-10 升级到该分支，分支本身仍待合入 `main`；线上插件版本未动。
 - 桌面包压缩试验。DMG 由 UDZO/zlib 9 改用 ULMO/LZMA，转换后先运行 `hdiutil verify`；MSI 的内嵌 CAB 改用 WiX 高压缩级别，沿用现有安装器结构。基线 #176 的实际 DMG 为 91,297,806 字节，MSI 为 97,923,072 字节。本机用其同一批 288 个文件通过 `makecab` 重打，MSZIP 96,334,745 字节 / 29.0 秒，LZX 81,205,630 字节 / 141.4 秒，LZX 解包后逐文件 SHA-256 与原文件一致。定向 `:shared:desktopTest --tests '*SecurityReleaseConfigTest*'` 通过。待 #176 结束后触发新构建，对比真实包大小与耗时。
 
 - 课程回放各端限选两路。桌面浏览器播放器支持 Safari 原生 HLS、Chromium 内联 hls.js、双路同步和键鼠控制。iOS 修复起播卡死与长按倍速误判结束，早先的真机验证见原始提交。本轮三端改用离屏预览解码，补了缓存和卡片布局，合并后仍需 iOS/macOS 打包与真实流验收。课表胶囊在窄屏省略日期并适配动态字号，登录页和首页课程卡兼顾 SE 矮屏。
