@@ -165,6 +165,8 @@ internal fun CompactAppTopBar(
         title == AppSection.CITEL.title,
     showPassiveStatus: Boolean = false,
     showMergedBusySpinner: Boolean = true,
+    /** macOS 宽屏：顶栏空白处可拖动窗口、双击切换缩放；按钮自身不受影响。 */
+    titleBarDrag: Boolean = false,
 ) {
     val topBarContentHeight = if (dense) 42.dp else 52.dp
     val visualSize = if (dense) TopBarDenseVisualSize else TopBarVisualSize
@@ -175,14 +177,20 @@ internal fun CompactAppTopBar(
     }
     val hasFailureAlert = idleStatusText in partialSyncFailureStatusTexts
 
-    // macOS 宽屏：页面画布从 y=0 开始，但标题/同步胶囊要避开原生标题栏拖拽区。
-    // Windows 宽屏改为侧栏/内容各自消费 32.dp，这里恒为 0。
+    // macOS 宽屏：主内容顶栏从窗口顶边开始，只留 6.dp 呼吸边距，标题与按钮因此
+    // 落在顶部统一工具栏带内。Windows 宽屏仍由侧栏/内容各自消费 32.dp。
     val desktopTopInset = LocalDesktopPageTopInset.current
+    val desktopWindowChrome = LocalDesktopWindowChromeState.current
+    val dragModifier =
+        if (titleBarDrag) Modifier.desktopTitleBarDrag(desktopWindowChrome, primaryButtonOnly = true) else Modifier
     Surface(color = if (floatingFade) Color.Transparent else MaterialTheme.colorScheme.pageCanvas) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.topSystemBars)
+                // 拖动层放在 padding 之前：顶边呼吸带与左右留白都参与拖动/双击，
+                // 按钮、搜索框等子组件消费按下事件后由 desktopTitleBarDrag 自动放行。
+                .then(dragModifier)
                 .padding(top = desktopTopInset)
                 .height(topBarContentHeight)
                 .padding(start = if (onBack != null) 12.dp else 20.dp, end = 16.dp),

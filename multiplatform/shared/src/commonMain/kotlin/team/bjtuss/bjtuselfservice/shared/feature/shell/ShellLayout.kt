@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEvent
@@ -122,6 +123,7 @@ internal fun ShellLayout(ui: ShellUi) {
         var sidebarExpanded by rememberSaveable { mutableStateOf(true) }
         val playerImmersive = ui.view.playbackFullscreen.value
         val desktopChrome = LocalDesktopWindowChromeState.current
+        val macDesktop = platform.family == PlatformFamily.MacOS && !platform.isWindows
         val chromeMetrics = desktopWindowChromeMetrics(
             platform = platform,
             windowClass = navigator.windowClass,
@@ -129,12 +131,18 @@ internal fun ShellLayout(ui: ShellUi) {
             showBrand = false,
         )
         // 宽屏不另画一条双色标题栏：整条 Row 从 y=0 开始，侧栏和主内容区各自消费
-        // 顶部 32.dp（macOS 全屏时平滑收回 0）；右上角按钮交给 JBR，顶部拖动/双击由
-        // desktopTitleBarDrag 处理，侧栏展开/收起时分隔线和底色永远不会错位。
-        val topInset by animateDpAsState(
+        // 自己的顶部留白（macOS 全屏时平滑收回 0）。macOS 宽屏的侧栏留 32.dp 给红黄绿灯，
+        // 主内容区只留 6.dp 呼吸边距：标题与右上角按钮贴近窗口顶部，顶部不再空一条带。
+        // Windows 仍是两边各 32.dp；顶部拖动/双击由 desktopTitleBarDrag 处理。
+        val sidebarTopInset by animateDpAsState(
             targetValue = if (playerImmersive) 0.dp else chromeMetrics.sidebarTopInset,
             animationSpec = if (reduceMotion) snap() else tween(200),
-            label = "desktop window top inset",
+            label = "desktop sidebar top inset",
+        )
+        val pageTopInset by animateDpAsState(
+            targetValue = if (playerImmersive) 0.dp else chromeMetrics.pageTopInset,
+            animationSpec = if (reduceMotion) snap() else tween(200),
+            label = "desktop page top inset",
         )
         // 照抄 FlClash `app_manager.dart:AppSidebarContainer` + `home.dart:_HomeShell`：
         // 整窗 Row 四边贴齐窗口（`Modifier.fillMaxSize()`，不再有 18.dp 外框与大间距），
@@ -142,20 +150,47 @@ internal fun ShellLayout(ui: ShellUi) {
         Box(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxSize()) {
                 if (!playerImmersive) {
-                    AppSidebar(
-                        profile = profile,
-                        section = section,
-                        showPhyVlab = phyVlabEnabled,
-                        sections = compactBottomNavSections,
-                        onSectionSelected = { target -> navigateToSection(target) },
-                        modifier = Modifier.fillMaxHeight(),
-                        expanded = sidebarExpanded,
-                        onExpandedChange = { sidebarExpanded = it },
-                        topChromeInset = topInset,
-                    )
+                    val sidebar: @Composable () -> Unit = {
+                        AppSidebar(
+                            profile = profile,
+                            section = section,
+                            showPhyVlab = phyVlabEnabled,
+                            sections = compactBottomNavSections,
+                            onSectionSelected = { target -> navigateToSection(target) },
+                            modifier = Modifier.fillMaxHeight(),
+                            expanded = sidebarExpanded,
+                            onExpandedChange = { sidebarExpanded = it },
+                            topChromeInset = sidebarTopInset,
+                        )
+                    }
+                    if (macDesktop) {
+                        // macOS：侧栏顶部红黄绿灯所在的那条空带也属于窗口拖动区。
+                        // 外层 Box 的宽度跟随侧栏实时宽度，拖拽层不会伸到右侧主内容区；
+                        // 左侧 80.dp 让给原生交通灯按钮。
+                        Box(Modifier.fillMaxHeight()) {
+                            sidebar()
+                            if (desktopChrome.nativeTitleBarActive && sidebarTopInset > 0.dp) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .fillMaxWidth()
+                                        .height(sidebarTopInset)
+                                        // 侧栏自身 zIndex=1；拖拽层必须在它之上才能收到按下事件。
+                                        .zIndex(2f)
+                                        .desktopTitleBarDrag(
+                                            chrome = desktopChrome,
+                                            ignoreStartWidth = MacTrafficLightsDragExclusion,
+                                            primaryButtonOnly = true,
+                                        ),
+                                )
+                            }
+                        }
+                    } else {
+                        sidebar()
+                    }
                 }
                 val wideTransition = wideRouteTransition(reduceMotion)
-                CompositionLocalProvider(LocalDesktopPageTopInset provides topInset) {
+                CompositionLocalProvider(LocalDesktopPageTopInset provides pageTopInset) {
                     NavDisplay(
                         backStack = backStack,
                         onBack = handleBack,
@@ -309,12 +344,12 @@ internal fun ShellLayout(ui: ShellUi) {
                     )
                 }
             }
-            if (!playerImmersive && platform.isWindows && desktopChrome.nativeTitleBarActive && topInset > 0.dp) {
+            if (!playerImmersive && platform.isWindows && desktopChrome.nativeTitleBarActive && sidebarTopInset > 0.dp) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(topInset)
+                        .height(sidebarTopInset)
                         .desktopTitleBarDrag(desktopChrome),
                 )
             }

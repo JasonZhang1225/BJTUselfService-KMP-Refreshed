@@ -23,6 +23,7 @@ import team.bjtuss.bjtuselfservice.shared.agent.remote.*
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController
 import java.awt.Dimension
 import java.awt.Desktop
+import java.awt.MouseInfo
 import java.awt.desktop.AppReopenedListener
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
@@ -39,8 +40,10 @@ import team.bjtuss.bjtuselfservice.shared.system.MacLaunchAgentStartupHost
 import team.bjtuss.bjtuselfservice.shared.system.shouldStartHidden
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAppStartupHost
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlin.math.roundToInt
 import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
@@ -153,8 +156,29 @@ fun main(args: Array<String>) {
             ) {
                 val desktopChrome = remember { DesktopWindowChromeState() }
                 // macOS：全窗口内容 + 透明标题栏，红黄绿灯直接压在侧栏/页面画布上。
+                // 透明标题条不再可靠地把拖动/双击交给 AppKit，宿主补一套等价动作：
+                // 顶部空白拖动窗口，左键双击在浮动与原生缩放（MAXIMIZED_BOTH）之间切换。
                 LaunchedEffect(window) {
-                    desktopChrome.nativeTitleBarActive = DesktopWindowAppearance.prepare(window)
+                    val nativeChrome = DesktopWindowAppearance.prepare(window)
+                    if (nativeChrome) {
+                        desktopChrome.dragWindowBy = { dx, dy ->
+                            window.setLocation(
+                                window.x + dx.roundToInt(),
+                                window.y + dy.roundToInt(),
+                            )
+                        }
+                        desktopChrome.toggleMaximize = {
+                            DesktopWindowAppearance.toggleMacZoom(window)
+                        }
+                        // Skiko 在 macOS 上可能不给拖拽 Move 事件附带 AWT MouseEvent，
+                        // 用当前指针的屏幕坐标兜底，窗口才能跟手移动。
+                        desktopChrome.pointerScreenPositionFallback = {
+                            MouseInfo.getPointerInfo()?.location?.let {
+                                Offset(it.x.toFloat(), it.y.toFloat())
+                            }
+                        }
+                    }
+                    desktopChrome.nativeTitleBarActive = nativeChrome
                     chromeReady = true
                 }
                 LaunchedEffect(window) {
