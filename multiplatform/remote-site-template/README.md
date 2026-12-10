@@ -1,4 +1,4 @@
-# 交大自由行远程模板（Site 端，模板版本 2.0.4-Alpha，协议 v1，快照 schema 2）
+# 交大自由行远程模板（Site 端，发布版本 2.0.4-Alpha，模板指纹 2.0.4，协议 v1，快照 schema 2，数据集 schema 3）
 
 本目录是 Agent Remote 计划 PR 3 的服务端最小实现：每位用户部署一份**只属于自己**的私人 Site，
 Windows 上的交大自由行主动连接它，上报快照、领取即时任务。Site 不登录学校、不保存学校凭据。
@@ -14,7 +14,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 | **owner-private Site 的机器访问（平台门槛）** | 维护者独立实例已用 Windows Ktor 实测；新实例仍须验证 `OAI-Sites-Authorization` 与应用设备授权两层边界 |
 | 拥有者身份 | Sites 身份头匹配机密 `OWNER_USER_ID`；确认 owner-private 后可显式开启首次可信身份固定；`OWNER_TOKEN` Bearer 用于受控机器调用。服务访问令牌不能固定拥有者身份 |
 | 运行时适配 | Workers ESM 入口，D1 绑定 `DB`；`npm run build` 生成 `dist/`；维护者实例已部署并完成真实 D1 协议往返 |
-| MCP 工具、Skill | 13 个工具，与电脑端 `bjtu` 命令行同参数同结构（见仓库 `docs/agent/agent-query-contract.md`）；云端优先查询 Skill、本地 stdio 开发插件；聊天宿主工具接入须单独验收 |
+| MCP 工具、Skill | 18 个工具：6 个查询 + 单条查询 + 4 个手动作业读写 + 7 个即时任务/附件工具；与电脑端 `bjtu` 命令行同参数同结构（见 `agent-query-contract.md`）；云端优先查询 Skill、本地 stdio 开发插件；聊天宿主工具接入须单独验收 |
 
 **电脑端远程上传默认关闭**。每个新实例通过平台门槛验证后，由用户自行配对并授权来源；初次联调用虚构数据，不得为了绕过门槛把 Site 或数据 API 改成匿名公开。
 
@@ -24,8 +24,9 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 ## 多设备（0.4.0）
 
 一个 Site 可同时绑定电脑（desktop）和手机/平板（mobile）。电脑定时上传快照并轮询执行即时任务；手机只在 App 里每次刷新后上传快照，不领取任务。
-查询时每个上云范围取“该范围同步时间最新”的设备快照（`remote.dataFrom` 标出来源）；MCP 即时任务要求有近期轮询的电脑，否则返回 `device_not_polling`；没有绑定电脑时返回 `no_device`。手动上传快照不产生轮询记录。
-从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0006`），按序补跑尚未执行的迁移文件（`migrations/` 与 `drizzle/` 对应）；已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
+查询时按**具体数据来源**（课程平台 / 物理在线 / CITEL、courses / physicsLab / physicsDemo 等）分别取同步时间最新的设备并合并，而不是让某台设备用整包范围覆盖另一台；App 里已关闭的作业来源不参与合并。`remote.dataFrom` 仍标出该范围中最新来源所在设备，`snapshot.sourceOrigins` 给出逐来源设备。MCP 即时任务要求有近期轮询的电脑，否则返回 `device_not_polling`；没有绑定电脑时返回 `no_device`。手动上传快照不产生轮询记录。
+手动作业增删改、学校作业忽略切换与回放位置通过轻量用户态同步，不上传学校快照；App 在改动后约 2–3 秒防抖上传，进入作业/回放页或回到前台时带有 30–45 秒冷却地拉取。回放位置只在暂停、离开播放器或播放中每 60 秒同步一次。
+从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0007`），按序补跑尚未执行的迁移文件（`migrations/` 与 `drizzle/` 对应）；0007 新增轻量用户态表（作业忽略/完成、回放续播），已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
 
 ## 身份分层
 
@@ -36,14 +37,16 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 ## 接口（JSON，`/api/v1`）
 
+健康检查的完整路径是 `GET /api/v1/health`；缺少 `/api/v1` 前缀会返回 404。
+
 设备接口带 `Authorization: Bearer <设备令牌>`，可带 `X-BJTU-Protocol: 1`；拥有者接口带 `Authorization: Bearer <OWNER_TOKEN>`。
 
 | 方法与路径 | 调用方 | 说明 |
 | --- | --- | --- |
-| `GET /api/v1/health` | 任意 | 协议、数字兼容版本 templateVersion 和完整发布版本 releaseVersion（后者供展示） |
+| `GET /api/v1/health` | 任意 | 协议、模板指纹 `templateVersion`（本版本为 `2.0.4`）和发布版本 `releaseVersion`（本版本为 `2.0.4-Alpha`） |
 | `POST /api/v1/owner/pairings` | 拥有者 | 生成 8 位一次性配对码，10 分钟有效 |
 | `POST /api/v1/owner/connection` | 拥有者 | 用户登录后自行生成完整配对信息，含本站服务访问授权；搭建助手不调用 |
-| `POST /api/v1/device/pair` | 电脑/手机 | 用配对码换设备令牌；`deviceKind` 为 `desktop`（默认）或 `mobile`。0.4.0 起可同时绑定多台设备（上限 5），只撤销同名同类型的旧绑定；10 分钟内失败 10 次锁定 |
+| `POST /api/v1/device/pair` | 电脑/手机 | 用配对码换设备令牌并验证 Site 专用的学校账号 SHA-256 摘要；`deviceKind` 为 `desktop`（默认）或 `mobile`。0.4.0 起可同时绑定多台设备（上限 5），只撤销同名同类型的旧绑定；10 分钟内失败 10 次锁定 |
 | `PUT /api/v1/device/snapshot` | 电脑 | 上传最新完整快照（≤1 MiB）；同 `snapshotId` 重传幂等，序号不增大拒收 `stale_snapshot` |
 | `PATCH /api/v1/device/snapshot` | 电脑/手机 | 增量上传：只传相对本设备上次快照的差异，Site 合并到这台设备自己的快照行；基线不符回 `base_mismatch`，设备改传全量 |
 | `GET /api/v1/device/attachments` | 电脑/手机 | 列出本设备已传的附件及是否完整 |
@@ -56,6 +59,9 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 | `POST /api/v1/device/tasks/{id}/result` | 电脑 | 提交结果（≤256 KiB）；同租约重复提交幂等；旧租约提交 `stale_lease` |
 | `GET /api/v1/owner/status` | 拥有者 | 设备、最近在线、快照元数据与逐源同步时间、任务计数 |
 | `GET /api/v1/owner/snapshot` | 拥有者 | 最新快照（已按当前范围过滤） |
+| `GET /api/v1/device/user-state` | 电脑/手机 | 轻量用户态：学校作业忽略/完成覆盖与回放续播，按 key 的 LWW；作业覆盖需要 `assignments`，回放进度需要单独勾选 `playback`（默认关闭） |
+| `PUT /api/v1/device/user-state` | 电脑/手机 | 批量合并用户态；只接受 `ignored` / `completed` / `cleared` 与回放位置，不触碰学校快照 |
+| `GET/PUT /api/v1/owner/user-state` | 拥有者 | 与设备相同的用户态资源；Dashboard/MCP 读取，App 配对设备也走同一份 LWW 数据 |
 | `GET /api/v1/owner/dashboard` | 拥有者 | 数据总览页面用的展示模型：按范围分区，每块带来源设备、逐源同步状态与更新时间（内容口径来自 `src/agent-query.js`，未授权范围只返回「未开启上云」） |
 | `POST /api/v1/owner/tasks` | 拥有者 | 创建即时任务（`query`/`refresh_all`/`citel_problem`，参数白名单），相同 `idempotencyKey` 不重复入队，返回 202 |
 | `GET /api/v1/owner/tasks/{id}` | 拥有者 | 任务状态与结果；未完成时为 `queued`/`running`，不能当作已取得最新 |
@@ -73,13 +79,14 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 ## 数据总览页面（`GET /dashboard`）
 
-除设备与连接页（`GET /`）外，本站还有一个只读的数据总览页面：课表与日程、考试、作业与实验、成绩、邮箱五个分区。
-每块头部写明**来源设备**（`origins[scope]`）、**数据源与状态**（含失败原因）和**更新时间**（优先学校实际同步时间 `sources.*.fetchedAt`，另列快照生成与接收时间）。
+除设备与连接页（`GET /`）外，本站还有一个数据总览页面：首屏「未来 7 天 DDL」、课表与日程、考试、作业与实验、成绩、邮箱。
+每块头部写明**来源设备**（`origins[scope]` / `sourceOrigins`）、**数据源与状态**（含失败原因）和**更新时间**（优先学校实际同步时间 `sources.*.fetchedAt`，另列快照生成与接收时间）。
 
-- 内容全部由 `src/agent-query.js` 计算（与 App 和 `bjtu` 命令行同一套日期、状态与文案），页面只负责分区与来源标注。
-- 严格按快照实际携带的范围渲染：未授权的范围显示「未开启上云」，已授权但还没同步的显示「未同步」并列出设备；没有快照时给出配对与刷新引导。
+- 内容全部由 `src/agent-query.js` 计算（与 App 和 `bjtu` 命令行同一套日期、状态与文案），页面只负责分区与来源标注；手动作业通过独立资源合并进来。
+- 作业默认只显示未交（含已截止未交与临近 DDL 置顶），已提交历史与「已忽略」折叠；支持状态（未交/全部/已忽略/已交）/来源/标题搜索筛选，默认隐藏未预约的物理实验（可展开）。被忽略或标记完成的学校作业不计入未交与未来 7 天 DDL。
+- 手动作业可在本页新增、编辑、标记完成/取消完成、删除；写入走 owner manual API 的 revision CAS，冲突会重新读取。
 - 页面不内联任何数据，只读 `GET /api/v1/owner/dashboard`；学校内容一律按文本渲染，不展示凭据，也不新增匿名公开路径。
-- 页面在可见时每 30 秒重读一次，也可以手动「重新读取」；刷新学校数据仍在设备与连接页发起。
+- 页面在可见时每 30 秒重读一次，但只替换变化的分区内容，保留筛选条件、已展开的 `<details>` 和滚动位置；也可以手动「重新读取」。刷新学校数据仍在设备与连接页发起。
 
 ## 数据范围
 
@@ -104,7 +111,18 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 - 资源 schema 1 或未执行 D1 迁移 `0006` 时，App 会提示「请更新服务端」。新模板遇到 schema 1 的数据库返回 `426 manual_schema_mismatch`，缺少 `0005` 返回 `503 manual_storage_unavailable`。设备快照格式维持 schema 2。
 - 示例见 `fixtures/manual-assignments-v2.json`（`put` / `delete` / `list` 与设备用的 `device.put`、`device.delete`、`device.binding`），KMP 与模板共用它做契约测试。手动作业可由 `get_homework` 或 `get_calendar` 查询。
 
-App 侧（2.0.4 G6c）：只要配置了 Site 同步（后台定时同步、App 内刷新后同步或手动「立即同步」）并授权了 `assignments`，设备每轮先拉取、在账号事务内合并，再逐条上传本地未同步的新增/修改/删除；无法自动合并的冲突按 G6a 规则保留副本并在首页「更新」提示。一个私人 Site 只绑定一个 MIS 账号。
+## 轻量用户态（0007）
+
+`0007_user_sync_state.sql` 新增两张表，均为逐 key LWW，`updatedAt` 为毫秒时间戳：
+
+| 资源 | 字段 | 用途 |
+| --- | --- | --- |
+| `user_assignment_overrides` | `assignment_key`、`state`（`ignored`/`completed`/`cleared`）、`updated_at` | 学校作业忽略/手动完成；`cleared` 是删除墓碑，仍参与 LWW |
+| `playback_progress` | `lesson_key`、`position_ms`、`duration_ms`、`updated_at` | 课程回放续播；`position_ms=0` 表示看完，保留清除墓碑 |
+
+`assignment_key` 兼容 `source:id` 与 App 新格式 `source:courseId:id`（CITEL 末尾再加 `:p`/`:w`）；查询时按快照条目的 `overrideKey` 匹配，旧快照退回 `id`。作业覆盖不影响学校原始提交状态，只把条目标成 `ignored`：`status=unsubmitted` 不再返回、`status=all` 显示为「已忽略」、`get_assignment` 返回同一状态，未来 7 天 DDL 不再计入。回放进度最多保留最近 500 条，作业覆盖最多 2000 条，写入时按更新时间裁剪最旧条目。学校侧提交等操作仍严格只读。
+
+App 侧（2.0.4）：只要配置了 Site 同步（后台定时同步、App 内刷新后同步或手动「立即同步」）并授权了 `assignments`，设备每轮先拉取、在账号事务内合并，再逐条上传本地未同步的手动作业新增/修改/删除；无法自动合并的冲突按 G6a 规则保留副本并在首页「更新」提示。学校作业忽略、手动作业与回放位置另有轻量用户态通道，改动后约 2–3 秒防抖上传，不等待整包快照。一个私人 Site 只绑定一个 MIS 账号。
 
 `sources.*.fetchedAt` 是各来源真实同步时间，失败来源保留旧时间，不能用上传时间冒充。
 
@@ -130,14 +148,13 @@ npm run dev # http://127.0.0.1:4173，仅虚构数据、内存数据库；重启
 测试只使用 `fixtures/` 中的虚构数据。
 
 `plugin/` 是完整、自包含的本地开发插件，`mcp.json` 通过 Node 启动 `server/stdio.mjs`，
-默认连接上述虚构预览。其 `skills/bjtuss-remote/SKILL.md` 约束普通查询只读快照、明确要求最新才排队。
+默认连接上述虚构预览。其 `skills/bjtuss-remote/SKILL.md` 约束学校数据只读、手动作业可写、明确要求最新才排队。
 源码可供本机支持的插件安装流程使用；本次没有修改用户插件配置或安装插件。
 
 MCP `POST /mcp` 支持 `server/discover`、`initialize`、`tools/list`、`tools/call`、`ping`。
-工具为 `get_status`、`get_homework`、`get_calendar`、`get_exams`、`get_grades`、`get_mail`（读云端快照，与电脑
-`bjtu` 命令同参数同结构，引擎在 `src/agent-query.js`），`get_assignment_attachment`（按 `assignmentId` 与 `attachmentId` 读取已上传附件，返回包含 Base64 `blob` 的 MCP resource，非查询引擎 JSON 结构），以及 `request_live_query`、`request_refresh_all`、
-`request_citel_problem`、`request_assignment_detail`、`request_mail_message`、`get_request_result`（创建/读取电脑任务）。
-普通查询不创建任务；即时查询参数是 `command` + 对应查询工具的参数 + `freshness` + 幂等键。
+工具为 `get_status`、`get_homework`、`get_calendar`、`get_exams`、`get_grades`、`get_mail`、`get_assignment`（读云端快照，与电脑 `bjtu` 命令同参数同结构，引擎在 `src/agent-query.js`），`get_assignment_attachment`（按 `assignmentId` 与 `attachmentId` 读取已上传附件，返回包含 Base64 `blob` 的 MCP resource，非查询引擎 JSON 结构），`create_manual_assignment`、`update_manual_assignment`、`set_manual_assignment_completed`、`delete_manual_assignment`（只操作用户自己的手动作业，revision CAS，删除需 `confirm: true`），以及 `request_live_query`、`request_refresh_all`、`request_citel_problem`、`request_assignment_detail`、`request_mail_message`、`get_request_result`（创建/读取电脑任务）。
+`get_homework` 在 Site 端支持 `limit`（默认 50，最大 200）与 `keyword`（标题/课程过滤），截断时给出提示；这两个参数不改变共享查询引擎，也不下传电脑。
+普通查询不创建任务；即时查询参数是 `command` + 对应查询工具的参数 + `freshness` + 幂等键，不接受 `limit`/`keyword`。
 `queued/running` 仅表示未完成，结果需再次查询。CITEL 获取全文须显式 `includeFullText=true`。
 改查询参数、字段或文案后运行 `node scripts/update-agent-query-fixture.mjs`，审阅 `fixtures/agent-query/expected.json` 的差异；
 KMP 端 `AgentQueryContractTest` 用同一份样例校验 Kotlin 引擎。
@@ -154,7 +171,9 @@ node scripts/package-template.mjs <绝对输出路径.tar.gz>
 
 ## 私人部署
 
-完整、可复用搭建步骤见模板内 [SETUP.md](SETUP.md)，查询约定见 [agent-query-contract.md](agent-query-contract.md)。搭建助手先完成私人部署、拥有者初始化配置、设备连接机密和 canonical 插件 Skill；最后统一交付 Site 与插件入口。用户随后登录 Site 自行生成配对信息，不在搭建对话中取码。
+完整、可复用搭建步骤见模板内 [SETUP.md](SETUP.md)，升级文件清单见 [UPGRADE.md](UPGRADE.md)，可复制的短提示词见 [PROMPT.md](PROMPT.md)，查询约定见 [agent-query-contract.md](agent-query-contract.md)。搭建助手先做 Step 0 环境判定（原地升级 / 全新安装），再完成私人部署、拥有者初始化配置、设备连接机密和 canonical 插件 Skill；最后统一交付 Site 与插件入口。用户随后登录 Site 自行生成配对信息，不在搭建对话中取码。
+
+> App 内“复制提示词”仍随 App 版本发布；本模板已把提示词收敛到 `PROMPT.md` 并压缩 `SETUP.md`。`2.0.4-Alpha` 是当前发布版本，不能单独用于判断模板是否升级；应检查 `/api/v1/health.templateVersion` 是否为 `2.0.4`。本版本提供 18 个 MCP 工具，不要因旧提示词中的工具数而重建 Site。
 
 自 1.8.6-Beta2 起（含 1.8.6-KMP、2.0.0-KMP 和 2.0.1-KMP），“生成配对信息”会通过拥有者专属 API 返回绑定本站、十分钟有效的配对信息。新版 App 从中取得一次性码和本站服务访问授权，存入系统安全存储。普通八位码保留为旧接口兼容；全新设备请使用完整配对信息，不需要助手访问本机安全存储。
 

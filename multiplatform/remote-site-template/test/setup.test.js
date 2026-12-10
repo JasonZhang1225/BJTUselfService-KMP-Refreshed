@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createSite } from './helpers.js';
+import { createSite, fixture } from './helpers.js';
 import { page } from '../src/page.js';
 import { createRefreshMonitor } from '../src/refresh-monitor.js';
 
@@ -22,7 +22,7 @@ test('干净私人实例首次可信登录后可自行生成配对信息；机�
   assert.match(info.pairingCode, /^[A-Z2-9]{8}$/);
   assert.equal((await site.call('POST', endpoint, { headers: { 'oai-authenticated-user-id': 'other-fixture' } })).status, 401);
   assert.equal(page.includes(site.env.SITE_DEVICE_ACCESS), false, 'HTML 不嵌入运行时机密');
-  const body = { protocolVersion: 1, pairingCode: info.pairingCode, deviceName: 'fixture', accountBindingId: 'bind_fixture0001', scopes: ['schedule'] };
+  const body = { ...fixture("pair-request-v1.json"), protocolVersion: 1, pairingCode: info.pairingCode, deviceName: 'fixture', accountBindingId: 'bind_fixture0001', scopes: ['schedule'] };
   assert.equal((await site.call('POST', '/api/v1/device/pair', { body })).status, 200);
   assert.equal((await site.call('POST', '/api/v1/device/pair', { body })).status, 403);
   assert.equal(site.env.DB.raw.prepare("SELECT value FROM template_meta WHERE key = 'owner_user_id'").get().value, 'owner-fixture');
@@ -54,6 +54,27 @@ for (const [status, code] of [[401, 'sign_in_required'], [403, 'unauthorized'], 
   });
 }
 
+test('安装/升级提示词强制 Step 0 分流，并保留原地升级红线', () => {
+  const setup = readFileSync(new URL('../SETUP.md', import.meta.url), 'utf8');
+  const prompt = readFileSync(new URL('../PROMPT.md', import.meta.url), 'utf8');
+  const upgrade = readFileSync(new URL('../UPGRADE.md', import.meta.url), 'utf8');
+  for (const text of ['Step 0', '分支 A', '分支 B', '原地升级', '全新安装', 'schema_migration',
+    '模板自带 `.openai/hosting.json` 不含 `project_id`', 'Site 绑定源分支当前远端 HEAD',
+    '普通用户从正式 Release 模板包部署', '开发者从仓库分支升级', '只有用户明确授权提交/推送后才能运行']) {
+    assert.ok(setup.includes(text), `SETUP.md 缺少 ${text}`);
+  }
+  for (const text of ['Step 0', '原地升级', '全新安装', '禁止重置', 'schema_migration',
+    'project_id', 'plugin/plugin.json', 'App 绑定', 'templateVersion="2.0.4"',
+    'commit_sha', '未提交或未推送']) {
+    assert.ok(prompt.includes(text), `PROMPT.md 缺少 ${text}`);
+  }
+  for (const text of ['releaseVersion="2.0.4-Alpha"', 'templateVersion="2.0.4"',
+    'Sites 保存/发布版本时会校验', '本地开发插件清单', '严禁把它整文件覆盖']) {
+    assert.ok(upgrade.includes(text), `UPGRADE.md 缺少 ${text}`);
+  }
+  assert.equal(prompt.includes('releaseVersion` 与 `get_status` 的 `version.templateVersion` 为'), false);
+});
+
 test('SETUP.md 增量更新覆盖清单包含 fixtures/ 等完整模板文件且采用宽松匹配规则', () => {
   const setup = readFileSync(new URL('../SETUP.md', import.meta.url), 'utf8');
   assert.equal(setup.includes('- 用户未指定旧 Site 则新建'), false);
@@ -63,7 +84,7 @@ test('SETUP.md 增量更新覆盖清单包含 fixtures/ 等完整模板文件且
   const upgradeSection = setup.slice(setup.indexOf('### 已有 Site 的增量更新'));
   for (const entry of [
     'src/', 'fixtures/', 'migrations/', 'drizzle/', 'plugin/', 'scripts/', 'test/',
-    'package.json', 'README.md', 'SETUP.md', 'agent-query-contract.md', '.gitignore', '.env.example',
+    'package.json', 'README.md', 'SETUP.md', 'UPGRADE.md', 'PROMPT.md', 'agent-query-contract.md', '.gitignore', '.env.example',
   ]) {
     assert.ok(upgradeSection.includes(entry), `SETUP.md 增量更新清单缺少 ${entry}`);
   }

@@ -65,6 +65,80 @@ class RemoteAgentControllerTest {
     }
 
     @Test
+    fun pairingSendsSiteSpecificAccountDigestAndReportsMismatch() = runBlocking {
+        val info = pairingFixture("https://site.example", "ABCD2345", "fixture-access")
+        assertNull(controller.pair(info, setOf(RemoteScope.EXAMS), consent = true))
+        val first = requireNotNull(client.lastPair)
+        assertEquals(listOf("exams"), first.scopes)
+        assertEquals(remoteSchoolAccountHash("https://site.example", executor.account!!), first.schoolAccountHash)
+        assertEquals(64, first.schoolAccountHash.length)
+        assertFalse(first.schoolAccountHash == remoteSchoolAccountHash("https://other.example", executor.account!!))
+        val previous = controller.config.value
+        executor.account = "20990002"
+        client.pairResponse = RemoteCall.Failure(RemoteFailureKind.CONFLICT, "school_account_mismatch")
+        val rejectedInfo = pairingFixture("https://site.example", "ABCD2345", "rejected-access")
+        assertTrue(controller.pair(rejectedInfo, setOf(RemoteScope.PLAYBACK), consent = true)!!.contains("另一学校账号"))
+        assertEquals("fixture-access", secrets.access)
+        assertFalse(first.schoolAccountHash == client.lastPair!!.schoolAccountHash)
+        assertEquals(previous, controller.config.value)
+    }
+
+    @Test
+    fun lightRequestsDebounceFromLastEditAndPlaybackFlushPreemptsDelay() {
+        val dispatcher = RunnerTestDispatcher()
+        val owner = SupervisorJob()
+        val fake = FakeExecutor()
+        val store = RemoteAgentStore(cache)
+        store.saveConfig(RemoteAgentConfig(scopes = listOf("playback")))
+        val remote = RemoteAgentController(store, secrets, fake, CoroutineScope(owner + dispatcher),
+            clock = { 1_800_000_000L + dispatcher.currentTimeMillis / 1000 }, clientFactory = { client })
+        try {
+            remote.requestLightSync()
+            dispatcher.runCurrent()
+            dispatcher.advanceTimeBy(2_000)
+            remote.requestLightSync()
+            dispatcher.runCurrent()
+            dispatcher.advanceTimeBy(2_499)
+            assertEquals(0, fake.accountWorkReads.get())
+            dispatcher.advanceTimeBy(1)
+            assertEquals(1, fake.accountWorkReads.get())
+
+            remote.requestLightSync()
+            dispatcher.runCurrent()
+            remote.requestPlaybackSync(force = true)
+            dispatcher.runCurrent()
+            assertEquals(2, fake.accountWorkReads.get())
+            dispatcher.advanceTimeBy(2_500)
+            assertEquals(2, fake.accountWorkReads.get())
+
+            remote.requestLightSync()
+            remote.close()
+            remote.requestPlaybackSync(force = true)
+            dispatcher.advanceTimeBy(2_500)
+            assertEquals(2, fake.accountWorkReads.get())
+        } finally {
+            remote.close()
+            owner.cancel()
+            dispatcher.runCurrent()
+        }
+    }
+
+    @Test
+    fun cleanupCancelsAndJoinsLightSync() = runBlocking<Unit> {
+        assertNull(controller.pair(pairingFixture("https://site.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, true))
+        executor.completionStore = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore(cache, executor.account!!)
+        client.userStateEntered = CompletableDeferred()
+        client.userStateGate = CompletableDeferred()
+        controller.requestLightSync(delayMillis = 0)
+        kotlinx.coroutines.withTimeout(5_000) { client.userStateEntered!!.await() }
+        kotlinx.coroutines.withTimeout(5_000) { controller.stopCleanupWork() }
+        controller.requestLightSync(delayMillis = 0)
+        assertEquals(1, client.userStateGets.get())
+        assertTrue(client.userStatePuts.isEmpty())
+        executor.completionStore?.close()
+    }
+
+    @Test
     fun stoppedAccountCannotSaveALatePairingTokenAndNewLoginCanPair() = runBlocking<Unit> {
         val old = AccountWork()
         val fresh = AccountWork()
@@ -224,6 +298,59 @@ class RemoteAgentControllerTest {
         assertEquals(0L, controller.runner.status.value.lastSequence)
         assertTrue(RemoteAgentStore(cache).loadResults().isEmpty())
         assertEquals(team.bjtuss.bjtuselfservice.shared.cleanup.CleanupOperation.REMOTE_UNPAIR, controller.cleanupReport.value!!.request.operation)
+    }
+
+    @Test
+    fun lightSyncPushesIgnoreWithoutUploadingASchoolSnapshot() = runBlocking {
+        val work = AccountWork()
+        executor.work = work
+        val completion = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore(cache, "20990001")
+        executor.completionStore = completion
+        try {
+            assertNull(controller.pair(pairingFixture("https://site.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, consent = true))
+            assertTrue(completion.setCompleted(
+                team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionKey(
+                    team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSource.COURSE_PLATFORM, 10, 20,
+                ), true,
+            ))
+            controller.requestLightSync(delayMillis = 0)
+            kotlinx.coroutines.withTimeout(5_000) {
+                while (client.userStatePuts.isEmpty()) kotlinx.coroutines.delay(10)
+            }
+            assertTrue(client.snapshots.isEmpty(), "轻量同步不生成学校快照")
+            val sent = client.userStatePuts.last().assignmentOverrides.single()
+            assertEquals("course_platform:10:20", sent.assignmentKey)
+            assertEquals("ignored", sent.state)
+        } finally {
+            completion.close()
+            executor.completionStore = null
+            work.stop()
+            work.join()
+        }
+    }
+
+    @Test
+    fun rapidLightSyncRequestsAreDebouncedAndCoalesced() = runBlocking {
+        val work = AccountWork()
+        executor.work = work
+        val completion = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore(cache, "20990001")
+        executor.completionStore = completion
+        try {
+            assertNull(controller.pair(pairingFixture("https://site.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, consent = true))
+            repeat(5) { controller.requestLightSync(delayMillis = 250) }
+            kotlinx.coroutines.delay(100)
+            assertEquals(0, client.userStateGets.get(), "防抖窗口内不发请求")
+            kotlinx.coroutines.withTimeout(5_000) {
+                while (client.userStateGets.get() == 0) kotlinx.coroutines.delay(10)
+            }
+            kotlinx.coroutines.delay(300)
+            assertTrue(client.userStateGets.get() <= 2, "连续请求最多补一次，不逐个发送")
+        } finally {
+            completion.close()
+            executor.completionStore = null
+            work.stop()
+            work.join()
+        }
     }
 
     @Test

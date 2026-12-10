@@ -1,12 +1,14 @@
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createSite, fixture, pairDevice, snapshotFor } from "./helpers.js";
 import { handle } from "../src/index.js";
 import { buildDashboard } from "../src/dashboard.js";
 import { dashboardPage } from "../src/dashboard-page.js";
 import { renderDashboard } from "../src/dashboard-view.js";
 import { page } from "../src/page.js";
-import { TEMPLATE_VERSION } from "../src/protocol.js";
+import { RELEASE_VERSION, TEMPLATE_VERSION } from "../src/protocol.js";
 
 const ALL_SCOPES = ["schedule", "exams", "assignments", "grades", "mail"];
 
@@ -181,7 +183,7 @@ test("/dashboard 页面可访问、只读接口取数且不内联任何数据", 
   const html = await response.text();
   assert.ok(html.includes("/api/v1/owner/dashboard"));
   assert.ok(html.includes("renderDashboard"));
-  assert.ok(html.includes(`版本 ${TEMPLATE_VERSION}`));
+  assert.ok(html.includes(`版本 ${RELEASE_VERSION} · 模板 ${TEMPLATE_VERSION}`));
   assert.equal(html.includes("高等数学"), false, "页面不内联数据");
   assert.equal(html.includes(site.env.OWNER_TOKEN), false);
   assert.ok(dashboardPage.includes('href="/"'), "可返回设备与连接页");
@@ -192,7 +194,18 @@ test("/dashboard 页面可访问、只读接口取数且不内联任何数据", 
 // 浏览器端渲染用最小 DOM 替身验证：页面脚本只依赖 createElement / textContent / append / replaceChildren / setAttribute。
 function stubDocument() {
   const node = (tag) => ({
-    tag, className: "", attrs: {}, text: "", children: [],
+    tag, tagName: tag.toUpperCase(), className: "", attrs: {}, text: "", children: [], listeners: {},
+    get id() { return this.attrs.id; },
+    get elements() { return Object.fromEntries(walk(this).filter(child => child.attrs?.name).map(child => [child.attrs.name, child])); },
+    querySelectorAll(selector) {
+      const name = selector.match(/^\[([^\]]+)\]$/)?.[1];
+      return walk(this).slice(1).filter(child => name ? name in (child.attrs ?? {}) : selector === 'button[type="submit"]' && child.attrs?.type === 'submit');
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+    getAttribute(key) { return this.attrs[key] ?? null; },
+    addEventListener(event, listen) { this.listeners[event] = listen; },
+    reset() {},
+
     setAttribute(key, value) { this.attrs[key] = String(value); },
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = [...nodes]; },
@@ -238,7 +251,9 @@ test("渲染：来源、更新时间与未开启上云都出现，学校内容�
   assert.ok(text.includes(hostile), "学校内容按文本渲染");
   assert.equal(nodes.some((n) => n.tag === "img" || n.tag === "script"), false, "不把学校内容解析成标签");
   const links = nodes.filter((n) => n.tag === "a");
-  assert.deepEqual(links.map((n) => n.attrs.href), ["https://citel.example/mod/1", "https://phyvlab.example/mod/quiz/view.php?id=501", "https://citel.example/mod/9265"], "只对 http(s) 链接建超链接");
+  assert.deepEqual(links.map((n) => n.attrs.href).sort(), [
+    "https://citel.example/mod/1", "https://citel.example/mod/9265", "https://phyvlab.example/mod/quiz/view.php?id=501",
+  ].sort(), "只对 http(s) 链接建超链接");
   assert.equal(links[0].attrs.rel, "noopener noreferrer");
 
   const empty = globalThis.document.createElement("div");
@@ -251,4 +266,162 @@ test("buildDashboard 对未知快照结构给出提示而不是抛错", () => {
   const model = buildDashboard({ device: null, devices: [], snapshot: { schemaVersion: 3, scopes: [], data: {}, sources: {}, origins: {}, parts: [] } }, 1792540800);
   assert.ok(model.sections.every((s) => s.state === "schema_mismatch"));
   assert.match(model.sections[0].message, /版本/);
+});
+
+const beijingEpoch = (year, month, day, hour, minute) =>
+  Math.floor(Date.UTC(year, month - 1, day, hour, minute) / 1000) - 8 * 3600;
+
+test("Dashboard 接入未完成手动作业、未来 7 天 DDL，并以增量方式刷新", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const device = await pairDevice(site, { deviceName: "示例电脑", scopes: ["assignments"] });
+  await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: snapshotFor(device) });
+  const now = site.clock.now;
+  const manual = {
+    id: "manual_dashboard_0001", courseId: -1, courseName: "测试课程", title: "手动作业测试", project: "第三章练习",
+    dueEpoch: beijingEpoch(2026, 10, 25, 23, 59), createdAt: now, updatedAt: now,
+    revision: "manual_dashboard_rev_01", deleted: false, completed: false,
+  };
+  const put = await site.call("PUT", "/api/v1/owner/manual-assignments", {
+    owner: true, body: { protocolVersion: 1, schemaVersion: 2, baseRevision: null, item: manual },
+  });
+  assert.equal(put.status, 200);
+
+  const { body } = await site.call("GET", "/api/v1/owner/dashboard", { owner: true });
+  const section = body.sections.find((s) => s.id === "assignments");
+  assert.equal(body.manualAssignments.length, 1);
+  assert.equal(section.manualItems[0].title, "手动作业测试");
+  const merged = section.items.find((item) => item.id === `manual:${manual.id}`);
+  assert.equal(merged.manualId, manual.id);
+  assert.equal(merged.completed, false);
+  assert.equal(merged.dueEpoch, manual.dueEpoch);
+  assert.ok(body.ddl.items.some((item) => item.id === `manual:${manual.id}`));
+  assert.ok(section.summary.bySource.some((source) => source.source === "manual"));
+  assert.ok(section.provenance.sources.some((source) => source.source === "manual"));
+
+  const previous = globalThis.document;
+  globalThis.document = stubDocument();
+  t.after(() => { globalThis.document = previous; });
+  const root = globalThis.document.createElement("div");
+  renderDashboard(root, body);
+  assert.equal(root.attrs["data-template-version"], TEMPLATE_VERSION);
+  assert.ok(root.textContent.includes("未来 7 天 DDL"));
+  assert.ok(root.textContent.includes("手动作业测试"));
+  assert.ok(walk(root).some((node) => node.tag === "button" && node.attrs.id === "assign-add"));
+  const statusSelect = walk(root).find((node) => node.tag === "select" && node.attrs.id === "assign-status");
+  assert.ok(statusSelect);
+  assert.ok(statusSelect.children.some((option) => option.attrs.value === "unsubmitted" && "selected" in option.attrs));
+  assert.ok(walk(root).some((node) => node.tag === "input" && node.attrs.id === "assign-search"));
+  assert.ok(walk(root).some((node) => node.tag === "input" && node.attrs.id === "assign-show-unbooked"));
+  const card = root._dashState.sections.assignments.card;
+  const dynamic = root._dashState.sections.assignments.dynamic;
+  root._dashState.openDetails.add(`manual:${manual.id}`);
+
+  const changed = JSON.parse(JSON.stringify(body));
+  changed.sections.find((s) => s.id === "assignments").items.find((item) => item.id === `manual:${manual.id}`).title = "刷新手动作业标题";
+  renderDashboard(root, changed);
+  assert.equal(root._dashState.sections.assignments.card, card, "增量刷新不重建分区卡片");
+  assert.equal(root._dashState.sections.assignments.dynamic, dynamic, "增量刷新不重建动态容器");
+  assert.ok(dynamic.textContent.includes("刷新手动作业标题"));
+  const detail = walk(dynamic).find((node) => node.tag === "details" && node.attrs["data-detail-key"] === `manual:${manual.id}`);
+  assert.ok(detail && detail.open === true, "已展开的详情在刷新后保持展开");
+});
+
+test("发布版本与模板指纹口径独立且一致，health 与页面页脚均可验收", async (t) => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const plugin = JSON.parse(readFileSync(new URL("../plugin/plugin.json", import.meta.url), "utf8"));
+  assert.equal(pkg.version, RELEASE_VERSION);
+  assert.equal(plugin.version, RELEASE_VERSION);
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const health = await site.call("GET", "/api/v1/health");
+  assert.equal(health.body.releaseVersion, RELEASE_VERSION);
+  assert.equal(health.body.templateVersion, TEMPLATE_VERSION);
+  assert.ok(dashboardPage.includes(`版本 ${RELEASE_VERSION} · 模板 ${TEMPLATE_VERSION}`));
+});
+
+test("/dashboard 页面脚本可解析，包含筛选、搜索与手动作业入口", () => {
+  const script = dashboardPage.match(/<script type="module">([\s\S]*)<\/script>/)?.[1];
+  assert.ok(script, "能找到内嵌脚本");
+  assert.doesNotThrow(() => new Function(script));
+  for (const id of ["assign-status", "assign-source", "assign-search", "assign-show-unbooked", "assign-add", "manual-form"]) {
+    assert.ok(dashboardPage.includes(`id="${id}"`) || dashboardPage.includes(id), `页面包含 ${id}`);
+  }
+  assert.ok(dashboardPage.includes("applyFilters"));
+  assert.ok(dashboardPage.includes("revision_conflict"));
+});
+
+test("Dashboard script keeps draft CAS and opened groups, and sends only one save on a double submit", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const document = stubDocument();
+  const dashboard = document.createElement("div");
+  const notice = document.createElement("p");
+  const reload = document.createElement("button");
+  document.addEventListener = () => {};
+  const node = id => ({ dashboard, notice, reload })[id] ?? walk(dashboard).find(child => child.id === id);
+  document.getElementById = node;
+  let sent = [];
+  const fetch = async (path, options) => {
+    if (options.body) sent.push(JSON.parse(options.body));
+    const result = await site.call(options.method ?? "GET", path, { owner: true, body: options.body });
+    return { status: result.status, ok: result.status === 200, json: async () => result.body };
+  };
+  const script = dashboardPage.match(/<script type="module">([\s\S]*)<\/script>/)[1];
+  const browser = { document, fetch, crypto, setInterval() {} };
+  runInNewContext(script.replace(/void load\(\);\s*$/, "globalThis.ready = load();") +
+    "\nObject.assign(globalThis, { load, saveManual, openManualForm, applyFilters });", browser);
+  await browser.ready;
+  assert.ok(node("assign-add"), "empty Site must expose the form");
+
+  const device = await pairDevice(site, { scopes: ["schedule"] });
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", {
+    token: device.deviceToken, body: snapshotFor(device, { scopes: ["schedule"], data: { schedule: {} }, sources: {} }),
+  })).status, 200);
+  await browser.load();
+  const form = node("manual-form");
+  assert.ok(form && node("assign-add"), "schedule-only snapshot must preserve the form");
+  browser.openManualForm(null);
+  form.elements.title.value = "Local draft";
+  const event = { preventDefault() {}, target: form };
+  const saving = browser.saveManual(event);
+  assert.equal(node("assign-add").disabled, true);
+  await browser.saveManual(event);
+  await saving;
+  assert.equal(sent.length, 1);
+  assert.equal(node("assign-add").disabled, false);
+
+  const created = sent[0].item;
+  assert.match(dashboard.textContent, /Local draft/);
+  browser.openManualForm(created);
+  form.elements.title.value = "Stale local draft";
+  const remote = { ...created, revision: "revision_from_other_device", title: "Current remote title" };
+  assert.equal((await site.call("PUT", "/api/v1/owner/manual-assignments", { owner: true, body: {
+    protocolVersion: 1, schemaVersion: 2, baseRevision: created.revision, item: remote,
+  } })).status, 200);
+  await browser.load();
+  assert.equal(form.elements.title.value, "Stale local draft");
+  await browser.saveManual(event);
+  assert.equal(sent[1].baseRevision, created.revision);
+  assert.match(notice.textContent, /已在别处修改/);
+  assert.match(dashboard.textContent, /Current remote title/);
+
+  const school = await pairDevice(site, { deviceName: "School snapshot" });
+  const snapshot = snapshotFor(school);
+  snapshot.data.assignments.items[0].ignored = true;
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: school.deviceToken, body: snapshot })).status, 200);
+  await browser.load();
+  node("assign-status").value = "all";
+  browser.applyFilters();
+  const group = key => walk(dashboard).find(child => child.attrs?.["data-group"] === key);
+  for (const key of ["ignored", "submitted"]) {
+    const fold = group(key);
+    assert.ok(fold);
+    fold.open = true;
+    dashboard.listeners.toggle({ target: fold });
+  }
+  snapshot.snapshotId = "snap_dashboard_next";
+  snapshot.sequence += 1;
+  snapshot.data.assignments.items[0].title = "Refreshed while groups are open";
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: school.deviceToken, body: snapshot })).status, 200);
+  await browser.load();
+  assert.equal(group("ignored").open, true);
+  assert.equal(group("submitted").open, true);
 });

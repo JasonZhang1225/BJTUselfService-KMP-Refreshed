@@ -228,8 +228,8 @@ class PlaybackScreenModel(
     }
 
     /** 播放中确认过的位置写回本机位置表；0 表示看完，清除续播点。 */
-    fun savePosition(lessonKey: String, millis: Int) {
-        positions?.save(lessonKey, millis)
+    fun savePosition(lessonKey: String, millis: Int, force: Boolean = false) {
+        positions?.save(lessonKey, millis, force)
     }
 
     /** 读取本机保存的长按倍速档位（1.5× / 2× / 3×），默认 2×。 */

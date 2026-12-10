@@ -49,7 +49,7 @@ val AGENT_RANGES = listOf("today", "tomorrow", "this_week", "next_week", "next_7
 val AGENT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open")
 val AGENT_DEFAULT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount")
 val AGENT_ASSIGNMENT_SOURCES = listOf("course_platform", "phyvlab", "citel", "manual")
-val AGENT_HOMEWORK_STATUSES = listOf("pending", "unsubmitted", "overdue", "submitted", "all")
+val AGENT_HOMEWORK_STATUSES = listOf("pending", "unsubmitted", "overdue", "ignored", "submitted", "all")
 val AGENT_EXAM_STATUSES = listOf("upcoming", "all")
 const val AGENT_MAX_RANGE_DAYS = 120
 const val AGENT_STALE_AFTER_HOURS = 4
@@ -315,12 +315,14 @@ private fun freshnessJson(sources: Map<String, AgentSourceState>, command: Strin
 // region homework
 
 private fun homeworkStatus(item: AgentAssignment, now: Long): String = when {
+    item.ignored -> "ignored"
     item.submitted -> "submitted"
     item.due != null && item.due.epoch <= now -> "overdue"
     else -> "pending"
 }
 
 private fun homeworkStatusLabel(item: AgentAssignment, status: String): String = when (status) {
+    "ignored" -> if (item.manualCompleted) "已标记完成" else "已忽略"
     "submitted" -> if (item.source == "manual") "已完成" else "已提交"
     "overdue" -> when {
         item.source == "manual" -> "已截止未完成"
@@ -345,7 +347,7 @@ private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): B
     val shown = withStatus.filter { (_, s) ->
         when (status) {
             "all" -> true
-            "unsubmitted" -> s != "submitted"
+            "unsubmitted" -> s == "pending" || s == "overdue"
             else -> s == status
         }
     }.sortedWith(compareBy({ it.first.due?.epoch ?: Long.MAX_VALUE }, { it.first.title }, { it.first.id }))
@@ -353,6 +355,7 @@ private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): B
         builder.put("total", list.size)
         builder.put("pending", list.count { it.second == "pending" })
         builder.put("overdue", list.count { it.second == "overdue" })
+        builder.put("ignored", list.count { it.second == "ignored" })
         builder.put("submitted", list.count { it.second == "submitted" })
     }
     val summary = buildJsonObject {
@@ -636,6 +639,7 @@ private fun statusBody(dataset: AgentDataset): Body {
         })
         put("assignments", buildJsonObject {
             put("available", dataset.assignments != null)
+            put("ignored", dataset.assignments?.items?.count { it.ignored } ?: 0)
             put("bySource", buildJsonArray {
                 dataset.assignments?.sources.orEmpty().forEach { info ->
                     add(buildJsonObject {
@@ -643,6 +647,7 @@ private fun statusBody(dataset: AgentDataset): Body {
                         put("label", info.label)
                         put("enabled", info.enabled)
                         put("total", dataset.assignments!!.items.count { it.source == info.source })
+                        put("ignored", dataset.assignments!!.items.count { it.source == info.source && it.ignored })
                     })
                 }
             })

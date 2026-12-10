@@ -6,6 +6,8 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -117,6 +119,16 @@ data class AgentAssignment(
     val title: String,
     /** 课程平台/物理在线按平台记录；CITEL 编程题只有判题 AC 才为 true。 */
     val submitted: Boolean,
+    /** 与 Site 用户态覆盖同一格式的稳定 key；手动作业为 null。 */
+    val overrideKey: String? = null,
+    /** 用户在本机或另一台设备忽略了这条学校作业；既不算未交，也不占 DDL。 */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val ignored: Boolean = false,
+    /** 覆盖状态来自“手动标记完成”而不是“忽略”，仅用于状态文案。 */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val manualCompleted: Boolean = false,
     val open: AgentTimePoint? = null,
     val due: AgentTimePoint? = null,
     /** CITEL：从此时起按折扣计分。 */
@@ -230,10 +242,12 @@ fun buildAgentDataset(
     now: Instant,
     gradesAllowed: Boolean = true,
     includeManual: Boolean = true,
+    /** 本机已忽略/标记完成的学校作业 override key；快照与即时查询据此与 App 列表保持一致。 */
+    ignoredOverrideKeys: Set<String> = emptySet(),
 ): AgentDataset = AgentDataset(
     schedule = if (AgentDatasetPart.SCHEDULE in parts) scheduleData(snapshot, scheduleFrom, scheduleTo, now) else null,
     exams = if (AgentDatasetPart.EXAMS in parts) AgentExamData(snapshot.exams.map(::examItem)) else null,
-    assignments = if (AgentDatasetPart.ASSIGNMENTS in parts) assignmentData(snapshot, now, includeManual) else null,
+    assignments = if (AgentDatasetPart.ASSIGNMENTS in parts) assignmentData(snapshot, now, includeManual, ignoredOverrideKeys) else null,
     grades = if (AgentDatasetPart.GRADES in parts && gradesAllowed) AgentGradeData(snapshot.grades.map { grade ->
         AgentGradeItem(grade.courseName.trim(), grade.courseScore, grade.courseCredits, grade.courseYear, grade.semester,
             grade.courseTeacher.ifBlank { null })
@@ -290,7 +304,7 @@ private fun examItem(exam: team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSc
     )
 }
 
-private fun assignmentData(snapshot: AgentSnapshot, now: Instant, includeManual: Boolean): AgentAssignmentData {
+private fun assignmentData(snapshot: AgentSnapshot, now: Instant, includeManual: Boolean, ignoredOverrideKeys: Set<String>): AgentAssignmentData {
     val includedSources = AssignmentSource.entries.filter { includeManual || it != AssignmentSource.MANUAL }.toSet()
     val sources = includedSources.map { source ->
         AgentAssignmentSourceInfo(source.wire, source.label, when (source) {
@@ -303,16 +317,25 @@ private fun assignmentData(snapshot: AgentSnapshot, now: Instant, includeManual:
     val items = agentHomework(snapshot, AgentHomeworkOptions(sources = includedSources, includeUnbooked = true), now).map { item ->
         val a = item.assignment
         val id = when (a.source) {
-            AssignmentSource.COURSE_PLATFORM -> "course_platform:${a.homework?.id ?: a.key}"
+            // upId 是学校侧的作业 ID，跨设备稳定；SQLite 的本地自增 id 只在单机内有效。
+            AssignmentSource.COURSE_PLATFORM -> "course_platform:${a.homework?.upId ?: a.key}"
             AssignmentSource.PHYVLAB -> "phyvlab:${a.physical?.id ?: a.key}"
             AssignmentSource.CITEL -> "citel:${a.citel?.id ?: a.key}"
             AssignmentSource.MANUAL -> a.key
         }
         val detail = snapshot.assignmentDetails[id].takeUnless { a.source == AssignmentSource.MANUAL }
         val pending = !a.submitted && (a.dueTime == null || a.dueTime > now.epochSeconds)
+        val overrideKey = when (a.source) {
+            AssignmentSource.COURSE_PLATFORM -> "course_platform:${a.courseId}:${a.homework?.upId ?: a.key}"
+            AssignmentSource.PHYVLAB -> "phyvlab:${a.courseId}:${a.physical?.id ?: a.key}"
+            AssignmentSource.CITEL -> "citel:${a.courseId}:${a.citel?.id ?: a.key}:${if (a.citel?.programming == true) "p" else "w"}"
+            AssignmentSource.MANUAL -> null
+        }
         AgentAssignment(
             id = id,
             source = a.source.wire,
+            overrideKey = overrideKey,
+            ignored = overrideKey != null && overrideKey in ignoredOverrideKeys,
             sourceLabel = a.source.label,
             course = a.courseName.trim(),
             title = item.title.trim(),
@@ -351,7 +374,7 @@ internal fun assignmentContentLimit(pending: Boolean): Int = if (pending) 4_000 
 
 /** 未交且未截止的作业：同步时主动补详情、上传附件。 */
 fun agentPendingAssignmentIds(data: AgentAssignmentData?, nowEpochSeconds: Long): List<String> =
-    data?.items.orEmpty().filter { it.source != AssignmentSource.MANUAL.wire && !it.submitted &&
+    data?.items.orEmpty().filter { it.source != AssignmentSource.MANUAL.wire && !it.submitted && !it.ignored &&
         (it.due == null || it.due.epoch > nowEpochSeconds) }.map { it.id }
 
 /** 倍率按平台显示的值写成文字，避免两端数字格式（1 与 1.0）不一致。 */

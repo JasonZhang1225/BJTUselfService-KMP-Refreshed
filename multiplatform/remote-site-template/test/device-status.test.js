@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deviceStatusCards } from '../src/device-status.js';
 import { page } from '../src/page.js';
-import { TEMPLATE_VERSION } from '../src/protocol.js';
+import { RELEASE_VERSION, TEMPLATE_VERSION } from '../src/protocol.js';
 import { readFileSync } from 'node:fs';
 
 test('设备独立在线状态与快照，不把手机静默当作离线，也不借用其他设备时间', () => {
@@ -24,12 +24,13 @@ test('设备独立在线状态与快照，不把手机静默当作离线，也�
   assert.equal(deviceStatusCards({...state, devices:[{deviceId:'fresh',deviceKind:'mobile',lastSeenAt:990} ]})[0].presence,'刚刚联系 · 不提供持续在线状态');
 });
 
-test('App 对齐 Site、MCP 和插件模板版本，网页提供每台设备独立撤销', () => {
-  assert.equal(TEMPLATE_VERSION, '2.0.4-Alpha');
+test('发布版本与模板指纹分别对齐；网页提供每台设备独立撤销', () => {
+  assert.equal(RELEASE_VERSION, '2.0.4-Alpha');
+  assert.equal(TEMPLATE_VERSION, '2.0.4');
   for (const name of ['../package.json','../plugin/plugin.json']) {
-    assert.equal(JSON.parse(readFileSync(new URL(name, import.meta.url))).version, TEMPLATE_VERSION);
+    assert.equal(JSON.parse(readFileSync(new URL(name, import.meta.url))).version, RELEASE_VERSION);
   }
-  assert.ok(page.includes(`版本 ${TEMPLATE_VERSION}`));
+  assert.ok(page.includes(`版本 ${RELEASE_VERSION} · 模板 ${TEMPLATE_VERSION}`));
   assert.ok(page.includes('撤销此设备'));
   assert.ok(!page.includes('device=devices[0]'));
 });
@@ -39,11 +40,11 @@ test('健康检查兼容已安装 App 的数字解析器，显示与 MCP 保留�
   const site=createSite();t.after(()=>site.env.DB.raw.close());
   const response=await site.call('GET','/api/v1/health');
   assert.equal(response.status,200);
-  assert.equal(response.body.templateVersion,'2.0.4');
-  assert.equal(response.body.releaseVersion,TEMPLATE_VERSION);
+  assert.equal(response.body.templateVersion,TEMPLATE_VERSION);
+  assert.equal(response.body.releaseVersion,RELEASE_VERSION);
   const legacyParts=response.body.templateVersion.split('.').map(Number);
   assert.ok(legacyParts.every(Number.isFinite));
   assert.ok(legacyParts[0]>0, '旧版 App 的 0.4.0 能力门槛应通过');
   const rpc=await site.call('POST','/mcp',{body:{jsonrpc:'2.0',id:1,method:'initialize'}});
-  assert.equal(rpc.body.result.serverInfo.version,TEMPLATE_VERSION);
+  assert.equal(rpc.body.result.serverInfo.version,RELEASE_VERSION);
 });

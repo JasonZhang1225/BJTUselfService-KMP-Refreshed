@@ -62,7 +62,7 @@ private const val STACK_ASPECT = 1.1f
 actual fun rememberPlaybackEngine(
     streams: List<PlaybackStream>,
     resumeMillis: Int,
-    onConfirmedPosition: (Int) -> Unit,
+    onConfirmedPosition: (Int, Boolean) -> Unit,
 ): PlaybackEngine? {
     // 只播学校白名单里的 HTTPS 地址，且最多两路（与网页行为一致）。
     val sources = remember(streams) { streams.filter { isSchoolPlaybackStreamUrl(it.hlsUrl) }.take(2) }
@@ -72,7 +72,7 @@ actual fun rememberPlaybackEngine(
         AndroidPlaybackEngine(
             streams = sources.map { it.kind.label to it.hlsUrl },
             resumeMillis = resumeMillis,
-            onConfirmedPosition = { millis -> confirmed(millis) },
+            onConfirmedPosition = { millis, final -> confirmed(millis, final) },
         ).also(AndroidPlaybackRegistry::register)
     }
     val context = LocalContext.current

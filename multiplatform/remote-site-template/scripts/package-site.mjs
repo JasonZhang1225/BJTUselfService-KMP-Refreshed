@@ -15,9 +15,11 @@ assert.ok(source.project_id, 'Register the instance before packaging');
 assert.deepEqual(built, source, 'Manifest changed after build; rebuild before packaging');
 await access(resolve(root, 'dist/server/index.js'));
 await mkdir(dirname(destination), { recursive: true });
-const result = spawnSync('tar', ['-czf', destination, '-C', root, '.openai/hosting.json', 'dist'], { encoding: 'utf8' });
+// Windows 的 GNU tar 会把 C: 当成远程主机；--force-local 让它按本地绝对路径处理。
+const forceLocal = process.platform === 'win32' ? ['--force-local'] : [];
+const result = spawnSync('tar', [...forceLocal, '-czf', destination, '-C', root, '.openai/hosting.json', 'dist'], { encoding: 'utf8' });
 assert.equal(result.status, 0, 'Could not package the Site');
-const listing = spawnSync('tar', ['-tzf', destination], { encoding: 'utf8' });
+const listing = spawnSync('tar', [...forceLocal, '-tzf', destination], { encoding: 'utf8' });
 assert.equal(listing.status, 0);
 assert.ok(listing.stdout.includes('dist/server/index.js'));
 assert.ok(listing.stdout.includes('.openai/hosting.json'));

@@ -533,7 +533,7 @@ expect fun PlaybackVideoSurface(controller: PlaybackPlayerController, modifier: 
 expect fun rememberPlaybackEngine(
     streams: List<PlaybackStream>,
     resumeMillis: Int,
-    onConfirmedPosition: (Int) -> Unit,
+    onConfirmedPosition: (Int, Boolean) -> Unit,
 ): PlaybackEngine?
 
 /** 全屏时的系统栏/方向/常亮；平台实现负责恢复原状。 */

@@ -1,7 +1,7 @@
 import { createRefreshMonitor } from "./refresh-monitor.js";
 import { PAGE_STYLES } from "./page-style.js";
 import { deviceStatusCards } from "./device-status.js";
-import { TEMPLATE_VERSION } from "./protocol.js";
+import { RELEASE_VERSION, TEMPLATE_VERSION } from "./protocol.js";
 
 export const page = `<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>交大自由行 · 远程助手</title>
@@ -12,7 +12,7 @@ export const page = `<!doctype html>
 <section class="card"><h2>我的设备</h2><div id="device" class="list">加载中</div><div class="actions"><button id="reload">刷新页面数据</button><button id="refresh" class="secondary">请求电脑全量刷新</button></div><div id="refresh-progress" class="refresh-progress" role="status" aria-live="polite" aria-atomic="true"><strong id="refresh-title">尚未请求刷新</strong><p id="refresh-detail">提交后会自动显示进度。</p><small id="refresh-meta"></small><ul id="refresh-results"></ul></div></section>
 <section class="card"><h2>连接设备</h2><p class="muted">在各端 App 的应用 → Agent 和 ChatGPT 插件中，只粘贴完整配对长码，无需填写地址，再选择允许上云的数据。手机刷新后上传，不轮询即时任务；即时刷新由在线电脑执行。</p><button id="pairing" class="secondary">生成配对信息</button><pre id="pair" aria-live="polite"></pre><p class="note muted">配对信息 10 分钟有效，仅能使用一次。完整长码已包含本站地址和连接授权，请完整复制到新版 App；不要发送到聊天或分享给他人。学校密码始终留在设备。</p></section>
 <section class="card wide"><h2>各来源同步时间</h2><div id="sources" class="list">等待快照</div><p class="note muted">下列时间来自学校数据实际同步记录；接收快照的时间不代表学校数据已刷新。</p></section>
-<section class="card wide"><h2>数据与设备管理</h2><div class="actions"><button id="pause" class="secondary">暂停远程查询</button><button id="clear" class="danger">清除云端快照与任务</button></div><p class="note muted">撤销后设备令牌失效。清云端数据保留设备绑定；设备仍开启同步时，之后会重新上传。</p></section></div><footer>版本 ${TEMPLATE_VERSION} · 北京时间 · 午夜 00:00 截止按前一天 24:00 提醒 · 远程助手不提供提交作业、发邮件或远程终端</footer></main>
+<section class="card wide"><h2>数据与设备管理</h2><div class="actions"><button id="pause" class="secondary">暂停远程查询</button><button id="clear" class="danger">清除云端快照与任务</button></div><p class="note muted">撤销后设备令牌失效。清云端数据保留设备绑定；设备仍开启同步时，之后会重新上传。</p></section></div><footer>版本 ${RELEASE_VERSION} · 模板 ${TEMPLATE_VERSION} · 北京时间 · 午夜 00:00 截止按前一天 24:00 提醒 · 远程助手不提供提交作业、发邮件或远程终端</footer></main>
 <script type="module">
 const createRefreshMonitor = ${createRefreshMonitor.toString()};
 const deviceStatusCards = ${deviceStatusCards.toString()};

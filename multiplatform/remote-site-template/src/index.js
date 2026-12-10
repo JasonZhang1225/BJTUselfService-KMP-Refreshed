@@ -2,7 +2,7 @@
 // 平台访问控制（owner-private、机器访问凭据 OAI-Sites-Authorization 等）在应用代码之前生效；
 // 这里只做应用层的设备令牌与拥有者鉴权，二者都不能替代平台门槛。见 README“待验证事实”。
 
-import { LIMITS, PROTOCOL_VERSION, ProtocolError, requireProtocol, TEMPLATE_VERSION } from "./protocol.js";
+import { LIMITS, PROTOCOL_VERSION, ProtocolError, requireProtocol, RELEASE_VERSION, TEMPLATE_VERSION } from "./protocol.js";
 import { RemoteService, digestEquals, sha256Hex } from "./core.js";
 import { buildDashboard } from "./dashboard.js";
 import { dashboardPage } from "./dashboard-page.js";
@@ -124,8 +124,8 @@ export async function handle(request, env, options = {}) {
       if (origin && origin !== url.origin) throw new ProtocolError(403, "origin_denied", "拒绝跨站请求");
     }
     if (path === "/api/v1/health" && method === "GET") {
-      return json(200, { ok: true, protocolVersion: PROTOCOL_VERSION, // 旧 App 的健康检查只接受数字版本；完整发布版本放独立字段，页面/MCP 仍使用完整版本。
-        templateVersion: TEMPLATE_VERSION.split(/[-+]/, 1)[0], releaseVersion: TEMPLATE_VERSION });
+      return json(200, { ok: true, protocolVersion: PROTOCOL_VERSION,
+        templateVersion: TEMPLATE_VERSION, releaseVersion: RELEASE_VERSION });
     }
     if (path === "/mcp" && method === "POST") {
       const { body } = await readBody(request, LIMITS.requestBytes);
@@ -159,6 +159,20 @@ export async function handle(request, env, options = {}) {
         if (method === "GET") return json(200, await service.listManualAssignments(device));
         const { body } = await readBody(request, LIMITS.requestBytes);
         return json(200, method === "PUT" ? await service.putManualAssignment(body, device) : await service.deleteManualAssignment(body, device));
+      }
+      if (path === "/api/v1/device/user-state" && ["GET", "PUT"].includes(method)) {
+        requireProtocol(Number(request.headers.get("x-bjtu-protocol")));
+        const binding = request.headers.get("x-bjtu-account-binding");
+        if (binding !== null && binding !== device.account_binding_id) {
+          throw new ProtocolError(403, "binding_mismatch", "设备绑定已变更，请重试");
+        }
+        const revision = request.headers.get("x-bjtu-scopes-revision");
+        if (revision !== null && revision !== String(device.scopes_revision)) {
+          throw new ProtocolError(403, "scope_denied", "设备授权已变更，请重试");
+        }
+        if (method === "GET") return json(200, await service.userState(device));
+        const { body } = await readBody(request, LIMITS.userStateBytes);
+        return json(200, await service.mergeUserState(body, device));
       }
       if (path === "/api/v1/device/snapshot" && method === "PUT") {
         const { body, size } = await readBody(request, LIMITS.snapshotBytes);
@@ -227,8 +241,21 @@ export async function handle(request, env, options = {}) {
           return json(200, method === "PUT" ? await service.putManualAssignment(body) : await service.deleteManualAssignment(body));
         }
       }
-      // 数据总览页面：只读快照，按范围分区并标注来源与更新时间（内容口径来自 agent-query.js）。
-      if (path === "/api/v1/owner/dashboard" && method === "GET") return json(200, buildDashboard(await service.latestSnapshot(), service.now()));
+      if (path === "/api/v1/owner/user-state") {
+        if (method === "GET") return json(200, await service.userState());
+        if (method === "PUT") {
+          const { body } = await readBody(request, LIMITS.userStateBytes);
+          return json(200, await service.mergeUserState(body));
+        }
+      }
+      // 数据总览页面：只读快照 + 独立手动作业与用户覆盖，按范围分区并标注来源与更新时间（内容口径来自 agent-query.js）。
+      if (path === "/api/v1/owner/dashboard" && method === "GET") {
+        const snapshot = await service.latestSnapshot();
+        const manual = await service.manualItemsIfReady();
+        const overrides = await service.assignmentOverrides();
+        const allowSnapshotOverrides = await service.allowSnapshotOverrides();
+        return json(200, buildDashboard({ ...snapshot, allowSnapshotOverrides }, service.now(), manual, overrides));
+      }
       if (path === "/api/v1/owner/tasks" && method === "POST") {
         const { body } = await readBody(request, LIMITS.requestBytes);
         return json(202, await service.createTask(body));

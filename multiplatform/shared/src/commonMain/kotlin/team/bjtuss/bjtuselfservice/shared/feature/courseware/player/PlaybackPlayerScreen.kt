@@ -30,7 +30,7 @@ fun PlaybackPlayerScreen(
     /** 用户在「更多」面板调整长按倍速后回调持久化。 */
     onBoostRateChange: (Float) -> Unit = {},
     /** 播放中确认过的位置（节次键由调用方绑定），用于跨次续播。 */
-    onConfirmedPosition: (Int) -> Unit = {},
+    onConfirmedPosition: (Int, Boolean) -> Unit = { _, _ -> },
     /** 全屏变化通知壳层：宽屏/桌面全屏时隐藏 App 侧栏，退出或离页时恢复。 */
     onFullscreenChange: (Boolean) -> Unit = {},
 ) {

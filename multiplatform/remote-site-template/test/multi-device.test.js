@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSite, pairDevice, snapshotFor } from "./helpers.js";
+import { createSite, fixture, pairDevice, snapshotFor } from "./helpers.js";
 
 const rpc = (site, name, args = {}) => site.call("POST", "/mcp", { owner: true, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } } })
   .then((r) => JSON.parse(r.body.result.content[0].text));
@@ -59,7 +59,7 @@ for (const platform of ['iOS', 'Android']) {
     assert.equal(info.siteUrl, 'https://site.example');
     assert.equal(info.platformAccess, site.env.SITE_DEVICE_ACCESS);
     const response = await site.call('POST', '/api/v1/device/pair', { body: {
-      protocolVersion: 1, pairingCode: info.pairingCode, deviceName: `fixture ${platform}`,
+      ...fixture("pair-request-v1.json"), pairingCode: info.pairingCode, deviceName: `fixture ${platform}`,
       deviceKind: 'mobile', accountBindingId: 'bind_fixturePhone01', scopes: ['schedule', 'assignments', 'exams'],
     } });
     assert.equal(response.status, 200);
@@ -99,4 +99,16 @@ test("status 在最近 20 条均为已撤销设备时仍纳入更早的活跃轮
   assert.equal(status.taskDeviceId, desktop.deviceId);
   assert.equal(status.taskPollingAvailable, true);
   assert.equal(status.snapshot?.sources?.homework?.fetchedAt, 1792540800);
+});
+
+test("Site account pin accepts the same account and rejects another without replacing existing devices", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const first = await pairDevice(site);
+  const second = await pairDevice(site, { deviceName: "Second device for the same school account" });
+  assert.ok(first.deviceToken && second.deviceToken);
+  const different = await pairDevice(site, { schoolAccountHash: "a".repeat(64) });
+  assert.equal(different.error.code, "school_account_mismatch");
+  assert.equal((await site.call("POST", "/api/v1/device/poll", { token: first.deviceToken })).status, 200);
+  const legacy = await pairDevice(site, { schoolAccountHash: undefined });
+  assert.equal(legacy.error.code, "account_hash_required");
 });

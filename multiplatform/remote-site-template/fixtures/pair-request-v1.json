@@ -3,5 +3,6 @@
   "pairingCode": "ABCD2345",
   "deviceName": "寝室 Windows（示例）",
   "accountBindingId": "bind_exampleAccount01",
+  "schoolAccountHash": "b2fe7dfed8439fb705ec20a1c8b027c2e25d369c666dfe75e684f0f5ba8ee233",
   "scopes": ["schedule", "exams", "assignments"]
 }

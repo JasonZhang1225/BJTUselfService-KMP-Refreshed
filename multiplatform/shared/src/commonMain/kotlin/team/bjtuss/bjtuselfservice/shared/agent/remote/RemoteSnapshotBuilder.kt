@@ -37,11 +37,13 @@ fun buildRemoteSnapshotContent(
     lastStates: Map<String, RemoteSourceState>,
     fetchedAt: (RefreshSource) -> Long?,
     now: Instant,
+    ignoredOverrideKeys: Set<String> = emptySet(),
 ): RemoteSnapshotContent {
     val sources = remoteSourceStates(scopes, lastStates, fetchedAt)
     val (from, to) = remoteScheduleWindow(now)
     // 手动作业走独立资源，旧模板也能接收这个 schema 2 快照与后续增量。
-    val dataset = buildAgentDataset(snapshot, remoteDatasetParts(scopes), from, to, now, includeManual = false)
+    val dataset = buildAgentDataset(snapshot, remoteDatasetParts(scopes), from, to, now,
+        includeManual = false, ignoredOverrideKeys = ignoredOverrideKeys)
     return RemoteSnapshotContent(sources, dataset.toJson())
 }
 

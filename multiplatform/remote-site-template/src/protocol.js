@@ -7,14 +7,19 @@ export const PROTOCOL_VERSION = 1;
 /** 2：data 为 Agent 数据集（与电脑端 CLI 同一结构，见 src/agent-query.js）。 */
 export const SNAPSHOT_SCHEMA_VERSION = 2;
 export const MANUAL_ASSIGNMENT_SCHEMA_VERSION = 2;
-export const TEMPLATE_VERSION = "2.0.4-Alpha";
+/** 轻量用户态资源（作业忽略/完成覆盖、回放续播）的 schema；与快照、手动作业各自独立。 */
+export const USER_STATE_SCHEMA_VERSION = 1;
+/** npm/plugin package release, kept aligned with the App's current development line. */
+export const RELEASE_VERSION = "2.0.4-Alpha";
+/** Monotonic Site-template fingerprint; distinguishes this template from earlier 2.0.4 builds. */
+export const TEMPLATE_VERSION = "2.0.4";
 
 /** 设备类型：desktop 常驻并领取即时任务；mobile 只在 App 刷新后上传快照。 */
 export const DEVICE_KINDS = Object.freeze(["desktop", "mobile"]);
 export const MAX_ACTIVE_DEVICES = 5;
 
 /** 允许上云的数据范围。grades、mail（收件箱摘要）默认不上传，由用户在电脑端单独开启。 */
-export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail"]);
+export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail", "playback"]);
 export const DEFAULT_SCOPES = Object.freeze(["schedule", "exams", "assignments"]);
 
 /** 与 RefreshSource.wire 一致的来源名。 */
@@ -39,6 +44,9 @@ export const LIMITS = Object.freeze({
   resultBytes: 256 * 1024,
   requestBytes: 16 * 1024,
   manualAssignmentRows: 2000, // Full-list protocol: includes tombstones, never silently truncates.
+  userStateBytes: 256 * 1024,
+  userAssignmentOverrideRows: 2000,
+  playbackProgressRows: 500,
   pairingTtlSeconds: 10 * 60,
   pairingMaxAttempts: 5,
   taskQueueTtlSeconds: 5 * 60,
@@ -86,10 +94,17 @@ export function requireProtocol(version) {
   }
 }
 
-const MANUAL_MAX_EPOCH = 253402214399;
+export const MANUAL_MAX_EPOCH = 253402214399;
+/** 轻量用户态使用毫秒时间戳做逐键 LWW（最新 updatedAt 胜出）。 */
+export const USER_STATE_MAX_EPOCH_MS = MANUAL_MAX_EPOCH * 1000;
+export const USER_ASSIGNMENT_STATES = Object.freeze(["ignored", "completed", "cleared"]);
+// 兼容旧客户端的 source:id，也接受 App 的 source:courseId:id(:p|w)，手动作业不进入该资源。
+const USER_ASSIGNMENT_KEY_PATTERN =
+  /^(?:(?:course_platform|phyvlab):(?:[0-9]{1,10}:)?[1-9][0-9]{0,8}|citel:(?:[0-9]{1,10}:)?[1-9][0-9]{0,8}(?::[pw])?)$/;
+const USER_LESSON_KEY_PATTERN = /^[A-Za-z0-9:_-]{3,128}$/;
 
 function requireOnlyKeys(body, keys) {
-  if (Object.keys(body).some(key => !keys.includes(key))) throw bad("bad_request", "手动作业请求含未知字段");
+  if (Object.keys(body).some(key => !keys.includes(key))) throw bad("bad_request", "请求含未知字段");
 }
 
 function validateManualEnvelope(body, keys) {
@@ -135,6 +150,65 @@ export function validateManualAssignmentDelete(body) {
   return { id, baseRevision, revision };
 }
 
+function validateUserStateEnvelope(body) {
+  requireObject(body, "body");
+  requireProtocol(body.protocolVersion);
+  if (body.schemaVersion !== USER_STATE_SCHEMA_VERSION) {
+    throw new ProtocolError(426, "user_state_schema_mismatch", "用户态同步格式不一致，请更新服务端");
+  }
+  requireOnlyKeys(body, ["protocolVersion", "schemaVersion", "assignmentOverrides", "playbackProgress"]);
+}
+
+function userStateList(value, field, max) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw bad("bad_request", `${field} 必须是数组`);
+  if (value.length > max) throw bad("bad_request", `${field} 条目过多`);
+  return value.map((entry, index) => {
+    requireObject(entry, `${field}[${index}]`);
+    return entry;
+  });
+}
+
+export function validateUserStatePut(body) {
+  validateUserStateEnvelope(body);
+  const overrides = userStateList(body.assignmentOverrides, "assignmentOverrides", LIMITS.userAssignmentOverrideRows).map((entry, index) => {
+    requireOnlyKeys(entry, ["assignmentKey", "state", "updatedAt"]);
+    if (typeof entry.assignmentKey !== "string" || !USER_ASSIGNMENT_KEY_PATTERN.test(entry.assignmentKey)) {
+      throw bad("bad_request", `assignmentOverrides[${index}].assignmentKey 无效`);
+    }
+    if (!USER_ASSIGNMENT_STATES.includes(entry.state)) throw bad("bad_request", `assignmentOverrides[${index}].state 无效`);
+    return {
+      assignmentKey: entry.assignmentKey,
+      state: entry.state,
+      updatedAt: requireInt(entry.updatedAt, `assignmentOverrides[${index}].updatedAt`, 1, USER_STATE_MAX_EPOCH_MS),
+    };
+  });
+  const progress = userStateList(body.playbackProgress, "playbackProgress", LIMITS.playbackProgressRows).map((entry, index) => {
+    requireOnlyKeys(entry, ["lessonKey", "positionMs", "durationMs", "updatedAt"]);
+    if (typeof entry.lessonKey !== "string" || !USER_LESSON_KEY_PATTERN.test(entry.lessonKey)) {
+      throw bad("bad_request", `playbackProgress[${index}].lessonKey 无效`);
+    }
+    const durationMs = entry.durationMs === undefined || entry.durationMs === null
+      ? null : requireInt(entry.durationMs, `playbackProgress[${index}].durationMs`, 0, 2147483647);
+    return {
+      lessonKey: entry.lessonKey,
+      positionMs: requireInt(entry.positionMs, `playbackProgress[${index}].positionMs`, 0, 2147483647),
+      durationMs,
+      updatedAt: requireInt(entry.updatedAt, `playbackProgress[${index}].updatedAt`, 1, USER_STATE_MAX_EPOCH_MS),
+    };
+  });
+  const unique = (items, key, field) => {
+    const keys = new Set();
+    for (const item of items) {
+      if (keys.has(item[key])) throw bad("bad_request", `${field} 含重复键`);
+      keys.add(item[key]);
+    }
+  };
+  unique(overrides, "assignmentKey", "assignmentOverrides");
+  unique(progress, "lessonKey", "playbackProgress");
+  return { assignmentOverrides: overrides, playbackProgress: progress };
+}
+
 export function validateScopes(scopes) {
   if (!Array.isArray(scopes) || scopes.length > SCOPES.length) throw bad("bad_request", "scopes 无效");
   const unique = [...new Set(scopes)];
@@ -147,7 +221,11 @@ export function validatePairRequest(body) {
   requireProtocol(body.protocolVersion);
   if (typeof body.pairingCode !== "string" || !/^[A-Z2-9]{8}$/.test(body.pairingCode)) throw bad("bad_request", "配对码格式无效");
   if (typeof body.deviceName !== "string" || !NAME_PATTERN.test(body.deviceName)) throw bad("bad_request", "deviceName 无效");
+  if (typeof body.schoolAccountHash !== "string" || !/^[a-f0-9]{64}$/.test(body.schoolAccountHash)) {
+    throw bad("account_hash_required", "请使用新版交大自由行，登录学校账号后重新配对");
+  }
   return {
+    schoolAccountHash: body.schoolAccountHash,
     pairingCode: body.pairingCode,
     deviceName: body.deviceName,
     accountBindingId: requireId(body.accountBindingId, "accountBindingId"),
@@ -175,6 +253,26 @@ export function validateSnapshot(body, device) {
   const data = requireObject(body.data, "data");
   for (const key of Object.keys(data)) {
     if (!scopes.includes(key)) throw bad("scope_violation", `data.${key} 不在已授权范围内`);
+  }
+  const assignments = data.assignments;
+  if (assignments != null) {
+    requireObject(assignments, "data.assignments");
+    if (!Array.isArray(assignments.items) || assignments.items.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+      throw bad("bad_request", "data.assignments.items 必须是对象数组");
+    }
+    if (assignments.sources !== undefined && assignments.sources !== null && !Array.isArray(assignments.sources)) {
+      throw bad("bad_request", "data.assignments.sources 必须是数组");
+    }
+    const seen = new Set();
+    for (const info of assignments.sources ?? []) {
+      requireObject(info, "data.assignments.sources[]");
+      if (info.source === "manual") throw bad("manual_resource_required", "手动作业不属于快照，请使用独立资源");
+      if (!["course_platform", "phyvlab", "citel"].includes(info.source) ||
+          typeof info.enabled !== "boolean" || typeof info.label !== "string" || seen.has(info.source)) {
+        throw bad("bad_request", "data.assignments.sources 包含无效或重复的来源");
+      }
+      seen.add(info.source);
+    }
   }
   const manualEntry = (item) => item?.source === "manual" || (typeof item?.id === "string" && item.id.startsWith("manual:"));
   if ([data.assignments?.items, data.assignments?.sources].some(rows => Array.isArray(rows) && rows.some(manualEntry))) {

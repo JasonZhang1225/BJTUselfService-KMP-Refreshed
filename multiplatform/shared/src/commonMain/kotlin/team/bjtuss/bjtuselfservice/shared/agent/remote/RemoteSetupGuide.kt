@@ -12,15 +12,24 @@ const val REMOTE_TEMPLATE_URL = "https://github.com/JasonZhang1225/BJTUselfServi
 val REMOTE_SETUP_PROMPT = """
 请用 Sites 和 Plugin Creator，按以下模板为我创建或增量更新一份独立的私人 Site 与查询插件：
 $REMOTE_TEMPLATE_URL
-先读取模板内 SETUP.md（含「已有 Site 的增量更新」说明），再按其中步骤完成；查询约定也在模板内 agent-query-contract.md。
+先读模板内 PROMPT.md 与 SETUP.md；查询约定在 agent-query-contract.md。发布版本 $REMOTE_TEMPLATE_RELEASE，模板指纹 2.0.4。
 
-请直接完成准备、构建、发布和插件配置，最后统一交付一次，搭建或升级中途不要让我反复登录、取码或配对：
-1. 使用模板 $REMOTE_TEMPLATE_RELEASE 的服务代码、DB 绑定与增量迁移（migrations/ 与 drizzle/），不重写查询和日期换算。Site 只允许我访问，不保存学校密码。
-2. 我没有提供旧 Site 时新建一份；若明确提供已有 Site，则保留其身份（project_id、已有拥有者）、已有数据、设备绑定与 canonical 插件，按 SETUP.md 增量更新代码、先查 schema_migration 再只按顺序补跑尚未执行的增量迁移（如从 2.0.0-KMP 升至 $REMOTE_TEMPLATE_RELEASE 依次补跑 0004_device_polling.sql、0005_manual_assignments.sql 与 0006_manual_assignment_completion.sql；从 1.8.6-KMP 升级还需先补跑 0003_attachments.sql）并更新同插件，不重建或清空库表（已配对设备继续有效，无需重配）。创建、发布响应不明确时先核实原操作，不重复创建。
-3. 发布前确认 owner-private，按 SETUP.md 配置首次可信用户身份固定和本站设备访问机密（已有 Site 升级时保留已有有效配置，不无故轮换机密）。使用插件工具完成配置，不要求我提前登录 Site 取用户 ID，也不操作我的本机系统存储。
-4. 复用 Sites 自动生成的 canonical 私人插件，通过 Plugin Creator 保留 App 绑定并附加或更新模板查询 Skill。核对模板的 13 个工具；需要安装时只在最终交付时展示一次安装/连接入口，不另建插件，不执行额外 MCP 登录。
-5. 开发侧完成可自动执行的检查（包括健康检查版本、工具列表）。会话尚未加载工具或设备尚未配对时，明确区分状态，不要求我重建、重装或反复授权。
+先做 Step 0 环境判定：
+- 已有 Site、链接、project_id，或账号下存在名字/模板相似的私人 Site → 原地升级，绝不新建第二份 Site 或插件。
+- 只有确认账号下没有匹配项且我明确要新建，才做全新安装。
 
-最终只给我 Site 链接、同一私人插件的安装/连接入口和这套操作说明：打开 Site 并登录 → 点击“生成配对信息” → 在新版交大自由行 App 的“Agent 和 ChatGPT 插件”中只粘贴完整配对长码（已含地址，无需另填） → 选择上云范围并确认配对（若为旧 Site 增量更新，原有已配对设备保持有效，无需重配）。
-不要替我生成、领取或在聊天展示配对码、配对信息和访问凭据；我登录 Site 后自行生成。只在手机 ChatGPT 查询电脑已有数据时，无需再配对手机 App。若有真实平台阻塞，报告具体失败步骤和原因，不让我用重复登录试错。
+原地升级红线：
+1. 保留原 project_id、D1 数据、设备绑定、OWNER_USER_ID / OWNER_PRIVATE_BOOTSTRAP / SITE_DEVICE_ACCESS 等机密；禁止重置或清空 D1，禁止轮换已有密钥/Token。
+2. 只替换模板源码与文档文件；plugin/plugin.json 只是本地开发清单，严禁整文件覆盖线上 canonical 插件。保留原 plugin_id、App 绑定、名称和图标，只更新插件版本与 SKILL.md。
+3. 先查 template_meta 的 schema_migration：低于 0006 按顺序补跑（含 0006_manual_assignment_completion.sql）；低于 0007 再执行 0007_user_sync_state.sql。已执行的迁移绝不重跑。本轮用户态同步需要 0007。
+4. Sites 保存/发布会校验 commit_sha 等于绑定源分支当前远端 HEAD；未提交或未推送的改动不能发布。若目标提交尚未推送且我未授权提交/推送，停在发布前说明阻塞。
+
+全新安装：按 SETUP.md 分支 B 建 Site、设置首次可信用户身份与本站设备访问机密、构建发布，并复用该 Site 的 canonical 私人插件。
+
+发布后核对：
+- GET /api/v1/health（完整路径，缺少 /api/v1 前缀会返回 404）返回 releaseVersion="$REMOTE_TEMPLATE_RELEASE"、templateVersion="2.0.4"。
+- MCP get_status.version.templateVersion="2.0.4"，且 /mcp 提供 18 个工具。
+- Dashboard 页脚显示发布版本与模板指纹。
+
+最终只给我 Site 链接、同一个私人插件的安装/连接入口和操作说明：打开 Site 登录 → 点击“生成配对信息” → 在新版交大自由行 App 的“Agent 和 ChatGPT 插件”中粘贴完整配对长码 → 选择上云范围并确认。不要替我生成、领取或在聊天展示配对码或访问凭据。学校数据严格只读；只有手动作业和本机用户态（忽略/回放进度）可同步。
 """.trimIndent()

@@ -51,7 +51,7 @@ actual fun PlaybackVideoSurface(controller: PlaybackPlayerController, modifier: 
 actual fun rememberPlaybackEngine(
     streams: List<PlaybackStream>,
     resumeMillis: Int,
-    onConfirmedPosition: (Int) -> Unit,
+    onConfirmedPosition: (Int, Boolean) -> Unit,
 ): PlaybackEngine? {
     val safeStreams = remember(streams) {
         streams.filter { isSchoolPlaybackStreamUrl(it.hlsUrl) }.take(2)
@@ -59,7 +59,7 @@ actual fun rememberPlaybackEngine(
     if (safeStreams.isEmpty()) return null
     val currentOnConfirmedPosition = rememberUpdatedState(onConfirmedPosition)
     val engine = remember(safeStreams) {
-        IosPlaybackEngine(safeStreams, resumeMillis) { position -> currentOnConfirmedPosition.value(position) }
+        IosPlaybackEngine(safeStreams, resumeMillis) { position, final -> currentOnConfirmedPosition.value(position, final) }
     }
     LaunchedEffect(engine) { engine.start() }
     DisposableEffect(engine) {

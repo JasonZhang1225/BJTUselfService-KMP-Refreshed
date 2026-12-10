@@ -13,6 +13,7 @@ import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.data.homework.HomeworkDetailResult
 import team.bjtuss.bjtuselfservice.shared.data.homework.HomeworkOperationResult
 import team.bjtuss.bjtuselfservice.shared.data.homework.HomeworkRepository
+import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabAssignmentDetailResult
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabAttachmentResult
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSyncFailure
@@ -170,9 +171,9 @@ class AgentAssignmentDetailService(
         val (source, number) = splitId(id)
         return when (source) {
             "course_platform" -> {
-                val item = homework.load().homework.firstOrNull { it.id == number } ?: missing()
+                val item = coursePlatformMatches(homework.load().homework, number).uniqueDetailMatch()
                 val detail = (homework.loadDetail(item) as? HomeworkDetailResult.Success)?.detail ?: network("读取作业详情")
-                val attachment = detail.attachments.firstOrNull { it.id.toString() == attachmentId } ?: missing()
+                val attachment = detail.attachments.filter { it.id.toString() == attachmentId }.uniqueDetailMatch()
                 when (val result = homework.downloadTeacherAttachment(item.upId, attachment)) {
                     is HomeworkOperationResult.Success -> result.value
                     is HomeworkOperationResult.Failure -> network("下载附件")
@@ -181,7 +182,7 @@ class AgentAssignmentDetailService(
             "phyvlab" -> {
                 val download = backends.phyVlabDownload ?: throw AgentDetailException("not_enabled", "物理在线未启用。")
                 val detail = phyVlabDetail(number)
-                val attachment = detail.attachments.firstOrNull { agentStableId(it.url) == attachmentId } ?: missing()
+                val attachment = detail.attachments.filter { agentStableId(it.url) == attachmentId }.uniqueDetailMatch()
                 when (val result = download(attachment)) {
                     is PhyVlabAttachmentResult.Success -> result.file
                     is PhyVlabAttachmentResult.Failure -> phyVlabFailure(result.reason, "下载附件")
@@ -200,11 +201,16 @@ class AgentAssignmentDetailService(
         })))
     }
 
+    private fun <T> List<T>.uniqueDetailMatch(): T {
+        if (size > 1) throw AgentDetailException("ambiguous_assignment", "这个标识对应多个条目，无法确定要读取的作业或附件。")
+        return singleOrNull() ?: missing()
+    }
+
     private suspend fun fetch(id: String, live: Boolean): AgentAssignmentDetail {
         val (source, number) = splitId(id)
         return when (source) {
             "course_platform" -> {
-                val item = homework.load().homework.firstOrNull { it.id == number } ?: missing()
+                val item = coursePlatformMatches(homework.load().homework, number).uniqueDetailMatch()
                 val detail = (homework.loadDetail(item) as? HomeworkDetailResult.Success)?.detail ?: network("读取作业详情")
                 AgentAssignmentDetail(id, text(detail.content),
                     detail.attachments.map { AgentAttachmentInfo(it.id.toString(), it.fileName, it.sizeBytes.takeIf { size -> size > 0 }) },
@@ -229,7 +235,7 @@ class AgentAssignmentDetailService(
 
     private suspend fun phyVlabDetail(activityId: Int) = run {
         val load = backends.phyVlabDetail ?: throw AgentDetailException("not_enabled", "物理在线未启用。")
-        val activity = backends.phyVlabActivities().firstOrNull { it.id == activityId } ?: missing()
+        val activity = backends.phyVlabActivities().filter { it.id == activityId }.uniqueDetailMatch()
         when (val result = load(activity)) {
             is PhyVlabAssignmentDetailResult.Success -> result.detail
             is PhyVlabAssignmentDetailResult.Failure -> phyVlabFailure(result.reason, "读取作业详情")
@@ -264,3 +270,7 @@ class AgentAssignmentDetailService(
     private fun missing(): Nothing = throw AgentDetailException("not_found", "作业列表里没有这项作业或附件。")
     private fun network(action: String): Nothing = throw AgentDetailException("network", "${action}失败，请检查网络或登录后重试。")
 }
+
+/** 列表和新命令使用学校 upId；只有没有 upId 命中时才兼容旧的本地 id。 */
+internal fun coursePlatformMatches(items: List<Homework>, id: Int): List<Homework> =
+    items.filter { it.upId == id }.ifEmpty { items.filter { it.id == id } }
