@@ -3,6 +3,7 @@
 > ## 顶部摘要（2026-12-10）
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
+> - `feat/2.0.4-dev` 纳入 macOS 四个一级页右侧空白修复，四端包由开发分支的 `KMP package` 手动构建，仍待合入 `main`。
 > - 审计修复分支 `feat/remote-site-template-refresh` 已合入 `feat/2.0.4-dev`，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认；私人 Site 已于 2026-12-10 原地升级（Site 版本 11，源码 `56f7fb21`，最终树等价 `668e086f`），仍待随开发分支合入 `main`。
 > - 12 月 10 日 `t3/macos-topbar-align-zoom`（macOS 宽屏顶栏贴合与双击缩放）与 `t3/unify-home-morphing-flower-quotes`（首页空闲态小花与趣味文案）已合入 `feat/2.0.4-dev`。合入后本地三端编译、Android Debug 打包通过，桌面测试仅余既有 7 项 Windows 环境/矮窗失败；[KMP package #48502742191](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48502742191) 四端打包全部成功。三个合入分支的工作树、本地分支与远端分支引用已删除。
 > - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。保留 iOS 回放分支作为后续实机迭代工作树。
@@ -26,6 +27,8 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **macOS 宽屏主区空白修复（已纳入 `feat/2.0.4-dev`）**。安装版和本地旧版包均复现四个一级页白屏，辅助功能仍能读到页面标题，启动及切页日志无渲染异常。`57fd0fc2` 的 `ShellLayout.kt` 中，侧栏拖动热区参与父容器宽度测量，`fillMaxWidth()` 吞掉窗口整行，右侧 `NavDisplay` 宽度为 0。改用 `matchParentSize()` 并把手势限定在侧栏顶部，保留 6.dp + 52.dp 的主区顶栏。新增宽屏壳层回归，旧代码标题边界为 `0 × 0`，修复后定向 19 项全通过。重签副本停在 Keychain 读取，使用同一原生窗口和内存测试数据完成 Mac 验收：首页、作业、课表、应用均绘制，侧栏收起和窄窗切换正常。主区和侧栏顶部空白均可双击放大/还原，作业搜索按钮双击不触发缩放。`:shared:desktopTest` 共 2,004 项，1 跳过、1 项既有 `IndependentAssignmentScrollToTopTest` 失败。macOS `createDistributable`、Windows Kotlin 编译、Android Debug（调试签名）和 iOS 两个 arm64 目标编译通过。日志见 `.artifacts/macos-main-pane/`。
 
 - **Sites / App 全链路审计修复（已合入 `feat/2.0.4-dev`，私人 Site 已应用）**。Sites 修复 0007 分段与版本门控、Dashboard 编辑 CAS 与双击、空作业区和折叠保留、MCP 查询与校验、来源合并、用户态写入授权及覆盖裁剪。App 修复 upId 匹配、同步串行与防抖、迟到回执、用户态协议降级、本地回放进度持久化及专用授权。Site 在新版 App 首次配对时固定账号摘要，原有设备继续使用现有令牌。私人 Site 已于 2026-12-10 升级到该分支，仍待随开发分支合入 `main`；线上插件版本未动。
 - **macOS 宽屏顶栏贴合与双击缩放（已合入 `feat/2.0.4-dev`）**：侧栏保留 32.dp 红绿灯避让，主内容顶栏改为 6.dp 呼吸边距 + 52.dp 内容行；macOS 宿主注入拖动/双击，双击只在浮动与 `MAXIMIZED_BOTH` 间切换（不进全屏），顶栏空白、侧栏顶部与宽屏登录页均支持，按钮点击不误触发。验证：Windows 定向/渲染回归与三端编译通过；Mac 定向测试、`:desktopApp:createDistributable` 与最小窗口 smoke（双击缩放/还原、`fullscreen=false`、拖动回调）通过。未验证：真实连续鼠标拖动手感与整壳红绿灯对齐需实机目视。日志 `.artifacts/macos-topbar-zoom/`。

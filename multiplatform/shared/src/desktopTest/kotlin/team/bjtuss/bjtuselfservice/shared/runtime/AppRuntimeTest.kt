@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.runtime
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -77,6 +78,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import team.bjtuss.bjtuselfservice.shared.feature.shell.rememberShellData
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AuthenticatedAppShell
+import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.SidebarExpandedWidth
 import team.bjtuss.bjtuselfservice.shared.feature.shell.ShellData
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -1208,6 +1212,38 @@ class AppRuntimeTest {
                 } finally {
                     scene.close()
                 }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun macSidebarDragBandLeavesRoomForTheMainPage() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val session = bind("fixture-a", entryLoggingIn = true).presentation
+            val platform = PlatformInfo(PlatformFamily.MacOS, "Fixture")
+            val chrome = DesktopWindowChromeState().apply { nativeTitleBarActive = true }
+            val scene = ImageComposeScene(1080, 720, coroutineContext = Dispatchers.Unconfined) {
+                PlatformAppTheme(false, false) {
+                    CompositionLocalProvider(LocalDesktopWindowChromeState provides chrome) {
+                        AuthenticatedAppShell(session, platform, WindowClass.Expanded)
+                    }
+                }
+            }
+            fun homeLabels(node: SemanticsNode): List<SemanticsNode> {
+                val matches = node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "首页" } == true
+                return listOfNotNull(node.takeIf { matches }) + node.children.flatMap(::homeLabels)
+            }
+            try {
+                repeat(4) { scene.render(System.nanoTime()).close() }
+                val labels = scene.semanticsOwners.flatMap { homeLabels(it.unmergedRootSemanticsNode) }
+                assertTrue(labels.any { node ->
+                    val bounds = node.boundsInRoot
+                    bounds.left >= SidebarExpandedWidth.value && bounds.width > 0f &&
+                        bounds.top < 30f && bounds.height > 0f
+                }, "右侧顶栏标题应有可见尺寸，实际首页节点：${labels.map { it.boundsInRoot }}")
+            } finally {
+                scene.close()
             }
         }
     }

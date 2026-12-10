@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -172,8 +173,9 @@ internal fun ShellLayout(ui: ShellUi) {
                             if (desktopChrome.nativeTitleBarActive && sidebarTopInset > 0.dp) {
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .fillMaxWidth()
+                                        // 先由侧栏决定 Box 尺寸，再把手势限制在顶部空带内。
+                                        .matchParentSize()
+                                        .wrapContentHeight(Alignment.Top)
                                         .height(sidebarTopInset)
                                         // 侧栏自身 zIndex=1；拖拽层必须在它之上才能收到按下事件。
                                         .zIndex(2f)
