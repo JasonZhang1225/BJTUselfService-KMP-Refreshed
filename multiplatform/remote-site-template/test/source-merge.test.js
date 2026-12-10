@@ -99,3 +99,27 @@ test("多设备快照按来源合并：手机只刷新作业不会顶掉电脑�
   const titles = calendar.days.flatMap((day) => day.items.map((item) => item.title));
   assert.ok(titles.includes("桌面课程") && titles.includes("手机实验"));
 });
+
+test("missing source metadata cannot replace explicitly enabled data and malformed metadata is rejected", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const desktop = await pairDevice(site, { deviceName: "Known source" });
+  const phone = await pairDevice(site, { deviceName: "Legacy source" });
+  const fresh = snapshotFor(desktop);
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: desktop.deviceToken, body: fresh })).status, 200);
+  const olderFormat = snapshotFor(phone, { generatedAt: fresh.generatedAt + 100, sequence: fresh.sequence + 1 });
+  olderFormat.sources.citel.fetchedAt = fresh.sources.citel.fetchedAt + 100;
+  delete olderFormat.data.assignments.sources;
+  olderFormat.data.assignments.items = [];
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: phone.deviceToken, body: olderFormat })).status, 200);
+  const latest = await site.call("GET", "/api/v1/owner/snapshot", { owner: true });
+  assert.ok(latest.body.snapshot.data.assignments.items.some(item => item.source === "citel"));
+  assert.equal(latest.body.snapshot.sourceOrigins.find(origin => origin.scope === "assignments" && origin.source === "citel").deviceName, "Known source");
+
+  const malformed = snapshotFor(phone, { sequence: olderFormat.sequence + 1, snapshotId: "snap_invalid_sources" });
+  for (const sources of [{ citel: true }, [null], [{ source: "citel", label: "CITEL", enabled: "true" }]]) {
+    malformed.data.assignments.sources = sources;
+    const result = await site.call("PUT", "/api/v1/device/snapshot", { token: phone.deviceToken, body: malformed });
+    assert.equal(result.status, 400);
+  }
+  assert.equal((await site.call("GET", "/api/v1/owner/dashboard", { owner: true })).status, 200);
+});

@@ -847,25 +847,21 @@ internal fun ShellDestination(
                 DisposableEffect(playbackModel) {
                     onDispose {
                         playbackModel.stopPlayer()
-                        remoteAgent?.requestPlaybackSync(force = true)
                     }
                 }
                 PlaybackPlayerScreen(
                     request = request,
                     onBack = {
                         playbackModel.stopPlayer()
-                        remoteAgent?.requestPlaybackSync(force = true)
                         popBackStack()
                     },
                     modifier = modifier.fillMaxSize(),
                     initialBoostRate = playbackModel.loadBoostRate(),
                     onBoostRateChange = playbackModel::saveBoostRate,
-                    onConfirmedPosition = { millis ->
-                        playbackModel.savePosition(request.lessonKey, millis)
-                        // 播放中最多每 60 秒上传一次；暂停/离开页面再强制同步。
-                        remoteAgent?.requestPlaybackSync(false)
+                    onConfirmedPosition = { millis, final ->
+                        playbackModel.savePosition(request.lessonKey, millis, force = final)
+                        remoteAgent?.requestPlaybackSync(force = final)
                     },
-                    onPause = { remoteAgent?.requestPlaybackSync(force = true) },
                     onFullscreenChange = { fullscreen -> ui.view.playbackFullscreen.value = fullscreen },
                 )
             }

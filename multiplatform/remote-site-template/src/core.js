@@ -240,14 +240,20 @@ export class RemoteService {
     const deviceId = `dev_${randomId(12)}`;
     const deviceToken = `bjtud_${randomId(32)}`;
     const sameDevice = "SELECT device_id FROM devices WHERE revoked_at IS NULL AND device_name = ? AND device_kind = ?";
-    await this.db.batch([
-      this.q(`UPDATE tasks SET status = 'revoked', completed_at = ? WHERE status IN ('queued', 'running') AND device_id IN (${sameDevice})`,
-        now, input.deviceName, input.deviceKind),
-      this.q(`UPDATE devices SET revoked_at = ? WHERE device_id IN (${sameDevice})`, now, input.deviceName, input.deviceKind),
+    const accountMatches = "EXISTS (SELECT 1 FROM template_meta WHERE key = 'school_account_hash' AND value = ?)";
+    const [, , , inserted] = await this.db.batch([
+      this.q("INSERT INTO template_meta (key, value) VALUES ('school_account_hash', ?) ON CONFLICT(key) DO NOTHING", input.schoolAccountHash),
+      this.q(`UPDATE tasks SET status = 'revoked', completed_at = ? WHERE status IN ('queued', 'running') AND device_id IN (${sameDevice}) AND ${accountMatches}`,
+        now, input.deviceName, input.deviceKind, input.schoolAccountHash),
+      this.q(`UPDATE devices SET revoked_at = ? WHERE device_id IN (${sameDevice}) AND ${accountMatches}`,
+        now, input.deviceName, input.deviceKind, input.schoolAccountHash),
       this.q(`INSERT INTO devices (device_id, token_hash, device_name, account_binding_id, protocol_version, created_at, last_seen_at, scopes_json, scopes_revision, device_kind)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-        deviceId, await sha256Hex(deviceToken), input.deviceName, input.accountBindingId, PROTOCOL_VERSION, now, now, JSON.stringify(input.scopes), input.deviceKind),
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ? WHERE ${accountMatches}`,
+        deviceId, await sha256Hex(deviceToken), input.deviceName, input.accountBindingId, PROTOCOL_VERSION, now, now, JSON.stringify(input.scopes), input.deviceKind, input.schoolAccountHash),
     ]);
+    if (!inserted.meta.changes) {
+      throw new ProtocolError(409, "school_account_mismatch", "此 Site 已绑定另一学校账号，请切换到原账号或使用另一个 Site");
+    }
     const overflow = (await this.activeDevices()).slice(MAX_ACTIVE_DEVICES);
     for (const old of overflow) await this.revokeDevice(old.device_id);
     return { protocolVersion: PROTOCOL_VERSION, deviceId, deviceToken, accountBindingId: input.accountBindingId, scopes: input.scopes, scopesRevision: 1, templateVersion: TEMPLATE_VERSION, deviceKind: input.deviceKind };
@@ -431,23 +437,29 @@ export class RemoteService {
     return results ?? [];
   }
 
-  /** 设备只能读取自己的作业覆盖；没有 assignments 范围时仍可同步回放进度。 */
+  async currentUserStateScopes(device) {
+    if (!device) return SCOPES;
+    const row = await this.q("SELECT scopes_json, scopes_revision FROM devices WHERE device_id = ? AND account_binding_id = ? AND revoked_at IS NULL",
+      device.device_id, device.account_binding_id).first();
+    if (!row) throw new ProtocolError(401, "unauthorized", "设备令牌无效或已撤销，请重新配对");
+    if (row.scopes_revision !== device.scopes_revision) throw new ProtocolError(409, "scopes_changed", "数据范围已变化，请重新同步");
+    return parseJson(row.scopes_json, []);
+  }
+
   async userState(device = null) {
     await this.userSyncReady();
-    const allowed = !device || parseJson(device.scopes_json, []).includes("assignments");
-    return {
-      protocolVersion: PROTOCOL_VERSION,
-      schemaVersion: USER_STATE_SCHEMA_VERSION,
-      assignmentOverrides: allowed
-        ? (await this.assignmentOverrideRows()).map((row) => ({
-          assignmentKey: row.assignment_key, state: row.state, updatedAt: row.updated_at,
-        }))
-        : [],
-      playbackProgress: (await this.playbackProgressRows()).map((row) => ({
+    const scopes = await this.currentUserStateScopes(device);
+    const assignmentOverrides = scopes.includes("assignments")
+      ? (await this.assignmentOverrideRows()).map((row) => ({
+        assignmentKey: row.assignment_key, state: row.state, updatedAt: row.updated_at,
+      })) : [];
+    const playbackProgress = scopes.includes("playback")
+      ? (await this.playbackProgressRows()).map((row) => ({
         lessonKey: row.lesson_key, positionMs: row.position_ms,
         durationMs: row.duration_ms ?? null, updatedAt: row.updated_at,
-      })),
-    };
+      })) : [];
+    if (device) await this.currentUserStateScopes(device);
+    return { protocolVersion: PROTOCOL_VERSION, schemaVersion: USER_STATE_SCHEMA_VERSION, assignmentOverrides, playbackProgress };
   }
 
   /** 全部覆盖（含 cleared 墓碑）；查询用它压掉旧快照里已清除的 ignored 标记。 */
@@ -458,56 +470,97 @@ export class RemoteService {
     }));
   }
 
-  /** 只返回仍然有效的覆盖（ignored/completed），用于计数。 */
-  async activeAssignmentOverrides() {
-    return (await this.assignmentOverrides()).filter((entry) => entry.state !== "cleared");
+  async allowSnapshotOverrides() {
+    // Once history has been pruned, a cached ignored flag cannot distinguish a retired clear from an active override.
+    return !await this.q("SELECT 1 FROM template_meta WHERE key = 'assignment_tombstones_pruned'").first();
   }
 
   async mergeUserState(body, device = null) {
     const input = validateUserStatePut(body);
-    if (device && input.assignmentOverrides.length && !parseJson(device.scopes_json, []).includes("assignments")) {
-      throw new ProtocolError(403, "scope_denied", "设备未获得作业范围授权");
-    }
     await this.userSyncReady();
-    const chunks = (items, size) => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
-    for (const group of chunks(input.assignmentOverrides, 50)) {
-      await this.db.batch(group.map((entry) => this.q(`INSERT INTO user_assignment_overrides (assignment_key, state, updated_at)
-          VALUES (?, ?, ?)
-          ON CONFLICT(assignment_key) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
-          WHERE excluded.updated_at > user_assignment_overrides.updated_at
-             OR (excluded.updated_at = user_assignment_overrides.updated_at
-                 AND excluded.state > user_assignment_overrides.state)`,
-      entry.assignmentKey, entry.state, entry.updatedAt)));
+    const scopes = await this.currentUserStateScopes(device);
+    const required = [];
+    if (input.assignmentOverrides.length) required.push("assignments");
+    if (input.playbackProgress.length) required.push("playback");
+    if (required.some((scope) => !scopes.includes(scope))) {
+      throw new ProtocolError(403, "scope_denied", "设备未获得作业或回放范围授权");
     }
-    for (const group of chunks(input.playbackProgress, 50)) {
-      await this.db.batch(group.map((entry) => this.q(`INSERT INTO playback_progress (lesson_key, position_ms, duration_ms, updated_at)
-          VALUES (?, ?, ?, ?)
+    // D1 batch 是事务。每条写入都以同一组实时授权为条件，避免请求校验后设备被撤销或退权。
+    const guard = device ? `EXISTS (SELECT 1 FROM devices d WHERE d.device_id = ? AND d.account_binding_id = ?
+      AND d.scopes_revision = ? AND d.revoked_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) wanted WHERE wanted.value NOT IN (SELECT value FROM json_each(d.scopes_json))))` : "1";
+    const guardArgs = device ? [...manualDeviceArgs(device), JSON.stringify(required)] : [];
+    const statements = [];
+    if (input.assignmentOverrides.length) {
+      // App 使用同一优先级：cleared > ignored > completed。
+      const rank = (column) => `CASE ${column} WHEN 'cleared' THEN 2 WHEN 'ignored' THEN 1 ELSE 0 END`;
+      // Clears free capacity before admitting new active keys. Existing active keys can always be updated.
+      const cleared = input.assignmentOverrides.filter((entry) => entry.state === "cleared");
+      const active = input.assignmentOverrides.filter((entry) => entry.state !== "cleared")
+        .sort((a, b) => b.updatedAt - a.updatedAt || (a.assignmentKey < b.assignmentKey ? 1 : -1));
+      for (const [entries, isClear] of [[cleared, true], [active, false]]) {
+        for (let offset = 0; offset < entries.length; offset += 200) {
+          const capacity = isClear ? "1" : `already_active OR SUM(1 - already_active) OVER (
+            ORDER BY updated_at DESC, assignment_key DESC ROWS UNBOUNDED PRECEDING) <=
+            MAX(0, ? - (SELECT COUNT(*) FROM user_assignment_overrides WHERE state <> 'cleared'))`;
+          statements.push(this.q(`WITH incoming AS (
+              SELECT json_extract(value, '$.assignmentKey') AS assignment_key,
+                json_extract(value, '$.state') AS state, json_extract(value, '$.updatedAt') AS updated_at,
+                EXISTS (SELECT 1 FROM user_assignment_overrides old
+                  WHERE old.assignment_key = json_extract(value, '$.assignmentKey') AND old.state <> 'cleared') AS already_active
+              FROM json_each(?)
+            ), ranked AS (
+              SELECT *, (${capacity}) AS fits FROM incoming
+            )
+            INSERT INTO user_assignment_overrides (assignment_key, state, updated_at)
+            SELECT assignment_key, state, updated_at FROM ranked WHERE fits AND ${guard}
+            ON CONFLICT(assignment_key) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+            WHERE excluded.updated_at > user_assignment_overrides.updated_at
+               OR (excluded.updated_at = user_assignment_overrides.updated_at
+                   AND ${rank("excluded.state")} > ${rank("user_assignment_overrides.state")})`,
+            JSON.stringify(entries.slice(offset, offset + 200)),
+            ...(isClear ? [] : [LIMITS.userAssignmentOverrideRows]), ...guardArgs));
+        }
+      }
+      statements.push(this.q(`INSERT INTO template_meta (key, value)
+        SELECT 'assignment_tombstones_pruned', '1' WHERE ${guard}
+          AND (SELECT COUNT(*) FROM user_assignment_overrides) > ?
+          AND EXISTS (SELECT 1 FROM user_assignment_overrides WHERE state = 'cleared')
+        ON CONFLICT(key) DO NOTHING`, ...guardArgs, LIMITS.userAssignmentOverrideRows));
+      statements.push(this.q(`DELETE FROM user_assignment_overrides WHERE state = 'cleared' AND ${guard}
+        AND assignment_key IN (SELECT assignment_key FROM user_assignment_overrides WHERE state = 'cleared'
+          ORDER BY updated_at ASC, assignment_key ASC LIMIT MAX(0, (SELECT COUNT(*) FROM user_assignment_overrides) - ?))`,
+        ...guardArgs, LIMITS.userAssignmentOverrideRows));
+    }
+    if (input.playbackProgress.length) {
+      statements.push(this.q(`INSERT INTO playback_progress (lesson_key, position_ms, duration_ms, updated_at)
+          SELECT json_extract(value, '$.lessonKey'), json_extract(value, '$.positionMs'),
+            json_extract(value, '$.durationMs'), json_extract(value, '$.updatedAt')
+          FROM json_each(?) WHERE ${guard}
           ON CONFLICT(lesson_key) DO UPDATE SET position_ms = excluded.position_ms,
             duration_ms = excluded.duration_ms, updated_at = excluded.updated_at
           WHERE excluded.updated_at > playback_progress.updated_at
              OR (excluded.updated_at = playback_progress.updated_at
-                 AND excluded.position_ms > playback_progress.position_ms)`,
-      entry.lessonKey, entry.positionMs, entry.durationMs, entry.updatedAt)));
-    }
-    // 两个资源都按更新时间保留最近条目，避免长期积累；清除墓碑也参与排序。
-    await this.db.batch([
-      this.q(`DELETE FROM user_assignment_overrides WHERE assignment_key NOT IN (
-          SELECT assignment_key FROM user_assignment_overrides ORDER BY updated_at DESC, assignment_key DESC LIMIT ?)`,
-        LIMITS.userAssignmentOverrideRows),
-      this.q(`DELETE FROM playback_progress WHERE lesson_key NOT IN (
+                 AND (excluded.position_ms > playback_progress.position_ms OR
+                   (excluded.position_ms = playback_progress.position_ms AND
+                     COALESCE(excluded.duration_ms, -1) > COALESCE(playback_progress.duration_ms, -1))))`,
+        JSON.stringify(input.playbackProgress), ...guardArgs));
+      statements.push(this.q(`DELETE FROM playback_progress WHERE ${guard} AND lesson_key NOT IN (
           SELECT lesson_key FROM playback_progress ORDER BY updated_at DESC, lesson_key DESC LIMIT ?)`,
-        LIMITS.playbackProgressRows),
-    ]);
+        ...guardArgs, LIMITS.playbackProgressRows));
+    }
+    if (statements.length) await this.db.batch(statements);
     return this.userState(device);
   }
 
   /** Only Agent reads overlay the manual resource; the owner snapshot remains byte-shape compatible. */
   async latestQuerySnapshot(command, requireManual = false) {
     const result = await this.latestSnapshot();
-    if (!["homework", "calendar"].includes(command)) return result;
+    if (!["homework", "calendar", "status"].includes(command)) return result;
     const extras = {};
     if (await this.manualStorageReady(requireManual)) extras.manualAssignments = await this.manualItems(false);
     if (await this.userSyncReady(false)) extras.assignmentOverrides = await this.assignmentOverrides();
+    extras.allowSnapshotOverrides = await this.allowSnapshotOverrides();
     return Object.keys(extras).length ? { ...result, ...extras } : result;
   }
 
@@ -796,6 +849,17 @@ export class RemoteService {
       const device = devices.find((d) => d.device_id === row.device_id);
       return { row, device, body: parseJson(row.body_json, null), allowed: parseJson(device.scopes_json, []) };
     }).filter((s) => s.body);
+    for (const snap of snaps) {
+      const section = snap.body.data?.assignments;
+      if (!section || typeof section !== "object" || !Array.isArray(section.items)) {
+        if (snap.body.data) delete snap.body.data.assignments;
+        continue;
+      }
+      section.sources = Array.isArray(section.sources)
+        ? section.sources.filter((info) => info && typeof info.enabled === "boolean")
+        : [];
+      section.items = section.items.filter((item) => item && typeof item === "object" && !Array.isArray(item));
+    }
     const union = SCOPES.filter((scope) => devices.some((d) => parseJson(d.scopes_json, []).includes(scope)));
     const primary = (await this.taskDevice()) ?? [...devices].sort((x, y) => (y.last_seen_at ?? 0) - (x.last_seen_at ?? 0))[0];
     const view = { ...this.deviceView(primary), scopes: union };
@@ -810,11 +874,14 @@ export class RemoteService {
       // 作业来源在 App 里被关闭时不应仅凭旧的同步时间赢得合并，否则会把另一台设备的条目顶掉。
       if (scope === "assignments" && ASSIGNMENT_WIRE[source]) {
         const wire = ASSIGNMENT_WIRE[source];
-        const enabled = list.filter((snap) => {
-          const info = snap.body.data?.assignments?.sources?.find((entry) => entry.source === wire);
-          return !info || info.enabled !== false;
-        });
-        if (enabled.length) list = enabled;
+        const rank = (snap) => {
+          const section = snap.body.data.assignments;
+          const info = section?.sources.find((entry) => entry.source === wire);
+          if (info) return info.enabled ? 3 : 0;
+          return section?.items?.some((item) => item.source === wire) ? 2 : 1;
+        };
+        const best = Math.max(...list.map(rank));
+        list = list.filter((snap) => rank(snap) === best);
       }
       list.sort((x, y) => (sourceAt(y, source) - sourceAt(x, source)) ||
         (y.row.generated_at - x.row.generated_at) || (y.row.received_at - x.row.received_at));
@@ -955,6 +1022,7 @@ export class RemoteService {
     if (await this.q("SELECT value FROM template_meta WHERE key = 'user_sync_schema'").first()) {
       deletions.push(this.q("DELETE FROM user_assignment_overrides"));
       deletions.push(this.q("DELETE FROM playback_progress"));
+      deletions.push(this.q("DELETE FROM template_meta WHERE key = 'assignment_tombstones_pruned'"));
     }
     await this.db.batch(deletions);
     return { cleared: true };

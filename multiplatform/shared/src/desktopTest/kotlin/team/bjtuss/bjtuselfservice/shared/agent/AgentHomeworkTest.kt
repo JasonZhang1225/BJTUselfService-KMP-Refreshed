@@ -95,6 +95,21 @@ class AgentHomeworkTest {
         note = "说明", execute = execute, replace = replace,
     )
 
+    @Test
+    fun submitPrefersUpIdAndRefusesDuplicateUpIds() = runBlocking {
+        val schoolMatch = homework(8).copy(upId = 7)
+        val legacyMatch = homework(7)
+        val request = submitRequest(execute = true)
+        val repository = FakeRepository(listOf(legacyMatch, schoolMatch))
+        executor(repository).run(request)
+        assertEquals(schoolMatch, repository.submissions.single().first)
+
+        val ambiguous = FakeRepository(listOf(legacyMatch, schoolMatch, schoolMatch.copy(id = 9, courseId = 3)))
+        val failure = assertIs<AgentHomeworkOutcome.Failed>(executor(ambiguous).run(request))
+        assertTrue(failure.message.contains("无法确定"))
+        assertTrue(ambiguous.submissions.isEmpty())
+    }
+
     // region 参数
 
     private fun parse(vararg args: String) = parseAgentHomeworkCommand(args.toList())

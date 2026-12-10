@@ -9,6 +9,10 @@ import kotlinx.coroutines.ensureActive
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import team.bjtuss.bjtuselfservice.shared.runtime.AccountMutationLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -252,39 +256,85 @@ class RemoteAgentController(
      * 电脑端关闭后台同步时，跟随当前会话的刷新：每次 App 内刷新完成（来源 APP）就上传一次，与手机端一致。
      * 后台同步开着时定时器已负责上报，这里不重复上传。
      */
-    private var lightJob: Job? = null
-    private var lightPending = false
-    private var lastLightRequestAt = 0L
-    private var lastPlaybackRequestAt = 0L
+    private val lightLock = AccountMutationLock()
+    private val lightExecution = Mutex()
+    private val lightJobs = mutableSetOf<Job>()
+    private var pendingLightJob: Job? = null
+    private var lightPaused = false
+    private var closed = false
+    private var lastLightRequestAt: Long? = null
+    private var lastPlaybackRequestAt: Long? = null
 
     /**
      * 轻量同步请求：默认防抖 2.5 秒，只同步手动作业 + 学校作业忽略 + 回放续播，不碰学校快照。
      * [minIntervalMillis] 用于进入页面/回前台时的拉取冷却，避免频繁切换页面打满 Site。
      */
     fun requestLightSync(delayMillis: Long = 2_500, minIntervalMillis: Long = 0) {
-        val now = clock() * 1000
-        if (minIntervalMillis > 0 && now - lastLightRequestAt < minIntervalMillis) return
-        lastLightRequestAt = now
-        if (lightJob?.isActive == true) {
-            lightPending = true
-            return
+        val job = lightLock.withLock {
+            val now = clock() * 1000
+            if (lastLightRequestAt?.let { minIntervalMillis > 0 && now - it < minIntervalMillis } == true) return@withLock null
+            if (lightPaused || closed) return@withLock null
+            lastLightRequestAt = now
+            queueLightSync(delayMillis, keepPending = minIntervalMillis > 0)
         }
-        lightJob = scope.launch {
-            delay(delayMillis)
-            do {
-                lightPending = false
-                runCatching { runner.runLightSync() }
-                if (lightPending) delay(500)
-            } while (lightPending)
-        }
+        job?.start()
     }
 
-    /** 回放位置：播放中最多每 60 秒上传一次；暂停/离开页面用 [force] 立即同步。 */
+    /** 回放位置：播放中每分钟节流，暂停或退出抢占延迟并立即排队。 */
     fun requestPlaybackSync(force: Boolean = false) {
-        val now = clock() * 1000
-        if (!force && now - lastPlaybackRequestAt < 60_000) return
-        lastPlaybackRequestAt = now
-        requestLightSync(delayMillis = if (force) 800 else 2_500)
+        val job = lightLock.withLock {
+            if (lightPaused || closed || RemoteScope.PLAYBACK !in configState.value.scopeSet) return@withLock null
+            val now = clock() * 1000
+            if (!force && lastPlaybackRequestAt?.let { now - it < 60_000 } == true) return@withLock null
+            lastPlaybackRequestAt = now
+            queueLightSync(if (force) 0 else 2_500)
+        }
+        job?.start()
+    }
+
+    private var immediatePending = false
+
+    private fun queueLightSync(delayMillis: Long, keepPending: Boolean = false): Job? {
+        if (pendingLightJob != null && (keepPending || immediatePending && delayMillis > 0)) return null
+        pendingLightJob?.cancel()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            delay(delayMillis)
+            val self = currentCoroutineContext()[Job]
+            lightExecution.withLock {
+                val admitted = lightLock.withLock {
+                    if (pendingLightJob !== self || lightPaused || closed) false
+                    else {
+                        pendingLightJob = null
+                        immediatePending = false
+                        true
+                    }
+                }
+                if (admitted) runner.runLightSync()
+            }
+        }
+        pendingLightJob = job
+        immediatePending = delayMillis == 0L
+        lightJobs.add(job)
+        job.invokeOnCompletion {
+            lightLock.withLock {
+                if (pendingLightJob === job) pendingLightJob = null
+                lightJobs.remove(job)
+            }
+        }
+        return job
+    }
+
+    private fun cancelLightSync(permanently: Boolean): List<Job> {
+        val jobs = lightLock.withLock {
+            lightPaused = true
+            if (permanently) closed = true
+            pendingLightJob = null
+            lastLightRequestAt = null
+            lastPlaybackRequestAt = null
+            lightJobs.toList()
+        }
+        jobs.forEach { it.cancel() }
+        return jobs
     }
 
     /** 本机忽略/手动作业的变更会触发轻量同步；回放位置事件走独立节流。 */
@@ -330,7 +380,10 @@ class RemoteAgentController(
     suspend fun uploadAfterRefresh(report: RefreshReport): RemoteUploadOutcome =
         runner.runUploadCycle(refreshFirst = false, remote = false, report = report)
 
-    fun close() = runner.stop()
+    fun close() {
+        cancelLightSync(permanently = true)
+        runner.stop()
+    }
 
     private fun update(transform: (RemoteAgentConfig) -> RemoteAgentConfig): RemoteAgentConfig = runner.changeConfiguration {
         val next = transform(configState.value).normalized()
@@ -352,20 +405,21 @@ class RemoteAgentController(
         val account = executor.currentAccountScope() ?: return "请先在 App 里登录学校账号，再配对。"
         val bindingId = "bind_${randomToken(random, 20)}"
         return try {
-            secrets.savePlatformAccess(info.platformAccess)
-            secrets.savePlatformAccessSiteUrl(url)
             val wireScopes = RemoteScope.entries.filter { it in scopes }.map { it.wire }
             val api = clientFactory(url)
             val response = api.pair(RemotePairRequest(
                 pairingCode = code,
                 deviceName = host?.deviceName?.take(64)?.ifBlank { null } ?: "Windows 电脑",
                 accountBindingId = bindingId,
+                schoolAccountHash = remoteSchoolAccountHash(url, account),
                 scopes = wireScopes,
                 deviceKind = host?.deviceKind ?: RemoteDeviceKind.DESKTOP,
-            ))
+            ), access = info.platformAccess)
             currentCoroutineContext().ensureActive()
             when (response) {
                 is RemoteCall.Ok -> {
+                    secrets.savePlatformAccess(info.platformAccess)
+                    secrets.savePlatformAccessSiteUrl(url)
                     secrets.saveDeviceToken(response.value.deviceToken)
                     accountCommit {
                     store.resetBinding()
@@ -375,10 +429,12 @@ class RemoteAgentController(
                             accountScope = account, scopes = wireScopes, consentAtEpochSeconds = clock(), scopesRevision = response.value.scopesRevision)
                     }
                     runner.clearStopped()
+                    lightLock.withLock { lightPaused = false }
                     }
                     null
                 }
                 is RemoteCall.Failure -> when (response.code) {
+                    "school_account_mismatch" -> "此 Site 已绑定另一学校账号，请切换到原账号或使用另一个 Site。"
                     "pairing_invalid" -> "配对信息无效、已过期或已使用，请在 Site 重新生成。"
                     "pairing_locked" -> "配对失败次数过多，请 10 分钟后在 Site 重新生成完整配对信息。"
                     "platform_auth_required" -> "本站连接授权无效，请登录 Site 重新生成并复制完整配对信息。"
@@ -412,7 +468,11 @@ class RemoteAgentController(
     }
 
     fun ownsCleanup(accountScope: String, all: Boolean): Boolean = all || configState.value.accountScope.let { it == null || it == accountScope }
-    suspend fun stopCleanupWork() = runner.stopAndJoin()
+    suspend fun stopCleanupWork() {
+        val pending = cancelLightSync(permanently = false)
+        runner.stopAndJoin()
+        pending.forEach { it.join() }
+    }
     suspend fun clearCleanupSecrets() = secrets.clear()
 
     internal fun clearCleanupRecords(cache: CacheStore? = null, all: Boolean = false) {
@@ -425,6 +485,7 @@ class RemoteAgentController(
         }
         cachedClient = null
         runner.resetAfterCleanup()
+        lightLock.withLock { lightPaused = false }
         // Remain idle while unpaired, but keep the application's scheduler available for a later pairing.
         start()
     }

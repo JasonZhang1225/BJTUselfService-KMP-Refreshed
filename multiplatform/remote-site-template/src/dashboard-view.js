@@ -416,6 +416,7 @@ export function renderDashboard(root, model) {
     const nodes = [];
     if (section.state !== "ready") {
       nodes.push(stateBox(section));
+      if (section.id === "assignments") nodes.push(...groupNodes(section, current, state));
       return nodes;
     }
     const prov = provenanceBox(section.provenance);
@@ -541,7 +542,7 @@ export function renderDashboard(root, model) {
     card.setAttribute("id", "dash-" + section.id);
     card.append(el("h2", section.title));
     if (section.description) card.append(el("p", section.description, "muted"));
-    if (section.id === "assignments" && section.state === "ready") {
+    if (section.id === "assignments") {
       card.append(assignmentControls(section));
       const datalist = el("datalist");
       datalist.setAttribute("id", "assign-course-names");
@@ -556,8 +557,7 @@ export function renderDashboard(root, model) {
     const dynamic = el("div", null, "dash-dynamic");
     for (const node of sectionDynamic(section, current, state)) dynamic.append(node);
     card.append(dynamic);
-    return { card, dynamic, signature: JSON.stringify(section),
-      hasControls: section.id === "assignments" && section.state === "ready" };
+    return { card, dynamic, signature: JSON.stringify(section) };
   };
 
   const snapshotCard = (current) => {
@@ -625,13 +625,7 @@ export function renderDashboard(root, model) {
   for (const section of model.sections ?? []) {
     seen.add(section.id);
     const entry = state.sections[section.id];
-    const needsControls = section.id === "assignments" && section.state === "ready";
-    if (entry && needsControls && !entry.hasControls) {
-      // 范围从“未同步/未开启”变为可用时补上筛选与手动作业入口。
-      const built = sectionCard(section, model, state);
-      if (typeof entry.card.replaceWith === "function") entry.card.replaceWith(built.card);
-      state.sections[section.id] = built;
-    } else if (entry) update(entry, sectionDynamic(section, model, state), section);
+    if (entry) update(entry, sectionDynamic(section, model, state), section);
     else {
       const built = sectionCard(section, model, state);
       state.sections[section.id] = built;

@@ -145,7 +145,7 @@ function buildSection(def, payload, ctx) {
     section.state = allowed.includes(def.scope) ? "not_synced" : "disabled";
     section.message = section.state === "disabled" ? DISABLED_MESSAGE : NOT_SYNCED_MESSAGE;
     section.authorizedDevices = (payload.devices ?? []).filter((d) => (d.scopes ?? []).includes(def.scope)).map((d) => d.deviceName);
-    return section;
+    if (def.id !== "assignments") return section;
   }
   const { result, blocks, notes } = BUILDERS[def.id](ctx);
   section.today = result.today;
@@ -168,7 +168,7 @@ function buildSection(def, payload, ctx) {
     section.state = "error";
     section.message = result.error.message;
   }
-  section.provenance = provenance(payload, def.scope, ctx.sources, ctx.now, ctx.manualItems);
+  if (section.state === "ready") section.provenance = provenance(payload, def.scope, ctx.sources, ctx.now, ctx.manualItems);
   return section;
 }
 
@@ -225,7 +225,7 @@ export function buildDashboard(payload, now, manual = [], overrides = []) {
   }
   const withManual = manualItems.length
     ? withManualAssignments(effectiveSnapshot.data ?? {}, manualItems) : (effectiveSnapshot.data ?? {});
-  const dataset = withAssignmentOverrides(withManual, overrides);
+  const dataset = withAssignmentOverrides(withManual, overrides, payload?.allowSnapshotOverrides);
   const sources = Object.fromEntries(Object.entries(effectiveSnapshot.sources ?? {})
     .map(([name, s]) => [name, { fetchedAt: s.fetchedAt ?? null, status: s.status ?? null, reason: s.reason ?? null }]));
   const status = run(dataset, sources, "status", {}, now);

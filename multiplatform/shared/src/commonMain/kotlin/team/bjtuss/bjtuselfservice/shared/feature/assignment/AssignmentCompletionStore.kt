@@ -63,6 +63,7 @@ data class AssignmentCompletionKey(
             val assignmentId = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
             if (source == AssignmentSource.CITEL && parts.size != 4) return null
             if (source != AssignmentSource.CITEL && parts.size != 3) return null
+            if (source == AssignmentSource.CITEL && parts[3] !in setOf("p", "w")) return null
             val programming = source == AssignmentSource.CITEL && parts[3] == "p"
             return AssignmentCompletionKey(source, courseId, assignmentId, programming)
         }
@@ -76,6 +77,14 @@ data class AssignmentCompletionSyncEntry(
     val state: String,
     val updatedAt: Long,
 )
+
+// Keep the same order as the Site merge.
+internal fun assignmentOverrideRank(state: String): Int = when (state) {
+    "cleared" -> 2
+    "ignored" -> 1
+    "completed" -> 0
+    else -> -1
+}
 
 fun Homework.completionKey() = AssignmentCompletionKey(AssignmentSource.COURSE_PLATFORM, courseId, upId)
 
@@ -192,11 +201,11 @@ class AssignmentCompletionStore internal constructor(
         val next = if (completed) current.completedKeys + key else current.completedKeys - key
         if (next == current.completedKeys) return@withLock true
         val nextSync = syncEntries.toMutableMap()
-        key.remoteKey?.let { remoteKey ->
+        key.remoteKey?.let {
             nextSync[key] = AssignmentCompletionSyncEntry(
                 key = key,
                 state = if (completed) "ignored" else "cleared",
-                updatedAt = nowMillis(),
+                updatedAt = maxOf(nowMillis(), (nextSync[key]?.updatedAt ?: 0) + 1),
             )
         }
         try {
@@ -225,25 +234,36 @@ class AssignmentCompletionStore internal constructor(
 
     /** 拉取 Site 上的覆盖并按 key LWW 合并；返回是否改动了本机状态。 */
     suspend fun mergeRemote(entries: List<AssignmentCompletionSyncEntry>): Boolean = accountWork.inAccount {
-        mergeRemoteInAccount(entries)
+        mergeRemote(entries) { commit -> commit(); true }
     }
 
-    private suspend fun mergeRemoteInAccount(entries: List<AssignmentCompletionSyncEntry>): Boolean = mutex.withLock {
+    internal suspend fun mergeRemote(
+        entries: List<AssignmentCompletionSyncEntry>,
+        admit: suspend (() -> Unit) -> Boolean,
+    ): Boolean = mutex.withLock {
+        var changed = false
+        admit { changed = mergeRemoteLocked(entries) }
+        changed
+    }
+
+    private fun mergeRemoteLocked(entries: List<AssignmentCompletionSyncEntry>): Boolean {
         val current = mutableState.value
-        if (!current.loaded) return@withLock false
+        if (!current.loaded) return false
         var nextKeys = current.completedKeys
         val nextSync = syncEntries.toMutableMap()
         var changed = false
         for (entry in entries) {
-            if (entry.key.remoteKey == null || entry.state !in setOf("ignored", "completed", "cleared")) continue
+            val rank = assignmentOverrideRank(entry.state)
+            if (entry.key.remoteKey == null || rank < 0 || entry.updatedAt < 1) continue
             val local = nextSync[entry.key]
-            if (local != null && entry.updatedAt <= local.updatedAt) continue
+            if (local != null && (entry.updatedAt < local.updatedAt ||
+                    entry.updatedAt == local.updatedAt && rank <= assignmentOverrideRank(local.state))) continue
             nextSync[entry.key] = entry
             nextKeys = if (entry.state == "cleared") nextKeys - entry.key else nextKeys + entry.key
             changed = true
         }
-        if (!changed) return@withLock false
-        try {
+        if (!changed) return false
+        return try {
             persistence.save(nextKeys)
             persistence.saveSync(nextSync.values.toList())
             syncEntries.clear()
@@ -260,14 +280,13 @@ class AssignmentCompletionStore internal constructor(
 
     private fun loadState(): Boolean = try {
         val loaded = persistence.load().toSet()
-        val now = nowMillis()
         val nextSync = persistence.loadSync()
             .filter { it.key.remoteKey != null }
             .associateByTo(mutableMapOf()) { it.key }
-        // 旧版本只存了忽略集合，没有时间戳：首次升级给一个当前时间，随后才能参与 LWW。
+        // 旧版本只存了忽略集合，没有时间戳：迁移时间设为 1，已有的远端更新优先。
         for (key in loaded) {
             if (nextSync[key] == null && key.remoteKey != null) {
-                nextSync[key] = AssignmentCompletionSyncEntry(key, "ignored", now)
+                nextSync[key] = AssignmentCompletionSyncEntry(key, "ignored", 1L)
             }
         }
         syncEntries.clear()

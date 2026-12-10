@@ -126,6 +126,7 @@ class RemoteProtocolContractTest {
     fun pairRequestAndTaskResultFixturesDecode() {
         val pair = remoteJson.decodeFromString(RemotePairRequest.serializer(), fixture("pair-request-v1.json"))
         assertEquals(REMOTE_PROTOCOL_VERSION, pair.protocolVersion)
+        assertEquals(remoteSchoolAccountHash("https://site.example", "20990001"), pair.schoolAccountHash)
         assertEquals(RemoteScope.DEFAULT.map { it.wire }, pair.scopes)
         val result = remoteJson.decodeFromString(RemoteTaskResult.serializer(), fixture("task-result-v1.json"))
         assertEquals(RemoteTaskStatus.PARTIAL, result.status)

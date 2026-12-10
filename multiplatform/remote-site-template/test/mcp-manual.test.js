@@ -20,7 +20,10 @@ const beijing = (value) => {
 test("MCP 手动作业：新建、读取、编辑、完成、删除走 revision CAS", async (t) => {
   const site = createSite(); t.after(() => site.env.DB.raw.close());
   const device = await pairDevice(site);
-  await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: snapshotFor(device) });
+  const snapshot = snapshotFor(device);
+  const unbooked = snapshot.data.assignments.items.find((entry) => entry.source === "phyvlab");
+  unbooked.enrollment = "not_booked";
+  await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: snapshot });
 
   const created = await call(site, "create_manual_assignment", {
     title: "复习数据结构", due: "2026-12-31 23:59", courseName: "数据结构", project: "第三章",
@@ -41,6 +44,14 @@ test("MCP 手动作业：新建、读取、编辑、完成、删除走 revision 
 
   const one = await call(site, "get_assignment", { id: `manual:${item.id}` });
   assert.equal(one.value.item.title, "复习数据结构");
+  assert.equal(one.value.item.revision, item.revision);
+  assert.equal((await call(site, "get_assignment", { id: unbooked.id })).value.item.id, unbooked.id);
+  for (const [name, args] of [
+    ["update_manual_assignment", { id: item.id, baseRevision: item.revision }],
+    ["update_manual_assignment", { id: item.id, title: "Title", baseRevision: "!" }],
+    ["set_manual_assignment_completed", { id: item.id, completed: true, baseRevision: null }],
+    ["delete_manual_assignment", { id: item.id, confirm: true, baseRevision: "!" }],
+  ]) assert.equal((await call(site, name, args)).value.error.code, "bad_request");
   const school = await call(site, "get_assignment", { id: "citel:9265" });
   assert.equal(school.value.item.title, "实验 3 链表");
 
@@ -60,7 +71,15 @@ test("MCP 手动作业：新建、读取、编辑、完成、删除走 revision 
   assert.equal(conflict.value.error.code, "revision_conflict");
   assert.equal(conflict.value.error.current.title, "改期后的数据结构");
 
-  const completed = await call(site, "set_manual_assignment_completed", { id: item.id, completed: true });
+  for (const [name, args] of [
+    ["set_manual_assignment_completed", { completed: true }],
+    ["delete_manual_assignment", { confirm: true }],
+  ]) {
+    const stale = await call(site, name, { id: item.id, baseRevision: item.revision, ...args });
+    assert.equal(stale.value.error.code, "revision_conflict");
+    assert.equal(stale.value.error.current.revision, updated.value.item.revision);
+  }
+  const completed = await call(site, "set_manual_assignment_completed", { id: item.id, completed: true, baseRevision: updated.value.item.revision });
   assert.equal(completed.isError, false);
   assert.equal(completed.value.item.completed, true);
   const submitted = await call(site, "get_homework", { sources: ["manual"], status: "submitted" });
@@ -75,7 +94,7 @@ test("MCP 手动作业：新建、读取、编辑、完成、删除走 revision 
 
   const refused = await call(site, "delete_manual_assignment", { id: item.id, confirm: false });
   assert.equal(refused.value.error.code, "confirmation_required");
-  const deleted = await call(site, "delete_manual_assignment", { id: item.id, confirm: true });
+  const deleted = await call(site, "delete_manual_assignment", { id: item.id, confirm: true, baseRevision: completed.value.item.revision });
   assert.equal(deleted.isError, false);
   assert.equal(deleted.value.deleted, true);
   const gone = await call(site, "get_homework", { sources: ["manual"], status: "all" });
@@ -107,4 +126,15 @@ test("MCP get_homework：limit 与标题/课程关键词只裁剪 Site 返回", 
 
   const tooSmall = await call(site, "get_homework", { limit: 0 });
   assert.equal(tooSmall.value.error.code, "bad_request");
+});
+
+test("get_status on an empty Site returns version and empty section counts", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const status = await call(site, "get_status");
+  assert.equal(status.isError, false);
+  assert.equal(status.value.version.templateVersion, TEMPLATE_VERSION);
+  assert.equal(status.value.overview.remote.device, null);
+  assert.equal(status.value.overview.summary.assignments.available, false);
+  assert.equal(status.value.ignored, 0);
+  assert.equal(status.value.overview.summary.assignments.ignored, 0);
 });

@@ -12,7 +12,7 @@ actual fun PlaybackVideoSurface(controller: PlaybackPlayerController, modifier: 
 actual fun rememberPlaybackEngine(
     streams: List<PlaybackStream>,
     resumeMillis: Int,
-    onConfirmedPosition: (Int) -> Unit,
+    onConfirmedPosition: (Int, Boolean) -> Unit,
 ): PlaybackEngine? = null
 
 @Composable

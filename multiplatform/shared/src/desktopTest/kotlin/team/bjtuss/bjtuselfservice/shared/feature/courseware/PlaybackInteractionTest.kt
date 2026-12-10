@@ -8,6 +8,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
@@ -81,6 +82,60 @@ class PlaybackInteractionTest {
 
             // 另一台设备读到的是同一份 map；本机重启后仍能看到清除墓碑。
             assertEquals(lesson, PlaybackPositionStore(cache, "playback-sync").syncEntries().single().lessonKey)
+        } finally {
+            cache.close()
+        }
+    }
+
+    @Test fun finalPositionSurvivesRestartAndNewest500SurviveRegardlessOfLessonId() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver).value
+        val cache = CacheStore(driver)
+        try {
+            var now = 1_000L
+            val store = PlaybackPositionStore(cache, "fixture-playback", nowMillis = { now })
+            val lesson = "playback:1:1"
+            store.save(lesson, 51_000)
+            now += 500
+            store.save(lesson, 51_480, force = true)
+            val reopened = PlaybackPositionStore(cache, "fixture-playback")
+            assertEquals(51_480, reopened.load(lesson))
+            assertEquals(51_480, reopened.syncEntries().single().positionMs)
+
+            val old = List(500) { PlaybackProgressEntry("playback:9:" + (1000 + it), 5, updatedAt = it + 2000L) }
+            assertTrue(store.mergeRemote(old))
+            now = 4_000L
+            store.save("playback:99:99999", 6)
+            val newest = store.syncEntries()
+            assertEquals(500, newest.size)
+            assertEquals("playback:99:99999", newest.first().lessonKey)
+            assertFalse(newest.any { it.lessonKey == "playback:9:1000" })
+        } finally {
+            cache.close()
+        }
+    }
+
+    @Test fun concurrentUiWritesAndRemoteMergesPreserveBothSets() = kotlinx.coroutines.runBlocking {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver).value
+        val cache = CacheStore(driver)
+        try {
+            val positions = PlaybackPositionStore(cache, "fixture-concurrent")
+            val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val ui = async(kotlinx.coroutines.Dispatchers.Default) {
+                ready.await()
+                repeat(100) { positions.save("local:" + it, 20 + it) }
+            }
+            val remote = async(kotlinx.coroutines.Dispatchers.Default) {
+                ready.await()
+                repeat(100) { positions.mergeRemote(listOf(PlaybackProgressEntry("remote:" + it, 30 + it, updatedAt = 1L + it))) }
+            }
+            ready.complete(Unit)
+            ui.await()
+            remote.await()
+            assertEquals(200, positions.syncEntries().size)
+            assertEquals(119, positions.load("local:99"))
+            assertEquals(129, positions.load("remote:99"))
         } finally {
             cache.close()
         }

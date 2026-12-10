@@ -43,10 +43,14 @@ Sites 保存/发布版本时会校验：`commit_sha` 必须等于该 Site 绑定
 ### 数据库
 
 - 先查 `SELECT value FROM template_meta WHERE key = 'schema_migration'`：
-  - 已是 `0007`：不要执行任何迁移。
+  - 已是 `0007`：核对 `user_assignment_overrides`、`playback_progress` 及其更新时间索引；缺失时用修正版 `0007_user_sync_state.sql` 补齐。
   - 是 `0006`：只执行 `0007_user_sync_state.sql`。
   - 低于 `0006`：只按顺序补跑尚未执行的文件；已执行的 `ALTER TABLE` 绝不能重跑。
 - 预期 `manual_assignment_schema = '2'`、`user_sync_schema = '1'`、`schema_migration = '0007'`。0007 只新增表和索引，不重置、不清空 D1。
+
+### 配对与续播授权
+
+已配对设备可继续使用原令牌。首次从新版 App 配对会固定此 Site 的学校账号摘要，之后只接受相同账号的配对。回放续播需要在 App 单独勾选授权，原设备范围不会自动添加回放。
 
 ### 构建与验收
 

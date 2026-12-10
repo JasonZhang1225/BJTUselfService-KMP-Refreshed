@@ -64,6 +64,8 @@ internal class FakeSiteClient : RemoteSiteClient {
     var lastPair: RemotePairRequest? = null
     var healthResponse: RemoteCall<RemoteHealth> = RemoteCall.Ok(RemoteHealth(1, "1.8.6", "1.8.6-KMP"))
     var userStateResponse: RemoteCall<RemoteUserState> = RemoteCall.Ok(RemoteUserState())
+    var userStateEntered: CompletableDeferred<Unit>? = null
+    var userStateGate: CompletableDeferred<Unit>? = null
     val userStatePuts = CopyOnWriteArrayList<RemoteUserState>()
     val userStateGets = AtomicInteger()
 
@@ -101,6 +103,8 @@ internal class FakeSiteClient : RemoteSiteClient {
 
     override suspend fun getUserState(binding: RemoteManualBinding?): RemoteCall<RemoteUserState> {
         userStateGets.incrementAndGet()
+        userStateEntered?.complete(Unit)
+        userStateGate?.await()
         return userStateResponse
     }
 
@@ -114,7 +118,11 @@ internal class FakeSiteClient : RemoteSiteClient {
 internal class FakeExecutor(var account: String? = "20990001") : RemoteRefreshExecutor {
     var work: AccountWork? = null
     var refreshEntered: CompletableDeferred<Unit>? = null
-    override fun currentAccountWork() = work
+    val accountWorkReads = AtomicInteger()
+    override fun currentAccountWork(): AccountWork? {
+        accountWorkReads.incrementAndGet()
+        return work
+    }
     val refreshes = AtomicInteger()
     /** 非 null 时刷新挂起在这里，用来制造“刷新进行中又来一次轮询”的交错。 */
     @Volatile var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
@@ -427,6 +435,30 @@ class RemoteAgentRunnerTest {
     }
 
     @Test
+    fun scheduledUploadAndLightSyncSerializeAndSchemaMismatchDoesNotStopUploads() = runBlocking<Unit> {
+        executor.completionStore = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore(cache, executor.account!!)
+        client.userStateEntered = CompletableDeferred()
+        client.userStateGate = CompletableDeferred()
+        client.userStateResponse = RemoteCall.Failure(RemoteFailureKind.PROTOCOL_MISMATCH, RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH)
+        val full = async { runner.runUploadCycle(refreshFirst = false, remote = false) }
+        withTimeout(5_000) { client.userStateEntered!!.await() }
+        val light = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { runner.runLightSync() }
+        try {
+            assertFalse(light.isCompleted)
+            assertEquals(1, client.userStateGets.get())
+        } finally {
+            client.userStateGate!!.complete(Unit)
+        }
+        assertIs<RemoteUploadOutcome.Uploaded>(full.await())
+        assertEquals(RemoteLightSyncOutcome.Synced, light.await())
+        assertEquals(2, client.userStateGets.get())
+        assertEquals(RemotePhase.RUNNING, runner.status.value.phase)
+        assertIs<RemoteUploadOutcome.Uploaded>(runner.runUploadCycle(refreshFirst = false, remote = false))
+        assertEquals(3, client.userStateGets.get())
+        executor.completionStore?.close()
+    }
+
+    @Test
     fun disabledRunnerNeitherPollsNorUploads() = runBlocking {
         config.value = config.value.copy(enabled = false)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -455,7 +487,7 @@ class RemoteAgentRunnerTest {
 
 /** 仅供本文件的循环测试：按截止时间、入队顺序执行；时钟与协程计时都由测试推进。 */
 @OptIn(InternalCoroutinesApi::class)
-private class RunnerTestDispatcher : CoroutineDispatcher(), Delay {
+internal class RunnerTestDispatcher : CoroutineDispatcher(), Delay {
     private class Scheduled(val at: Long, val order: Long, val block: Runnable) {
         var cancelled = false
     }

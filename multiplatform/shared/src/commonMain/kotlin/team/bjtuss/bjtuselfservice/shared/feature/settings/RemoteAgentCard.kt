@@ -250,6 +250,7 @@ internal fun remoteScopeDetail(scope: RemoteScope): String = when (scope) {
     RemoteScope.ASSIGNMENTS -> "课程平台、物理在线、CITEL 的作业与截止时间"
     RemoteScope.GRADES -> "全部成绩（默认关闭）"
     RemoteScope.MAIL -> "收件箱最近邮件的发件人、主题与摘要；可按需读取正文（默认关闭）"
+    RemoteScope.PLAYBACK -> "课程回放的课节标识与观看位置，用于跨设备续播（默认关闭）"
 }
 
 @Composable
@@ -265,6 +266,7 @@ private fun PairingForm(
         modifier = Modifier.fillMaxWidth())
     GroupLabel("允许上云的数据")
     ScopeChecklist(scopes) { scopes = it }
+    Text("配对时 Site 会保存学校账号摘要，用于校验其他设备是否登录同一账号。", style = MaterialTheme.typography.bodyMedium)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = consent, onCheckedChange = { consent = it })
         Text("我同意所选数据上传到我自己的 Site，并可被 Site 与 ChatGPT 读取。", style = MaterialTheme.typography.bodyMedium)

@@ -46,7 +46,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 | `GET /api/v1/health` | 任意 | 协议、模板指纹 `templateVersion`（本版本为 `2.0.4`）和发布版本 `releaseVersion`（本版本为 `2.0.4-Alpha`） |
 | `POST /api/v1/owner/pairings` | 拥有者 | 生成 8 位一次性配对码，10 分钟有效 |
 | `POST /api/v1/owner/connection` | 拥有者 | 用户登录后自行生成完整配对信息，含本站服务访问授权；搭建助手不调用 |
-| `POST /api/v1/device/pair` | 电脑/手机 | 用配对码换设备令牌；`deviceKind` 为 `desktop`（默认）或 `mobile`。0.4.0 起可同时绑定多台设备（上限 5），只撤销同名同类型的旧绑定；10 分钟内失败 10 次锁定 |
+| `POST /api/v1/device/pair` | 电脑/手机 | 用配对码换设备令牌并验证 Site 专用的学校账号 SHA-256 摘要；`deviceKind` 为 `desktop`（默认）或 `mobile`。0.4.0 起可同时绑定多台设备（上限 5），只撤销同名同类型的旧绑定；10 分钟内失败 10 次锁定 |
 | `PUT /api/v1/device/snapshot` | 电脑 | 上传最新完整快照（≤1 MiB）；同 `snapshotId` 重传幂等，序号不增大拒收 `stale_snapshot` |
 | `PATCH /api/v1/device/snapshot` | 电脑/手机 | 增量上传：只传相对本设备上次快照的差异，Site 合并到这台设备自己的快照行；基线不符回 `base_mismatch`，设备改传全量 |
 | `GET /api/v1/device/attachments` | 电脑/手机 | 列出本设备已传的附件及是否完整 |
@@ -59,7 +59,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 | `POST /api/v1/device/tasks/{id}/result` | 电脑 | 提交结果（≤256 KiB）；同租约重复提交幂等；旧租约提交 `stale_lease` |
 | `GET /api/v1/owner/status` | 拥有者 | 设备、最近在线、快照元数据与逐源同步时间、任务计数 |
 | `GET /api/v1/owner/snapshot` | 拥有者 | 最新快照（已按当前范围过滤） |
-| `GET /api/v1/device/user-state` | 电脑/手机 | 轻量用户态：学校作业忽略/完成覆盖与回放续播，按 key 的 LWW；设备没有 `assignments` 范围时只返回/写入回放进度 |
+| `GET /api/v1/device/user-state` | 电脑/手机 | 轻量用户态：学校作业忽略/完成覆盖与回放续播，按 key 的 LWW；作业覆盖需要 `assignments`，回放进度需要单独勾选 `playback`（默认关闭） |
 | `PUT /api/v1/device/user-state` | 电脑/手机 | 批量合并用户态；只接受 `ignored` / `completed` / `cleared` 与回放位置，不触碰学校快照 |
 | `GET/PUT /api/v1/owner/user-state` | 拥有者 | 与设备相同的用户态资源；Dashboard/MCP 读取，App 配对设备也走同一份 LWW 数据 |
 | `GET /api/v1/owner/dashboard` | 拥有者 | 数据总览页面用的展示模型：按范围分区，每块带来源设备、逐源同步状态与更新时间（内容口径来自 `src/agent-query.js`，未授权范围只返回「未开启上云」） |

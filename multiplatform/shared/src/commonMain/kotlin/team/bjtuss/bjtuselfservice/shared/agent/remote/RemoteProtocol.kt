@@ -25,6 +25,7 @@ enum class RemoteScope(val wire: String, val label: String) {
     ASSIGNMENTS("assignments", "作业与实验"),
     GRADES("grades", "成绩"),
     MAIL("mail", "邮箱"),
+    PLAYBACK("playback", "回放续播进度"),
     ;
 
     companion object {
@@ -76,6 +77,7 @@ data class RemotePairRequest(
     val scopes: List<String>,
     /** desktop：常驻并领取即时任务；mobile：只在刷新后上传快照。 */
     val deviceKind: String = RemoteDeviceKind.DESKTOP,
+    val schoolAccountHash: String,
 )
 
 object RemoteDeviceKind {

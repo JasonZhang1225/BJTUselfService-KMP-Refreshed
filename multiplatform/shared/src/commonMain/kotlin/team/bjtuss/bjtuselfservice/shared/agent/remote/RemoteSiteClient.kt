@@ -84,6 +84,7 @@ sealed interface RemoteCall<out T> {
 /** 设备一侧调用私人 Site 的接口；Windows 主动连接，Site 不连回电脑。 */
 interface RemoteSiteClient {
     suspend fun pair(request: RemotePairRequest): RemoteCall<RemotePairResponse>
+    suspend fun pair(request: RemotePairRequest, access: String): RemoteCall<RemotePairResponse> = pair(request)
     /** 不需要设备令牌的版本探测；旧 Site 没有该接口时按失败处理。 */
     suspend fun health(): RemoteCall<RemoteHealth> = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "unsupported")
     suspend fun putSnapshot(snapshot: RemoteSnapshot): RemoteCall<RemoteSnapshotAck>
@@ -125,6 +126,10 @@ class KtorRemoteSiteClient(
 
     override suspend fun pair(request: RemotePairRequest) =
         call(HttpMethod.Post, "/api/v1/device/pair", request, RemotePairRequest.serializer(), RemotePairResponse.serializer(), device = false)
+
+    override suspend fun pair(request: RemotePairRequest, access: String) =
+        call(HttpMethod.Post, "/api/v1/device/pair", request, RemotePairRequest.serializer(), RemotePairResponse.serializer(),
+            device = false, pairingAccess = access)
 
     override suspend fun health() =
         call(HttpMethod.Get, "/api/v1/health", "", String.serializer(), RemoteHealth.serializer(), device = false, raw = true)
@@ -205,9 +210,10 @@ class KtorRemoteSiteClient(
         raw: Boolean = false,
         binary: ByteArray? = null,
         manualBinding: RemoteManualBinding? = null,
+        pairingAccess: String? = null,
     ): RemoteCall<R> {
         val token = if (device) deviceToken() ?: return RemoteCall.Failure(RemoteFailureKind.UNAUTHORIZED, "no_token", "尚未配对") else null
-        val access = platformAccess()
+        val access = pairingAccess ?: platformAccess()
         return try {
             val response = client.request("$base$path") {
                 this.method = method
@@ -227,6 +233,13 @@ class KtorRemoteSiteClient(
             val status = response.status.value
             val text = response.bodyAsText()
             if (status in 200..299) {
+                if (path == USER_STATE_PATH) {
+                    val bodyObject = runCatching { remoteJson.parseToJsonElement(text) }.getOrNull() as? JsonObject
+                    val schema = bodyObject?.get("schemaVersion") as? JsonPrimitive
+                    if (schema == null || schema.isString || schema.intOrNull != REMOTE_USER_STATE_SCHEMA_VERSION) {
+                        return RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH)
+                    }
+                }
                 if (responseSerializer == null) return RemoteCall.Ok(Unit as R)
                 val decoded = runCatching { remoteJson.decodeFromString(responseSerializer, text) }.getOrNull()
                     ?: return RemoteCall.Failure(RemoteFailureKind.SERVER_ERROR, "bad_response", "Site 返回了无法识别的内容")
@@ -236,6 +249,12 @@ class KtorRemoteSiteClient(
             if (status in listOf(401, 403) && error == null) {
                 return RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, "platform_auth_required",
                     "本站连接授权无效，请登录 Site 重新生成并复制完整配对信息。")
+            }
+            if (path == USER_STATE_PATH) {
+                if (status == 404 || status == 405) return RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "user_state_unsupported")
+                if (status == 426 && error?.code == RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH) {
+                    return RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH)
+                }
             }
             if (path == MANUAL_ASSIGNMENTS_PATH) {
                 if (status == 405 || (status == 404 && error?.code != RemoteErrorCode.MANUAL_NOT_FOUND)) {

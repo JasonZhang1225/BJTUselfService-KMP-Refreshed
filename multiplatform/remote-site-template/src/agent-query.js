@@ -285,20 +285,28 @@ export function withManualAssignments(dataset, manualItems) {
  * 把 Site 上按 key 合并后的学校作业覆盖叠加到数据集。
  * 只改 ignored/manualCompleted 标记，不改学校原始提交状态；手动作业由独立资源表达完成。
  */
-export function withAssignmentOverrides(dataset, overrides) {
-  if (!Array.isArray(overrides) || overrides.length === 0) return dataset;
-  const states = new Map(overrides
-    .filter((entry) => entry?.state === "ignored" || entry?.state === "completed" || entry?.state === "cleared")
-    .map((entry) => [entry.assignmentKey, entry.state]));
-  if (states.size === 0) return dataset;
-  const items = (dataset.assignments?.items ?? []).map((item) => {
-    // 新 App 快照带 overrideKey（含课程与 CITEL 题型）；旧快照退回作业 id。
-    const state = states.get(item.overrideKey ?? item.id);
-    if (!state) return item;
-    // 新快照可能自带 ignored 标记；cleared 必须把它压回未忽略，否则旧设备会复活。
-    return { ...item, ignored: state !== "cleared", manualCompleted: state === "completed" };
+export function withAssignmentOverrides(dataset, overrides, allowSnapshotOverrides = true) {
+  if (!dataset.assignments) return dataset;
+  const states = new Map();
+  const byShortKey = new Map();
+  for (const { assignmentKey, state } of overrides ?? []) {
+    states.set(assignmentKey, state);
+    const [source, course, id, type] = assignmentKey.split(":");
+    if ((source === "citel" && type) || (source !== "citel" && id)) {
+      const shortKey = source + ":" + id;
+      byShortKey.set(shortKey, byShortKey.has(shortKey) ? null : state);
+    } else if (source === "citel" && (id === "p" || id === "w")) {
+      const shortKey = source + ":" + course;
+      byShortKey.set(shortKey, byShortKey.has(shortKey) ? null : state);
+    }
+  }
+  const items = (dataset.assignments.items ?? []).map((item) => {
+    const state = states.get(item.overrideKey) ?? states.get(item.id)
+      ?? (item.overrideKey == null ? byShortKey.get(item.id) : null);
+    if (!state && (allowSnapshotOverrides || item.ignored !== true)) return item;
+    return { ...item, ignored: Boolean(state && state !== "cleared"), manualCompleted: state === "completed" };
   });
-  return { ...dataset, assignments: { ...(dataset.assignments ?? {}), items } };
+  return { ...dataset, assignments: { ...dataset.assignments, items } };
 }
 
 function homeworkStatus(item, now) {
@@ -424,6 +432,7 @@ function calendarBody(dataset, query, now) {
     const add = (kind, point, label) => {
       if (!point || !kinds.includes(kind) || !inRange(point.date)) return;
       if (kind === "assignment_due") {
+        if (status === "ignored") return;
         deadlines += 1;
         if (status === "pending") deadlinesPending += 1;
       }

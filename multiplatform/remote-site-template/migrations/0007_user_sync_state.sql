@@ -5,16 +5,19 @@ CREATE TABLE IF NOT EXISTS user_assignment_overrides (
   state TEXT NOT NULL CHECK (state IN ('ignored', 'completed', 'cleared')),
   updated_at INTEGER NOT NULL
 );
-
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS playback_progress (
   lesson_key TEXT PRIMARY KEY NOT NULL,
   position_ms INTEGER NOT NULL CHECK (position_ms >= 0),
   duration_ms INTEGER,
   updated_at INTEGER NOT NULL
 );
-
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS idx_user_assignment_overrides_updated ON user_assignment_overrides (updated_at);
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS idx_playback_progress_updated ON playback_progress (updated_at);
-
-INSERT OR REPLACE INTO template_meta (key, value) VALUES ('user_sync_schema', '1');
-INSERT OR REPLACE INTO template_meta (key, value) VALUES ('schema_migration', '0007');
+--> statement-breakpoint
+INSERT INTO template_meta (key, value) VALUES ('user_sync_schema', '1') ON CONFLICT(key) DO NOTHING;
+--> statement-breakpoint
+INSERT INTO template_meta (key, value) VALUES ('schema_migration', '0007')
+ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(template_meta.value AS INTEGER) < 7;

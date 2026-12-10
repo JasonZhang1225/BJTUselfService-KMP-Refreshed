@@ -256,6 +256,24 @@ class RemoteManualAssignmentSyncTest {
     }
 
     @Test
+    fun delayedAcknowledgementCannotClearNewerStagedUpload() {
+        val first = manual("manual_staged1", "First", "revision_first")
+        val second = first.copy(title = "Second", revision = "revision_second")
+        cache.saveManualAssignment(account, first, null)
+        val oldUpload = team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentUpload(first, null)
+        assertTrue(cache.stageManualAssignmentUpload(account, oldUpload))
+        cache.saveManualAssignment(account, second, first.revision)
+        val newUpload = oldUpload.copy(item = second)
+        assertTrue(cache.stageManualAssignmentUpload(account, newUpload))
+        cache.ackManualAssignmentUpload(account, oldUpload, first)
+        assertEquals(newUpload, remoteJson.decodeFromString<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentUpload>(
+            requireNotNull(cache.metadata(account, "manual_sync_upload_v1"))))
+        cache.ackManualAssignmentUpload(account, newUpload, second)
+        assertNull(cache.metadata(account, "manual_sync_upload_v1"))
+        assertEquals(second.revision, cache.manualAssignmentStates(account).single().baseRevision)
+    }
+
+    @Test
     fun completionRoundTripsAndConcurrentEditPreservesTheCompletedCopy() = runBlocking<Unit> {
         val original = manual("manual_shared1", "阅读笔记", "rev_base_01")
         site.items[original.id] = original

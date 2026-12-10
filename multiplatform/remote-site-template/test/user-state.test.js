@@ -55,6 +55,10 @@ test('用户态：作业忽略按 key LWW、清除墓碑与本人/设备/owner �
   const status = await mcp(site, 'get_status', {});
   assert.equal(status.value.ignored, 1);
   assert.equal(status.value.overview.summary.ignoredOverrides, 1);
+  assert.equal(status.value.overview.summary.assignments.ignored, 1);
+  const calendar = await mcp(site, 'get_calendar', { kinds: ['assignment_due'] });
+  assert.ok(!calendar.value.days.flatMap((day) => day.items).some((item) => item.title === citel.title));
+  const calendarAfterWithoutOverride = calendar.value.summary.deadlines;
 
   const dashboard = await site.call('GET', '/api/v1/owner/dashboard', { owner: true });
   const assignments = dashboard.body.sections.find((section) => section.id === 'assignments');
@@ -78,6 +82,8 @@ test('用户态：作业忽略按 key LWW、清除墓碑与本人/设备/owner �
     [{ assignmentKey: 'citel:77:9265:w', state: 'cleared', updatedAt: clearedAt }]);
   const afterClear = await mcp(site, 'get_homework', { status: 'all' });
   assert.equal(afterClear.value.summary.ignored, 0);
+  const afterCalendar = await mcp(site, 'get_calendar', { kinds: ['assignment_due'] });
+  assert.equal(afterCalendar.value.summary.deadlines, calendarAfterWithoutOverride + 1);
 
   // 设备读取与写入走同一份资源和 LWW。
   const deviceState = await site.call('GET', DEVICE_USER_STATE, {
@@ -89,7 +95,7 @@ test('用户态：作业忽略按 key LWW、清除墓碑与本人/设备/owner �
 
 test('用户态：回放续播 LWW、清除与 500 条上限，无作业范围仍可同步进度', async (t) => {
   const site = createSite(); t.after(() => site.env.DB.raw.close());
-  const device = await pairDevice(site, { scopes: ['schedule'] });
+  const device = await pairDevice(site, { scopes: ['playback'] });
   const binding = {
     'x-bjtu-protocol': '1', 'x-bjtu-account-binding': device.accountBindingId, 'x-bjtu-scopes-revision': '1',
   };
@@ -175,4 +181,112 @@ test('用户态：cleared 墓碑能压掉新 App 快照自带的 ignored 标记'
   const citel = after.value.items.find((entry) => entry.id === 'citel:9265');
   assert.equal(citel.status, 'pending', '清除墓碑必须压掉旧快照的 ignored');
   assert.equal(after.value.summary.ignored, 0);
+});
+
+test("user state keeps active overrides and newer clears, and an evicted clear never revives an old snapshot flag", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const device = await pairDevice(site);
+  const snapshot = snapshotFor(device);
+  snapshot.data.assignments.items.find(item => item.id === "citel:9265").ignored = true;
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: snapshot })).status, 200);
+  const put = assignmentOverrides => site.call("PUT", USER_STATE, { owner: true, body: {
+    protocolVersion: 1, schemaVersion: 1, assignmentOverrides,
+  } });
+  const active = { assignmentKey: "course_platform:123", state: "ignored", updatedAt: 1 };
+  const clear = { assignmentKey: "citel:9265", state: "cleared", updatedAt: 2 };
+  assert.equal((await put([active, clear])).status, 200);
+  const bulk = Array.from({ length: 1999 }, (_, i) => ({
+    assignmentKey: "citel:" + (10000 + i), state: "cleared", updatedAt: i + 3,
+  }));
+  const result = await put(bulk);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.assignmentOverrides.length, 2000);
+  assert.ok(result.body.assignmentOverrides.some(row => row.assignmentKey === active.assignmentKey));
+  assert.ok(!result.body.assignmentOverrides.some(row => row.assignmentKey === clear.assignmentKey));
+  const one = await mcp(site, "get_assignment", { id: "citel:9265" });
+  assert.equal(one.value.item.status, "pending");
+  const dashboard = await site.call("GET", "/api/v1/owner/dashboard", { owner: true });
+  assert.equal(dashboard.body.sections.find(section => section.id === "assignments").summary.ignored, 0);
+});
+
+test("the same-millisecond assignment priorities agree regardless of delivery order and match legacy short keys", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const device = await pairDevice(site);
+  const snapshot = snapshotFor(device);
+  const item = snapshot.data.assignments.items.find(entry => entry.id === "citel:9265");
+  const put = (key, state) => site.call("PUT", USER_STATE, { owner: true, body: {
+    protocolVersion: 1, schemaVersion: 1, assignmentOverrides: [{ assignmentKey: key, state, updatedAt: 45 }],
+  } });
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: snapshot })).status, 200);
+  await put("citel:77:9265:w", "completed");
+  assert.equal((await mcp(site, "get_assignment", { id: item.id })).value.item.statusLabel, "已标记完成");
+  await put("citel:77:9265:w", "ignored");
+  await put("citel:77:9265:w", "completed");
+  assert.equal((await mcp(site, "get_assignment", { id: item.id })).value.item.statusLabel, "已忽略");
+  await put("citel:77:9265:w", "cleared");
+  assert.equal((await put("citel:77:9265:w", "ignored")).body.assignmentOverrides[0].state, "cleared");
+  assert.equal((await mcp(site, "get_assignment", { id: item.id })).value.item.status, "pending");
+
+  item.overrideKey = "citel:88:9265:w";
+  snapshot.snapshotId = "snapshot_new_format"; snapshot.sequence += 1;
+  await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: snapshot });
+  await put("citel:9265", "ignored");
+  assert.equal((await mcp(site, "get_assignment", { id: item.id })).value.item.status, "ignored");
+});
+
+test("exam-only devices do not read or write playback progress", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const device = await pairDevice(site, { scopes: ["exams"] });
+  const body = { protocolVersion: 1, schemaVersion: 1,
+    playbackProgress: [{ lessonKey: "lesson:123", positionMs: 213, updatedAt: 42 }] };
+  assert.equal((await site.call("PUT", USER_STATE, { owner: true, body })).status, 200);
+  const options = { token: device.deviceToken, headers: { "x-bjtu-protocol": "1" } };
+  assert.deepEqual((await site.call("GET", DEVICE_USER_STATE, options)).body.playbackProgress, []);
+  const refused = await site.call("PUT", DEVICE_USER_STATE, { ...options, body });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.error.code, "scope_denied");
+});
+
+for (const change of ["device revocation", "scope revision"]) {
+  test(`user-state transaction respects ${change} after admission`, async (t) => {
+    const site = createSite(); t.after(() => site.env.DB.raw.close());
+    const device = await pairDevice(site, { scopes: ["assignments", "playback"] });
+    const db = site.env.DB;
+    const batch = db.batch.bind(db);
+    db.batch = statements => {
+      db.batch = batch;
+      const update = change === "device revocation" ? "revoked_at = 100" : "scopes_revision = 2";
+      db.raw.prepare(`UPDATE devices SET ${update} WHERE device_id = ?`).run(device.deviceId);
+      return batch(statements);
+    };
+    const result = await site.call("PUT", DEVICE_USER_STATE, {
+      token: device.deviceToken, headers: { "x-bjtu-protocol": "1" },
+      body: { protocolVersion: 1, schemaVersion: 1,
+        assignmentOverrides: [{ assignmentKey: "citel:123", state: "ignored", updatedAt: 2 }],
+        playbackProgress: [{ lessonKey: "lesson:123", positionMs: 213, updatedAt: 2 }] },
+    });
+    assert.equal(result.status, change === "device revocation" ? 401 : 409);
+    const owner = await site.call("GET", USER_STATE, { owner: true });
+    assert.deepEqual(owner.body.assignmentOverrides, []);
+    assert.deepEqual(owner.body.playbackProgress, []);
+  });
+}
+
+test("a full active override table preserves existing data and accepts new keys once a clear frees capacity", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const put = assignmentOverrides => site.call("PUT", USER_STATE, { owner: true, body: {
+    protocolVersion: 1, schemaVersion: 1, assignmentOverrides,
+  } });
+  const active = Array.from({ length: 2000 }, (_, i) => ({
+    assignmentKey: "citel:" + (10000 + i), state: "ignored", updatedAt: i + 1,
+  }));
+  assert.equal((await put(active)).body.assignmentOverrides.length, 2000);
+  const extra = { assignmentKey: "citel:50", state: "ignored", updatedAt: 3000 };
+  const full = (await put([extra])).body.assignmentOverrides;
+  assert.equal(full.length, 2000);
+  assert.ok(full.some(row => row.assignmentKey === active[0].assignmentKey));
+  assert.ok(!full.some(row => row.assignmentKey === extra.assignmentKey));
+  const free = (await put([{ ...active[0], state: "cleared", updatedAt: 3001 }, extra])).body.assignmentOverrides;
+  assert.equal(free.length, 2000);
+  assert.ok(free.some(row => row.assignmentKey === extra.assignmentKey));
 });

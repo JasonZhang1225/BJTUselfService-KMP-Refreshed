@@ -86,7 +86,7 @@ export const dashboardPage = `<!doctype html>
 const renderDashboard = ${renderDashboard.toString()};
 const $=id=>document.getElementById(id);
 const time=epoch=>epoch==null?'尚无记录':new Date(epoch*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
-let loading=false,blocked=false,currentModel=null;
+let loading=false,blocked=false,currentModel=null,editingManual=null,savingManual=false;
 const newRevision=()=>typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,14);
 const toLocalInput=epoch=>{
   if(epoch==null||!Number.isFinite(epoch))return '';
@@ -105,6 +105,7 @@ async function ownerApi(path,method='GET',body){
   if(!r.ok){const error=Error(data.error?.message||'操作失败');error.status=r.status;error.code=data.error?.code;throw error}
   return data;
 }
+let lastAssignmentStatus;
 function applyFilters(){
   const root=$('dashboard');
   if(!root||!root.querySelectorAll)return;
@@ -127,15 +128,16 @@ function applyFilters(){
     group.hidden=!any;
     if(group.tagName==='DETAILS'&&(group.getAttribute('data-group')==='submitted'||group.getAttribute('data-group')==='ignored')){
       const kind=group.getAttribute('data-group');
-      if(status===kind)group.open=true;
-      else if(status==='unsubmitted'||status==='all')group.open=false;
+      if(status===kind&&status!==lastAssignmentStatus)group.open=true;
     }
   }
+  lastAssignmentStatus=status;
   const count=$('assign-visible-count');if(count)count.textContent='当前显示 '+visible+' 项';
   const empty=$('assign-empty');if(empty)empty.hidden=visible>0;
 }
 function openManualForm(item){
-  const form=$('manual-form');if(!form)return;
+  const form=$('manual-form');if(!form||savingManual)return;
+  editingManual=item;
   form.hidden=false;
   form.elements.id.value=item?.id??'';
   form.elements.title.value=item?.title??'';
@@ -145,11 +147,11 @@ function openManualForm(item){
   form.elements.completed.checked=item?.completed===true;
   form.scrollIntoView?.({block:'nearest'});
 }
-function closeManualForm(){const form=$('manual-form');if(form){form.hidden=true;form.reset();}}
+function closeManualForm(){editingManual=null;const form=$('manual-form');if(form){form.hidden=true;form.reset();}}
 async function saveManual(event){
   event.preventDefault();
   const form=event.target;
-  if(!form||!form.elements)return;
+  if(!form||!form.elements||savingManual||form.hidden)return;
   const f=form.elements;
   const title=(f.title.value||'').trim();
   if(!title){$('notice').textContent='请填写手动作业标题。';return}
@@ -157,11 +159,15 @@ async function saveManual(event){
   const id=f.id.value;
   const now=Math.floor(Date.now()/1000);
   const fields={courseName:(f.courseName.value||'').trim(),title,project:(f.project.value||'').trim(),dueEpoch,completed:f.completed.checked};
+  savingManual=true;
+  const save=form.querySelector('button[type="submit"]');
+  const add=$('assign-add');
+  if(save)save.disabled=true;
+  if(add)add.disabled=true;
   try{
     let item,baseRevision=null;
     if(id){
-      const current=manualById(id);
-      if(!current){$('notice').textContent='手动作业已不存在，已重新读取。';closeManualForm();await load();return}
+      const current=editingManual;
       baseRevision=current.revision;
       item={...current,...fields,courseId:fields.courseName===current.courseName?current.courseId:-1,updatedAt:Math.max(now,current.updatedAt),revision:newRevision(),deleted:false};
     }else{
@@ -172,6 +178,10 @@ async function saveManual(event){
   }catch(error){
     if(error.code==='revision_conflict'){closeManualForm();await load();$('notice').textContent='手动作业已在别处修改，已重新读取，请再试一次。';}
     else $('notice').textContent=error.message||'保存手动作业失败。';
+  }finally{
+    savingManual=false;
+    if(save)save.disabled=false;
+    if(add)add.disabled=false;
   }
 }
 async function toggleManual(id){
@@ -224,7 +234,7 @@ if(dash){
   dash.addEventListener('click',event=>{
     const target=event.target;if(!target)return;
     if(target.id==='assign-add'){openManualForm(null);return}
-    if(target.getAttribute('data-action')==='cancel-manual'){closeManualForm();return}
+    if(target.getAttribute('data-action')==='cancel-manual'){if(!savingManual)closeManualForm();return}
     const action=target.getAttribute('data-manual-action');
     if(!action)return;
     const id=target.getAttribute('data-manual-id');

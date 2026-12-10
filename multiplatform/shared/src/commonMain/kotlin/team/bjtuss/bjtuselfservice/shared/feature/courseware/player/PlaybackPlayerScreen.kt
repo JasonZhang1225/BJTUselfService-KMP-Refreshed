@@ -9,7 +9,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -31,9 +30,7 @@ fun PlaybackPlayerScreen(
     /** 用户在「更多」面板调整长按倍速后回调持久化。 */
     onBoostRateChange: (Float) -> Unit = {},
     /** 播放中确认过的位置（节次键由调用方绑定），用于跨次续播。 */
-    onConfirmedPosition: (Int) -> Unit = {},
-    /** 从播放转为暂停/停止时回调，用于把续播位置立即同步到其他设备。 */
-    onPause: () -> Unit = {},
+    onConfirmedPosition: (Int, Boolean) -> Unit = { _, _ -> },
     /** 全屏变化通知壳层：宽屏/桌面全屏时隐藏 App 侧栏，退出或离页时恢复。 */
     onFullscreenChange: (Boolean) -> Unit = {},
 ) {
@@ -52,12 +49,6 @@ fun PlaybackPlayerScreen(
         onDispose { controller.release() }
     }
     val state by controller.state.collectAsState()
-    val latestPause = rememberUpdatedState(onPause)
-    val wasPlaying = remember { mutableStateOf(false) }
-    LaunchedEffect(state.playing) {
-        if (wasPlaying.value && !state.playing) latestPause.value()
-        wasPlaying.value = state.playing
-    }
     val latestBoostRateChange = rememberUpdatedState(onBoostRateChange)
     LaunchedEffect(state.boostRate) { latestBoostRateChange.value(state.boostRate) }
 

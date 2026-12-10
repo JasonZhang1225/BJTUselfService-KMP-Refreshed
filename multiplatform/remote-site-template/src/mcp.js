@@ -106,6 +106,7 @@ export const MCP_TOOLS = [
     inputSchema: schema({
       id: { type: "string", pattern: MANUAL_ID_PATTERN.source },
       completed: { type: "boolean" },
+      baseRevision: { type: "string", pattern: MANUAL_ID_PATTERN.source },
     }, ["id", "completed"]),
   },
   {
@@ -113,6 +114,7 @@ export const MCP_TOOLS = [
     description: "删除一条手动作业（软删除）。只对手动作业有效。调用前必须向用户确认删除对象；confirm 必须为 true，否则工具拒绝执行。",
     inputSchema: schema({
       id: { type: "string", pattern: MANUAL_ID_PATTERN.source },
+      baseRevision: { type: "string", pattern: MANUAL_ID_PATTERN.source },
       confirm: { type: "boolean", description: "用户已明确确认删除时传 true" },
     }, ["id", "confirm"]),
   },
@@ -254,11 +256,12 @@ async function findAssignment(service, id, detail) {
   const manual = id.startsWith("manual:");
   // 学校作业也要叠加用户覆盖，否则 get_assignment 与 get_homework 的状态会不一致。
   const payload = await service.latestQuerySnapshot("homework", manual);
-  const args = manual ? { sources: ["manual"], status: "all" } : { status: "all", ...(detail ? { detail: true } : {}) };
+  const args = manual ? { sources: ["manual"], status: "all" } : { status: "all", includeUnbooked: true, detail };
   const result = querySnapshot(payload, "homework", args, service.now());
   if (result.error) return { error: result.error, remote: result.remote };
   const item = (result.items ?? []).find((entry) => entry.id === id);
   if (!item) return { error: { code: "not_found", message: `没有找到作业 ${id}` }, remote: result.remote };
+  if (manual) item.revision = payload.manualAssignments.find((entry) => "manual:" + entry.id === id).revision;
   return { item, query: result.query, remote: result.remote };
 }
 
@@ -270,6 +273,9 @@ function base64(bytes) {
 
 function checkArguments(tool, args) {
   requireObject(args, "arguments");
+  if (args.baseRevision !== undefined && (typeof args.baseRevision !== "string" || !MANUAL_ID_PATTERN.test(args.baseRevision))) {
+    throw bad("bad_request", "baseRevision 格式无效");
+  }
   if (Object.keys(args).some(k => !Object.hasOwn(tool.inputSchema.properties, k)) || tool.inputSchema.required.some(k => args[k] === undefined)) throw new ProtocolError(400, "bad_request", "工具参数缺失或含未知字段");
 }
 
@@ -310,17 +316,18 @@ export async function mcpReply(service, rpc) {
       case "get_status": {
         const site = await service.status();
         const manual = manualCounts(await service.manualItemsIfReady());
-        const overrides = await service.activeAssignmentOverrides();
+        const overview = querySnapshot(await service.latestQuerySnapshot("status"), "status", {}, service.now());
+        const ignored = overview.summary?.assignments?.ignored ?? 0;
         value = {
           site,
           manual,
-          ignored: overrides.length,
+          ignored,
           version: { templateVersion: TEMPLATE_VERSION, protocolVersion: PROTOCOL_VERSION },
-          overview: querySnapshot(await service.latestSnapshot(), "status", {}, service.now()),
+          overview,
         };
         if (value.overview?.summary) {
           value.overview.summary.manual = manual;
-          value.overview.summary.ignoredOverrides = overrides.length;
+          value.overview.summary.ignoredOverrides = ignored;
         }
         break;
       }
@@ -347,7 +354,9 @@ export async function mcpReply(service, rpc) {
       }
       case "update_manual_assignment": {
         if (!MANUAL_ID_PATTERN.test(args.id)) throw bad("bad_request", "手动作业 id 无效");
-        if (args.baseRevision !== undefined && typeof args.baseRevision !== "string") throw bad("bad_request", "baseRevision 应为文字");
+        if (!["title", "courseName", "project", "due", "completed"].some((field) => args[field] !== undefined)) {
+          throw bad("bad_request", "至少填写一个要修改的字段");
+        }
         const current = await findManual(service, args.id);
         if (!current || current.deleted) { value = { error: { code: "manual_not_found", message: "手动作业不存在或已删除" } }; manualError = true; break; }
         if (args.baseRevision !== undefined && args.baseRevision !== current.revision) {
@@ -366,7 +375,7 @@ export async function mcpReply(service, rpc) {
           completed: args.completed !== undefined ? args.completed : current.completed,
           updatedAt: Math.max(service.now(), current.updatedAt), revision: newRevision(), deleted: false,
         };
-        const written = await writeManual(service, args.id, () => service.putManualAssignment(manualBody(current.revision, item)));
+        const written = await writeManual(service, args.id, () => service.putManualAssignment(manualBody(args.baseRevision ?? current.revision, item)));
         value = written?.error ? written : { item: written, updated: true };
         manualError = Boolean(value?.error);
         break;
@@ -378,7 +387,7 @@ export async function mcpReply(service, rpc) {
         if (!current || current.deleted) { value = { error: { code: "manual_not_found", message: "手动作业不存在或已删除" } }; manualError = true; break; }
         const item = { ...current, completed: args.completed, updatedAt: Math.max(service.now(), current.updatedAt),
           revision: newRevision(), deleted: false };
-        const written = await writeManual(service, args.id, () => service.putManualAssignment(manualBody(current.revision, item)));
+        const written = await writeManual(service, args.id, () => service.putManualAssignment(manualBody(args.baseRevision ?? current.revision, item)));
         value = written?.error ? written : { item: written, updated: true };
         manualError = Boolean(value?.error);
         break;
@@ -393,11 +402,16 @@ export async function mcpReply(service, rpc) {
         const list = await service.listManualAssignments();
         const current = list.items.find((item) => item.id === args.id) ?? null;
         if (!current) { value = { error: { code: "manual_not_found", message: "手动作业不存在" } }; manualError = true; break; }
+        if (args.baseRevision !== undefined && args.baseRevision !== current.revision) {
+          value = { error: { code: "revision_conflict", message: "手动作业修订已变化，请重新读取后重试", current } };
+          manualError = true;
+          break;
+        }
         if (current.deleted) { value = { item: current, deleted: true, alreadyDeleted: true }; break; }
         const revision = newRevision();
         const written = await writeManual(service, args.id, () => service.deleteManualAssignment({
           protocolVersion: PROTOCOL_VERSION, schemaVersion: MANUAL_ASSIGNMENT_SCHEMA_VERSION,
-          id: args.id, baseRevision: current.revision, revision,
+          id: args.id, baseRevision: args.baseRevision ?? current.revision, revision,
         }));
         value = written?.error ? written : { item: written, deleted: true };
         manualError = Boolean(value?.error);

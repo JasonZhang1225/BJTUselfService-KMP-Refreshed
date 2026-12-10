@@ -19,7 +19,7 @@ export const DEVICE_KINDS = Object.freeze(["desktop", "mobile"]);
 export const MAX_ACTIVE_DEVICES = 5;
 
 /** 允许上云的数据范围。grades、mail（收件箱摘要）默认不上传，由用户在电脑端单独开启。 */
-export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail"]);
+export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail", "playback"]);
 export const DEFAULT_SCOPES = Object.freeze(["schedule", "exams", "assignments"]);
 
 /** 与 RefreshSource.wire 一致的来源名。 */
@@ -221,7 +221,11 @@ export function validatePairRequest(body) {
   requireProtocol(body.protocolVersion);
   if (typeof body.pairingCode !== "string" || !/^[A-Z2-9]{8}$/.test(body.pairingCode)) throw bad("bad_request", "配对码格式无效");
   if (typeof body.deviceName !== "string" || !NAME_PATTERN.test(body.deviceName)) throw bad("bad_request", "deviceName 无效");
+  if (typeof body.schoolAccountHash !== "string" || !/^[a-f0-9]{64}$/.test(body.schoolAccountHash)) {
+    throw bad("account_hash_required", "请使用新版交大自由行，登录学校账号后重新配对");
+  }
   return {
+    schoolAccountHash: body.schoolAccountHash,
     pairingCode: body.pairingCode,
     deviceName: body.deviceName,
     accountBindingId: requireId(body.accountBindingId, "accountBindingId"),
@@ -249,6 +253,26 @@ export function validateSnapshot(body, device) {
   const data = requireObject(body.data, "data");
   for (const key of Object.keys(data)) {
     if (!scopes.includes(key)) throw bad("scope_violation", `data.${key} 不在已授权范围内`);
+  }
+  const assignments = data.assignments;
+  if (assignments != null) {
+    requireObject(assignments, "data.assignments");
+    if (!Array.isArray(assignments.items) || assignments.items.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+      throw bad("bad_request", "data.assignments.items 必须是对象数组");
+    }
+    if (assignments.sources !== undefined && assignments.sources !== null && !Array.isArray(assignments.sources)) {
+      throw bad("bad_request", "data.assignments.sources 必须是数组");
+    }
+    const seen = new Set();
+    for (const info of assignments.sources ?? []) {
+      requireObject(info, "data.assignments.sources[]");
+      if (info.source === "manual") throw bad("manual_resource_required", "手动作业不属于快照，请使用独立资源");
+      if (!["course_platform", "phyvlab", "citel"].includes(info.source) ||
+          typeof info.enabled !== "boolean" || typeof info.label !== "string" || seen.has(info.source)) {
+        throw bad("bad_request", "data.assignments.sources 包含无效或重复的来源");
+      }
+      seen.add(info.source);
+    }
   }
   const manualEntry = (item) => item?.source === "manual" || (typeof item?.id === "string" && item.id.startsWith("manual:"));
   if ([data.assignments?.items, data.assignments?.sources].some(rows => Array.isArray(rows) && rows.some(manualEntry))) {

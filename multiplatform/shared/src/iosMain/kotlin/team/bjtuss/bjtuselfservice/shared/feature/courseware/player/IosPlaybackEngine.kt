@@ -80,7 +80,7 @@ import team.bjtuss.bjtuselfservice.shared.logging.AppLog
 internal class IosPlaybackEngine(
     private val streams: List<PlaybackStream>,
     private val resumeMillis: Int,
-    private val onConfirmedPosition: (Int) -> Unit,
+    private val onConfirmedPosition: (Int, Boolean) -> Unit,
 ) : PlaybackEngine {
 
     private class Slot(val player: AVPlayer, val item: AVPlayerItem)
@@ -258,6 +258,7 @@ internal class IosPlaybackEngine(
         intentPlaying = false
         stalledTicks = 0
         slots.forEach { it.player.pause() }
+        confirmPosition(force = true)
         if (phase == PlaybackPhase.Playing || phase == PlaybackPhase.Buffering) phase = PlaybackPhase.Ready
         publish()
     }
@@ -324,6 +325,8 @@ internal class IosPlaybackEngine(
 
     override fun release() {
         if (released) return
+        slots.forEach { it.player.pause() }
+        confirmPosition(force = true)
         released = true
         intentPlaying = false
         seeking = false
@@ -547,13 +550,13 @@ internal class IosPlaybackEngine(
         slots[1].player.seekToTime(timeAt(masterMillis), ZERO_TIME, ZERO_TIME)
     }
 
-    private fun confirmPosition() {
-        if (seeking || phase == PlaybackPhase.Error || phase == PlaybackPhase.Ended) return
+    private fun confirmPosition(force: Boolean = false) {
+        if (!resumeApplied || seeking || phase == PlaybackPhase.Error || phase == PlaybackPhase.Ended) return
         val position = positionMillis()
         if (position <= 0) return
-        if (abs(position - lastConfirmedMillis) < PlaybackTuning.resumeInterval) return
+        if (!force && abs(position - lastConfirmedMillis) < PlaybackTuning.resumeInterval) return
         lastConfirmedMillis = position
-        onConfirmedPosition(position)
+        onConfirmedPosition(position, force)
     }
 
     private fun onEnded(notification: NSNotification?) {
@@ -628,7 +631,7 @@ internal class IosPlaybackEngine(
         slots.forEach { it.player.pause() }
         phase = PlaybackPhase.Ended
         lastConfirmedMillis = 0
-        onConfirmedPosition(0)
+        onConfirmedPosition(0, true)
         ReplayDebug.log("ended.confirmed pos=$position duration=$duration")
         publish()
     }

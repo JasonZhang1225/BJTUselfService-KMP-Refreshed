@@ -135,7 +135,6 @@ class RemoteAgentRunner(
     val status: StateFlow<RemoteAgentStatus> = statusState.asStateFlow()
 
     private val uploadMutex = Mutex()
-    private val lightMutex = Mutex()
     private val bindingLock = AccountMutationLock()
     private var bindingGeneration = 0L
     private val resultMutex = Mutex()
@@ -360,67 +359,69 @@ class RemoteAgentRunner(
         val work = executor.currentAccountWork()
         val (config, generation) = bindingLock.withLock { configFlow.value to bindingGeneration }
         return try {
-            work.inAccount { runLightSyncInAccount(config, generation) }
+            work.inAccount { uploadMutex.withLock { syncUserResources(config, generation) } }
         } catch (cancelled: CancellationException) {
             if (work != null && !work.isActive && kotlin.coroutines.coroutineContext.isActive) RemoteLightSyncOutcome.Skipped("account_changed")
             else throw cancelled
         }
     }
 
-    private suspend fun runLightSyncInAccount(config: RemoteAgentConfig, generation: Long): RemoteLightSyncOutcome =
-        lightMutex.withLock {
-            if (!config.runnable) return@withLock RemoteLightSyncOutcome.Skipped("disabled")
-            val account = executor.currentAccountScope() ?: return@withLock RemoteLightSyncOutcome.Skipped("not_signed_in")
-            if (account != config.accountScope) {
-                refreshPhase()
-                return@withLock RemoteLightSyncOutcome.Skipped("account_mismatch")
-            }
-            if (!admitBinding(config, generation)) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
-            val api = client() ?: return@withLock RemoteLightSyncOutcome.Skipped("not_paired")
-            val site = requireNotNull(config.siteUrl)
-            var matchesAccount = false
-            if (!admitBinding(config, generation) {
-                matchesAccount = store.siteAccountMatches(site, account)
-                if (matchesAccount) store.pinSiteAccount(site, account)
-            }) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
-
-            val feed = executor.manualAssignmentFeed()?.takeIf { RemoteScope.ASSIGNMENTS in config.scopeSet }
-            val manual = if (feed == null) RemoteCall.Ok(Unit) else if (!matchesAccount) {
-                RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, RemoteErrorCode.BINDING_MISMATCH, "此 Site 已绑定其他学校账号")
-            } else syncRemoteManualAssignments(api, config, store.cache, feed) { block -> admitBinding(config, generation, block) }
-            if (manual == null || !admitBinding(config, generation)) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
-            var failure: RemoteCall.Failure? = null
-            if (manual is RemoteCall.Failure) {
-                if (manual.kind == RemoteFailureKind.UNAUTHORIZED || manual.kind == RemoteFailureKind.PROTOCOL_MISMATCH) {
-                    handleTerminal(manual)
-                    return@withLock RemoteLightSyncOutcome.Failed(manual)
-                }
-                // 手动作业冲突不能阻塞独立的忽略/回放同步；记录后继续，最后再报告失败。
-                if (!manual.isManualUpgrade()) failure = manual
-            }
-
-            val user = if (!matchesAccount) null else syncRemoteUserState(
-                api, config, executor.assignmentCompletionStore(), executor.playbackPositionStore(),
-            ) { block -> admitBinding(config, generation, block) }
-            if (user == null || !admitBinding(config, generation)) return@withLock RemoteLightSyncOutcome.Skipped("configuration_changed")
-            if (user is RemoteCall.Failure) {
-                if (user.kind == RemoteFailureKind.UNAUTHORIZED || user.kind == RemoteFailureKind.PROTOCOL_MISMATCH) {
-                    handleTerminal(user)
-                    return@withLock RemoteLightSyncOutcome.Failed(user)
-                }
-                // 旧模板/缺少 0007 时静默降级；下一次全量同步仍会提示手动作业或模板版本。
-                if (user.code !in setOf("user_state_unsupported", RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH,
-                        RemoteErrorCode.USER_STATE_STORAGE_UNAVAILABLE, "user_state_local_storage")) {
-                    failure = failure ?: user
-                }
-            }
-            if (failure != null) {
-                recordError(describe(failure))
-                return@withLock RemoteLightSyncOutcome.Failed(failure)
-            }
-            recordError(null)
-            RemoteLightSyncOutcome.Synced
+    /** Caller holds uploadMutex, whether invoked by a scheduled upload or a lightweight request. */
+    private suspend fun syncUserResources(
+        config: RemoteAgentConfig, generation: Long, reportManualUpgrade: Boolean = false,
+    ): RemoteLightSyncOutcome {
+        if (!config.runnable) return RemoteLightSyncOutcome.Skipped("disabled")
+        val account = executor.currentAccountScope() ?: return RemoteLightSyncOutcome.Skipped("not_signed_in")
+        if (account != config.accountScope) {
+            refreshPhase()
+            return RemoteLightSyncOutcome.Skipped("account_mismatch")
         }
+        if (!admitBinding(config, generation)) return RemoteLightSyncOutcome.Skipped("configuration_changed")
+        val api = client() ?: return RemoteLightSyncOutcome.Skipped("not_paired")
+        val site = requireNotNull(config.siteUrl)
+        var matchesAccount = false
+        if (!admitBinding(config, generation) {
+            matchesAccount = store.siteAccountMatches(site, account)
+            if (matchesAccount) store.pinSiteAccount(site, account)
+        }) return RemoteLightSyncOutcome.Skipped("configuration_changed")
+
+        val feed = executor.manualAssignmentFeed()?.takeIf { RemoteScope.ASSIGNMENTS in config.scopeSet }
+        if (!matchesAccount) {
+            val failure = RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, RemoteErrorCode.BINDING_MISMATCH, "此 Site 已绑定其他学校账号")
+            recordError(describe(failure))
+            return RemoteLightSyncOutcome.Failed(failure)
+        }
+        val manual = if (feed == null) RemoteCall.Ok(Unit) else syncRemoteManualAssignments(api, config, store.cache, feed) { block -> admitBinding(config, generation, block) }
+        if (manual == null || !admitBinding(config, generation)) return RemoteLightSyncOutcome.Skipped("configuration_changed")
+        var failure: RemoteCall.Failure? = null
+        if (manual is RemoteCall.Failure) {
+            if (!manual.isManualUpgrade() &&
+                (manual.kind == RemoteFailureKind.UNAUTHORIZED || manual.kind == RemoteFailureKind.PROTOCOL_MISMATCH)) {
+                handleTerminal(manual)
+                return RemoteLightSyncOutcome.Failed(manual)
+            }
+            // 手动作业冲突不能阻塞独立的忽略/回放同步；记录后继续，最后再报告失败。
+            if (reportManualUpgrade || !manual.isManualUpgrade()) failure = manual
+        }
+
+        val user = syncRemoteUserState(
+            api, config, executor.assignmentCompletionStore(), executor.playbackPositionStore(),
+        ) { block -> admitBinding(config, generation, block) }
+        if (user == null || !admitBinding(config, generation)) return RemoteLightSyncOutcome.Skipped("configuration_changed")
+        if (user is RemoteCall.Failure && !user.isUserStateUpgrade()) {
+            if (user.kind == RemoteFailureKind.UNAUTHORIZED || user.kind == RemoteFailureKind.PROTOCOL_MISMATCH) {
+                handleTerminal(user)
+                return RemoteLightSyncOutcome.Failed(user)
+            }
+            if (user.code != "user_state_local_storage") failure = failure ?: user
+        }
+        if (failure != null) {
+            recordError(describe(failure))
+            return RemoteLightSyncOutcome.Failed(failure)
+        }
+        if (!reportManualUpgrade) recordError(null)
+        return RemoteLightSyncOutcome.Synced
+    }
 
     private suspend fun runUploadCycleInAccount(
         config: RemoteAgentConfig, generation: Long, refreshFirst: Boolean, remote: Boolean, report: RefreshReport?,
@@ -513,26 +514,14 @@ class RemoteAgentRunner(
                     }
                 }
             }
-            val feed = executor.manualAssignmentFeed()?.takeIf { RemoteScope.ASSIGNMENTS in config.scopeSet }
-            val site = requireNotNull(config.siteUrl)
-            var matchesAccount = false
-            if (feed != null && !admitBinding(config, generation) {
-                matchesAccount = store.siteAccountMatches(site, account)
-                if (matchesAccount) store.pinSiteAccount(site, account)
-            }) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
-            val manual = if (feed == null) RemoteCall.Ok(Unit) else if (!matchesAccount) {
-                RemoteCall.Failure(RemoteFailureKind.FORBIDDEN, RemoteErrorCode.BINDING_MISMATCH, "此 Site 已绑定其他学校账号")
-            } else syncRemoteManualAssignments(api, config, store.cache, feed) { block -> admitBinding(config, generation, block) }
-            if (manual == null || !admitBinding(config, generation)) return@withLock RemoteUploadOutcome.Skipped("configuration_changed")
-            if (manual is RemoteCall.Failure) {
-                // Missing manual endpoints/migration must not stop the original snapshot/instant-query protocol.
-                if (manual.isManualUpgrade()) recordError(describe(manual)) else handleTerminal(manual)
-            }
+            val userResources = syncUserResources(config, generation, reportManualUpgrade = true)
+            if (userResources is RemoteLightSyncOutcome.Skipped) return@withLock RemoteUploadOutcome.Skipped(userResources.reason)
             if (result is RemoteCall.Failure) return@withLock RemoteUploadOutcome.Failed(result)
             check(result is RemoteCall.Ok)
-            if (manual !is RemoteCall.Failure) recordError(null)
-            if (manual !is RemoteCall.Failure || manual.kind != RemoteFailureKind.UNAUTHORIZED) syncAttachments(api, config.scopeSet)
-            if (manual is RemoteCall.Failure) RemoteUploadOutcome.Failed(manual) else RemoteUploadOutcome.Uploaded(snapshot.sequence, result.value.duplicate)
+            val failure = (userResources as? RemoteLightSyncOutcome.Failed)?.failure
+            if (failure == null) recordError(null)
+            if (failure?.kind != RemoteFailureKind.UNAUTHORIZED) syncAttachments(api, config.scopeSet)
+            if (failure != null) RemoteUploadOutcome.Failed(failure) else RemoteUploadOutcome.Uploaded(snapshot.sequence, result.value.duplicate)
         }
 
     /**

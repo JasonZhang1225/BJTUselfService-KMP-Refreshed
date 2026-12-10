@@ -124,7 +124,7 @@ class CacheStore(
 ) {
     fun guardedBy(guard: CacheWriteGuard): CacheStore = CacheStore(driver, protector, guard, ownsDriver = false)
 
-    private fun <T> mutate(block: () -> T): T = if (writeGuard == null) block() else writeGuard.mutate(block)
+    internal fun <T> mutate(block: () -> T): T = if (writeGuard == null) block() else writeGuard.mutate(block)
 
     private val database = CacheDatabaseSql(driver)
     private val queries = database.cacheQueries
@@ -397,8 +397,10 @@ class CacheStore(
                     Json.decodeFromString<ManualAssignmentUpload>(it)
                 }
                 if (sent != null) {
-                    incoming.firstOrNull(sent::matches)?.let { ackManualAssignment(scope, sent, it) }
-                    deleteMetadata(accountScope, "manual_sync_upload_v1")
+                    incoming.firstOrNull(sent::matches)?.let {
+                        ackManualAssignment(scope, sent, it)
+                        deleteMetadata(accountScope, "manual_sync_upload_v1")
+                    }
                 }
             }
             val merged = mergeManualAssignments(manualAssignmentStatesInScope(scope), incoming)
@@ -418,6 +420,8 @@ class CacheStore(
 
     internal fun ackManualAssignmentUpload(accountScope: String, sent: ManualAssignmentUpload, received: ManualAssignment) = mutate {
         queries.transaction {
+            val staged = metadata(accountScope, "manual_sync_upload_v1")?.let { Json.decodeFromString<ManualAssignmentUpload>(it) }
+            if (staged != sent) return@transaction
             ackManualAssignment(protectedAccountScope(accountScope), sent, received)
             deleteMetadata(accountScope, "manual_sync_upload_v1")
         }
@@ -1051,9 +1055,11 @@ private fun requireAccountScope(value: String): String = value.trim().also {
     require(it.length <= 128) { "accountScope 过长。" }
 }
 
+internal const val CACHE_METADATA_KEY_LIMIT = 128
+
 private fun requireKey(value: String): String = value.trim().also {
     require(it.isNotEmpty()) { "缓存键不能为空。" }
-    require(it.length <= 128) { "缓存键过长。" }
+    require(it.length <= CACHE_METADATA_KEY_LIMIT) { "缓存键过长。" }
 }
 
 private fun Long.toIntChecked(): Int {

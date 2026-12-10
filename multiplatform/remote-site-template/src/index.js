@@ -253,7 +253,8 @@ export async function handle(request, env, options = {}) {
         const snapshot = await service.latestSnapshot();
         const manual = await service.manualItemsIfReady();
         const overrides = await service.assignmentOverrides();
-        return json(200, buildDashboard(snapshot, service.now(), manual, overrides));
+        const allowSnapshotOverrides = await service.allowSnapshotOverrides();
+        return json(200, buildDashboard({ ...snapshot, allowSnapshotOverrides }, service.now(), manual, overrides));
       }
       if (path === "/api/v1/owner/tasks" && method === "POST") {
         const { body } = await readBody(request, LIMITS.requestBytes);

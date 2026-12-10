@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createSite } from './helpers.js';
+import { createSite, fixture } from './helpers.js';
 import { page } from '../src/page.js';
 import { createRefreshMonitor } from '../src/refresh-monitor.js';
 
@@ -22,7 +22,7 @@ test('干净私人实例首次可信登录后可自行生成配对信息；机�
   assert.match(info.pairingCode, /^[A-Z2-9]{8}$/);
   assert.equal((await site.call('POST', endpoint, { headers: { 'oai-authenticated-user-id': 'other-fixture' } })).status, 401);
   assert.equal(page.includes(site.env.SITE_DEVICE_ACCESS), false, 'HTML 不嵌入运行时机密');
-  const body = { protocolVersion: 1, pairingCode: info.pairingCode, deviceName: 'fixture', accountBindingId: 'bind_fixture0001', scopes: ['schedule'] };
+  const body = { ...fixture("pair-request-v1.json"), protocolVersion: 1, pairingCode: info.pairingCode, deviceName: 'fixture', accountBindingId: 'bind_fixture0001', scopes: ['schedule'] };
   assert.equal((await site.call('POST', '/api/v1/device/pair', { body })).status, 200);
   assert.equal((await site.call('POST', '/api/v1/device/pair', { body })).status, 403);
   assert.equal(site.env.DB.raw.prepare("SELECT value FROM template_meta WHERE key = 'owner_user_id'").get().value, 'owner-fixture');

@@ -6,16 +6,26 @@ import kotlinx.coroutines.withContext
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionKey
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionSyncEntry
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.assignmentOverrideRank
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackPositionStore
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackProgressEntry
 
-/**
- * 轻量用户态同步：只读/写学校作业忽略状态与回放续播，不生成或上传学校快照。
- * Site 端按 key 做 LWW；本机先合并远端，再把本地条目发回去，冲突时以时间戳较大者为准。
- *
- * 旧模板没有该接口时返回 `user_state_unsupported`，调用方把它当作“模板需要升级”并继续其他同步，
- * 不能让缺少 0007 迁移拖垮原有的快照/手动作业协议。
- */
+private const val MAX_USER_STATE_EPOCH_MS = 253_402_214_399_000L
+private const val MAX_ASSIGNMENT_OVERRIDES = 2_000
+private const val MAX_USER_STATE_BYTES = 256 * 1024
+private val assignmentKeyPattern =
+    Regex("^(?:(?:course_platform|phyvlab):(?:[0-9]{1,10}:)?[1-9][0-9]{0,8}|citel:(?:[0-9]{1,10}:)?[1-9][0-9]{0,8}(?::[pw])?)$")
+private val lessonKeyPattern = Regex("^[A-Za-z0-9:_-]{3,128}$")
+
+internal fun PlaybackProgressEntry.validForRemoteSync(): Boolean =
+    lessonKeyPattern.matches(lessonKey) && positionMs >= 0 && (durationMs ?: 0) >= 0 &&
+        updatedAt in 1..MAX_USER_STATE_EPOCH_MS
+
+internal fun RemoteCall.Failure.isUserStateUpgrade(): Boolean =
+    code in setOf("user_state_unsupported", "not_found", "unsupported",
+        RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH, RemoteErrorCode.USER_STATE_STORAGE_UNAVAILABLE)
+
+/** Apply and send only the resources explicitly enabled for this pairing. */
 internal suspend fun syncRemoteUserState(
     api: RemoteSiteClient,
     config: RemoteAgentConfig,
@@ -23,53 +33,62 @@ internal suspend fun syncRemoteUserState(
     positions: PlaybackPositionStore?,
     admit: suspend (() -> Unit) -> Boolean,
 ): RemoteCall<Unit>? = withContext(Dispatchers.Default) {
-    if (completion == null && positions == null) return@withContext RemoteCall.Ok(Unit)
+    val assignments = completion?.takeIf { RemoteScope.ASSIGNMENTS in config.scopeSet }
+    val playback = positions?.takeIf { RemoteScope.PLAYBACK in config.scopeSet }
+    if (assignments == null && playback == null) return@withContext RemoteCall.Ok(Unit)
     try {
         val binding = RemoteManualBinding(requireNotNull(config.accountBindingId), config.scopesRevision)
-        if (!admit {}) return@withContext null
 
+        suspend fun merge(remote: RemoteUserState): Boolean {
+            assignments?.mergeRemote(remote.assignmentOverrides.mapNotNull { item ->
+                if (!assignmentKeyPattern.matches(item.assignmentKey) || item.updatedAt !in 1..MAX_USER_STATE_EPOCH_MS) return@mapNotNull null
+                val key = AssignmentCompletionKey.fromRemoteKey(item.assignmentKey) ?: return@mapNotNull null
+                AssignmentCompletionSyncEntry(key, item.state, item.updatedAt)
+            }, admit)
+            return admit {
+                playback?.mergeRemote(remote.playbackProgress.map {
+                    PlaybackProgressEntry(it.lessonKey, it.positionMs, it.durationMs, it.updatedAt)
+                }.filter { it.validForRemoteSync() })
+            }
+        }
+        fun schemaMismatch() = RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, RemoteErrorCode.USER_STATE_SCHEMA_MISMATCH)
+
+        if (!admit {}) return@withContext null
         val pulled = api.getUserState(binding)
         if (!admit {}) return@withContext null
-        if (pulled is RemoteCall.Failure) {
-            return@withContext if (pulled.isUserStateUnsupported()) {
-                RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR, "user_state_unsupported", "服务端尚未提供用户态同步接口，请更新 Site 模板。")
-            } else pulled
-        }
+        if (pulled is RemoteCall.Failure) return@withContext pulled.normalizedUserStateFailure()
         val remote = (pulled as RemoteCall.Ok).value
-        if (!admit {}) return@withContext null
+        if (remote.schemaVersion != REMOTE_USER_STATE_SCHEMA_VERSION) return@withContext schemaMismatch()
+        if (!merge(remote)) return@withContext null
 
-        completion?.mergeRemote(remote.assignmentOverrides.mapNotNull { item ->
-            val key = AssignmentCompletionKey.fromRemoteKey(item.assignmentKey) ?: return@mapNotNull null
-            AssignmentCompletionSyncEntry(key, item.state, item.updatedAt)
-        })
-        if (!admit { positions?.mergeRemote(remote.playbackProgress.map { it.toLocalEntry() }) }) return@withContext null
-
-        val overrides = if (RemoteScope.ASSIGNMENTS in config.scopeSet) {
-            completion?.syncEntriesSnapshot().orEmpty().mapNotNull { entry ->
-                entry.key.remoteKey?.let { key ->
-                    RemoteAssignmentOverride(assignmentKey = key, state = entry.state, updatedAt = entry.updatedAt)
-                }
-            }
-        } else emptyList()
-        val progress = positions?.syncEntries().orEmpty().map {
+        val overrides = assignments?.syncEntriesSnapshot().orEmpty()
+            .sortedWith(compareByDescending<AssignmentCompletionSyncEntry> { it.updatedAt }.thenByDescending { it.key.remoteKey })
+            .mapNotNull { entry ->
+                val key = entry.key.remoteKey?.takeIf(assignmentKeyPattern::matches) ?: return@mapNotNull null
+                if (entry.updatedAt !in 1..MAX_USER_STATE_EPOCH_MS ||
+                    assignmentOverrideRank(entry.state) < 0) return@mapNotNull null
+                RemoteAssignmentOverride(key, entry.state, entry.updatedAt)
+            }.take(MAX_ASSIGNMENT_OVERRIDES)
+        val progress = playback?.syncEntries().orEmpty().map {
             RemotePlaybackProgress(it.lessonKey, it.positionMs, it.durationMs, it.updatedAt)
         }
-        // 只拉不推也允许：另一台设备刚写的状态会在本地合并。
         if (overrides.isEmpty() && progress.isEmpty()) return@withContext RemoteCall.Ok(Unit)
-
-        val written = api.putUserState(binding, RemoteUserState(
-            assignmentOverrides = overrides,
-            playbackProgress = progress,
-        ))
-        if (!admit {}) return@withContext null
-        if (written is RemoteCall.Failure) return@withContext written
-        val merged = (written as RemoteCall.Ok).value
-        if (!admit {}) return@withContext null
-        completion?.mergeRemote(merged.assignmentOverrides.mapNotNull { item ->
-            val key = AssignmentCompletionKey.fromRemoteKey(item.assignmentKey) ?: return@mapNotNull null
-            AssignmentCompletionSyncEntry(key, item.state, item.updatedAt)
-        })
-        if (!admit { positions?.mergeRemote(merged.playbackProgress.map { it.toLocalEntry() }) }) return@withContext null
+        val outgoing = RemoteUserState(assignmentOverrides = overrides, playbackProgress = progress)
+        val requests = if (remoteJson.encodeToString(RemoteUserState.serializer(), outgoing).length <= MAX_USER_STATE_BYTES) {
+            listOf(outgoing)
+        } else {
+            // Valid keys and states are ASCII. Each resource fits on its own at the protocol row limit.
+            listOf(outgoing.copy(playbackProgress = emptyList()), outgoing.copy(assignmentOverrides = emptyList()))
+        }
+        for (request in requests) {
+            if (!admit {}) return@withContext null
+            val written = api.putUserState(binding, request)
+            if (!admit {}) return@withContext null
+            if (written is RemoteCall.Failure) return@withContext written.normalizedUserStateFailure()
+            val merged = (written as RemoteCall.Ok).value
+            if (merged.schemaVersion != REMOTE_USER_STATE_SCHEMA_VERSION) return@withContext schemaMismatch()
+            if (!merge(merged)) return@withContext null
+        }
         RemoteCall.Ok(Unit)
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -78,8 +97,5 @@ internal suspend fun syncRemoteUserState(
     }
 }
 
-private fun RemotePlaybackProgress.toLocalEntry() =
-    PlaybackProgressEntry(lessonKey, positionMs, durationMs, updatedAt)
-
-private fun RemoteCall.Failure.isUserStateUnsupported(): Boolean =
-    code == "user_state_unsupported" || code == "not_found" || code == "unsupported"
+private fun RemoteCall.Failure.normalizedUserStateFailure(): RemoteCall.Failure =
+    if (code == "not_found" || code == "unsupported") copy(code = "user_state_unsupported") else this

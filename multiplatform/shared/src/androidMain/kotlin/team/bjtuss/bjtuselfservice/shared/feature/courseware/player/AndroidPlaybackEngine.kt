@@ -30,7 +30,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTuning
 internal class AndroidPlaybackEngine(
     streams: List<Pair<String, String>>,
     private val resumeMillis: Int,
-    private val onConfirmedPosition: (Int) -> Unit,
+    private val onConfirmedPosition: (Int, Boolean) -> Unit,
 ) : PlaybackEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val tracks: List<AndroidPlaybackTrack> = streams.mapIndexed { index, (label, url) ->
@@ -174,13 +174,11 @@ internal class AndroidPlaybackEngine(
     }
 
     /** Activity 暂停/停止、退出播放页时统一走这里：先保存位置，再释放解码器与 Surface。 */
-    fun releaseAndSave() {
-        confirmPosition(force = true)
-        release()
-    }
+    fun releaseAndSave() = release()
 
     override fun release() {
         if (released) return
+        confirmPosition(force = true)
         released = true
         listener = null
         scope.cancel()
@@ -302,13 +300,19 @@ internal class AndroidPlaybackEngine(
      */
     private fun confirmPosition(force: Boolean) {
         if (!resumeApplied) return
-        if (seekInFlight || SystemClock.uptimeMillis() - lastSeekAt < SEEK_GRACE_MILLIS) return
-        val actual = if (master?.completed == true) 0 else positionMillis
-        if (actual == lastConfirmed) return
+        if (seekInFlight || !force && SystemClock.uptimeMillis() - lastSeekAt < SEEK_GRACE_MILLIS) return
+        val track = master ?: return
+        val actual = when {
+            track.completed -> 0
+            force && track.canAlign -> track.position
+            else -> positionMillis
+        }
+        if (actual == 0 && !track.completed) return
+        if (!force && actual == lastConfirmed) return
         val changed = lastConfirmed < 0 || abs(actual - lastConfirmed) >= PlaybackTuning.resumeInterval
         if (!force && !changed && actual != 0) return
         lastConfirmed = actual
-        onConfirmedPosition(actual)
+        onConfirmedPosition(actual, force || actual == 0)
     }
 
     private fun snapshot() = PlaybackEngineState(
