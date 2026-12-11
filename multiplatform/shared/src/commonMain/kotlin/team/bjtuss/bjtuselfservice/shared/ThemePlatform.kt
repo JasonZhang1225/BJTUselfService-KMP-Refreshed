@@ -38,6 +38,14 @@ internal expect fun publishPlatformHostBackground(
     paletteVariant: MonetVariant = MonetVariant.STANDARD,
 )
 
-/** Keep platform system controls readable over the resolved root canvas. */
+/**
+ * Keep platform system controls readable over the resolved root canvas.
+ *
+ * 桌面端同时在这里应用原生窗口材质（macOS 侧边栏模糊 / Windows 11 云母），
+ * 返回材质是否真实生效；移动端恒为 false，侧栏/页面保持原有实色。
+ */
 @Composable
-internal expect fun ApplyPlatformSystemBarAppearance(background: Color)
+internal expect fun ApplyPlatformSystemBarAppearance(
+    background: Color,
+    windowMaterialEnabled: Boolean,
+): Boolean

@@ -64,7 +64,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.WindowMaterialSupport
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
+import team.bjtuss.bjtuselfservice.shared.platformWindowMaterialSupport
 import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveShapeMark
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveStatusIndicator
@@ -182,6 +184,11 @@ internal fun AppearanceScreen(
                             onCheckedChange = model::setLiquidGlassEnabled,
                         )
                     }
+                    WindowMaterialSwitch(
+                        support = platformWindowMaterialSupport(),
+                        checked = preferences.windowMaterialEnabled,
+                        onCheckedChange = model::setWindowMaterialEnabled,
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("配色风格", style = MaterialTheme.typography.titleSmall)
                         ConnectedChoiceRow(MonetVariant.entries, variant, MonetVariant::label, model::setPaletteVariant)
@@ -484,14 +491,55 @@ private fun ThemeControls(
     }
 }
 
+/**
+ * 桌面端原生窗口材质开关。
+ *
+ * macOS 与 Windows 11 使用各自平台的文案；Windows 10/旧版 Windows 11 显示置灰项并说明
+ * 系统版本要求，避免用户误以为功能损坏。移动端不显示。
+ */
+@Composable
+private fun WindowMaterialSwitch(
+    support: WindowMaterialSupport,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    when (support) {
+        WindowMaterialSupport.MACOS_VIBRANCY -> AppearanceSwitch(
+            title = "侧边栏背景模糊",
+            description = "让左侧导航栏透出桌面壁纸的实时模糊，右侧内容保持实色",
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag("appearance-window-material"),
+        )
+        WindowMaterialSupport.WINDOWS_MICA -> AppearanceSwitch(
+            title = "窗口云母效果",
+            description = "Windows 11 云母材质；侧栏叠加主题色遮罩，右侧内容保持实色",
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag("appearance-window-material"),
+        )
+        WindowMaterialSupport.WINDOWS_MICA_UNAVAILABLE -> AppearanceSwitch(
+            title = "窗口云母效果",
+            description = "需要 Windows 11 22H2 或更高版本",
+            checked = false,
+            onCheckedChange = {},
+            enabled = false,
+            modifier = Modifier.testTag("appearance-window-material"),
+        )
+        WindowMaterialSupport.NONE -> Unit
+    }
+}
+
 @Composable
 private fun AppearanceSwitch(
     title: String,
     description: String?,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
-    GroupedCardRow(GroupedCardPosition.SINGLE) {
+    GroupedCardRow(GroupedCardPosition.SINGLE, modifier = modifier) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = ExpressiveSpacing.touchTarget)
                 .expressiveToggle(
@@ -502,6 +550,7 @@ private fun AppearanceSwitch(
                         ExpressiveCorners.connection,
                     ),
                     role = Role.Switch,
+                    enabled = enabled,
                     onValueChange = onCheckedChange,
                 )
                 .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -509,12 +558,16 @@ private fun AppearanceSwitch(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (description != null) {
                     Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Switch(checked = checked, onCheckedChange = null)
+            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
     }
 }

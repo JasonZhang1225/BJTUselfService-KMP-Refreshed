@@ -78,15 +78,19 @@ internal actual fun publishPlatformHostBackground(
 
 
 @Composable
-internal actual fun ApplyPlatformSystemBarAppearance(background: Color) {
+internal actual fun ApplyPlatformSystemBarAppearance(
+    background: Color,
+    windowMaterialEnabled: Boolean,
+): Boolean {
     val view = LocalView.current
-    val window = LocalContext.current.hostActivity()?.window ?: return
+    val window = LocalContext.current.hostActivity()?.window ?: return false
     val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }
     val lightBackground = background.relativeLuminance() >= 0.18
     SideEffect {
         controller.isAppearanceLightStatusBars = lightBackground
         controller.isAppearanceLightNavigationBars = lightBackground
     }
+    return false
 }
 
 private tailrec fun Context.hostActivity(): Activity? = when (this) {

@@ -169,6 +169,9 @@ class SettingsScreenModel(
     fun setPaletteVariant(variant: MonetVariant) = updatePreferences { copy(paletteVariant = variant) }
     fun setLiquidGlassEnabled(enabled: Boolean) = updatePreferences { copy(liquidGlassEnabled = enabled) }
 
+    /** 桌面端原生窗口材质（macOS 侧边栏模糊 / Windows 11 云母）。 */
+    fun setWindowMaterialEnabled(enabled: Boolean) = updatePreferences { copy(windowMaterialEnabled = enabled) }
+
     /** Android「壁纸取色」：回到平台默认配色并开启动态取色；其它平台设置页不展示这一档。 */
     fun setWallpaperColor() = updatePreferences {
         copy(paletteId = null, dynamicColor = true)

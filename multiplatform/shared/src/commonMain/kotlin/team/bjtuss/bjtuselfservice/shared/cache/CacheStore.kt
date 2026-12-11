@@ -47,6 +47,8 @@ data class AppPreferences(
     /** 外观：深色下把页面底色压成纯黑（OLED）；浅色下不生效。 */
     val pureBlack: Boolean = false,
     val liquidGlassEnabled: Boolean = true,
+    /** 桌面端原生窗口材质：macOS 侧边栏背景模糊 / Windows 11 云母；默认开启。 */
+    val windowMaterialEnabled: Boolean = true,
     val theme: String = "System",
     val showPhyVlabInBottomNav: Boolean = true,
     val bottomNavigationItems: List<String>? = null,
@@ -633,6 +635,7 @@ class CacheStore(
         paletteVariant = MonetVariant.fromSetting(setting(SettingKey.PALETTE_VARIANT)),
         pureBlack = booleanSetting(SettingKey.PURE_BLACK, false),
         liquidGlassEnabled = booleanSetting(SettingKey.LIQUID_GLASS_ENABLED, true),
+        windowMaterialEnabled = booleanSetting(SettingKey.WINDOW_MATERIAL_ENABLED, true),
         theme = setting(SettingKey.THEME)?.takeIf(String::isNotBlank) ?: "System",
         showPhyVlabInBottomNav = booleanSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, true),
         bottomNavigationItems = setting(SettingKey.BOTTOM_NAVIGATION_ITEMS)?.takeUnless { it == "*" }?.split(',')?.filter(String::isNotBlank),
@@ -671,6 +674,7 @@ class CacheStore(
             putSetting(SettingKey.PALETTE_VARIANT, preferences.paletteVariant.name)
             putSetting(SettingKey.PURE_BLACK, preferences.pureBlack.toString())
             putSetting(SettingKey.LIQUID_GLASS_ENABLED, preferences.liquidGlassEnabled.toString())
+            putSetting(SettingKey.WINDOW_MATERIAL_ENABLED, preferences.windowMaterialEnabled.toString())
             putSetting(SettingKey.THEME, preferences.theme.ifBlank { "System" })
             putSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, preferences.showPhyVlabInBottomNav.toString())
             putSetting(SettingKey.BOTTOM_NAVIGATION_ITEMS, preferences.bottomNavigationItems?.joinToString(",") ?: "*")
@@ -1024,6 +1028,7 @@ private object SettingKey {
     const val PALETTE_VARIANT = "palette_variant"
     const val PURE_BLACK = "pure_black"
     const val LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
+    const val WINDOW_MATERIAL_ENABLED = "window_material_enabled"
     const val THEME = "theme"
     const val BOTTOM_NAVIGATION_ITEMS = "bottom_navigation_items"
     const val REDESIGN_NAVIGATION_MIGRATED = "redesign_navigation_migrated"

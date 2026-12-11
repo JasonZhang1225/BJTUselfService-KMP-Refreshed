@@ -159,6 +159,18 @@ class CacheStoreTest {
     }
 
     @Test
+    fun windowMaterialDefaultsOnAndPersistsOff() {
+        val store = inMemoryStore()
+        try {
+            assertTrue(store.preferences().windowMaterialEnabled)
+            store.savePreferences(store.preferences().copy(windowMaterialEnabled = false))
+            assertFalse(store.preferences().windowMaterialEnabled)
+            store.savePreferences(store.preferences().copy(windowMaterialEnabled = true))
+            assertTrue(store.preferences().windowMaterialEnabled)
+        } finally { store.close() }
+    }
+
+    @Test
     fun navigationSelectionPreservesExplicitEmptyAndCanReturnToDefaults() {
         val store = inMemoryStore()
         try {

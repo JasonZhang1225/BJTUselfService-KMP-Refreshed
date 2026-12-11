@@ -59,7 +59,11 @@ internal actual fun publishPlatformHostBackground(
 }
 
 @Composable
-internal actual fun ApplyPlatformSystemBarAppearance(background: Color) {
-    // 桌面窗口的 AWT/SkiaLayer 背景、DWM 边框与 JBR 标题栏按钮深浅色都跟随应用主题。
-    DesktopWindowAppearance.apply(background)
+internal actual fun ApplyPlatformSystemBarAppearance(
+    background: Color,
+    windowMaterialEnabled: Boolean,
+): Boolean {
+    // 桌面窗口的 AWT/SkiaLayer 背景、DWM 边框、JBR 标题栏按钮深浅色与
+    // macOS 侧边栏模糊 / Windows 11 云母都跟随应用主题与开关。
+    return DesktopWindowAppearance.apply(background, windowMaterialEnabled)
 }

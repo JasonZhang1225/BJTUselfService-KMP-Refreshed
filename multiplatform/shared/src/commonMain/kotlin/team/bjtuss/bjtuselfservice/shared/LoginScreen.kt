@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -138,6 +139,7 @@ import team.bjtuss.bjtuselfservice.shared.resources.Res
 import team.bjtuss.bjtuselfservice.shared.resources.app_mark
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 import team.bjtuss.bjtuselfservice.shared.auth.AuthenticationResult
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginCoordinator
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginResult
@@ -1011,7 +1013,9 @@ fun LoginScreen(
         }
     }
     val desktopChrome = LocalDesktopWindowChromeState.current
-    Box(modifier = Modifier.fillMaxSize()) {
+    // 登录页没有侧栏：材质生效时根画布透明，这里必须自己补一层实色，
+    // 否则整个登录页会直接透出桌面壁纸。
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.pageCanvas)) {
         LoginBackdrop(expanded = windowClass == WindowClass.Expanded)
         // 桌面透明标题栏只占位、不显示应用名：登录正文已有品牌，避免重复。
         // Windows 宽/窄 32.dp；macOS 窄 28.dp；macOS 宽 0（红黄绿灯直接压在背景上）。

@@ -386,7 +386,9 @@ internal fun ShellLayout(ui: ShellUi) {
         val compactTabSlideSpec = tween<IntOffset>(durationMillis = 300, easing = FastOutSlowInEasing)
 
         val desktopChrome = LocalDesktopWindowChromeState.current
-        Column(modifier = Modifier.fillMaxSize()) {
+        // 紧凑窗口没有侧栏：材质生效时根画布是透明的，这里必须整窗补实色，
+        // 否则页面淡入淡出的间隙会透出桌面壁纸。
+        Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.pageCanvas)) {
             // 窄窗没有侧栏：Windows 32.dp 空白页色条；macOS 28.dp 居中应用名；
             // 登录页在 LoginScreen 里另有透明版。
             if (!ui.view.playbackFullscreen.value) {
