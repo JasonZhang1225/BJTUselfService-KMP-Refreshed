@@ -67,6 +67,16 @@ data class AppPreferences(
     val aggregateAssignments: Boolean = true,
     /** 第二节在逸夫教学楼/思源西楼按 10:30–12:20 显示（错峰上课）。 */
     val staggeredSecondSlot: Boolean = true,
+    /** 首页小花是否随机展示趣味台词；关闭后只显示课表/截止事实。 */
+    val flowerQuotesEnabled: Boolean = true,
+    /** 小花自定义 AI（BYOK）：是否启用。API Key 不在这里，只存系统安全存储。 */
+    val flowerAiEnabled: Boolean = false,
+    /** DeepSeek / GEMINI / OPENROUTER / CUSTOM。 */
+    val flowerAiProvider: String = "DEEPSEEK",
+    val flowerAiBaseUrl: String = "https://api.deepseek.com/v1",
+    val flowerAiModel: String = "deepseek-chat",
+    /** 用户补充的风格偏好，拼在内置预设提示词之后。 */
+    val flowerAiUserPrompt: String = "",
     /** 是否允许本机 AI Agent 命令行读取成绩（默认否，其余数据由“AI 助手”安装后即可读）。 */
     val agentGradesAllowed: Boolean = false,
     /** “Agent 和 ChatGPT 插件”（手机端为“ChatGPT 插件”）功能开关；默认开，方便用户发现（不配对不会上传任何数据）。 */
@@ -621,6 +631,13 @@ class CacheStore(
         citelEnabled = setting(SettingKey.CITEL_ENABLED)?.toBooleanStrictOrNull(),
         aggregateAssignments = setting(SettingKey.AGGREGATE_ASSIGNMENTS)?.toBooleanStrictOrNull() ?: true,
         staggeredSecondSlot = booleanSetting(SettingKey.STAGGERED_SECOND_SLOT, true),
+        flowerQuotesEnabled = booleanSetting(SettingKey.FLOWER_QUOTES_ENABLED, true),
+        flowerAiEnabled = booleanSetting(SettingKey.FLOWER_AI_ENABLED, false),
+        flowerAiProvider = setting(SettingKey.FLOWER_AI_PROVIDER)?.takeIf(String::isNotBlank) ?: "DEEPSEEK",
+        flowerAiBaseUrl = setting(SettingKey.FLOWER_AI_BASE_URL)
+            ?.takeIf(String::isNotBlank) ?: "https://api.deepseek.com/v1",
+        flowerAiModel = setting(SettingKey.FLOWER_AI_MODEL) ?: "deepseek-chat",
+        flowerAiUserPrompt = setting(SettingKey.FLOWER_AI_USER_PROMPT).orEmpty(),
         agentGradesAllowed = booleanSetting(SettingKey.AGENT_GRADES_ALLOWED, false),
         agentPluginEnabled = setting(SettingKey.AGENT_PLUGIN_ENABLED)?.toBooleanStrictOrNull(),
         autoSyncPhyVlab = booleanSetting(SettingKey.AUTO_SYNC_PHYVLAB, true),
@@ -657,6 +674,12 @@ class CacheStore(
             putSetting(SettingKey.CITEL_ENABLED, preferences.citelEnabled?.toString() ?: "legacy")
             putSetting(SettingKey.AGGREGATE_ASSIGNMENTS, preferences.aggregateAssignments.toString())
             putSetting(SettingKey.STAGGERED_SECOND_SLOT, preferences.staggeredSecondSlot.toString())
+            putSetting(SettingKey.FLOWER_QUOTES_ENABLED, preferences.flowerQuotesEnabled.toString())
+            putSetting(SettingKey.FLOWER_AI_ENABLED, preferences.flowerAiEnabled.toString())
+            putSetting(SettingKey.FLOWER_AI_PROVIDER, preferences.flowerAiProvider)
+            putSetting(SettingKey.FLOWER_AI_BASE_URL, preferences.flowerAiBaseUrl)
+            putSetting(SettingKey.FLOWER_AI_MODEL, preferences.flowerAiModel)
+            putSetting(SettingKey.FLOWER_AI_USER_PROMPT, preferences.flowerAiUserPrompt)
             putSetting(SettingKey.AGENT_GRADES_ALLOWED, preferences.agentGradesAllowed.toString())
             preferences.agentPluginEnabled?.let { putSetting(SettingKey.AGENT_PLUGIN_ENABLED, it.toString()) }
             putSetting(SettingKey.AUTO_SYNC_PHYVLAB, preferences.autoSyncPhyVlab.toString())
@@ -1012,6 +1035,12 @@ private object SettingKey {
     const val CITEL_ENABLED = "citel_enabled"
     const val AGGREGATE_ASSIGNMENTS = "aggregate_assignments"
     const val STAGGERED_SECOND_SLOT = "staggered_second_slot"
+    const val FLOWER_QUOTES_ENABLED = "flower_quotes_enabled"
+    const val FLOWER_AI_ENABLED = "flower_ai_enabled"
+    const val FLOWER_AI_PROVIDER = "flower_ai_provider"
+    const val FLOWER_AI_BASE_URL = "flower_ai_base_url"
+    const val FLOWER_AI_MODEL = "flower_ai_model"
+    const val FLOWER_AI_USER_PROMPT = "flower_ai_user_prompt"
     const val AGENT_GRADES_ALLOWED = "agent_grades_allowed"
     const val AGENT_PLUGIN_ENABLED = "agent_plugin_enabled"
     const val AUTO_SYNC_PHYVLAB = "auto_sync_phyvlab"

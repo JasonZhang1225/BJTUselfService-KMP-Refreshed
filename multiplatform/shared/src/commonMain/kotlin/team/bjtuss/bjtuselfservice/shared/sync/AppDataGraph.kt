@@ -68,6 +68,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareScreenMod
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeScreenModel
+import team.bjtuss.bjtuselfservice.shared.feature.home.FlowerQuoteRepository
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.OtherFunctionScreenModel
@@ -349,8 +350,15 @@ class AppDataGraph(
         local = CacheStoreHomeStatusLocalDataSource(this.cacheStore),
         remote = SchoolHomeStatusRemoteDataSource(this.transport),
     )
+    /** 小花台词三级数据源；本地缓存同步读，远端/BYOK 只在后台静默补齐。 */
+    internal val flowerQuoteRepository = FlowerQuoteRepository(
+        cache = appCacheStore,
+        apiKeyVault = securityCoordinator.flowerAiVault,
+    )
     val homeModel = HomeScreenModel(homeStatusRepository,
         accountWork = accountWork,
+        flowerQuotes = flowerQuoteRepository,
+        preferencesProvider = { settingsModel.state.value.preferences },
     )
     val citelModel = team.bjtuss.bjtuselfservice.shared.feature.citel.CitelModel(accountScope, this.cacheStore,
         securityCoordinator.citelVault(accountScope), team.bjtuss.bjtuselfservice.shared.feature.citel.CitelRemote(this.transport),

@@ -1,6 +1,6 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-10）
+> ## 顶部摘要（2026-12-12）
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - 审计修复分支 `feat/remote-site-template-refresh` 已合入 `feat/2.0.4-dev`，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认；私人 Site 已于 2026-12-10 原地升级（Site 版本 11，源码 `56f7fb21`，最终树等价 `668e086f`），仍待随开发分支合入 `main`。
@@ -10,6 +10,7 @@
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
 > - 12 月 10 日：原私人 Site 原地升至 **2.0.4-Alpha**（站点版本 8；基于 Site 源码 `e00df19` 增量提交 `5bf3a0d`，部署 `appgdep_6b198f5ba9a081918d6669d2f28b755e`）。保留 owner-only 受众、Site ID、D1 `DB` 绑定和 MCP 能力；D1 从 `0006` 增量迁移到 `0007`，原 6 台设备、6 份快照和 14 个附件仍在，`manual_assignment_schema=2`、`user_sync_schema=1`。浏览器 owner 会话验证 `/api/v1/health` 返回 200 与 `releaseVersion=2.0.4-Alpha`、`templateVersion=2.0.4`。正式插件 `plugin_asdk_app_sites_966721eea194819196243f9e6759b1a1` 仍是 `2.0.5-Alpha`；Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。未触碰 GitHub `main`，未轮换设备 Token。
+> - 12 月 12 日：当前工作分支 `t3/add-flower-quotes-byok-config` 正在做「小花会说台词」开关 + OpenAI 兼容 BYOK 配置页 + 三级台词数据源（自定义 AI 缓存 → 方案 A 远端共享词库缓存 → 内置 `HomeIdleQuotes`）。未提交、未推送。
 
 ## 本轮验证
 
@@ -27,6 +28,7 @@
 
 ## 进行中
 
+- **小花台词开关与 BYOK 配置（`t3/add-flower-quotes-byok-config`，未提交）**：「设置 → 课程体验」新增「小花会说台词」（默认开）与「配置」入口，台账上文案补「手动作业」。新增 `FlowerQuotes.kt` / `FlowerQuoteRepository.kt`：内置 → 远端共享每日词库（`FLOWER_QUOTES_REMOTE_URL`，日一次、ETag/date、持久缓存）→ 用户自定义 AI 缓存（OpenAI 兼容，Key 仅进各平台安全存储，后台每日一次/手动生成）。配置页支持 DeepSeek/Gemini/OpenRouter/自定义、Base URL 自动补全、模型拉取+手填、预设提示词查看、7 桶 18 字约束、测试预览与恢复默认。关闭台词后首页只显示事实主行，小花保留动效与点按旋转但不换句。验证：`FlowerQuotesTest`、`HomeIdleQuotesTest`、`HomeIdleQuotesRenderTest`、`SettingsGroupLayoutTest`、`FlowerQuotesSettingsRenderTest` 通过；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过；全量 `:shared:desktopTest` 2014 项中 7 项为既有 Windows 环境/矮窗失败。iOS/macOS 原生构建待 CI/实机。
 - **Sites / App 全链路审计修复（已合入 `feat/2.0.4-dev`，私人 Site 已应用）**。Sites 修复 0007 分段与版本门控、Dashboard 编辑 CAS 与双击、空作业区和折叠保留、MCP 查询与校验、来源合并、用户态写入授权及覆盖裁剪。App 修复 upId 匹配、同步串行与防抖、迟到回执、用户态协议降级、本地回放进度持久化及专用授权。Site 在新版 App 首次配对时固定账号摘要，原有设备继续使用现有令牌。私人 Site 已于 2026-12-10 升级到该分支，仍待随开发分支合入 `main`；线上插件版本未动。
 - **macOS 宽屏顶栏贴合与双击缩放（已合入 `feat/2.0.4-dev`）**：侧栏保留 32.dp 红绿灯避让，主内容顶栏改为 6.dp 呼吸边距 + 52.dp 内容行；macOS 宿主注入拖动/双击，双击只在浮动与 `MAXIMIZED_BOTH` 间切换（不进全屏），顶栏空白、侧栏顶部与宽屏登录页均支持，按钮点击不误触发。验证：Windows 定向/渲染回归与三端编译通过；Mac 定向测试、`:desktopApp:createDistributable` 与最小窗口 smoke（双击缩放/还原、`fullscreen=false`、拖动回调）通过。未验证：真实连续鼠标拖动手感与整壳红绿灯对齐需实机目视。日志 `.artifacts/macos-topbar-zoom/`。
 - **首页空闲态升级（已合入 `feat/2.0.4-dev`）**：新增 `MorphingFlower`（5 种极坐标花形 Morph、20 秒/圈自转、6.5 秒呼吸变形、点按 +90° 临界阻尼旋转，`LocalReduceMotion` 下静止）与 `HomeIdleQuotes.kt`（7 桶判定、`URGENT_DDL` 固定用于 48h 卡、`{count}`/`{ddlCount}`、会话级 Shuffle Bag 与「同桶刷新不跳句」）。48h 卡顶部色块右侧嵌入小花、下方内嵌两行文案框；纯空态横幅改为小花 + 两行文案，均无独立叠加的 24h/空态横幅。主行改用 `TextAutoSize.StepBased` 15→11.5.sp 单行缩字、固定 22.5.dp 行高，375dp 最长句已渲染确认无折行。验证：`:shared:desktopTest` 定向（新文案/渲染、首页锚点、折扣提醒、作业路由、WaveB、AppRuntime 首屏）通过；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。渲染图在 `.artifacts/home-morphing-flower/ui/`（含浅紫/暖桃/深色、形态 A/B 与最长句）。iOS/macOS 原生构建待 CI/实机验证。本机已用 `:androidApp:assembleRelease` 打出 arm64-v8a Release APK，复制为 `~/Downloads/BJTUSelfService-KMP-2.0.4-Alpha-home-idle-20261209-233647-arm64-v8a.apk`（7,584,851 字节，SHA-256 `9ec34c6bb832deb563b542f8741dbeb932039891673a9eaf1fb055536b44a9b3`），签名证书 SHA-256 `5d0dabc3…c773` 与共享上传密钥一致。

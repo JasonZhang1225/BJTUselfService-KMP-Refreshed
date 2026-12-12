@@ -249,6 +249,48 @@ class HomeIdleQuotesRenderTest {
         }
     }
 
+    @Test
+    fun disablingQuotesRendersOnlyFactLineWithoutSecondary() = SwingUtilities.invokeAndWait {
+        val deck = HomeIdleQuoteDeck(Random(1))
+        val scene = ImageComposeScene(
+            width = 390,
+            height = 180,
+            density = Density(1f),
+            coroutineContext = Dispatchers.Unconfined,
+        ) {
+            PlatformAppTheme(false, false, paletteId = null) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.pageCanvas) {
+                    HomeIdleEmptyBanner(
+                        scene = HomeIdleScene(
+                            bucket = HomeIdleBucket.FINISHED_TODAY,
+                            day = LocalDate(2026, 12, 12),
+                            courseCount = 3,
+                            ddlCount = 0,
+                            secondaryText = "点小花换一句",
+                            factText = "今日 3 节课已全部结束",
+                        ),
+                        deck = deck,
+                        quotesEnabled = false,
+                    )
+                }
+            }
+        }
+        try {
+            renderFrames(scene)
+            val texts = scene.semanticsOwners
+                .flatMap { owner ->
+                    fun collect(node: SemanticsNode): List<String> =
+                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                            node.children.flatMap(::collect)
+                    collect(owner.unmergedRootSemanticsNode)
+                }
+            assertTrue("今日 3 节课已全部结束" in texts, "关闭后显示第一行样式的事实文案")
+            assertTrue("点小花换一句" !in texts, "关闭后不再显示重复副行")
+        } finally {
+            scene.close()
+        }
+    }
+
     private fun model() = HomeScreenModel(object : HomeStatusRepository {
         override fun load(): HomeStatus? = null
         override suspend fun refresh(): HomeStatusRefreshResult =

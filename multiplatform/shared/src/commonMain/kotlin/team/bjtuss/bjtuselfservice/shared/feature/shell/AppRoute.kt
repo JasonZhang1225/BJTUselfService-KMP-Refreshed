@@ -327,6 +327,10 @@ const val AI_ASSISTANT_SETTINGS_ROUTE_ID = "AI_ASSISTANT_SETTINGS"
 internal data object AppearanceRoute : AppRoute
 const val APPEARANCE_ROUTE_ID = "APPEARANCE"
 
+/** 小花台词与 BYOK 配置：从设置页「课程体验」进入。 */
+internal data object FlowerQuotesSettingsRoute : AppRoute
+const val FLOWER_QUOTES_SETTINGS_ROUTE_ID = "FLOWER_QUOTES_SETTINGS"
+
 /** 空间占用：从设置页「本地数据与会话」进入，展示四端口径与分类清理。 */
 internal data object StorageUsageRoute : AppRoute
 const val STORAGE_USAGE_ROUTE_ID = "STORAGE_USAGE"
@@ -375,6 +379,8 @@ internal fun String.toAppRoute(): AppRoute? =
         PhyVlabSettingsRoute
     } else if (this == APPEARANCE_ROUTE_ID) {
         AppearanceRoute
+    } else if (this == FLOWER_QUOTES_SETTINGS_ROUTE_ID) {
+        FlowerQuotesSettingsRoute
     } else if (this == STORAGE_USAGE_ROUTE_ID) {
         StorageUsageRoute
     } else {

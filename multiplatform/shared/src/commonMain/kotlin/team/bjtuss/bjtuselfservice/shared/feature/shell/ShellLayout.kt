@@ -320,6 +320,9 @@ internal fun ShellLayout(ui: ShellUi) {
                             entry<AppearanceRoute> {
                                 ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
                             }
+                            entry<FlowerQuotesSettingsRoute> {
+                                ShellDestination(ui, route = FlowerQuotesSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                            }
                             entry<StorageUsageRoute> {
                                 ShellDestination(ui, route = StorageUsageRoute, expanded = false, modifier = Modifier.fillMaxSize())
                             }
@@ -650,6 +653,9 @@ internal fun ShellLayout(ui: ShellUi) {
                     }
                     entry<AppearanceRoute> {
                         ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                    }
+                    entry<FlowerQuotesSettingsRoute> {
+                        ShellDestination(ui, route = FlowerQuotesSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<StorageUsageRoute> {
                         ShellDestination(ui, route = StorageUsageRoute, expanded = false, modifier = Modifier.fillMaxSize())

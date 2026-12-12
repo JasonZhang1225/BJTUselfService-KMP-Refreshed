@@ -12,6 +12,8 @@ data class AccountSecurityStore(
     val phyVlabVault: ((String) -> CredentialVault)? = null,
     /** 手机端 ChatGPT 插件的设备令牌等（每项一个条目）；桌面端各有自己的安全存储，不用这一项。 */
     val remoteVault: ((String) -> CredentialVault)? = null,
+    /** 小花自定义 AI 的 API Key（每设备一份，绝不随同步上传）。 */
+    val flowerAiVault: CredentialVault? = null,
     val clearAllServiceVaults: (suspend () -> Unit)? = null,
     val cleanupJournalVault: CredentialVault? = null,
 )
@@ -45,6 +47,7 @@ class AccountSecurityCoordinator(
             }
             if (!clearPhyVlabCredentials(account)) ok = false
         }
+        if (runCatching { store.flowerAiVault?.clear() }.isFailure) ok = false
         return ok
     }
 
@@ -62,6 +65,7 @@ class AccountSecurityCoordinator(
     }
 
     val remoteVault: ((String) -> CredentialVault)? get() = store.remoteVault
+    val flowerAiVault: CredentialVault? get() = store.flowerAiVault
 
     val canStoreCredentials: Boolean get() = store.credentialVault != null
 

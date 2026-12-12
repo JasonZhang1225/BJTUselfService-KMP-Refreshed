@@ -54,6 +54,10 @@ class SettingsGroupLayoutTest {
             // 碎片化的单项卡已合并：同一分组里相邻两行只有 2.dp 连接缝隙。
             val switchRows = scene.nodes()
                 .filter { it.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Switch }
+                .filter { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        .none { it.contains("小花会说台词") }
+                }
                 .sortedBy { it.boundsInRoot.top }
             assertTrue(switchRows.size >= 2, "至少两行开关")
             val gap = switchRows[1].boundsInRoot.top - switchRows[0].boundsInRoot.bottom
@@ -64,6 +68,44 @@ class SettingsGroupLayoutTest {
             val sampleX = 300
             val sampleY = appearance.boundsInRoot.center.y.toInt()
             assertEquals(cardArgb, image.getRGB(sampleX, sampleY), "外观卡是 contentCard 纸面")
+        }
+    }
+
+    @Test fun flowerQuotesRowSitsAboveAggregationAndKeepsAssignmentDetail() = onUiThread {
+        withSettings { scene, _, _, _ ->
+            val flower = scene.textNode("小花会说台词")
+            val aggregate = scene.textNode("作业聚合")
+            assertTrue(flower.boundsInRoot.top < aggregate.boundsInRoot.top, "小花台词行位于作业聚合正上方")
+            assertTrue(
+                scene.matchingText("配置").isNotEmpty(),
+                "小花台词行带独立配置入口",
+            )
+            assertTrue(
+                scene.matchingText("聚合课程平台、CITEL、物理在线和手动作业").isNotEmpty(),
+                "作业聚合副标题包含手动作业",
+            )
+        }
+    }
+
+    @Test fun flowerQuotesRowRendersInDarkTheme() = onUiThread {
+        withSettings(dark = true, outputName = "groups-dark.png") { scene, _, _, _ ->
+            val flower = scene.textNode("小花会说台词")
+            val aggregate = scene.textNode("作业聚合")
+            assertTrue(flower.boundsInRoot.top < aggregate.boundsInRoot.top, "深色下同一行序")
+            assertTrue(scene.matchingText("配置").isNotEmpty(), "深色下配置入口仍可见")
+            assertTrue(
+                scene.matchingText("聚合课程平台、CITEL、物理在线和手动作业").isNotEmpty(),
+                "深色下副标题完整显示",
+            )
+        }
+    }
+
+    @Test fun configuredCustomAiShowsLightweightTag() = onUiThread {
+        withSettings(flowerAiConfigured = true) { scene, _, _, _ ->
+            assertTrue(scene.matchingText("自定义 AI").isNotEmpty(), "已配置时显示轻量状态标签")
+            val flower = scene.textNode("小花会说台词")
+            val aggregate = scene.textNode("作业聚合")
+            assertTrue(flower.boundsInRoot.top < aggregate.boundsInRoot.top)
         }
     }
 
@@ -112,7 +154,12 @@ class SettingsGroupLayoutTest {
 
     private fun onUiThread(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
 
-    private fun withSettings(block: (ImageComposeScene, SettingsScreenModel, LogoutProbe, Int) -> Unit) {
+    private fun withSettings(
+        dark: Boolean = false,
+        outputName: String = "groups.png",
+        flowerAiConfigured: Boolean = false,
+        block: (ImageComposeScene, SettingsScreenModel, LogoutProbe, Int) -> Unit,
+    ) {
         val model = SettingsScreenModel(
             initialPreferences = AppPreferences(theme = "Light", dynamicColor = false),
             persistPreferences = { true },
@@ -124,7 +171,7 @@ class SettingsGroupLayoutTest {
         var cardArgb = 0
         val scene = ImageComposeScene(390, 4200, Density(1f), coroutineContext = Dispatchers.Unconfined) {
             val state by model.state.collectAsState()
-            PlatformAppTheme(false, false, paletteId = state.preferences.paletteId) {
+            PlatformAppTheme(dark, false, paletteId = state.preferences.paletteId) {
                 cardArgb = MaterialTheme.colorScheme.contentCard.toArgb()
                 CompositionLocalProvider(
                     LocalTopBarClearance provides 86.dp,
@@ -138,6 +185,7 @@ class SettingsGroupLayoutTest {
                             expanded = false,
                             onLogout = { logout.calls += 1 },
                             modifier = Modifier.fillMaxSize(),
+                            flowerAiConfigured = flowerAiConfigured,
                         )
                     }
                 }
@@ -149,7 +197,7 @@ class SettingsGroupLayoutTest {
             val image = scene.render(3_000_000_000L)
             try {
                 val data = image.encodeToData(EncodedImageFormat.PNG)!!
-                val file = File("build/reports/settings-groups/groups.png")
+                val file = File("build/reports/settings-groups/$outputName")
                 file.parentFile.mkdirs()
                 file.writeBytes(data.bytes)
                 data.close()

@@ -88,7 +88,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
 internal fun AssignmentAggregationCard(
     enabled: Boolean,
     onEnabled: (Boolean) -> Unit,
-) = SettingSwitchCard("作业聚合", "聚合课程平台、CITEL和物理在线作业", enabled, onEnabled)
+) = SettingSwitchCard("作业聚合", "聚合课程平台、CITEL、物理在线和手动作业", enabled, onEnabled)
 
 @Composable
 internal fun StaggeredClassTimeCard(
@@ -172,6 +172,59 @@ private fun FeatureSwitchRowContent(
             onCheckedChange = onEnabled,
             enabled = onSettings == null || configured || enabled,
             modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+}
+
+/**
+ * 「小花会说台词」行：左侧标题 + 说明，右侧可选「自定义 AI」状态标签、
+ * 「配置」入口与开关；布局与下方「启用物理在线」保持一致。
+ */
+@Composable
+private fun FlowerQuotesRowContent(
+    enabled: Boolean,
+    configured: Boolean,
+    onEnabled: (Boolean) -> Unit,
+    onSettings: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .heightIn(min = ExpressiveSpacing.touchTarget)
+            .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("小花会说台词", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "开启后首页小花会结合课表与作业随机展示趣味台词；关闭后仅显示简洁状态说明",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        if (configured) {
+            Surface(
+                shape = ExpressiveCorners.capsule,
+                color = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+            ) {
+                Text(
+                    "自定义 AI",
+                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            }
+        }
+        TextButton(
+            onClick = onSettings,
+            modifier = Modifier.semantics { contentDescription = "小花会说台词配置" },
+        ) { Text("配置") }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onEnabled,
+            modifier = Modifier.padding(start = 4.dp)
+                .semantics { contentDescription = "小花会说台词开关" },
         )
     }
 }
@@ -282,6 +335,8 @@ fun SettingsWorkspace(
     onPhysicsDemoSettings: () -> Unit = {},
     phyVlabConfigured: Boolean = false,
     onPhyVlabSettings: () -> Unit = {},
+    flowerAiConfigured: Boolean = false,
+    onOpenFlowerQuotesSettings: () -> Unit = {},
     onAgentPluginEnabled: (Boolean) -> Unit = model::setAgentPluginEnabled,
     onOpenAppearance: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
@@ -395,11 +450,19 @@ fun SettingsWorkspace(
         SettingsGroupLabel("课程体验")
         SettingsGroup(
             buildList {
+                add(SettingsRow("settings-flower-quotes") {
+                    FlowerQuotesRowContent(
+                        enabled = state.preferences.flowerQuotesEnabled,
+                        configured = flowerAiConfigured,
+                        onEnabled = model::setFlowerQuotesEnabled,
+                        onSettings = onOpenFlowerQuotesSettings,
+                    )
+                })
                 add(SettingsRow("settings-aggregate") { position ->
                     SettingsSwitchContent(
                         position = position,
                         title = "作业聚合",
-                        detail = "聚合课程平台、CITEL和物理在线作业",
+                        detail = "聚合课程平台、CITEL、物理在线和手动作业",
                         checked = state.preferences.aggregateAssignments,
                         onCheckedChange = model::setAggregateAssignments,
                     )

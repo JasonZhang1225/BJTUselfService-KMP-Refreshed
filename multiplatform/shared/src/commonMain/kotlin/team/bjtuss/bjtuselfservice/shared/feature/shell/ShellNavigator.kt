@@ -111,6 +111,7 @@ internal class ShellNavigator(
         PhyVlabSettingsRoute -> AppSection.SETTINGS
         AiAssistantSettingsRoute -> AppSection.MORE
         AppearanceRoute -> AppSection.SETTINGS
+        FlowerQuotesSettingsRoute -> AppSection.SETTINGS
         StorageUsageRoute -> AppSection.SETTINGS
         is AppSection -> route
     }
