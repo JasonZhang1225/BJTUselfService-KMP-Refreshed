@@ -205,7 +205,7 @@ routes = [
 - 支持占位符：`{{date}}`、`{{perBucket}}`。客户端契约里的 `{ddlCount}` / `{count}` 是单花括号，生成时原样保留。
 - 模型输出会先剥离 Markdown 代码块、提取第一个 JSON 对象并容忍尾逗号；校验失败会用具体错误再请求一次修复。连续两次失败则保留旧内容并记录脱敏错误，不会把半成品写进 `quotes:latest`。
 - 默认 `QUOTES_PER_BUCKET=8`。生成请求每桶 5–20 句；校验至少 5 句，避免模型少写一两句就整批失败。
-- 默认请求 `https://api.deepseek.com/v1/chat/completions`，模型 `deepseek-chat`。通过 `LLM_BASE_URL` / `LLM_MODEL` 切换到其他 OpenAI 兼容服务；`LLM_BASE_URL` 必须是 HTTPS。若服务不支持 `response_format: {"type":"json_object"}`，设 `LLM_JSON_MODE=false`。
+- 默认请求 `https://api.deepseek.com/v1/chat/completions`，模型 `deepseek-flash`。通过 `LLM_BASE_URL` / `LLM_MODEL` 切换到其他 OpenAI 兼容服务；`LLM_BASE_URL` 必须是 HTTPS。若服务不支持 `response_format: {"type":"json_object"}`，设 `LLM_JSON_MODE=false`。
 - 请求超时默认 25 秒（`LLM_TIMEOUT_MS`，最大 28000）。后台手动生成的总预算约 27 秒（给 Worker HTTP 请求留出余量），cron 的总预算为 10 分钟；单次模型请求仍受 `LLM_TIMEOUT_MS` 限制。默认每桶 8 句是为了留出余量；如果供应商很慢，优先降低 `QUOTES_PER_BUCKET` 或改用 cron 生成。第一次校验失败且剩余时间不足 8 秒时，会跳过修复重试并保留旧内容，避免后台请求被平台超时中断。
 
 ## 7. 定时任务
@@ -260,7 +260,7 @@ npm run dev -- --local --ip 127.0.0.1
 GET https://<worker-domain>/api/v1/quotes/latest
 ```
 
-部署后将 `FlowerQuotes.kt` 中的 `FLOWER_QUOTES_REMOTE_URL` 指向实际域名，保留 `/api/v1/quotes/latest` 路径。仓库里的 `bjtuss` 子域名尚未验证。客户端按本地日期每天最多尝试一次。
+当前客户端地址为 https://flower-quotes-worker.zjgworkpsn.workers.dev/api/v1/quotes/latest 。客户端按本地日期每天最多尝试一次。自行部署时替换 `FlowerQuotes.kt` 的 `FLOWER_QUOTES_REMOTE_URL` 和 `wrangler.toml` 中的 KV ID。
 
 1. 成功：按 `buckets` 渲染；保存响应头 `ETag`（可另存 `updatedAt` 作为业务版本），下次请求带 `If-None-Match: <ETag>`。
 2. `304`：沿用本地内容。
@@ -269,8 +269,8 @@ GET https://<worker-domain>/api/v1/quotes/latest
 
 ## 11. 已知边界
 
-- 服务代码只新增本目录（另同步仓库根 `memory.md` 工作记忆），未创建 Cloudflare 资源、未部署、未注入真实 Secret。部署步骤见上。
-- 未验证真实模型供应商的线上调用；测试使用假 fetch 覆盖协议、校验、重试和密钥不落响应。部署后建议先 `publish=false` 生成一次，检查七个桶和文案长度，再发布。
+- 现有部署复用已绑定的 `FLOWER_KV`，无需重新创建。首次词库来自客户端内置台词，并非模型生成。
+- DeepSeek Flash 使用非思考模式，线上已通过 `publish=false` 预览。切换模型后建议先生成预览，检查七个桶和文案长度，再发布。
 - 未实现按用户个性化（方案 B）；本服务是全员共享池。
 - Cloudflare KV 没有原子 CAS；`expectedUpdatedAt` 只能降低并发覆盖的概率，极端同时发布仍可能后写覆盖。重要发布建议在后台单人操作。
 - 未实现多地区/多语言；日期固定按北京时间。

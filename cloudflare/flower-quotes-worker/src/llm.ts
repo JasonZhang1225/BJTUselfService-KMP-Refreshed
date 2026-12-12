@@ -129,6 +129,9 @@ export async function callChatCompletion(
     max_tokens: config.maxTokens,
     stream: false,
   };
+  if (new URL(endpoint).hostname === "api.deepseek.com" && config.llmModel === "deepseek-flash") {
+    payload.thinking = { type: "disabled" };
+  }
   if (config.jsonMode) {
     payload.response_format = { type: "json_object" };
   }

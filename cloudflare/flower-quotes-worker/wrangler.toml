@@ -6,12 +6,9 @@ workers_dev = true
 [observability]
 enabled = true
 
-# Create the namespace with:
-#   npx wrangler kv namespace create FLOWER_KV
-# then replace this placeholder with the returned id.
 [[kv_namespaces]]
 binding = "FLOWER_KV"
-id = "00000000000000000000000000000000"
+id = "de5deca0f7fb41a6a15a67c85475e536"
 
 [triggers]
 # 16:05 UTC == 00:05 Asia/Shanghai (the next day).
@@ -20,7 +17,7 @@ crons = ["5 16 * * *"]
 [vars]
 # Non-secret configuration. API_KEY and ADMIN_TOKEN are Worker Secrets.
 LLM_BASE_URL = "https://api.deepseek.com/v1"
-LLM_MODEL = "deepseek-chat"
+LLM_MODEL = "deepseek-flash"
 QUOTES_PER_BUCKET = "8"
 LLM_TEMPERATURE = "0.8"
 LLM_JSON_MODE = "true"

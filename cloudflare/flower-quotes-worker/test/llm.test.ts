@@ -53,6 +53,18 @@ test("extractJsonObject tolerates fences, prose and trailing commas", () => {
   );
 });
 
+test("DeepSeek Flash requests direct JSON output without thinking", async () => {
+  const config = readConfig(makeEnv({
+    LLM_BASE_URL: "https://api.deepseek.com/v1",
+    LLM_MODEL: "deepseek-flash",
+  }));
+  await callChatCompletion(config, [{ role: "user", content: "JSON" }], async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.thinking, { type: "disabled" });
+    return llmResponse(makeBuckets(5));
+  });
+});
+
 test("callChatCompletion sends the key only in the Authorization header", async () => {
   const env = makeEnv();
   const config = readConfig(env);
@@ -79,6 +91,7 @@ test("callChatCompletion sends the key only in the Authorization header", async 
   assert.equal(headers.get("content-type"), "application/json");
   const body = JSON.parse(String(seenInit?.body));
   assert.equal(body.model, "test-model");
+  assert.equal(body.thinking, undefined);
   assert.equal(body.stream, false);
   assert.deepEqual(body.response_format, { type: "json_object" });
   assert.equal(result.content.length > 0, true);

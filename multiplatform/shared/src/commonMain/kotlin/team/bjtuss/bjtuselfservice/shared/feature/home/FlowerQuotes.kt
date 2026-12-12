@@ -16,7 +16,7 @@ import kotlin.time.Instant
  * 静默回退到本地缓存与内置词库，首页首帧从不等待它。
  */
 internal const val FLOWER_QUOTES_REMOTE_URL =
-    "https://flower-quotes-worker.bjtuss.workers.dev/api/v1/quotes/latest"
+    "https://flower-quotes-worker.zjgworkpsn.workers.dev/api/v1/quotes/latest"
 
 /** 单句硬上限：超过即视为异常内容，不进入首页文案池。 */
 internal const val FLOWER_QUOTE_MAX_CHARS = 24

@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-12）
 >
-> - 本地 `feat/2.0.4-dev` 已整合 `main` 的发布说明修订、桌面窗口材质、手动作业日期时间选择、小花 Worker 与客户端配置。尚未推送或部署。验收项集中在 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
+> - `feat/2.0.4-dev` 已整合桌面窗口材质、手动作业日期时间选择和小花。小花 Worker 已上线，客户端已接入正式地址。本轮四端测试包使用 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml) 手动构建，不发布 Release。验收项见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - `feat/2.0.4-dev` 纳入 macOS 四个一级页右侧空白修复，四端包由开发分支的 `KMP package` 手动构建，仍待合入 `main`。
@@ -15,6 +15,8 @@
 > - 私人 Site 当前版本 11，正式插件仍为 `2.0.5-Alpha`。Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。
 
 ## 本轮验证
+
+- 12 月 12 日 Wrangler 部署 `flower-quotes-worker.zjgworkpsn.workers.dev`，版本 `afb76bb5-0af1-409a-8c8a-ecd58c787690`。KV 初始 7×8 条内置台词，健康检查、管理页、公开读取均 200，ETag 304，管理状态匿名 401、授权 200。DeepSeek Flash 首次空正文，关闭思考后线上预览 200、56 条、5029 ms，未覆盖公开词库。北京时间 00:05 cron 已注册，待核实首次自动发布。Worker `npm run typecheck`、`npm test` 32/32 通过；客户端改用正式地址后 `:desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest --tests '*FlowerQuotesTest'` 构建成功。尚未实机验证。
 
 - 12 月 12 日修正设置页词库来源后，重跑两端桌面编译与 Android Debug 打包通过。`:shared:desktopTest` 定向小花、首页空闲、设置、手动作业、窗口材质及更新日志 57/57 通过，含 `.artifacts/FlowerIntegrationLocalTest.kt` 临时联调。客户端直连 Wrangler 本地 KV 首次 200、同日不重复拉取、次日 304，七类台词均读到。模拟模型生成后自定义台词优先，清除密钥后恢复共享台词。已查看桌面 Compose 渲染图，未验证正式域名、真实模型、系统密钥存储及移动端实机。iOS、macOS 原生包未构建。
 
@@ -35,7 +37,7 @@
 
 ## 进行中
 
-- **12 月 12 日整合**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker `34059b9f` 和客户端 `f24742b2` 统一使用 `/api/v1/quotes/latest`，契约版本 1。共享池只读，后台生成与用户自选 AI 分离。正式域名尚未确认，KV ID 仍为占位值。
+- **12 月 12 日整合**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker `34059b9f` 和客户端 `f24742b2` 统一使用 `/api/v1/quotes/latest`，契约版本 1。共享池只读，后台生成与用户自选 AI 分离。
 
 - **macOS 宽屏主区空白修复（已纳入 `feat/2.0.4-dev`）**。安装版和本地旧版包均复现四个一级页白屏，辅助功能仍能读到页面标题，启动及切页日志无渲染异常。`57fd0fc2` 的 `ShellLayout.kt` 中，侧栏拖动热区参与父容器宽度测量，`fillMaxWidth()` 吞掉窗口整行，右侧 `NavDisplay` 宽度为 0。改用 `matchParentSize()` 并把手势限定在侧栏顶部，保留 6.dp + 52.dp 的主区顶栏。新增宽屏壳层回归，旧代码标题边界为 `0 × 0`，修复后定向 19 项全通过。重签副本停在 Keychain 读取，使用同一原生窗口和内存测试数据完成 Mac 验收：首页、作业、课表、应用均绘制，侧栏收起和窄窗切换正常。主区和侧栏顶部空白均可双击放大/还原，作业搜索按钮双击不触发缩放。`:shared:desktopTest` 共 2,004 项，1 跳过、1 项既有 `IndependentAssignmentScrollToTopTest` 失败。macOS `createDistributable`、Windows Kotlin 编译、Android Debug（调试签名）和 iOS 两个 arm64 目标编译通过。日志见 `.artifacts/macos-main-pane/`。
 

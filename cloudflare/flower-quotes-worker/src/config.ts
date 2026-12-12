@@ -62,7 +62,7 @@ export function readConfig(env: Env): RuntimeConfig {
     adminToken: trimmed(env.ADMIN_TOKEN),
     llmBaseUrl:
       trimmed(env.LLM_BASE_URL) ?? "https://api.deepseek.com/v1",
-    llmModel: trimmed(env.LLM_MODEL) ?? "deepseek-chat",
+    llmModel: trimmed(env.LLM_MODEL) ?? "deepseek-flash",
     perBucket: intInRange(
       env.QUOTES_PER_BUCKET,
       DEFAULT_PER_BUCKET,
