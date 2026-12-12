@@ -12,6 +12,7 @@ export const DEFAULT_PER_BUCKET = 8;
 export const MAX_PROMPT_SYSTEM_CHARS = 12_000;
 export const MAX_PROMPT_USER_CHARS = 20_000;
 export const MAX_ADMIN_JSON_BYTES = 256 * 1024;
+export const MAX_CORPUS_JSON_BYTES = 2 * 1024 * 1024;
 export const MAX_PROMPT_JSON_BYTES = 64 * 1024;
 
 function trimmed(value: string | undefined): string | undefined {
@@ -52,16 +53,58 @@ function boolValue(raw: string | undefined, fallback: boolean): boolean {
   return fallback;
 }
 
+export function originOfHttpsUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== "https:") return null;
+    return url.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function parseAllowedLlmOrigins(
+  raw: string | undefined,
+  defaultBaseUrl: string,
+): string[] {
+  const result = new Set<string>();
+  const trimmedRaw = trimmed(raw);
+  if (trimmedRaw) {
+    for (const part of trimmedRaw.split(",")) {
+      const origin = originOfHttpsUrl(part);
+      if (origin) result.add(origin);
+    }
+  } else {
+    const defaultOrigin = originOfHttpsUrl(defaultBaseUrl);
+    if (defaultOrigin) result.add(defaultOrigin);
+  }
+  return Array.from(result);
+}
+
+export function isAllowedLlmOrigin(
+  baseUrl: string,
+  allowedOrigins: readonly string[],
+): boolean {
+  const origin = originOfHttpsUrl(baseUrl);
+  if (!origin) return false;
+  return allowedOrigins.includes(origin);
+}
+
 /**
  * Reads non-secret configuration plus secret presence. Secret values are kept
  * only in memory and are never serialized into a response.
  */
 export function readConfig(env: Env): RuntimeConfig {
+  const llmBaseUrl =
+    trimmed(env.LLM_BASE_URL) ?? "https://api.deepseek.com/v1";
   return {
     apiKey: trimmed(env.API_KEY),
     adminToken: trimmed(env.ADMIN_TOKEN),
-    llmBaseUrl:
-      trimmed(env.LLM_BASE_URL) ?? "https://api.deepseek.com/v1",
+    llmBaseUrl,
+    allowedLlmOrigins: parseAllowedLlmOrigins(
+      env.ALLOWED_LLM_ORIGINS,
+      llmBaseUrl,
+    ),
     llmModel: trimmed(env.LLM_MODEL) ?? "deepseek-flash",
     perBucket: intInRange(
       env.QUOTES_PER_BUCKET,

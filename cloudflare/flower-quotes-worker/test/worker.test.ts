@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import worker from "../src/index.ts";
 import { renderAdminPage } from "../src/adminPage.ts";
-import { buildFlowerQuotes } from "../src/quotes.ts";
+import { buildFlowerQuotes, validateQuoteBuckets } from "../src/quotes.ts";
 import {
   KEY_DRAFT,
   KEY_LAST_RUN,
@@ -11,7 +11,7 @@ import {
   KEY_PREVIOUS,
   KEY_PROMPT,
 } from "../src/store.ts";
-import type { Env, FlowerQuotes } from "../src/types.ts";
+import type { Env, FlowerQuotes, FlowerQuotesDraft, FlowerQuotesV1 } from "../src/types.ts";
 import {
   authHeaders,
   jsonRequest,
@@ -91,20 +91,38 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
   };
   try {
     const response = await fetchWorker(
-      request("/api/v1/quotes/latest"),
+      request("/v1/flower-quotes.json"),
       env,
     );
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("access-control-allow-origin"), "*");
-    assert.match(response.headers.get("cache-control") ?? "", /max-age=60/);
+    assert.equal(
+      response.headers.get("cache-control"),
+      "public, max-age=60, must-revalidate",
+    );
     assert.ok(response.headers.get("etag"));
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 
     const body = await readJson<FlowerQuotes>(response);
-    assert.deepEqual(Object.keys(body), ["version", "date", "updatedAt", "buckets"]);
-    assert.equal(body.version, 1);
+    assert.deepEqual(Object.keys(body), [
+      "version",
+      "date",
+      "updatedAt",
+      "revision",
+      "source",
+      "contextLabel",
+      "activeBuckets",
+      "corpusUsed",
+      "buckets",
+    ]);
+    assert.equal(body.version, 2);
     assert.equal(body.date, "2026-12-11");
     assert.equal(body.updatedAt, 1_766_000_000_000);
+    assert.equal(body.revision, "2026-12-11-1766000000000");
+    assert.equal(body.source, "ai_generated");
+    assert.equal(body.contextLabel.length > 0, true);
+    assert.equal(body.activeBuckets.length, 7);
+    assert.deepEqual(body.corpusUsed, []);
     assert.deepEqual(Object.keys(body.buckets), [
       "URGENT_DDL",
       "LATE_NIGHT",
@@ -121,7 +139,7 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
 
     const etag = response.headers.get("etag") as string;
     const cached = await fetchWorker(
-      request("/api/v1/quotes/latest", {
+      request("/v1/flower-quotes.json", {
         headers: { "If-None-Match": etag },
       }),
       env,
@@ -129,15 +147,46 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
     assert.equal(cached.status, 304);
     assert.equal(await cached.text(), "");
 
+    // Legacy /api/v1/quotes/latest serves v1 projection with an independent ETag.
+    const legacy = await fetchWorker(request("/api/v1/quotes/latest"), env);
+    assert.equal(legacy.status, 200);
+    const legacyEtag = legacy.headers.get("etag") as string;
+    assert.ok(legacyEtag);
+    assert.notEqual(legacyEtag, etag);
+    const legacyBody = await readJson<FlowerQuotesV1>(legacy);
+    assert.deepEqual(Object.keys(legacyBody), [
+      "version",
+      "date",
+      "updatedAt",
+      "buckets",
+    ]);
+    assert.equal(legacyBody.version, 1);
+    assert.equal(legacyBody.date, "2026-12-11");
+    assert.equal(legacyBody.updatedAt, 1_766_000_000_000);
+
+    // Cross-version If-None-Match must NOT return 304.
+    const crossV1 = await fetchWorker(
+      request("/api/v1/quotes/latest", { headers: { "If-None-Match": etag } }),
+      env,
+    );
+    assert.equal(crossV1.status, 200);
+    const legacyCached = await fetchWorker(
+      request("/api/v1/quotes/latest", {
+        headers: { "If-None-Match": legacyEtag },
+      }),
+      env,
+    );
+    assert.equal(legacyCached.status, 304);
+
     const head = await fetchWorker(
-      request("/api/v1/quotes/latest", { method: "HEAD" }),
+      request("/v1/flower-quotes.json", { method: "HEAD" }),
       env,
     );
     assert.equal(head.status, 200);
     assert.equal(await head.text(), "");
 
     const options = await fetchWorker(
-      request("/api/v1/quotes/latest", { method: "OPTIONS" }),
+      request("/v1/flower-quotes.json", { method: "OPTIONS" }),
       env,
     );
     assert.equal(options.status, 204);
@@ -227,7 +276,7 @@ test("prompt can be replaced, read back and reset", async () => {
   assert.equal(env.FLOWER_KV.raw(KEY_PROMPT), undefined);
 });
 
-test("manual publish keeps version 1 and stores a rollback copy", async () => {
+test("manual publish writes v2 and stores a rollback copy", async () => {
   const env = makeEnv();
   const first = await fetchWorker(
     jsonRequest(
@@ -240,7 +289,8 @@ test("manual publish keeps version 1 and stores a rollback copy", async () => {
   );
   assert.equal(first.status, 200);
   const firstBody = await readJson<{ latest: FlowerQuotes }>(first);
-  assert.equal(firstBody.latest.version, 1);
+  assert.equal(firstBody.latest.version, 2);
+  assert.equal(firstBody.latest.source, "manual_override");
   assert.ok(firstBody.latest.updatedAt > 0);
   assert.equal(env.FLOWER_KV.raw(KEY_PREVIOUS), undefined);
 
@@ -259,7 +309,7 @@ test("manual publish keeps version 1 and stores a rollback copy", async () => {
   );
   assert.equal(second.status, 200);
   const secondBody = await readJson<{ latest: FlowerQuotes }>(second);
-  assert.equal(secondBody.latest.version, 1);
+  assert.equal(secondBody.latest.version, 2);
   assert.ok(secondBody.latest.updatedAt > firstBody.latest.updatedAt);
   assert.equal(secondBody.latest.date, "2026-12-12");
   assert.ok(env.FLOWER_KV.raw(KEY_PREVIOUS));
@@ -331,7 +381,10 @@ test("admin generation publishes and stores a draft without leaking the key", as
     assert.equal(text.includes("admin-test-SECRET-7890"), false);
     const body = JSON.parse(text);
     assert.equal(body.ok, true);
-    assert.equal(body.published.version, 1);
+    assert.equal(body.published.version, 2);
+    assert.equal(body.published.source, "ai_generated");
+    // First-ever generation has no previous buckets to inherit, so all 7 are generated.
+    assert.equal(body.published.activeBuckets.length, 7);
     assert.equal(body.run.ok, true);
     assert.equal(body.run.totalQuotes, 35);
     assert.equal(body.usage.totalTokens, 300);
@@ -344,6 +397,7 @@ test("admin generation publishes and stores a draft without leaking the key", as
 
     const headers = new Headers(seenInit?.headers);
     assert.equal(headers.get("authorization"), "Bearer sk-test-SECRET-123456");
+    assert.equal(seenInit?.redirect, "manual");
     const requestBody = JSON.parse(String(seenInit?.body));
     assert.equal(requestBody.model, "test-model");
     assert.equal(requestBody.messages.length, 2);
@@ -351,9 +405,9 @@ test("admin generation publishes and stores a draft without leaking the key", as
     assert.match(requestBody.messages[1].content, /5 句/);
 
     const publicBody = await readJson<FlowerQuotes>(
-      await fetchWorker(request("/api/v1/quotes/latest"), env),
+      await fetchWorker(request("/v1/flower-quotes.json"), env),
     );
-    assert.equal(publicBody.version, 1);
+    assert.equal(publicBody.version, 2);
     assert.equal(publicBody.buckets.URGENT_DDL.length, 5);
   } finally {
     globalThis.fetch = originalFetch;
@@ -385,19 +439,21 @@ test("generation preview can be published separately", async () => {
       env,
     );
     assert.equal(draft.status, 200);
+    const draftBody = await readJson<{ draft: FlowerQuotesDraft }>(draft);
+    assert.ok(draftBody.draft.draftRevision);
 
     const published = await fetchWorker(
       jsonRequest(
         "/admin/api/publish",
         "POST",
-        { draft: true },
+        { draft: true, expectedDraftRevision: draftBody.draft.draftRevision },
         authHeaders(env),
       ),
       env,
     );
     assert.equal(published.status, 200);
     const publishedBody = await readJson<{ latest: FlowerQuotes }>(published);
-    assert.equal(publishedBody.latest.version, 1);
+    assert.equal(publishedBody.latest.version, 2);
     assert.equal(publishedBody.latest.date, "2026-12-11");
     assert.ok(env.FLOWER_KV.raw(KEY_LATEST));
   } finally {
@@ -504,11 +560,252 @@ test("rollback restores the previous payload with a fresh updatedAt", async () =
   );
   assert.equal(response.status, 200);
   const body = await readJson<{ latest: FlowerQuotes }>(response);
-  assert.equal(body.latest.version, 1);
+  assert.equal(body.latest.version, 2);
   assert.equal(body.latest.date, "2026-12-11");
   assert.ok(body.latest.updatedAt > second.updatedAt);
   assert.match(body.latest.buckets.FREE_WEEKDAY[0], /回滚目标/);
   assert.ok(first.updatedAt < body.latest.updatedAt);
+});
+
+test("weekday regeneration inherits buckets that were not regenerated", async () => {
+  const env = makeEnv();
+  const seeded = await fetchWorker(
+    jsonRequest(
+      "/admin/api/quotes",
+      "PUT",
+      { date: "2026-12-17", buckets: makeBuckets(5, "旧版") },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(seeded.status, 200);
+
+  const originalFetch = globalThis.fetch;
+  let sentPrompt = "";
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    sentPrompt = body.messages.map((message: { content: string }) => message.content).join("\n");
+    const buckets: Record<string, string[]> = {};
+    for (const name of [
+      "URGENT_DDL",
+      "LATE_NIGHT",
+      "FREE_WEEKDAY",
+      "FRIDAY_FINISHED",
+      "FREE_WEEKEND",
+    ]) {
+      buckets[name] = Array.from(
+        { length: 5 },
+        (_, index) => `新版${name}${index}`,
+      );
+    }
+    return llmRawResponse(JSON.stringify({ buckets }));
+  };
+  try {
+    const response = await fetchWorker(
+      jsonRequest(
+        "/admin/api/regenerate",
+        "POST",
+        { date: "2026-12-18", publish: true, perBucket: 5 },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const body = await readJson<{
+      published: FlowerQuotes;
+      activeBuckets: string[];
+      corpusUsed: string[];
+    }>(response);
+    assert.equal(body.published.source, "mixed_override");
+    assert.deepEqual(body.activeBuckets, [
+      "URGENT_DDL",
+      "LATE_NIGHT",
+      "FREE_WEEKDAY",
+      "FRIDAY_FINISHED",
+      "FREE_WEEKEND",
+    ]);
+    assert.match(body.published.buckets.URGENT_DDL[0], /新版/);
+    assert.match(body.published.buckets.FINISHED_HEAVY_DAY[0], /旧版/);
+    assert.match(body.published.buckets.FINISHED_TODAY[0], /旧版/);
+    assert.equal(body.published.buckets.FINISHED_HEAVY_DAY.length, 5);
+    assert.ok(body.corpusUsed.length >= 2);
+    assert.match(sentPrompt, /朋友的酒/);
+    assert.match(sentPrompt, /只输出下面这些分桶/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("weekday regeneration can force all seven buckets", async () => {
+  const env = makeEnv();
+  const seeded = await fetchWorker(
+    jsonRequest(
+      "/admin/api/quotes",
+      "PUT",
+      { date: "2026-12-17", buckets: makeBuckets(5, "旧版") },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(seeded.status, 200);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    llmResponse(makeBuckets(5, "全量新版"));
+  try {
+    const response = await fetchWorker(
+      jsonRequest(
+        "/admin/api/regenerate",
+        "POST",
+        { date: "2026-12-18", publish: true, perBucket: 5, scope: "all" },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const body = await readJson<{ published: FlowerQuotes; activeBuckets: string[] }>(
+      response,
+    );
+    assert.equal(body.published.source, "ai_generated");
+    assert.equal(body.activeBuckets.length, 7);
+    assert.match(body.published.buckets.FINISHED_TODAY[0], /全量新版/);
+    assert.match(body.published.buckets.FRIDAY_FINISHED[0], /全量新版/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("corpus can be replaced and is used by the generation prompt", async () => {
+  const env = makeEnv();
+  const entries = [
+    {
+      id: "friends_wine",
+      name: "朋友的酒",
+      enabled: true,
+      pinned: true,
+      note: "豪迈",
+      content: "[00:12.34]朋友的酒，越喝越有\n\n[00:18.00]下课以后去食堂加个鸡腿",
+    },
+    {
+      id: "night",
+      name: "深夜电台",
+      enabled: true,
+      pinned: false,
+      note: "夜色",
+      content: "[ti:夜色]\n[00:01.00]耳机里放到下一首\n[00:05.00]窗外只剩零星几盏灯",
+    },
+  ];
+  const saved = await fetchWorker(
+    jsonRequest("/admin/api/corpus", "PUT", { entries }, authHeaders(env)),
+    env,
+  );
+  assert.equal(saved.status, 200);
+  const savedBody = await readJson<{ entries: Array<{ content: string }> }>(saved);
+  assert.equal(savedBody.entries.length, 2);
+
+  const read = await fetchWorker(
+    request("/admin/api/corpus", { headers: authHeaders(env) }),
+    env,
+  );
+  assert.equal(read.status, 200);
+  const readBody = await readJson<{ isDefault: boolean }>(read);
+  assert.equal(readBody.isDefault, false);
+
+  const originalFetch = globalThis.fetch;
+  let sentPrompt = "";
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    sentPrompt = body.messages.map((message: { content: string }) => message.content).join("\n");
+    return llmResponse(makeBuckets(5));
+  };
+  try {
+    const generated = await fetchWorker(
+      jsonRequest(
+        "/admin/api/regenerate",
+        "POST",
+        { date: "2026-12-18", publish: false, perBucket: 5 },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(generated.status, 200);
+    const body = await readJson<{ corpusUsed: string[] }>(generated);
+    assert.deepEqual(body.corpusUsed.sort(), ["朋友的酒", "深夜电台"].sort());
+    assert.match(sentPrompt, /朋友的酒，越喝越有/);
+    assert.match(sentPrompt, /耳机里放到下一首/);
+    assert.equal(sentPrompt.includes("[00:"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("context preview reports lunar date, solar term and active buckets", async () => {
+  const env = makeEnv();
+  const response = await fetchWorker(
+    request("/admin/api/context?date=2026-12-07", {
+      headers: authHeaders(env),
+    }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const body = await readJson<{
+    contextLabel: string;
+    solarTerm: { name: string };
+    activeBuckets: string[];
+  }>(response);
+  assert.match(body.contextLabel, /农历十月廿九/);
+  assert.equal(body.solarTerm.name, "大雪");
+  assert.deepEqual(body.activeBuckets, [
+    "URGENT_DDL",
+    "LATE_NIGHT",
+    "FINISHED_HEAVY_DAY",
+    "FINISHED_TODAY",
+    "FREE_WEEKDAY",
+  ]);
+});
+
+test("legacy v1 KV rows are served as v2 and ETag tracks revisions", async () => {
+  const env = makeEnv();
+  await env.FLOWER_KV.put(
+    KEY_LATEST,
+    JSON.stringify({
+      version: 1,
+      date: "2026-12-11",
+      updatedAt: 1_766_000_000_000,
+      buckets: makeBuckets(5),
+    }),
+  );
+  const first = await fetchWorker(request("/v1/flower-quotes.json"), env);
+  assert.equal(first.status, 200);
+  const firstBody = await readJson<FlowerQuotes>(first);
+  assert.equal(firstBody.version, 2);
+  assert.equal(firstBody.source, "worker_fallback");
+  assert.equal(firstBody.revision, "2026-12-11-1766000000000");
+  const firstEtag = first.headers.get("etag");
+
+  const publish = await fetchWorker(
+    jsonRequest(
+      "/admin/api/quotes",
+      "PUT",
+      { date: "2026-12-12", buckets: makeBuckets(5, "新版") },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(publish.status, 200);
+  const second = await fetchWorker(request("/v1/flower-quotes.json"), env);
+  const secondEtag = second.headers.get("etag");
+  assert.ok(firstEtag);
+  assert.ok(secondEtag);
+  assert.notEqual(firstEtag, secondEtag);
+
+  const cached = await fetchWorker(
+    request("/v1/flower-quotes.json", {
+      headers: { "If-None-Match": secondEtag as string },
+    }),
+    env,
+  );
+  assert.equal(cached.status, 304);
 });
 
 test("admin page script parses and avoids inline styles or handlers", () => {
@@ -536,4 +833,300 @@ test("admin console uses a nonce CSP and contains no secrets", async () => {
   assert.equal(body.includes("admin-test-SECRET-7890"), false);
   assert.match(body, /<script nonce="[a-f0-9]+">/);
   assert.match(body, /小花台词池/);
+});
+
+test("concurrent draft publish returns 409 when expectedDraftRevision is stale", async () => {
+  const env = makeEnv();
+  const originalFetch = globalThis.fetch;
+  let round = 0;
+  globalThis.fetch = async () => {
+    round += 1;
+    return llmResponse(makeBuckets(5, round === 1 ? "甲" : "乙"));
+  };
+  try {
+    const first = await fetchWorker(
+      jsonRequest(
+        "/admin/api/generate",
+        "POST",
+        { publish: false, date: "2026-12-12", perBucket: 5, scope: "all" },
+        authHeaders(env),
+      ),
+      env,
+    );
+    const firstBody = await readJson<{ draft: FlowerQuotesDraft }>(first);
+    assert.ok(firstBody.draft.draftRevision);
+
+    const second = await fetchWorker(
+      jsonRequest(
+        "/admin/api/generate",
+        "POST",
+        { publish: false, date: "2026-12-12", perBucket: 5, scope: "all" },
+        authHeaders(env),
+      ),
+      env,
+    );
+    const secondBody = await readJson<{ draft: FlowerQuotesDraft }>(second);
+    assert.notEqual(firstBody.draft.draftRevision, secondBody.draft.draftRevision);
+
+    // Publishing with the stale first draftRevision must return 409 Conflict.
+    const conflict = await fetchWorker(
+      jsonRequest(
+        "/admin/api/publish",
+        "POST",
+        { draft: true, expectedDraftRevision: firstBody.draft.draftRevision },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(conflict.status, 409);
+    assert.equal(env.FLOWER_KV.raw(KEY_LATEST), undefined);
+
+    // Publishing with the latest draftRevision succeeds.
+    const ok = await fetchWorker(
+      jsonRequest(
+        "/admin/api/publish",
+        "POST",
+        { draft: true, expectedDraftRevision: secondBody.draft.draftRevision },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(ok.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("allowlist blocks unauthorized baseUrl and LLM redirects never follow Bearer", async () => {
+  const env = makeEnv();
+  const rejected = await fetchWorker(
+    jsonRequest(
+      "/admin/api/prompt",
+      "PUT",
+      { baseUrl: "https://evil.example/v1" },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(rejected.status, 400);
+
+  // Explicitly allowlisted origin succeeds.
+  const envAllowed = makeEnv({
+    ALLOWED_LLM_ORIGINS: "https://llm.example,https://alt.example",
+  });
+  const accepted = await fetchWorker(
+    jsonRequest(
+      "/admin/api/prompt",
+      "PUT",
+      { baseUrl: "https://alt.example/v1" },
+      authHeaders(envAllowed),
+    ),
+    envAllowed,
+  );
+  assert.equal(accepted.status, 200);
+
+  // 302 redirect from LLM endpoint must be blocked (redirect: "manual").
+  const originalFetch = globalThis.fetch;
+  let seenRedirect: RequestRedirect | undefined;
+  globalThis.fetch = async (_input, init) => {
+    seenRedirect = init?.redirect;
+    return new Response(null, {
+      status: 302,
+      headers: { Location: "https://evil.example/steal" },
+    });
+  };
+  try {
+    const response = await fetchWorker(
+      jsonRequest(
+        "/admin/api/generate",
+        "POST",
+        { publish: false, date: "2026-12-12", perBucket: 5 },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(seenRedirect, "manual");
+    assert.equal(response.status, 502);
+    const body = await readJson<{ error: string }>(response);
+    assert.equal(body.error, "llm_redirect_blocked");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("context API returns 400 for dates before 1900-01-31", async () => {
+  const env = makeEnv();
+  const response = await fetchWorker(
+    request("/admin/api/context?date=1900-01-01", {
+      headers: authHeaders(env),
+    }),
+    env,
+  );
+  assert.equal(response.status, 400);
+});
+
+test("cron runScheduled records failure in meta:last-run when KV quotes:latest is corrupt", async () => {
+  const env = makeEnv();
+  env.FLOWER_KV.seed(KEY_LATEST, "{not valid json");
+  const ctx = makeCtx();
+  await worker.scheduled(
+    {
+      cron: "5 16 * * *",
+      scheduledTime: Date.UTC(2026, 11, 11, 16, 5),
+    },
+    env,
+    ctx,
+  );
+  await Promise.all(ctx.promises);
+  const lastRunRaw = env.FLOWER_KV.raw(KEY_LAST_RUN);
+  assert.ok(lastRunRaw);
+  const lastRun = JSON.parse(lastRunRaw);
+  assert.equal(lastRun.ok, false);
+  assert.equal(lastRun.trigger, "cron");
+  assert.match(lastRun.error, /JSON|quotes:latest/);
+});
+
+test("legacy v1 KV with 19-char quotes serves 200 on v1/v2 endpoints and cron heals to strict v2", async () => {
+  const env = makeEnv();
+  // 19-char legacy lines (> 18 display chars, <= 24 old limit) in every bucket.
+  const nineteenCharBuckets = {
+    URGENT_DDL: ["还有{ddlCount}项紧急任务今晚要交请抓紧写完呀"],
+    LATE_NIGHT: ["夜深了早点放下手机好好睡一觉明天继续加油吧"],
+    FRIDAY_FINISHED: ["周五上完{count}节课终于可以痛快开启周末生活"],
+    FINISHED_HEAVY_DAY: ["今天满打满算上了{count}节课真的太辛苦自己啦"],
+    FINISHED_TODAY: ["今天这{count}节课全部下课啦快去食堂吃顿好的"],
+    FREE_WEEKDAY: ["今天没有安排课程正好可以按自己的节奏慢慢学"],
+    FREE_WEEKEND: ["周末没有课把一整天时间都留给喜欢的校园日常"],
+  };
+  await env.FLOWER_KV.put(
+    KEY_LATEST,
+    JSON.stringify({
+      version: 1,
+      date: "2026-12-11",
+      updatedAt: 1_766_000_000_000,
+      buckets: nineteenCharBuckets,
+    }),
+  );
+
+  // Both legacy v1 and v2 public endpoints must return 200 (not 503).
+  const v1Res = await fetchWorker(request("/api/v1/quotes/latest"), env);
+  assert.equal(v1Res.status, 200);
+  const v1Body = await readJson<{ version: number; buckets: Record<string, string[]> }>(v1Res);
+  assert.equal(v1Body.version, 1);
+  assert.equal(v1Body.buckets.FREE_WEEKEND.length, 1);
+
+  const v2Res = await fetchWorker(request("/v1/flower-quotes.json"), env);
+  assert.equal(v2Res.status, 200);
+  const v2Body = await readJson<FlowerQuotes>(v2Res);
+  assert.equal(v2Body.version, 2);
+  assert.equal(v2Body.buckets.FREE_WEEKEND.length, 1);
+
+  // Scheduled cron run must succeed and overwrite KV with strict <=18-char v2.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => llmResponse(makeBuckets(5, "合规"));
+  const ctx = makeCtx();
+  try {
+    await worker.scheduled(
+      {
+        cron: "5 16 * * *",
+        scheduledTime: Date.UTC(2026, 11, 11, 16, 5),
+      },
+      env,
+      ctx,
+    );
+    await Promise.all(ctx.promises);
+    const lastRun = JSON.parse(env.FLOWER_KV.raw(KEY_LAST_RUN) ?? "{}");
+    assert.equal(lastRun.ok, true);
+    const healed = await readJson<FlowerQuotes>(
+      await fetchWorker(request("/v1/flower-quotes.json"), env),
+    );
+    assert.equal(healed.version, 2);
+    assert.equal(healed.date, "2026-12-12");
+    for (const lines of Object.values(healed.buckets)) {
+      assert.ok(lines.length >= 5);
+      for (const line of lines) {
+        assert.match(line, /合规/);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("admin page decouples displayedDraftRevision from refreshState and uses clean fallback label", () => {
+  const html = renderAdminPage("testnonce");
+  assert.equal(html.includes("服务端兜底"), false);
+  assert.equal(html.includes("官方默认词库"), true);
+  assert.equal(html.includes("displayedDraftRevision"), true);
+  assert.equal(html.includes("reloadDraftPreview"), true);
+  assert.equal(html.includes("草稿或线上已变更，请先加载最新草稿预览后再发布"), true);
+  // renderState must not assign displayedDraftRevision.
+  const renderStateBlock = /function renderState\(state\) \{([\s\S]*?)\n  \}/.exec(html);
+  assert.ok(renderStateBlock);
+  assert.equal(/displayedDraftRevision\s*=/.test(renderStateBlock[1]), false);
+});
+
+test("rollback after cron heals legacy 19-char v1 KV succeeds with strict 7-bucket v2", async () => {
+  const env = makeEnv();
+  const legacyBuckets = {
+    URGENT_DDL: ["还有{ddlCount}项紧急任务今晚要交请抓紧写完呀", "还有{ddlCount}项待办先挑最快的"],
+    LATE_NIGHT: ["夜深了早点放下手机好好睡一觉明天继续加油吧"],
+    FRIDAY_FINISHED: ["周五上完{count}节课终于可以痛快开启周末生活"],
+    FINISHED_HEAVY_DAY: ["今天满打满算上了{count}节课真的太辛苦自己啦"],
+    FINISHED_TODAY: ["今天这{count}节课全部下课啦快去食堂吃顿好的"],
+    FREE_WEEKDAY: ["今天没有安排课程正好可以按自己的节奏慢慢学"],
+    FREE_WEEKEND: ["周末没有课把一整天时间都留给喜欢的校园日常"],
+  };
+  await env.FLOWER_KV.put(
+    KEY_LATEST,
+    JSON.stringify({
+      version: 1,
+      date: "2026-12-11",
+      updatedAt: 1_766_000_000_000,
+      buckets: legacyBuckets,
+    }),
+  );
+
+  // Cron heals KV and moves the legacy v1 payload into quotes:previous.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => llmResponse(makeBuckets(5, "自愈"));
+  const ctx = makeCtx();
+  try {
+    await worker.scheduled(
+      {
+        cron: "5 16 * * *",
+        scheduledTime: Date.UTC(2026, 11, 11, 16, 5),
+      },
+      env,
+      ctx,
+    );
+    await Promise.all(ctx.promises);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const healed = await readJson<FlowerQuotes>(
+    await fetchWorker(request("/v1/flower-quotes.json"), env),
+  );
+  assert.equal(healed.version, 2);
+
+  // Rollback must succeed, increment updatedAt, and pass strict 18-char validation for all 7 buckets.
+  const rollbackRes = await fetchWorker(
+    jsonRequest(
+      "/admin/api/rollback",
+      "POST",
+      { expectedUpdatedAt: healed.updatedAt },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(rollbackRes.status, 200);
+  const rolled = (await readJson<{ latest: FlowerQuotes }>(rollbackRes)).latest;
+  assert.equal(rolled.version, 2);
+  assert.ok(rolled.updatedAt > healed.updatedAt);
+  // Strict validation of all 7 buckets must pass without error.
+  assert.doesNotThrow(() => validateQuoteBuckets(rolled.buckets));
+  // Valid <=18-char legacy line is preserved while 19-char line is stripped; empty buckets receive safe defaults.
+  assert.deepEqual(rolled.buckets.URGENT_DDL, ["还有{ddlCount}项待办先挑最快的"]);
+  assert.equal(Object.keys(rolled.buckets).length, 7);
 });

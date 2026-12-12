@@ -35,6 +35,13 @@ class HomeScreenModel internal constructor(
     internal val idleQuotes = HomeIdleQuoteDeck(
         pools = { flowerQuotes?.poolsFor(preferencesProvider()) ?: HomeIdleQuotePools.all() },
         sourcesRevision = { flowerQuotes?.revision ?: 0 },
+        sourceModeKey = {
+            val prefs = preferencesProvider()
+            val provider = FlowerAiProvider.fromSetting(prefs.flowerAiProvider)
+            val baseUrl = prefs.flowerAiBaseUrl.ifBlank { provider.defaultBaseUrl }
+            val hasKey = flowerQuotes?.state?.value?.hasApiKeyFor(baseUrl) == true
+            "${prefs.flowerAiEnabled}:$hasKey"
+        },
     )
 
     private val mutableState = accountWork.accountState(HomeUiState())
@@ -64,6 +71,16 @@ class HomeScreenModel internal constructor(
             pendingInitialRefresh = false
             refresh()
         }
+    }
+
+    /**
+     * 回到首页时静默检查远端词库：内部按 15 分钟冷却与跨天判断，不会每次切页都发请求。
+     * 后台执行，首页首帧不等待。
+     */
+    internal fun refreshQuotesIfDue() {
+        val quotes = flowerQuotes ?: return
+        val work = accountWork ?: return
+        quotes.refreshIfDue(preferencesProvider(), work.scope(Dispatchers.Default))
     }
 
     /**

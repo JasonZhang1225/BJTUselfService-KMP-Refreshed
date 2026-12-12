@@ -354,16 +354,30 @@ internal class HomeIdleQuoteDeck(
     private val random: Random = Random.Default,
     private val pools: () -> Map<HomeIdleBucket, List<String>> = { HomeIdleQuotePools.all() },
     private val sourcesRevision: () -> Int = { 0 },
+    private val sourceModeKey: () -> String = { "" },
 ) {
     private val bags = mutableMapOf<HomeIdleBucket, HomeIdleQuoteBag>()
     private var bucket: HomeIdleBucket? = null
     private var day: LocalDate? = null
     private var template: String = ""
     private var lastSourcesRevision = sourcesRevision()
+    private var lastSourceModeKey = sourceModeKey()
 
-    /** 冷启动、分桶变化或跨天时取新句；否则保持当前句并更新数字。 */
+    internal fun currentSourceModeKey(): String = sourceModeKey()
+
+    /**
+     * 冷启动、主动切换来源模式（自定义 AI ↔ 官方语料库）、分桶变化或跨天时取新句；
+     * 后台静默热更新（仅 sourcesRevision 变化）时保持当前句不闪跳，下次点按或切桶生效。
+     */
     fun settle(scene: HomeIdleScene): String {
-        if (bucket != scene.bucket || day != scene.day || template.isEmpty()) {
+        val currentMode = sourceModeKey()
+        val modeChanged = currentMode != lastSourceModeKey
+        if (modeChanged) {
+            lastSourceModeKey = currentMode
+            bags.clear()
+            lastSourcesRevision = sourcesRevision()
+        }
+        if (modeChanged || bucket != scene.bucket || day != scene.day || template.isEmpty()) {
             bucket = scene.bucket
             day = scene.day
             template = bagFor(scene.bucket).nextTemplate()
@@ -373,7 +387,9 @@ internal class HomeIdleQuoteDeck(
 
     /** 用户点按小花/文案：顺次取下一条，不因同桶刷新而跳句。 */
     fun advance(scene: HomeIdleScene): String {
-        if (bucket != scene.bucket || day != scene.day) return settle(scene)
+        if (sourceModeKey() != lastSourceModeKey || bucket != scene.bucket || day != scene.day) {
+            return settle(scene)
+        }
         template = bagFor(scene.bucket).nextTemplate()
         return render(template, scene.courseCount, scene.ddlCount)
     }
@@ -426,7 +442,14 @@ internal class HomeIdleQuoteController internal constructor(
 internal fun rememberHomeIdleQuote(
     deck: HomeIdleQuoteDeck,
     scene: HomeIdleScene,
-): HomeIdleQuoteController = remember(deck, scene.bucket, scene.day, scene.courseCount, scene.ddlCount) {
+): HomeIdleQuoteController = remember(
+    deck,
+    deck.currentSourceModeKey(),
+    scene.bucket,
+    scene.day,
+    scene.courseCount,
+    scene.ddlCount,
+) {
     HomeIdleQuoteController(deck, scene)
 }
 

@@ -63,4 +63,40 @@ class WindowsDpapiCredentialVaultTest {
             vault.load()
         }
     }
+
+    @Test
+    fun `dpapi flowerAi isolated test service save load clear round trip`() = runBlocking<Unit> {
+        val isolatedService = "test.flowerai.${System.nanoTime()}"
+        val vault = WindowsDpapiCredentialVault(
+            service = isolatedService,
+            account = "primary",
+        )
+        try {
+            val testCreds = Credentials("flower-ai|https://api.deepseek.com", "sk-windows-dpapi-test-key")
+            vault.save(testCreds)
+            assertEquals(testCreds, vault.load())
+            vault.clear()
+            assertNull(vault.load())
+        } finally {
+            runCatching { vault.clear() }
+        }
+    }
+
+    @Test
+    fun `windows account security store wires flowerAiVault without touching production slot`() {
+        val store = createWindowsAccountSecurityStore()
+        val flowerVault = store.flowerAiVault
+        assertTrue(
+            flowerVault is WindowsDpapiCredentialVault,
+            "Windows AccountSecurityStore must wire WindowsDpapiCredentialVault for flowerAiVault",
+        )
+        val serviceField = WindowsDpapiCredentialVault::class.java.getDeclaredField("service").apply {
+            isAccessible = true
+        }
+        val accountField = WindowsDpapiCredentialVault::class.java.getDeclaredField("account").apply {
+            isAccessible = true
+        }
+        assertEquals("team.bjtuss.bjtuselfservice.kmp.flowerai", serviceField.get(flowerVault))
+        assertEquals("primary", accountField.get(flowerVault))
+    }
 }

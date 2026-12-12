@@ -12,7 +12,7 @@ import {
   notFound,
   textResponse,
 } from "./http.ts";
-import { beijingDate } from "./quotes.ts";
+import { beijingDate, projectToV1 } from "./quotes.ts";
 import {
   etagFor,
   etagMatches,
@@ -27,11 +27,11 @@ import type {
   ScheduledControllerLike,
 } from "./types.ts";
 
-const PUBLIC_LATEST = "/api/v1/quotes/latest";
+const PUBLIC_LATEST = "/v1/flower-quotes.json";
+const PUBLIC_LATEST_LEGACY = "/api/v1/quotes/latest";
 const PUBLIC_HEALTH = "/api/v1/health";
 
-const PUBLIC_CACHE_CONTROL =
-  "public, max-age=60, s-maxage=60, stale-while-revalidate=300";
+const PUBLIC_CACHE_CONTROL = "public, max-age=60, must-revalidate";
 
 const PUBLIC_CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -56,6 +56,7 @@ function addPublicCors(response: Response): Response {
 async function handlePublicLatest(
   request: Request,
   env: Env,
+  format: "v1" | "v2",
 ): Promise<Response> {
   const method = request.method.toUpperCase();
   if (method === "OPTIONS") {
@@ -86,8 +87,11 @@ async function handlePublicLatest(
     throw error;
   }
 
-  const body = JSON.stringify(payload);
-  const etag = await etagFor(body);
+  const representation = format === "v1" ? projectToV1(payload) : payload;
+  const body = JSON.stringify(representation);
+  // Independent strong ETags per contract representation so v1 and v2
+  // conditional requests never cross-contaminate.
+  const etag = await etagFor(`${format}:${payload.revision || body}`);
   const headers = new Headers({
     ...PUBLIC_CORS_HEADERS,
     "Content-Type": "application/json; charset=utf-8",
@@ -128,6 +132,7 @@ function handleRoot(): Response {
     endpoints: {
       health: PUBLIC_HEALTH,
       latest: PUBLIC_LATEST,
+      latestLegacy: PUBLIC_LATEST_LEGACY,
     },
   });
 }
@@ -182,7 +187,10 @@ async function handleRequest(
     return handleHealth(env);
   }
   if (path === PUBLIC_LATEST) {
-    return handlePublicLatest(request, env);
+    return handlePublicLatest(request, env, "v2");
+  }
+  if (path === PUBLIC_LATEST_LEGACY) {
+    return handlePublicLatest(request, env, "v1");
   }
   if (path === "/robots.txt") {
     if (method !== "GET" && method !== "HEAD") {

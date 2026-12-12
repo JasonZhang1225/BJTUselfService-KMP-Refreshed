@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-12）
 >
-> - `feat/2.0.4-dev` 已整合桌面窗口材质、手动作业日期时间选择和小花。小花 Worker 已上线，客户端已接入正式地址。本轮四端测试包使用 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml) 手动构建，不发布 Release。验收项见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
+> - `feat/2.0.4-dev` 已整合桌面窗口材质、手动作业日期时间选择和小花（已上线 v1 基线；当前工作树 `t3/flower-quotes-v2-alignment` 正推进 v2 协议改造，`FLOWER_QUOTES_REMOTE_URLS` 留空待填自定义域名）。本轮四端测试包使用 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml) 手动构建，不发布 Release。验收项见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - `feat/2.0.4-dev` 纳入 macOS 四个一级页右侧空白修复，四端包由开发分支的 `KMP package` 手动构建，仍待合入 `main`。
@@ -37,9 +37,11 @@
 
 ## 进行中
 
+- **小花台词 v2 前后端对齐与审计修复（`t3/flower-quotes-v2-alignment`，未合入、未部署）**：基于 `feat/2.0.4-dev` 的 v1 基线升级为协议 v2（`revision`/`source`/`contextLabel`/`activeBuckets`/`corpusUsed`），同时保留 `/api/v1/quotes/latest` 输出 v1 投影与独立 ETag 以兼容旧版客户端；Worker 补齐 `ALLOWED_LLM_ORIGINS` 白名单与 `redirect: "manual"`、草稿 `draftRevision` + `409` CAS 发布、2020–2040 权威节气表与 `1900-01-31` 农历边界、统一 18 字显示长度与分桶占位符校验、3200 字语料公平预算与增强 LRC 清洗、异常捕获写 `meta:last-run` 及响应体超时。客户端接入 Windows DPAPI `flowerai` 密钥库、API Key 与服务商 Origin 强绑定、按 `remoteFetchedAt` 北京日期跨天 + 5 分钟失败退避 + 304 空缓存补拉 + 防旧镜像降级、`HomeIdleQuoteDeck` 来源切换即刻失效、`MutableStateFlow.update` 原子更新与 iOS 原生 Tab 保活回首页刷新，并完成全局文案去开发腔（「App 内置」替代「兜底」）。`FLOWER_QUOTES_REMOTE_URLS` 仍留空待填自定义域名；未提交、未部署、未实机验证。
+
 - **首页 48 小时卡日期与展开 + macOS CI 修复（已合入 `feat/2.0.4-dev`，`8fc32a38`，未发版）**：截止时间统一按北京时间生成 `MM月dd日 HH:mm · 周X`（跨年补年份、等宽数字），条目改为课程名 / 来源胶囊、加粗标题、截止时间三行；超过 3 项可卡片内 `animateContentSize` 展开/收起，来源胶囊复用作业页配色并新增紧凑尺寸。同步修复 macOS `compileMacInputSourceHelper` 在 Xcode 27 SDK 下因未导入 / 链接 QuartzCore 而无法编译 `CAMetalLayer` 的问题。验证：本地 18 项定向桌面测试、Android Debug、桌面与 Windows Kotlin 编译通过；375dp 浅/深色折叠与展开截图在 `multiplatform/.artifacts/home-due-soon-card/ui/`。KMP package [48928620461](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48928620461) 四端全部成功（macOS DMG 8m36s、Android 6m55s、Windows 7m39s、iOS IPA 32m44s，Release 按 workflow_dispatch 跳过）；iOS 交互未在本机验证。
 
-- **12 月 12 日整合**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker `34059b9f` 和客户端 `f24742b2` 统一使用 `/api/v1/quotes/latest`，契约版本 1。共享池只读，后台生成与用户自选 AI 分离。
+- **12 月 12 日整合（`feat/2.0.4-dev` 基线）**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。该基线中的小花 Worker `34059b9f` 和客户端 `f24742b2` 为已上线 v1（`/api/v1/quotes/latest`），正在当前分支升级为 v2。
 
 - **macOS 宽屏主区空白修复（已纳入 `feat/2.0.4-dev`）**。安装版和本地旧版包均复现四个一级页白屏，辅助功能仍能读到页面标题，启动及切页日志无渲染异常。`57fd0fc2` 的 `ShellLayout.kt` 中，侧栏拖动热区参与父容器宽度测量，`fillMaxWidth()` 吞掉窗口整行，右侧 `NavDisplay` 宽度为 0。改用 `matchParentSize()` 并把手势限定在侧栏顶部，保留 6.dp + 52.dp 的主区顶栏。新增宽屏壳层回归，旧代码标题边界为 `0 × 0`，修复后定向 19 项全通过。重签副本停在 Keychain 读取，使用同一原生窗口和内存测试数据完成 Mac 验收：首页、作业、课表、应用均绘制，侧栏收起和窄窗切换正常。主区和侧栏顶部空白均可双击放大/还原，作业搜索按钮双击不触发缩放。`:shared:desktopTest` 共 2,004 项，1 跳过、1 项既有 `IndependentAssignmentScrollToTopTest` 失败。macOS `createDistributable`、Windows Kotlin 编译、Android Debug（调试签名）和 iOS 两个 arm64 目标编译通过。日志见 `.artifacts/macos-main-pane/`。
 

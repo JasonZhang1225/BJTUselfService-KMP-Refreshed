@@ -10,16 +10,36 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.time.Instant
 
 /**
- * 方案 A：全员共享每日词库的默认只读地址。
+ * 官方语料库的有序远端地址：主地址在前，备用地址在后，单个地址约 6 秒超时。
  *
- * 正式 Worker 上线后只需要替换这一处；请求失败、未配置、超时或内容校验失败都会
- * 静默回退到本地缓存与内置词库，首页首帧从不等待它。
+ * 必须填写已绑定到 Worker 的自定义域名（大陆可直连）。不要把
+ * `*.workers.dev` 作为默认值：该域名在部分大陆网络不可直连。
+ *
+ * 主地址示例：`https://flower.example.com/v1/flower-quotes.json`
+ * 备用地址示例：`https://flower-backup.example.com/v1/flower-quotes.json`
+ * 未配置时只使用本地缓存与内置词库，不会发起网络请求。
  */
-internal const val FLOWER_QUOTES_REMOTE_URL =
-    "https://flower-quotes-worker.zjgworkpsn.workers.dev/api/v1/quotes/latest"
+internal val FLOWER_QUOTES_REMOTE_URLS: List<String> = listOf(
+    // 绑定自定义域名后在这里填入主地址与可选备用地址。
+)
 
-/** 单句硬上限：超过即视为异常内容，不进入首页文案池。 */
-internal const val FLOWER_QUOTE_MAX_CHARS = 24
+/** 两次静默检查之间的最短间隔；手动「立即拉取」不受此限制。 */
+internal const val FLOWER_QUOTES_CHECK_INTERVAL_MS = 15 * 60 * 1000L
+
+/** 全部远端地址失败后的静默退避间隔，避免切回首页反复撞超时。 */
+internal const val FLOWER_QUOTES_FAILURE_BACKOFF_MS = 5 * 60 * 1000L
+
+/** 单个远端地址的超时。 */
+internal const val FLOWER_QUOTES_REMOTE_TIMEOUT_MS = 6_000L
+
+/** 单句显示长度硬上限（占位符按两位数字 "99" 计）。 */
+internal const val FLOWER_QUOTE_MAX_DISPLAY_CHARS = 18
+
+/** 单句原始字符串安全上限（含占位符名称）。 */
+internal const val FLOWER_QUOTE_MAX_RAW_CHARS = 40
+
+/** 兼容旧引用别名。 */
+internal const val FLOWER_QUOTE_MAX_CHARS = FLOWER_QUOTE_MAX_DISPLAY_CHARS
 
 /** 远端与 BYOK 共用的 7 桶 JSON 结构。 */
 @Serializable
@@ -27,8 +47,27 @@ internal data class FlowerQuotePayload(
     val version: Int = 1,
     val date: String = "",
     val updatedAt: Long = 0L,
+    val revision: String = "",
+    val source: String = "",
+    val contextLabel: String = "",
+    val activeBuckets: List<String> = emptyList(),
+    val corpusUsed: List<String> = emptyList(),
     val buckets: Map<String, List<String>> = emptyMap(),
 )
+
+/** v2 使用显式 revision；v1 没有该字段时用日期与更新时间派生。 */
+internal fun FlowerQuotePayload.effectiveRevision(): String =
+    revision.ifBlank { "$date-$updatedAt" }
+
+/** 服务端来源枚举的诚实中文说明。 */
+internal fun flowerQuoteSourceLabel(source: String): String = when (source) {
+    "ai_generated" -> "官方在线语料库（AI 每日生成）"
+    "mixed_override" -> "官方在线语料库（AI 生成 + 旧桶继承）"
+    "manual_override" -> "官方在线语料库（手动下发）"
+    "worker_fallback" -> "官方默认词库"
+    "" -> "官方在线语料库"
+    else -> "官方在线语料库（其他来源）"
+}
 
 /** OpenAI 兼容服务商预置；自定义允许用户填任意兼容地址。 */
 internal enum class FlowerAiProvider(
@@ -62,9 +101,9 @@ internal val FLOWER_AI_SYSTEM_PROMPT: String = """
 1. 七个分桶键必须全部出现，顺序不限；每个桶生成 8–10 条中文短句。
 2. 单句严格控制在 18 个汉字以内，宁短勿长；不要多余引号、序号、项目符号或换行。
 3. 面向中国大学生日常：轻松、有画面感，可以吐槽，但不要鸡汤说教、不要低俗、不要政治或敏感内容。
-4. URGENT_DDL 表示 48 小时内有多项作业待完成，用 {ddlCount} 指代数量，例如“还有 {ddlCount} 项，先别急着睡”。
-5. FINISHED_HEAVY_DAY 表示今天课程很多且已全部结束，用 {count} 指代节数，例如“熬完 {count} 节，先奖励自己一口饭”。
-6. 其它桶不要使用占位符；FREE_WEEKDAY 是工作日无课，FREE_WEEKEND 是周末无课，LATE_NIGHT 是 23 点后的深夜。
+4. URGENT_DDL 表示 48 小时内有多项作业待完成，仅允许用 {ddlCount} 指代数量，例如“还有 {ddlCount} 项，先别急着睡”。
+5. FRIDAY_FINISHED、FINISHED_HEAVY_DAY、FINISHED_TODAY 仅允许用 {count} 指代今日课程节数，例如“熬完 {count} 节，先奖励自己一口饭”。
+6. 其它桶（LATE_NIGHT、FREE_WEEKDAY、FREE_WEEKEND）禁止使用任何占位符或花括号。
 7. 每句必须是独立、可直接展示的完整短句；不要重复同一句。
 """.trim()
 
@@ -118,6 +157,23 @@ internal fun isAllowedFlowerAiBaseUrl(baseUrl: String): Boolean {
         (normalized.startsWith("http://") && Regex("""(localhost|127\.0\.0\.1)(:\d{1,5})?""").matches(host))
 }
 
+/** 提取规范化后的服务商 Origin（`scheme://host[:port]`），用于将 API Key 与服务商强绑定。 */
+internal fun openAiBaseUrlOrigin(baseUrl: String): String? {
+    val normalized = normalizeOpenAiBaseUrl(baseUrl).trim().lowercase()
+    val schemeEnd = normalized.indexOf("://")
+    if (schemeEnd <= 0) return null
+    val scheme = normalized.substring(0, schemeEnd)
+    if (scheme != "https" && scheme != "http") return null
+    val authority = normalized.substring(schemeEnd + 3).substringBefore('/').substringBefore('?').substringBefore('#')
+    if (authority.isBlank() || '@' in authority || '\\' in authority) return null
+    val canonicalAuthority = when {
+        scheme == "https" && authority.endsWith(":443") -> authority.removeSuffix(":443")
+        scheme == "http" && authority.endsWith(":80") -> authority.removeSuffix(":80")
+        else -> authority
+    }
+    return "$scheme://$canonicalAuthority"
+}
+
 /** 解析 `GET /models`：兼容 OpenAI `{data:[{id}]}` 与直接数组。 */
 internal fun parseOpenAiModelIds(body: String): List<String> {
     val element = runCatching { flowerQuoteJson.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
@@ -136,28 +192,100 @@ internal fun parseOpenAiModelIds(body: String): List<String> {
     }.distinct().sorted()
 }
 
+private val OUTER_QUOTE_PAIRS: List<Pair<Char, Char>> = listOf(
+    '"' to '"',
+    '“' to '”',
+    '\'' to '\'',
+    '‘' to '’',
+    '「' to '」',
+)
+
+private val PLACEHOLDER_REGEX = Regex("""\{([^{}]*)\}""")
+private val URL_REGEX = Regex("""(?:https?://|www\.)""", RegexOption.IGNORE_CASE)
+private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+internal fun allowedFlowerPlaceholders(bucket: HomeIdleBucket): Set<String> = when (bucket) {
+    HomeIdleBucket.URGENT_DDL -> setOf("ddlCount")
+    HomeIdleBucket.FRIDAY_FINISHED,
+    HomeIdleBucket.FINISHED_HEAVY_DAY,
+    HomeIdleBucket.FINISHED_TODAY -> setOf("count")
+    HomeIdleBucket.LATE_NIGHT,
+    HomeIdleBucket.FREE_WEEKDAY,
+    HomeIdleBucket.FREE_WEEKEND -> emptySet()
+}
+
+private fun stripOuterQuotes(raw: String): String {
+    var text = raw.trim()
+    var changed = true
+    while (changed && text.length >= 2) {
+        changed = false
+        for ((open, close) in OUTER_QUOTE_PAIRS) {
+            if (text.first() == open && text.last() == close) {
+                text = text.substring(1, text.length - 1).trim()
+                changed = true
+                break
+            }
+        }
+    }
+    return text
+}
+
+private fun unicodeCodePointCount(text: String): Int {
+    var count = 0
+    var i = 0
+    while (i < text.length) {
+        if (text[i].isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
+            i += 2
+        } else {
+            i += 1
+        }
+        count += 1
+    }
+    return count
+}
+
+internal fun flowerQuoteDisplayLength(text: String): Int {
+    val rendered = text.replace("{ddlCount}", "99").replace("{count}", "99")
+    return unicodeCodePointCount(rendered)
+}
+
+private fun containsForbiddenControlChars(raw: String): Boolean = raw.any { ch ->
+    val code = ch.code
+    code in 0x0000..0x001F ||
+        code in 0x007F..0x009F ||
+        code == 0x2028 ||
+        code == 0x2029 ||
+        code in 0x200B..0x200D ||
+        code == 0xFEFF
+}
+
 /**
- * 客户端清洗：去空白/换行/包裹引号/序号，过滤空句、超长句和非法占位符。
+ * 客户端清洗：拒绝换行/控制字符/Unicode 行分隔符，剥离首尾包裹引号与列表序号，
+ * 按分桶校验占位符，并按实际显示长度（占位符按 "99" 计）严格卡控 ≤ 18 字。
  * 返回 null 表示整句丢弃，由调用方按桶回退。
  */
-internal fun sanitizeFlowerQuoteLine(raw: String): String? {
-    var text = raw.replace('\r', ' ').replace('\n', ' ').trim()
+internal fun sanitizeFlowerQuoteLine(raw: String, bucket: HomeIdleBucket? = null): String? {
+    if (containsForbiddenControlChars(raw)) return null
+    var text = stripOuterQuotes(raw)
     if (text.isEmpty()) return null
-    text = text.trim(
-        ' ', '\t', '"', '\'', '“', '”', '‘', '’', '「', '」', '『', '』', '`', '。', '，', ',', '.',
-    )
     text = text.replace(Regex("""^[-*•]\s*"""), "")
     text = text.replace(Regex("""^[\d一二三四五六七八九十]+[.、)．]\s*"""), "")
-    text = text.replace(Regex("\\s+"), " ").trim()
-    text = text.trim(
-        '"', '\'', '“', '”', '‘', '’', '「', '」', '『', '』', '`',
-    )
+    text = text.replace(Regex("[ \\t]+"), " ").trim()
+    text = stripOuterQuotes(text)
     if (text.isEmpty()) return null
-    if (text.length > FLOWER_QUOTE_MAX_CHARS) return null
-    if (text.contains("```")) return null
+    if (text.length > FLOWER_QUOTE_MAX_RAW_CHARS) return null
+    if (text.contains("```") || URL_REGEX.containsMatchIn(text)) return null
     if (text.none { it.isLetterOrDigit() }) return null
-    val withoutValidPlaceholders = text.replace("{count}", "").replace("{ddlCount}", "")
-    if ('{' in withoutValidPlaceholders || '}' in withoutValidPlaceholders) return null
+
+    val allowed = bucket?.let(::allowedFlowerPlaceholders) ?: setOf("count", "ddlCount")
+    var invalidPlaceholder = false
+    val stripped = PLACEHOLDER_REGEX.replace(text) { match ->
+        if (match.groupValues[1] !in allowed) invalidPlaceholder = true
+        ""
+    }
+    if (invalidPlaceholder) return null
+    if ('{' in stripped || '}' in stripped) return null
+    if (flowerQuoteDisplayLength(text) > FLOWER_QUOTE_MAX_DISPLAY_CHARS) return null
     return text
 }
 
@@ -166,7 +294,7 @@ internal fun sanitizeFlowerQuoteBuckets(raw: Map<String, List<String>>): Map<Hom
     val result = mutableMapOf<HomeIdleBucket, List<String>>()
     HomeIdleBucket.entries.forEach { bucket ->
         val entries = raw.entries.firstOrNull { it.key.equals(bucket.name, ignoreCase = true) }?.value.orEmpty()
-        val cleaned = entries.mapNotNull(::sanitizeFlowerQuoteLine).distinct().take(30)
+        val cleaned = entries.mapNotNull { sanitizeFlowerQuoteLine(it, bucket) }.distinct().take(30)
         if (cleaned.isNotEmpty()) result[bucket] = cleaned
     }
     return result
@@ -202,13 +330,31 @@ internal fun extractJsonObject(text: String): String? {
     return null
 }
 
-/** 解析 LLM / 远端返回；非法 JSON、版本异常或结构不符都返回 null。 */
+/** 解析 BYOK / 本地缓存返回（宽松提取 JSON 对象）；兼容 v1 与 v2，其他版本返回 null。 */
 internal fun parseFlowerQuotePayload(text: String): FlowerQuotePayload? {
     val jsonText = extractJsonObject(text) ?: return null
     val payload = runCatching {
         flowerQuoteJson.decodeFromString<FlowerQuotePayload>(jsonText)
     }.getOrNull() ?: return null
-    if (payload.version != 1) return null
+    if (payload.version !in 1..2) return null
+    return payload
+}
+
+/**
+ * 严格解析官方远端 JSON：要求顶层就是合法 JSON 对象且核心元数据完整
+ * （合法 date、正整数 updatedAt、v2 具备非空 revision），避免残缺或劫持响应覆盖缓存。
+ */
+internal fun parseOfficialRemoteFlowerQuotePayload(text: String): FlowerQuotePayload? {
+    val trimmed = text.trim()
+    if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
+    val payload = runCatching {
+        flowerQuoteJson.decodeFromString<FlowerQuotePayload>(trimmed)
+    }.getOrNull() ?: return null
+    if (payload.version !in 1..2) return null
+    if (!ISO_DATE_REGEX.matches(payload.date)) return null
+    if (payload.updatedAt <= 0L) return null
+    if (payload.version == 2 && payload.revision.isBlank()) return null
+    if (payload.buckets.isEmpty()) return null
     return payload
 }
 
