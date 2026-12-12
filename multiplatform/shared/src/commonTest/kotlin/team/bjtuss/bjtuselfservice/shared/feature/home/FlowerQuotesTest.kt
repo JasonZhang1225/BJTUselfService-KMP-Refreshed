@@ -19,7 +19,11 @@ class FlowerQuotesTest {
 
     @Test
     fun sharedWorkerContractMatchesHomeQuotes() {
-        assertTrue(FLOWER_QUOTES_REMOTE_URLS.none { it.contains("workers.dev") })
+        assertTrue(FLOWER_QUOTES_REMOTE_URLS.isNotEmpty(), "官方远端语料地址不能为空，否则拉取按钮不可用")
+        assertTrue(
+            FLOWER_QUOTES_REMOTE_URLS.all { it.startsWith("https://") && it.endsWith("/v1/flower-quotes.json") },
+            "官方远端语料地址应为 HTTPS v2 接口",
+        )
         assertNull(parseFlowerQuotePayload("""{"version":3,"buckets":{}}"""))
         val exact18 = "周".repeat(18)
         assertEquals(exact18, sanitizeFlowerQuoteLine(exact18, HomeIdleBucket.FREE_WEEKEND))

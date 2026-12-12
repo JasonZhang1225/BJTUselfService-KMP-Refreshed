@@ -12,15 +12,11 @@ import kotlin.time.Instant
 /**
  * 官方语料库的有序远端地址：主地址在前，备用地址在后，单个地址约 6 秒超时。
  *
- * 必须填写已绑定到 Worker 的自定义域名（大陆可直连）。不要把
- * `*.workers.dev` 作为默认值：该域名在部分大陆网络不可直连。
- *
- * 主地址示例：`https://flower.example.com/v1/flower-quotes.json`
- * 备用地址示例：`https://flower-backup.example.com/v1/flower-quotes.json`
- * 未配置时只使用本地缓存与内置词库，不会发起网络请求。
+ * 绑定自定义域名后可将自定义域名填在首位，保留现有 Worker 地址作备用；
+ * 请求失败、超时或内容校验失败都会静默回退到本地缓存与内置词库，首页首帧从不等待它。
  */
 internal val FLOWER_QUOTES_REMOTE_URLS: List<String> = listOf(
-    // 绑定自定义域名后在这里填入主地址与可选备用地址。
+    "https://flower-quotes-worker.zjgworkpsn.workers.dev/v1/flower-quotes.json",
 )
 
 /** 两次静默检查之间的最短间隔；手动「立即拉取」不受此限制。 */

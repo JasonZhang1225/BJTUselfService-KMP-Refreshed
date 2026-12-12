@@ -75,10 +75,21 @@ class FlowerQuotesSettingsRenderTest {
                 }
                 assertTrue(scene.texts().contains(marker), "$fileName 应包含 $marker")
                 assertTrue(scene.texts().contains("App 内置词库"))
-                assertTrue(scene.texts().contains("官方语料服务暂未开放，当前使用 App 内置词库"))
+                assertTrue(scene.texts().none { "官方语料服务暂未开放" in it }, "已配置官方地址时不应显示暂未开放")
                 assertTrue(scene.texts().none { "兜底" in it }, "$fileName 不应再出现「兜底」文案")
                 assertTrue(scene.texts().contains("立即拉取最新语料"))
                 assertTrue(scene.texts().contains("分桶语料预览"))
+                val pullNode = scene.semanticsOwners.flatMap { owner ->
+                    fun collect(node: SemanticsNode): List<SemanticsNode> =
+                        listOf(node) + node.children.flatMap(::collect)
+                    collect(owner.rootSemanticsNode)
+                }.first { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "立即拉取最新语料" }
+                }
+                assertFalse(
+                    pullNode.config.contains(SemanticsProperties.Disabled),
+                    "$fileName 中「立即拉取最新语料」按钮应处于可点击状态",
+                )
                 val image = scene.render(frame + 16_000_000L)
                 try {
                     val data = image.encodeToData(EncodedImageFormat.PNG)!!
