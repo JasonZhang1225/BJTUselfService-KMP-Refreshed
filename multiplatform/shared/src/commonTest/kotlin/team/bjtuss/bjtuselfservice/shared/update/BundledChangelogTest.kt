@@ -23,9 +23,9 @@ class BundledChangelogTest {
     }
 
     @Test fun boldLeadInBecomesItemTitle() {
-        val release = BundledChangelog.entries.single { it.tag == "v2.0.2-fix" }
-        val fix = release.sections.single { it.title == "修复" }.items.first()
-        assertEquals("修复因学校缺失中间证书导致的无法登录与同步问题，以及2.0.1修复时的Bug。", fix.title)
-        assertFalse(fix.body.startsWith("修复因学校缺失中间证书"))
+        val release = BundledChangelog.entries.single { it.tag == “v2.0.2-fix” }
+        val fix = release.sections.single { it.title == “修复” }.items.first()
+        assertEquals(“修复因学校缺失中间证书导致的无法登录与同步问题，以及2.0.1修复时的Bug。”, fix.title)
+        assertFalse(fix.body.startsWith(“修复因学校缺失中间证书”))
     }
 }
