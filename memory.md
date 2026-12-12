@@ -1,8 +1,9 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-10）
+> ## 顶部摘要（2026-12-12）
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
+> - 12 月 12 日新增 `cloudflare/flower-quotes-worker/`（方案 A 全员共享小花台词池，公开只读 KV、后台口令管理、cron 生成；未创建 KV、未部署），详见“进行中”。
 > - 审计修复分支 `feat/remote-site-template-refresh` 已合入 `feat/2.0.4-dev`，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认；私人 Site 已于 2026-12-10 原地升级（Site 版本 11，源码 `56f7fb21`，最终树等价 `668e086f`），仍待随开发分支合入 `main`。
 > - 12 月 10 日 `t3/macos-topbar-align-zoom`（macOS 宽屏顶栏贴合与双击缩放）与 `t3/unify-home-morphing-flower-quotes`（首页空闲态小花与趣味文案）已合入 `feat/2.0.4-dev`。合入后本地三端编译、Android Debug 打包通过，桌面测试仅余既有 7 项 Windows 环境/矮窗失败；[KMP package #48502742191](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48502742191) 四端打包全部成功。三个合入分支的工作树、本地分支与远端分支引用已删除。
 > - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。保留 iOS 回放分支作为后续实机迭代工作树。
@@ -27,6 +28,7 @@
 
 ## 进行中
 
+- **Cloudflare 小花台词池 Worker（新目录，未部署）**：新增 `cloudflare/flower-quotes-worker/`，实现方案 A 的全员共享每日台词池。公开接口 `GET /api/v1/quotes/latest` 只读 KV；模型调用仅存在于 cron 与 `ADMIN_TOKEN` 保护的后台生成接口；支持提示词编辑、预览/发布、手动改稿、回滚和 ETag。`quotes:latest.version` 固定为契约版本 1，内容新鲜度用 `updatedAt`；默认 OpenAI 兼容 DeepSeek，可通过 `LLM_BASE_URL`/`LLM_MODEL` 切换。验证：`npm test` 31 项通过、`npm run typecheck` 通过、`wrangler deploy --dry-run` 打包成功、本地 `wrangler dev` 以假密钥完成健康检查/手动发布/公开读取/后台页冒烟，响应未出现密钥。未创建 KV、未注入真实 Secret、未部署；下一步按目录 README 建 `FLOWER_KV`、设置 `API_KEY`/`ADMIN_TOKEN`、部署并先 `publish=false` 做一次真实模型验收。
 - **Sites / App 全链路审计修复（已合入 `feat/2.0.4-dev`，私人 Site 已应用）**。Sites 修复 0007 分段与版本门控、Dashboard 编辑 CAS 与双击、空作业区和折叠保留、MCP 查询与校验、来源合并、用户态写入授权及覆盖裁剪。App 修复 upId 匹配、同步串行与防抖、迟到回执、用户态协议降级、本地回放进度持久化及专用授权。Site 在新版 App 首次配对时固定账号摘要，原有设备继续使用现有令牌。私人 Site 已于 2026-12-10 升级到该分支，仍待随开发分支合入 `main`；线上插件版本未动。
 - **macOS 宽屏顶栏贴合与双击缩放（已合入 `feat/2.0.4-dev`）**：侧栏保留 32.dp 红绿灯避让，主内容顶栏改为 6.dp 呼吸边距 + 52.dp 内容行；macOS 宿主注入拖动/双击，双击只在浮动与 `MAXIMIZED_BOTH` 间切换（不进全屏），顶栏空白、侧栏顶部与宽屏登录页均支持，按钮点击不误触发。验证：Windows 定向/渲染回归与三端编译通过；Mac 定向测试、`:desktopApp:createDistributable` 与最小窗口 smoke（双击缩放/还原、`fullscreen=false`、拖动回调）通过。未验证：真实连续鼠标拖动手感与整壳红绿灯对齐需实机目视。日志 `.artifacts/macos-topbar-zoom/`。
 - **首页空闲态升级（已合入 `feat/2.0.4-dev`）**：新增 `MorphingFlower`（5 种极坐标花形 Morph、20 秒/圈自转、6.5 秒呼吸变形、点按 +90° 临界阻尼旋转，`LocalReduceMotion` 下静止）与 `HomeIdleQuotes.kt`（7 桶判定、`URGENT_DDL` 固定用于 48h 卡、`{count}`/`{ddlCount}`、会话级 Shuffle Bag 与「同桶刷新不跳句」）。48h 卡顶部色块右侧嵌入小花、下方内嵌两行文案框；纯空态横幅改为小花 + 两行文案，均无独立叠加的 24h/空态横幅。主行改用 `TextAutoSize.StepBased` 15→11.5.sp 单行缩字、固定 22.5.dp 行高，375dp 最长句已渲染确认无折行。验证：`:shared:desktopTest` 定向（新文案/渲染、首页锚点、折扣提醒、作业路由、WaveB、AppRuntime 首屏）通过；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 通过。渲染图在 `.artifacts/home-morphing-flower/ui/`（含浅紫/暖桃/深色、形态 A/B 与最长句）。iOS/macOS 原生构建待 CI/实机验证。本机已用 `:androidApp:assembleRelease` 打出 arm64-v8a Release APK，复制为 `~/Downloads/BJTUSelfService-KMP-2.0.4-Alpha-home-idle-20261209-233647-arm64-v8a.apk`（7,584,851 字节，SHA-256 `9ec34c6bb832deb563b542f8741dbeb932039891673a9eaf1fb055536b44a9b3`），签名证书 SHA-256 `5d0dabc3…c773` 与共享上传密钥一致。

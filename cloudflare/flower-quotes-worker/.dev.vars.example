@@ -1,0 +1,14 @@
+# Local development only. Copy this file to `.dev.vars`; never commit real secrets.
+# Production secrets are set with `wrangler secret put API_KEY` and
+# `wrangler secret put ADMIN_TOKEN`.
+API_KEY=replace-with-provider-key
+ADMIN_TOKEN=replace-with-a-long-random-token
+
+# Optional local overrides (normally kept in wrangler.toml):
+# LLM_BASE_URL=https://api.deepseek.com/v1
+# LLM_MODEL=deepseek-chat
+# QUOTES_PER_BUCKET=8
+# LLM_TEMPERATURE=0.8
+# LLM_JSON_MODE=true
+# LLM_MAX_TOKENS=3000
+# LLM_TIMEOUT_MS=25000
