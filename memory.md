@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-12）
 >
-> - `feat/2.0.4-dev` 已整合桌面窗口材质、手动作业日期时间选择和小花。小花 Worker 已上线，客户端已接入正式地址。本轮四端测试包使用 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml) 手动构建，不发布 Release。验收项见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
+> - `feat/2.0.4-dev` 已整合桌面窗口材质、手动作业日期时间选择与弹窗按钮修复、应用页网格卡片统一高度、首页 48 小时卡宽度动画跟随以及小花语料 v2 协议升级（`FLOWER_QUOTES_REMOTE_URLS` 留空待填自定义域名）。本轮四端测试包使用 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml) 手动构建，不发布 Release。验收项见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - `feat/2.0.4-dev` 纳入 macOS 四个一级页右侧空白修复，四端包由开发分支的 `KMP package` 手动构建，仍待合入 `main`。
@@ -13,7 +13,6 @@
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
 > - 私人 Site 当前版本 11，正式插件仍为 `2.0.5-Alpha`。Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。
-> - 12 月 12 日新增未合入分支 `t3/app-grid-card-uniform-height`：应用页网格卡片固定高度与标题单行缩字，验证与截图见「进行中」。
 
 ## 本轮验证
 
@@ -42,11 +41,13 @@
 
 - **首页 48 小时卡宽度跟随（已合入 `feat/2.0.4-dev`）**：侧栏收起/展开与拖拽窗口时，48 小时卡外层 `animateContentSize` 把宽度也纳入插值并裁切，变宽那一帧卡片右缘冲出下方周历卡的对齐线、切掉小花与来源胶囊。改为外层纯 `Column(fillMaxWidth)`、额外条目走 `AnimatedVisibility(expandVertically + fadeIn / shrinkVertically + fadeOut)`；同类隐患一并处理：教室占用页时段图例、作业筛选 sheet 的「指定日期」行去掉 `animateContentSize` 改纵向 `AnimatedVisibility`。顶栏合并状态胶囊的 `animateContentSize` 是内容驱动的宽度过渡，不随侧栏变化，保留。新增 `HomeDueSoonWidthTrackingTest` 逐帧比较两卡右缘（旧代码在 430→640 变宽帧为 770 vs 754，修复后每帧相等）。验证：`HomeDueSoonWidthTrackingTest`、`HomeDueSoonCardUiTest`、`DeadlineFilterVisualTest`、`CurrentPeriodRenderTest`、`HomeManualAssignmentNavigationUiTest` 共 7 项通过；`:shared:compileKotlinDesktop`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过。未验证：macOS 实机连续点击侧栏与拖窗口（本机为 Windows）、iOS/macOS 原生构建。
 
+- **小花台词 v2 前后端对齐与审计修复（已合入 `feat/2.0.4-dev`）**：基于 `feat/2.0.4-dev` 的 v1 基线升级为协议 v2（`revision`/`source`/`contextLabel`/`activeBuckets`/`corpusUsed`），同时保留 `/api/v1/quotes/latest` 输出 v1 投影与独立 ETag 以兼容旧版客户端；Worker 补齐 `ALLOWED_LLM_ORIGINS` 白名单与 `redirect: "manual"`、草稿 `draftRevision` + `409` CAS 发布、2020–2040 权威节气表与 `1900-01-31` 农历边界、统一 18 字显示长度与分桶占位符校验、3200 字语料公平预算与增强 LRC 清洗、异常捕获写 `meta:last-run` 及响应体超时。客户端接入 Windows DPAPI `flowerai` 密钥库、API Key 与服务商 Origin 强绑定、按 `remoteFetchedAt` 北京日期跨天 + 5 分钟失败退避 + 304 空缓存补拉 + 防旧镜像降级、`HomeIdleQuoteDeck` 来源切换即刻失效、`MutableStateFlow.update` 原子更新与 iOS 原生 Tab 保活回首页刷新，并完成全局文案去开发腔（「App 内置」替代「兜底」）。`FLOWER_QUOTES_REMOTE_URLS` 仍留空待填自定义域名。
+
 - **首页 48 小时卡日期与展开 + macOS CI 修复（已合入 `feat/2.0.4-dev`，`8fc32a38`，未发版）**：截止时间统一按北京时间生成 `MM月dd日 HH:mm · 周X`（跨年补年份、等宽数字），条目改为课程名 / 来源胶囊、加粗标题、截止时间三行；超过 3 项可卡片内 `animateContentSize` 展开/收起，来源胶囊复用作业页配色并新增紧凑尺寸。同步修复 macOS `compileMacInputSourceHelper` 在 Xcode 27 SDK 下因未导入 / 链接 QuartzCore 而无法编译 `CAMetalLayer` 的问题。验证：本地 18 项定向桌面测试、Android Debug、桌面与 Windows Kotlin 编译通过；375dp 浅/深色折叠与展开截图在 `multiplatform/.artifacts/home-due-soon-card/ui/`。KMP package [48928620461](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48928620461) 四端全部成功（macOS DMG 8m36s、Android 6m55s、Windows 7m39s、iOS IPA 32m44s，Release 按 workflow_dispatch 跳过）；iOS 交互未在本机验证。
 
-- **12 月 12 日整合**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker `34059b9f` 和客户端 `f24742b2` 统一使用 `/api/v1/quotes/latest`，契约版本 1。共享池只读，后台生成与用户自选 AI 分离。
+- **12 月 12 日整合（`feat/2.0.4-dev` 基线）**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker 与客户端已升级至协议 v2（`/v1/flower-quotes.json` + 兼容 `/api/v1/quotes/latest`）。
 
-- **手动作业时间弹窗按钮折行与「设为 24:00」重复修复（分支 `t3/fix-time-picker-popup-buttons`，未合入）**：非 iOS 时间弹窗删掉弹窗内的「设为 24:00」，只保留表单外快捷入口；`表盘` / `数字输入` 切换移到标题行右侧（左标题、右切换），去掉中间空行；`TimePickerDialog` 加 `widthIn(min = 280.dp)`，弹窗内所有按钮文字 `maxLines = 1, softWrap = false`，日期弹窗同样处理。验证：`*ManualAssignmentUiTest*` 7/7 通过（新增断言：弹窗内只剩一个「设为 24:00」、取消位于其下方、切换按钮与标题同排、取消/确定高度一致）、`:androidApp:assembleDebug`（x86_64）通过，桌面 Compose 渲染图确认数字输入与表盘两种模式均为单行右对齐。未验证：Android 实机/模拟器目视（本机模拟器 qemu 反复 `c0000005` 崩溃，用户要求跳过）、iOS（本次不涉及）。
+- **手动作业时间弹窗按钮折行与「设为 24:00」重复修复（已合入 `feat/2.0.4-dev`）**：非 iOS 时间弹窗删掉弹窗内的「设为 24:00」，只保留表单外快捷入口；`表盘` / `数字输入` 切换移到标题行右侧（左标题、右切换），去掉中间空行；`TimePickerDialog` 加 `widthIn(min = 280.dp)`，弹窗内所有按钮文字 `maxLines = 1, softWrap = false`，日期弹窗同样处理。验证：`*ManualAssignmentUiTest*` 7/7 通过（新增断言：弹窗内只剩一个「设为 24:00」、取消位于其下方、切换按钮与标题同排、取消/确定高度一致）、`:androidApp:assembleDebug`（x86_64）通过，桌面 Compose 渲染图确认数字输入与表盘两种模式均为单行右对齐。未验证：Android 实机/模拟器目视（本机模拟器 qemu 反复 `c0000005` 崩溃，用户要求跳过）、iOS（本次不涉及）。
 
 - **macOS 宽屏主区空白修复（已纳入 `feat/2.0.4-dev`）**。安装版和本地旧版包均复现四个一级页白屏，辅助功能仍能读到页面标题，启动及切页日志无渲染异常。`57fd0fc2` 的 `ShellLayout.kt` 中，侧栏拖动热区参与父容器宽度测量，`fillMaxWidth()` 吞掉窗口整行，右侧 `NavDisplay` 宽度为 0。改用 `matchParentSize()` 并把手势限定在侧栏顶部，保留 6.dp + 52.dp 的主区顶栏。新增宽屏壳层回归，旧代码标题边界为 `0 × 0`，修复后定向 19 项全通过。重签副本停在 Keychain 读取，使用同一原生窗口和内存测试数据完成 Mac 验收：首页、作业、课表、应用均绘制，侧栏收起和窄窗切换正常。主区和侧栏顶部空白均可双击放大/还原，作业搜索按钮双击不触发缩放。`:shared:desktopTest` 共 2,004 项，1 跳过、1 项既有 `IndependentAssignmentScrollToTopTest` 失败。macOS `createDistributable`、Windows Kotlin 编译、Android Debug（调试签名）和 iOS 两个 arm64 目标编译通过。日志见 `.artifacts/macos-main-pane/`。
 

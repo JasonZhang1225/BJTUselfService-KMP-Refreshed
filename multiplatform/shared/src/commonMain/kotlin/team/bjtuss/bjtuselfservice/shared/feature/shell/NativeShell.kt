@@ -80,6 +80,11 @@ fun nativeTabItems(session: AuthenticatedSession): List<NativeTabItem> =
 fun isNativeTabRoute(routeId: String): Boolean =
     routeId.toAppRoute() in nativeTabSections()
 
+/** iOS 原生 Tab 保活切回首页（或从二级页退回首页根页）时通知刷新小花台词。 */
+fun notifyHomeTabVisible(session: AuthenticatedSession) {
+    session.homeModel.refreshQuotesIfDue()
+}
+
 /**
  * 目的地静态标题，供宿主在 push 动画开始时就放好标题栏（Compose 首帧回报有数百毫秒延迟）。
  * 返回空串表示这一页自己保留页内标题与返回入口（如写信，返回要先取消草稿），宿主据此不显示系统栏。

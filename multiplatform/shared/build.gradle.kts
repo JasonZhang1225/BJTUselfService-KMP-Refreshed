@@ -145,7 +145,10 @@ kotlin {
         }
 
         val desktopTest by getting {
-            dependencies { implementation(compose.desktop.currentOs) }
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                implementation(libs.ktor.client.mock)
+            }
         }
         val desktopMain by getting {
             dependencies {

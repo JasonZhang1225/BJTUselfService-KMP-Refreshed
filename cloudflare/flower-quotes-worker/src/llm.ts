@@ -1,14 +1,17 @@
+import { MIN_PER_BUCKET, isAllowedLlmOrigin } from "./config.ts";
 import { ConfigError, LlmError, ValidationError } from "./errors.ts";
 import {
   buildPromptMessages,
   buildRepairMessages,
 } from "./prompt.ts";
 import {
-  validateQuoteBuckets,
+  validatePartialQuoteBuckets,
   type ValidationIssue,
 } from "./quotes.ts";
 import { redactSecrets } from "./security.ts";
+import { BUCKET_NAMES } from "./types.ts";
 import type {
+  BucketName,
   ChatMessage,
   LlmUsage,
   PromptConfig,
@@ -23,10 +26,17 @@ export interface LlmCallResult {
 }
 
 export interface GeneratedBuckets {
-  buckets: QuoteBuckets;
+  buckets: Partial<QuoteBuckets>;
   usage?: LlmUsage;
   model: string;
   attempts: number;
+}
+
+export interface GenerationPromptContext {
+  activeBuckets: readonly BucketName[];
+  context: string;
+  corpus: string;
+  corpusUsed: string[];
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -122,6 +132,9 @@ export async function callChatCompletion(
   }
 
   const endpoint = chatCompletionsUrl(config.llmBaseUrl);
+  if (!isAllowedLlmOrigin(endpoint, config.allowedLlmOrigins)) {
+    throw new ConfigError("LLM_BASE_URL 不在允许的服务商白名单内，已拒绝发送 API_KEY");
+  }
   const payload: Record<string, unknown> = {
     model: config.llmModel,
     messages,
@@ -143,6 +156,7 @@ export async function callChatCompletion(
   );
 
   let response: Response;
+  let rawText: string;
   try {
     response = await fetcher(endpoint, {
       method: "POST",
@@ -152,9 +166,23 @@ export async function callChatCompletion(
         Accept: "application/json",
       },
       body: JSON.stringify(payload),
+      redirect: "manual",
       signal: controller.signal,
     });
+    if (
+      response.type === "opaqueredirect" ||
+      (response.status >= 300 && response.status < 400)
+    ) {
+      throw new LlmError(
+        502,
+        "模型服务返回重定向，已拒绝自动跟随以保护 API Key",
+        { providerStatus: response.status },
+        "llm_redirect_blocked",
+      );
+    }
+    rawText = await response.text();
   } catch (error) {
+    if (error instanceof LlmError) throw error;
     const name = (error as { name?: string } | null)?.name;
     if (name === "AbortError") {
       throw new LlmError(
@@ -178,8 +206,6 @@ export async function callChatCompletion(
   } finally {
     clearTimeout(timer);
   }
-
-  const rawText = await response.text();
   const secrets = [config.apiKey, config.adminToken];
   if (!response.ok) {
     throw new LlmError(
@@ -296,6 +322,12 @@ export async function generateQuoteBuckets(
   perBucket: number,
   fetcher: typeof fetch = fetch,
   deadlineAt: number = Date.now() + 10 * 60 * 1000,
+  promptContext: GenerationPromptContext = {
+    activeBuckets: BUCKET_NAMES,
+    context: "",
+    corpus: "",
+    corpusUsed: [],
+  },
 ): Promise<GeneratedBuckets> {
   const firstBudget = deadlineAt - Date.now();
   if (firstBudget < 1000) {
@@ -307,7 +339,7 @@ export async function generateQuoteBuckets(
     );
   }
 
-  const messages = buildPromptMessages(prompt, date, perBucket);
+  const messages = buildPromptMessages(prompt, date, perBucket, promptContext);
   const first = await callChatCompletion(
     config,
     messages,
@@ -316,10 +348,14 @@ export async function generateQuoteBuckets(
   );
 
   try {
-    const buckets = validateQuoteBuckets(extractJsonObject(first.content), {
-      minPerBucket: Math.min(perBucket, 5),
-      maxPerBucket: 30,
-    });
+    const buckets = validatePartialQuoteBuckets(
+      extractJsonObject(first.content),
+      promptContext.activeBuckets,
+      {
+        minPerBucket: Math.min(perBucket, MIN_PER_BUCKET),
+        maxPerBucket: 30,
+      },
+    );
     return {
       buckets,
       usage: first.usage,
@@ -351,10 +387,14 @@ export async function generateQuoteBuckets(
       Math.min(config.timeoutMs, remaining),
     );
     try {
-      const buckets = validateQuoteBuckets(extractJsonObject(second.content), {
-        minPerBucket: Math.min(perBucket, 5),
-        maxPerBucket: 30,
-      });
+      const buckets = validatePartialQuoteBuckets(
+        extractJsonObject(second.content),
+        promptContext.activeBuckets,
+        {
+          minPerBucket: Math.min(perBucket, MIN_PER_BUCKET),
+          maxPerBucket: 30,
+        },
+      );
       return {
         buckets,
         usage: mergeUsage(first.usage, second.usage),

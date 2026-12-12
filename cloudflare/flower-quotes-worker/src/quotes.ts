@@ -1,26 +1,127 @@
+import { buildCalendarContext } from "./context.ts";
+import { MAX_CORPUS_ENTRIES } from "./corpus.ts";
 import { ValidationError } from "./errors.ts";
 import {
   BUCKET_NAMES,
+  QUOTE_SOURCES,
   type BucketName,
   type FlowerQuotes,
+  type FlowerQuotesV1,
   type QuoteBuckets,
+  type QuoteSource,
 } from "./types.ts";
 
-export const SCHEMA_VERSION = 1;
-const MAX_QUOTE_LENGTH = 24;
+export const SCHEMA_VERSION = 2;
+export const LEGACY_SCHEMA_VERSION = 1;
+export const MAX_DISPLAY_QUOTE_LENGTH = 18;
+export const LEGACY_MAX_DISPLAY_QUOTE_LENGTH = 24;
+export const MAX_RAW_QUOTE_LENGTH = 40;
+const PLACEHOLDER_SAMPLE_VALUE = "99";
+const MAX_CONTEXT_LABEL_LENGTH = 200;
+const MAX_CORPUS_USED = MAX_CORPUS_ENTRIES;
 export const MIN_QUOTES_PER_BUCKET = 1;
 export const MAX_QUOTES_PER_BUCKET = 30;
 export const MAX_VALIDATION_ERRORS = 30;
 
+const COMPAT_FALLBACK_QUOTES: Record<BucketName, readonly string[]> = {
+  URGENT_DDL: ["还有{ddlCount}个截止任务，先挑最短的拿下"],
+  LATE_NIGHT: ["夜深了，今天就到这里，早点休息"],
+  FRIDAY_FINISHED: ["周五啦，上完{count}节课，周末愉快"],
+  FINISHED_HEAVY_DAY: ["今天满打满算{count}节课，辛苦自己了"],
+  FINISHED_TODAY: ["今天{count}节课全部下课，放松一下吧"],
+  FREE_WEEKDAY: ["今天没课，按自己的节奏慢慢安排"],
+  FREE_WEEKEND: ["周末无课，把时间留给喜欢的日常"],
+};
+
 const ALLOWED_PLACEHOLDERS: Record<BucketName, ReadonlySet<string>> = {
   URGENT_DDL: new Set(["ddlCount"]),
   LATE_NIGHT: new Set(),
-  FRIDAY_FINISHED: new Set(),
+  FRIDAY_FINISHED: new Set(["count"]),
   FINISHED_HEAVY_DAY: new Set(["count"]),
-  FINISHED_TODAY: new Set(),
+  FINISHED_TODAY: new Set(["count"]),
   FREE_WEEKDAY: new Set(),
   FREE_WEEKEND: new Set(),
 };
+
+const OUTER_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['"', '"'],
+  ["“", "”"],
+  ["'", "'"],
+  ["‘", "’"],
+  ["「", "」"],
+];
+
+export function stripOuterQuotes(raw: string): string {
+  let text = raw.trim();
+  let changed = true;
+  while (changed && text.length >= 2) {
+    changed = false;
+    for (const [open, close] of OUTER_QUOTE_PAIRS) {
+      if (text.startsWith(open) && text.endsWith(close)) {
+        text = text.slice(open.length, text.length - close.length).trim();
+        changed = true;
+        break;
+      }
+    }
+  }
+  return text;
+}
+
+export function displayLengthOfQuote(text: string): number {
+  const rendered = text.replace(
+    /\{(?:ddlCount|count)\}/g,
+    PLACEHOLDER_SAMPLE_VALUE,
+  );
+  return Array.from(rendered).length;
+}
+
+/**
+ * Checks whether a single quote satisfies the strict v2 contract for `bucket`
+ * (≤18 display chars, allowed placeholders only, no control/zero-width/URL).
+ * Returns the normalized quote string or null if invalid.
+ */
+export function normalizeQuoteForBucket(
+  bucket: BucketName,
+  raw: unknown,
+  maxDisplayLength: number = MAX_DISPLAY_QUOTE_LENGTH,
+  requireHan: boolean = true,
+): string | null {
+  if (typeof raw !== "string") return null;
+  if (/[\u0000-\u001F\u007F-\u009F\u2028\u2029]/.test(raw)) return null;
+  if (/[\u200B-\u200D\uFEFF]/.test(raw)) return null;
+  const text = stripOuterQuotes(raw);
+  if (text.length === 0 || text.length > MAX_RAW_QUOTE_LENGTH) return null;
+  if (/(?:https?:\/\/|www\.)/i.test(text)) return null;
+  const allowed = ALLOWED_PLACEHOLDERS[bucket];
+  let hasInvalidPlaceholder = false;
+  const stripped = text.replace(/\{([^{}]*)\}/g, (_match, name: string) => {
+    if (!allowed.has(name)) {
+      hasInvalidPlaceholder = true;
+    }
+    return "";
+  });
+  if (hasInvalidPlaceholder) return null;
+  if (/[{}]/.test(stripped)) return null;
+  if (displayLengthOfQuote(text) > maxDisplayLength) return null;
+  if (requireHan && !/[\p{Script=Han}]/u.test(stripped)) return null;
+  return text;
+}
+
+export function isStrictValidQuoteForBucket(
+  bucket: BucketName,
+  raw: string,
+): boolean {
+  return normalizeQuoteForBucket(bucket, raw, MAX_DISPLAY_QUOTE_LENGTH, true) !== null;
+}
+
+export function projectToV1(payload: FlowerQuotes): FlowerQuotesV1 {
+  return {
+    version: LEGACY_SCHEMA_VERSION,
+    date: payload.date,
+    updatedAt: payload.updatedAt,
+    buckets: payload.buckets,
+  };
+}
 
 export interface BucketValidationOptions {
   minPerBucket?: number;
@@ -31,6 +132,14 @@ export interface BucketValidationOptions {
 export interface ValidationIssue {
   path: string;
   message: string;
+}
+
+export interface QuoteMetadata {
+  revision?: string;
+  source?: QuoteSource;
+  contextLabel?: string;
+  activeBuckets?: BucketName[];
+  corpusUsed?: string[];
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -52,10 +161,11 @@ export function extractBucketsCandidate(value: unknown): unknown {
   return value;
 }
 
-export function validateQuoteBuckets(
+function validateBuckets(
   value: unknown,
-  options: BucketValidationOptions = {},
-): QuoteBuckets {
+  buckets: readonly BucketName[],
+  options: BucketValidationOptions,
+): Partial<QuoteBuckets> {
   const minPerBucket = options.minPerBucket ?? MIN_QUOTES_PER_BUCKET;
   const maxPerBucket = options.maxPerBucket ?? MAX_QUOTES_PER_BUCKET;
   const requireHan = options.requireHan ?? true;
@@ -73,13 +183,12 @@ export function validateQuoteBuckets(
     throw new ValidationError("台词桶必须是 JSON 对象", { issues });
   }
 
-  const result = {} as QuoteBuckets;
+  const result: Partial<QuoteBuckets> = {};
 
-  for (const bucket of BUCKET_NAMES) {
+  for (const bucket of buckets) {
     const rawBucket = root[bucket];
     if (!Array.isArray(rawBucket)) {
       addIssue(`buckets.${bucket}`, "必须是字符串数组");
-      result[bucket] = [];
       continue;
     }
     if (rawBucket.length < minPerBucket) {
@@ -104,23 +213,24 @@ export function validateQuoteBuckets(
         return;
       }
 
-      const text = item.trim();
+      if (/[\u0000-\u001F\u007F-\u009F\u2028\u2029]/.test(item)) {
+        addIssue(path, "不能包含换行、制表符、行分隔符或控制字符");
+        return;
+      }
+      if (/[\u200B-\u200D\uFEFF]/.test(item)) {
+        addIssue(path, "不能包含零宽字符");
+        return;
+      }
+
+      const text = stripOuterQuotes(item);
       if (text.length === 0) {
         addIssue(path, "不能为空");
         return;
       }
-      if (/[\u0000-\u001F\u007F]/.test(text)) {
-        addIssue(path, "不能包含换行、制表符或控制字符");
-        return;
-      }
-      if (/[\u200B-\u200D\uFEFF]/.test(text)) {
-        addIssue(path, "不能包含零宽字符");
-        return;
-      }
-      if (text.length > MAX_QUOTE_LENGTH) {
+      if (text.length > MAX_RAW_QUOTE_LENGTH) {
         addIssue(
           path,
-          `单句不能超过 ${MAX_QUOTE_LENGTH} 个字符（当前 ${text.length}）`,
+          `单句原始长度不能超过 ${MAX_RAW_QUOTE_LENGTH} 个字符（当前 ${text.length}）`,
         );
         return;
       }
@@ -130,8 +240,10 @@ export function validateQuoteBuckets(
       }
 
       const allowed = ALLOWED_PLACEHOLDERS[bucket];
+      let hasInvalidPlaceholder = false;
       const stripped = text.replace(/\{([^{}]*)\}/g, (match, name: string) => {
         if (!allowed.has(name)) {
+          hasInvalidPlaceholder = true;
           addIssue(
             path,
             `不允许占位符 ${match}；${bucket} 仅允许 ${formatAllowedPlaceholders(bucket)}`,
@@ -139,8 +251,19 @@ export function validateQuoteBuckets(
         }
         return "";
       });
+      if (hasInvalidPlaceholder) {
+        return;
+      }
       if (/[{}]/.test(stripped)) {
         addIssue(path, "占位符花括号不完整");
+        return;
+      }
+      const displayLen = displayLengthOfQuote(text);
+      if (displayLen > MAX_DISPLAY_QUOTE_LENGTH) {
+        addIssue(
+          path,
+          `单句显示长度不能超过 ${MAX_DISPLAY_QUOTE_LENGTH} 字（当前 ${displayLen}）`,
+        );
         return;
       }
       if (requireHan && !/[\p{Script=Han}]/u.test(stripped)) {
@@ -164,21 +287,43 @@ export function validateQuoteBuckets(
   return result;
 }
 
+export function validateQuoteBuckets(
+  value: unknown,
+  options: BucketValidationOptions = {},
+): QuoteBuckets {
+  return validateBuckets(value, BUCKET_NAMES, options) as QuoteBuckets;
+}
+
+export function validatePartialQuoteBuckets(
+  value: unknown,
+  requiredBuckets: readonly BucketName[],
+  options: BucketValidationOptions = {},
+): Partial<QuoteBuckets> {
+  if (requiredBuckets.length === 0) {
+    throw new ValidationError("至少需要一个要生成的台词桶");
+  }
+  return validateBuckets(value, requiredBuckets, options);
+}
+
 function formatAllowedPlaceholders(bucket: BucketName): string {
   const allowed = Array.from(ALLOWED_PLACEHOLDERS[bucket]);
   return allowed.length === 0 ? "无占位符" : allowed.map((name) => `{${name}}`).join("、");
 }
 
-export function countsFor(buckets: QuoteBuckets): Record<BucketName, number> {
-  const counts = {} as Record<BucketName, number>;
+export function countsFor(buckets: Partial<QuoteBuckets>): Partial<Record<BucketName, number>> {
+  const counts: Partial<Record<BucketName, number>> = {};
   for (const bucket of BUCKET_NAMES) {
-    counts[bucket] = buckets[bucket].length;
+    const value = buckets[bucket];
+    if (value !== undefined) counts[bucket] = value.length;
   }
   return counts;
 }
 
-export function totalQuotes(buckets: QuoteBuckets): number {
-  return BUCKET_NAMES.reduce((sum, bucket) => sum + buckets[bucket].length, 0);
+export function totalQuotes(buckets: Partial<QuoteBuckets>): number {
+  return BUCKET_NAMES.reduce(
+    (sum, bucket) => sum + (buckets[bucket]?.length ?? 0),
+    0,
+  );
 }
 
 export function isValidDateString(value: string): boolean {
@@ -208,26 +353,123 @@ export function beijingDate(nowMs: number = Date.now()): string {
   return new Date(nowMs + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+function weekdayIndexFor(date: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) throw new ValidationError("date 必须是合法的 YYYY-MM-DD");
+  return new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
+  ).getUTCDay();
+}
+
+/**
+ * Weekday bucket strategy:
+ * - Mon–Thu: urgent, late-night, heavy-day, finished-today, free-weekday.
+ * - Fri: urgent, late-night, free-weekday, friday-finished, free-weekend.
+ * - Sat/Sun: urgent, late-night, free-weekend, finished-today, heavy-day.
+ */
+export function activeBucketsForDate(date: string): BucketName[] {
+  const weekday = weekdayIndexFor(date);
+  if (weekday >= 1 && weekday <= 4) {
+    return [
+      "URGENT_DDL",
+      "LATE_NIGHT",
+      "FINISHED_HEAVY_DAY",
+      "FINISHED_TODAY",
+      "FREE_WEEKDAY",
+    ];
+  }
+  if (weekday === 5) {
+    return [
+      "URGENT_DDL",
+      "LATE_NIGHT",
+      "FREE_WEEKDAY",
+      "FRIDAY_FINISHED",
+      "FREE_WEEKEND",
+    ];
+  }
+  return [
+    "URGENT_DDL",
+    "LATE_NIGHT",
+    "FREE_WEEKEND",
+    "FINISHED_TODAY",
+    "FINISHED_HEAVY_DAY",
+  ];
+}
+
+export function inheritedBucketsForDate(date: string): BucketName[] {
+  const active = activeBucketsForDate(date);
+  return BUCKET_NAMES.filter((bucket) => !active.includes(bucket));
+}
+
+export function revisionFor(date: string, updatedAt: number): string {
+  return `${date}-${updatedAt}`;
+}
+
 export function buildFlowerQuotes(
   buckets: QuoteBuckets,
   date: string,
   updatedAt: number,
+  metadata: QuoteMetadata = {},
 ): FlowerQuotes {
   assertDateString(date);
   if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0) {
     throw new ValidationError("updatedAt 必须是正整数毫秒时间戳");
   }
+  const contextLabel =
+    metadata.contextLabel ?? buildCalendarContext(date).contextLabel;
   return {
     version: SCHEMA_VERSION,
     date,
     updatedAt,
+    revision: metadata.revision ?? revisionFor(date, updatedAt),
+    source: metadata.source ?? "ai_generated",
+    contextLabel,
+    activeBuckets: metadata.activeBuckets ?? [...BUCKET_NAMES],
+    corpusUsed: metadata.corpusUsed ?? [],
     buckets,
   };
 }
 
+function normalizeActiveBuckets(value: unknown, issues: ValidationIssue[]): BucketName[] {
+  if (!Array.isArray(value)) {
+    issues.push({ path: "activeBuckets", message: "必须是数组" });
+    return [...BUCKET_NAMES];
+  }
+  const result: BucketName[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !BUCKET_NAMES.includes(item as BucketName)) {
+      issues.push({ path: "activeBuckets", message: `未知分桶 ${String(item)}` });
+      continue;
+    }
+    if (!result.includes(item as BucketName)) result.push(item as BucketName);
+  }
+  if (result.length === 0) {
+    issues.push({ path: "activeBuckets", message: "至少需要一个分桶" });
+    return [...BUCKET_NAMES];
+  }
+  return result;
+}
+
+function normalizeCorpusUsed(value: unknown, issues: ValidationIssue[]): string[] {
+  if (!Array.isArray(value)) {
+    issues.push({ path: "corpusUsed", message: "必须是数组" });
+    return [];
+  }
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || item.trim().length === 0) {
+      issues.push({ path: "corpusUsed", message: "必须是非空字符串" });
+      continue;
+    }
+    if (result.length < MAX_CORPUS_USED) result.push(item.trim().slice(0, 80));
+  }
+  return result;
+}
+
 /**
- * Validates a stored or published payload. `version` is the public contract
- * version, not a content revision, so anything other than 1 is invalid.
+ * Validates a stored or published payload. v1 payloads are upgraded in memory
+ * to the v2 contract so an existing KV row keeps serving clients until the
+ * next publish.
  */
 export function validateFlowerQuotes(
   value: unknown,
@@ -238,10 +480,10 @@ export function validateFlowerQuotes(
     throw new ValidationError("quotes:latest 必须是 JSON 对象");
   }
   const issues: ValidationIssue[] = [];
-  if (root.version !== SCHEMA_VERSION) {
+  if (root.version !== SCHEMA_VERSION && root.version !== LEGACY_SCHEMA_VERSION) {
     issues.push({
       path: "version",
-      message: `必须固定为 ${SCHEMA_VERSION}`,
+      message: `必须为 ${SCHEMA_VERSION}（兼容 ${LEGACY_SCHEMA_VERSION}）`,
     });
   }
   if (typeof root.date !== "string" || !isValidDateString(root.date)) {
@@ -270,13 +512,193 @@ export function validateFlowerQuotes(
     }
   }
 
+  if (root.version === SCHEMA_VERSION) {
+    if (typeof root.revision !== "string" || root.revision.trim().length === 0) {
+      issues.push({ path: "revision", message: "必须是非空字符串" });
+    }
+    if (
+      typeof root.source !== "string" ||
+      !QUOTE_SOURCES.includes(root.source as QuoteSource)
+    ) {
+      issues.push({ path: "source", message: "不是合法的来源枚举" });
+    }
+    if (
+      typeof root.contextLabel !== "string" ||
+      root.contextLabel.length > MAX_CONTEXT_LABEL_LENGTH
+    ) {
+      issues.push({
+        path: "contextLabel",
+        message: `必须是字符串且不超过 ${MAX_CONTEXT_LABEL_LENGTH} 字符`,
+      });
+    }
+    normalizeActiveBuckets(root.activeBuckets, issues);
+    normalizeCorpusUsed(root.corpusUsed, issues);
+  }
+
   if (issues.length > 0) {
     throw new ValidationError("已下发数据不符合客户端契约", { issues });
   }
+
+  const date = root.date as string;
+  const updatedAt = root.updatedAt as number;
   return {
     version: SCHEMA_VERSION,
-    date: root.date as string,
-    updatedAt: root.updatedAt as number,
+    date,
+    updatedAt,
+    revision:
+      root.version === SCHEMA_VERSION
+        ? (root.revision as string)
+        : revisionFor(date, updatedAt),
+    source:
+      root.version === SCHEMA_VERSION
+        ? (root.source as QuoteSource)
+        : "worker_fallback",
+    contextLabel:
+      root.version === SCHEMA_VERSION
+        ? (root.contextLabel as string)
+        : buildCalendarContext(date).contextLabel,
+    activeBuckets:
+      root.version === SCHEMA_VERSION
+        ? normalizeActiveBuckets(root.activeBuckets, [])
+        : [...BUCKET_NAMES],
+    corpusUsed:
+      root.version === SCHEMA_VERSION
+        ? normalizeCorpusUsed(root.corpusUsed, [])
+        : [],
     buckets: buckets as QuoteBuckets,
+  };
+}
+
+/**
+ * Compatibility reader for already-persisted KV rows (e.g. legacy v1 payloads
+ * whose quotes were validated under the old 24-char limit).
+ *
+ * - Structural corruption (non-object, invalid date/updatedAt, missing bucket
+ *   arrays, or broken v2 metadata) still throws `ValidationError` so callers
+ *   treat genuinely corrupt KV as unavailable.
+ * - Individual lines are cleaned per item with the legacy 24-char display cap
+ *   instead of failing the whole payload with 503. If every line in a bucket
+ *   is unusable, the bucket falls back to a safe built-in default quote.
+ */
+export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
+  const root = asRecord(value);
+  if (!root) {
+    throw new ValidationError("quotes:latest 必须是 JSON 对象");
+  }
+  const issues: ValidationIssue[] = [];
+  if (root.version !== SCHEMA_VERSION && root.version !== LEGACY_SCHEMA_VERSION) {
+    issues.push({
+      path: "version",
+      message: `必须为 ${SCHEMA_VERSION}（兼容 ${LEGACY_SCHEMA_VERSION}）`,
+    });
+  }
+  if (typeof root.date !== "string" || !isValidDateString(root.date)) {
+    issues.push({ path: "date", message: "必须是合法的 YYYY-MM-DD" });
+  }
+  if (
+    typeof root.updatedAt !== "number" ||
+    !Number.isSafeInteger(root.updatedAt) ||
+    root.updatedAt <= 0
+  ) {
+    issues.push({
+      path: "updatedAt",
+      message: "必须是正整数毫秒时间戳",
+    });
+  }
+
+  const bucketsRoot = asRecord(extractBucketsCandidate(root.buckets));
+  if (!bucketsRoot) {
+    issues.push({ path: "buckets", message: "必须是 JSON 对象" });
+  } else {
+    for (const bucket of BUCKET_NAMES) {
+      if (!Array.isArray(bucketsRoot[bucket])) {
+        issues.push({ path: `buckets.${bucket}`, message: "必须是字符串数组" });
+      }
+    }
+  }
+
+  if (root.version === SCHEMA_VERSION) {
+    if (typeof root.revision !== "string" || root.revision.trim().length === 0) {
+      issues.push({ path: "revision", message: "必须是非空字符串" });
+    }
+    if (
+      typeof root.source !== "string" ||
+      !QUOTE_SOURCES.includes(root.source as QuoteSource)
+    ) {
+      issues.push({ path: "source", message: "不是合法的来源枚举" });
+    }
+    if (
+      typeof root.contextLabel !== "string" ||
+      root.contextLabel.length > MAX_CONTEXT_LABEL_LENGTH
+    ) {
+      issues.push({
+        path: "contextLabel",
+        message: `必须是字符串且不超过 ${MAX_CONTEXT_LABEL_LENGTH} 字符`,
+      });
+    }
+    normalizeActiveBuckets(root.activeBuckets, issues);
+    normalizeCorpusUsed(root.corpusUsed, issues);
+  }
+
+  if (issues.length > 0 || !bucketsRoot) {
+    throw new ValidationError("已下发数据不符合客户端契约", { issues });
+  }
+
+  const sanitizedBuckets = {} as QuoteBuckets;
+  let usedFallback = false;
+  for (const bucket of BUCKET_NAMES) {
+    const rawBucket = bucketsRoot[bucket] as unknown[];
+    const seen = new Set<string>();
+    const kept: string[] = [];
+    for (const item of rawBucket) {
+      if (kept.length >= MAX_QUOTES_PER_BUCKET) break;
+      const normalized = normalizeQuoteForBucket(
+        bucket,
+        item,
+        LEGACY_MAX_DISPLAY_QUOTE_LENGTH,
+        true,
+      );
+      if (normalized && !seen.has(normalized)) {
+        seen.add(normalized);
+        kept.push(normalized);
+      }
+    }
+    if (kept.length === 0) {
+      usedFallback = true;
+      sanitizedBuckets[bucket] = [...COMPAT_FALLBACK_QUOTES[bucket]];
+    } else {
+      sanitizedBuckets[bucket] = kept;
+    }
+  }
+
+  const date = root.date as string;
+  const updatedAt = root.updatedAt as number;
+  return {
+    version: SCHEMA_VERSION,
+    date,
+    updatedAt,
+    revision:
+      root.version === SCHEMA_VERSION
+        ? (root.revision as string)
+        : revisionFor(date, updatedAt),
+    source:
+      root.version === SCHEMA_VERSION
+        ? usedFallback
+          ? "worker_fallback"
+          : (root.source as QuoteSource)
+        : "worker_fallback",
+    contextLabel:
+      root.version === SCHEMA_VERSION
+        ? (root.contextLabel as string)
+        : buildCalendarContext(date).contextLabel,
+    activeBuckets:
+      root.version === SCHEMA_VERSION
+        ? normalizeActiveBuckets(root.activeBuckets, [])
+        : [...BUCKET_NAMES],
+    corpusUsed:
+      root.version === SCHEMA_VERSION
+        ? normalizeCorpusUsed(root.corpusUsed, [])
+        : [],
+    buckets: sanitizedBuckets,
   };
 }

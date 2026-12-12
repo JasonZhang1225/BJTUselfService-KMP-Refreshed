@@ -1,22 +1,29 @@
 import {
   DEFAULT_CRON,
   MAX_ADMIN_JSON_BYTES,
+  MAX_CORPUS_JSON_BYTES,
   MAX_PER_BUCKET,
   MAX_PROMPT_JSON_BYTES,
   MIN_PER_BUCKET,
   SERVICE_NAME,
   TIME_ZONE,
+  isAllowedLlmOrigin,
   readConfig,
 } from "./config.ts";
+import { buildCalendarContext } from "./context.ts";
 import { HttpError, ValidationError } from "./errors.ts";
 import { runGeneration } from "./generation.ts";
 import { jsonResponse, methodNotAllowed, notFound, readJsonObject } from "./http.ts";
 import {
   PROMPT_PLACEHOLDERS,
   getDefaultPromptConfig,
+  validateCampusPhase,
   validatePromptText,
+  validateProviderBaseUrl,
+  validateProviderModel,
 } from "./prompt.ts";
 import {
+  activeBucketsForDate,
   assertDateString,
   beijingDate,
   countsFor,
@@ -28,14 +35,24 @@ import {
   deletePromptConfig,
   publishDraft,
   publishQuotes,
+  readCorpus,
   readDraftOrNull,
   readLastRun,
   readLatestOrNull,
   readPromptConfig,
   rollbackQuotes,
+  writeCorpus,
   writePromptConfig,
 } from "./store.ts";
-import type { Env, FlowerQuotes, PromptConfig } from "./types.ts";
+import { BUCKET_NAMES } from "./types.ts";
+import type {
+  CorpusEntry,
+  Env,
+  FlowerQuotes,
+  FlowerQuotesDraft,
+  GenerationScope,
+  PromptConfig,
+} from "./types.ts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -85,8 +102,20 @@ function summarize(payload: FlowerQuotes) {
     version: payload.version,
     date: payload.date,
     updatedAt: payload.updatedAt,
+    revision: payload.revision,
+    source: payload.source,
+    contextLabel: payload.contextLabel,
+    activeBuckets: payload.activeBuckets,
+    corpusUsed: payload.corpusUsed,
     counts: countsFor(payload.buckets),
     totalQuotes: totalQuotes(payload.buckets),
+  };
+}
+
+function summarizeDraft(payload: FlowerQuotesDraft) {
+  return {
+    ...summarize(payload),
+    draftRevision: payload.draftRevision,
   };
 }
 
@@ -95,7 +124,16 @@ function summarizePrompt(prompt: PromptConfig) {
     updatedAt: prompt.updatedAt,
     systemPromptLength: prompt.systemPrompt.length,
     userPromptLength: prompt.userPrompt.length,
+    campusPhase: prompt.campusPhase,
   };
+}
+
+function parseScope(value: unknown): GenerationScope {
+  if (value === undefined) return "today";
+  if (value !== "today" && value !== "all") {
+    throw new ValidationError('scope 只能是 "today" 或 "all"');
+  }
+  return value;
 }
 
 function safeMessage(error: unknown, env: Env): string {
@@ -117,9 +155,9 @@ async function tryRead<T>(
   }
 }
 
-function baseUrlHost(env: Env): string {
+function baseUrlHost(url: string): string {
   try {
-    return new URL(readConfig(env).llmBaseUrl).host;
+    return new URL(url).host;
   } catch {
     return "invalid";
   }
@@ -131,6 +169,12 @@ async function handleState(env: Env): Promise<Response> {
   const draftResult = await tryRead(() => readDraftOrNull(env), env);
   const promptResult = await tryRead(() => readPromptConfig(env), env);
   const lastRunResult = await tryRead(() => readLastRun(env), env);
+  const corpusResult = await tryRead(() => readCorpus(env), env);
+  const prompt = promptResult.value?.config;
+  const effectiveBaseUrl = prompt?.baseUrl || config.llmBaseUrl;
+  const effectiveModel = prompt?.model || config.llmModel;
+  const today = beijingDate();
+  const calendar = buildCalendarContext(today, prompt?.campusPhase ?? "");
 
   return jsonResponse({
     ok: true,
@@ -140,7 +184,7 @@ async function handleState(env: Env): Promise<Response> {
     cron: DEFAULT_CRON,
     latest: latestResult.value ? summarize(latestResult.value.payload) : null,
     latestError: latestResult.error ?? null,
-    draft: draftResult.value ? summarize(draftResult.value) : null,
+    draft: draftResult.value ? summarizeDraft(draftResult.value) : null,
     draftError: draftResult.error ?? null,
     prompt: promptResult.value
       ? {
@@ -152,9 +196,29 @@ async function handleState(env: Env): Promise<Response> {
     promptError: promptResult.error ?? null,
     lastRun: lastRunResult.value ?? null,
     lastRunError: lastRunResult.error ?? null,
+    context: {
+      date: today,
+      contextLabel: calendar.contextLabel,
+      activeBuckets: activeBucketsForDate(today),
+      promptText: calendar.promptText,
+    },
+    corpus: corpusResult.value
+      ? {
+          isDefault: corpusResult.value.isDefault,
+          warning: corpusResult.value.warning ?? null,
+          total: corpusResult.value.entries.length,
+          enabled: corpusResult.value.entries.filter((entry) => entry.enabled)
+            .length,
+          pinned: corpusResult.value.entries.filter(
+            (entry) => entry.enabled && entry.pinned,
+          ).length,
+        }
+      : null,
+    corpusError: corpusResult.error ?? null,
     config: {
-      model: config.llmModel,
-      baseUrlHost: baseUrlHost(env),
+      model: effectiveModel,
+      baseUrl: effectiveBaseUrl,
+      baseUrlHost: baseUrlHost(effectiveBaseUrl),
       perBucket: config.perBucket,
       temperature: config.temperature,
       jsonMode: config.jsonMode,
@@ -203,6 +267,9 @@ async function handlePutQuotes(
     buckets,
     date,
     expectedUpdatedAt,
+    source: "manual_override",
+    activeBuckets: [...BUCKET_NAMES],
+    corpusUsed: [],
   });
   return jsonResponse({ ok: true, latest });
 }
@@ -216,6 +283,7 @@ async function handleGenerate(
     maxBytes: MAX_ADMIN_JSON_BYTES,
   });
   const publish = parseOptionalBoolean(body.publish, "publish") ?? false;
+  const scope = parseScope(body.scope);
   const date =
     body.date === undefined || body.date === ""
       ? beijingDate()
@@ -236,6 +304,7 @@ async function handleGenerate(
   const outcome = await runGeneration(env, {
     trigger: "admin",
     publish,
+    scope,
     date,
     perBucket,
     expectedUpdatedAt,
@@ -251,6 +320,8 @@ async function handleGenerate(
       isDefault: outcome.isDefaultPrompt,
     },
     usage: outcome.usage ?? null,
+    corpusUsed: outcome.corpusUsed,
+    activeBuckets: outcome.activeBuckets,
   });
 }
 
@@ -294,6 +365,9 @@ async function handlePublish(
       buckets,
       date: sourceDate,
       expectedUpdatedAt,
+      source: "manual_override",
+      activeBuckets: [...BUCKET_NAMES],
+      corpusUsed: [],
     });
     return jsonResponse({ ok: true, latest });
   }
@@ -302,7 +376,24 @@ async function handlePublish(
     throw new ValidationError("draft=false 时必须同时提供 quotes");
   }
 
-  const latest = await publishDraft(env, { date, expectedUpdatedAt });
+  let expectedDraftRevision: string | undefined;
+  if (body.expectedDraftRevision !== undefined) {
+    if (
+      typeof body.expectedDraftRevision !== "string" ||
+      body.expectedDraftRevision.trim().length === 0
+    ) {
+      throw new ValidationError("expectedDraftRevision 必须是非空字符串");
+    }
+    expectedDraftRevision = body.expectedDraftRevision.trim();
+  } else {
+    throw new ValidationError("发布预览稿必须提供 expectedDraftRevision");
+  }
+
+  const latest = await publishDraft(env, {
+    date,
+    expectedUpdatedAt,
+    expectedDraftRevision,
+  });
   return jsonResponse({ ok: true, latest });
 }
 
@@ -338,12 +429,21 @@ async function handleGetDraft(env: Env): Promise<Response> {
 
 async function handleGetPrompt(env: Env): Promise<Response> {
   const prompt = await readPromptConfig(env);
+  const config = readConfig(env);
+  const defaults = getDefaultPromptConfig({
+    baseUrl: config.llmBaseUrl,
+    model: config.llmModel,
+  });
   return jsonResponse({
     ok: true,
-    prompt: prompt.config,
+    prompt: {
+      ...prompt.config,
+      baseUrl: prompt.config.baseUrl || defaults.baseUrl,
+      model: prompt.config.model || defaults.model,
+    },
     isDefault: prompt.isDefault,
     warning: prompt.warning ?? null,
-    defaults: getDefaultPromptConfig(),
+    defaults,
     placeholders: PROMPT_PLACEHOLDERS,
   });
 }
@@ -355,8 +455,14 @@ async function handlePutPrompt(
   const body = await readJsonObject(request, {
     maxBytes: MAX_PROMPT_JSON_BYTES,
   });
-  if (body.systemPrompt === undefined && body.userPrompt === undefined) {
-    throw new ValidationError("至少提供 systemPrompt 或 userPrompt");
+  if (
+    body.systemPrompt === undefined &&
+    body.userPrompt === undefined &&
+    body.baseUrl === undefined &&
+    body.model === undefined &&
+    body.campusPhase === undefined
+  ) {
+    throw new ValidationError("至少提供一项提示词或时点配置");
   }
   const current = await readPromptConfig(env);
   const systemPrompt =
@@ -367,14 +473,97 @@ async function handlePutPrompt(
     body.userPrompt === undefined
       ? validatePromptText("userPrompt", current.config.userPrompt)
       : validatePromptText("userPrompt", body.userPrompt);
+  const baseUrl =
+    body.baseUrl === undefined
+      ? current.config.baseUrl
+      : validateProviderBaseUrl(body.baseUrl);
+  if (baseUrl !== "") {
+    const config = readConfig(env);
+    if (!isAllowedLlmOrigin(baseUrl, config.allowedLlmOrigins)) {
+      throw new ValidationError(
+        "baseUrl 不在允许的服务商白名单内（请通过 ALLOWED_LLM_ORIGINS 显式授权）",
+      );
+    }
+  }
+  const model =
+    body.model === undefined
+      ? current.config.model
+      : validateProviderModel(body.model);
+  const campusPhase =
+    body.campusPhase === undefined
+      ? current.config.campusPhase
+      : validateCampusPhase(body.campusPhase);
 
-  const prompt = await writePromptConfig(env, systemPrompt, userPrompt);
+  const prompt = await writePromptConfig(env, {
+    systemPrompt,
+    userPrompt,
+    baseUrl,
+    model,
+    campusPhase,
+  });
   return jsonResponse({ ok: true, prompt, isDefault: false });
+}
+
+async function handleGetCorpus(env: Env): Promise<Response> {
+  const corpus = await readCorpus(env);
+  return jsonResponse({
+    ok: true,
+    entries: corpus.entries,
+    isDefault: corpus.isDefault,
+    warning: corpus.warning ?? null,
+  });
+}
+
+async function handlePutCorpus(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, {
+    maxBytes: MAX_CORPUS_JSON_BYTES,
+  });
+  const candidate = Array.isArray(body.entries) ? body.entries : body;
+  if (!Array.isArray(candidate)) {
+    throw new ValidationError("请求体必须是语料数组，或包含 entries 数组");
+  }
+  const entries: CorpusEntry[] = await writeCorpus(env, candidate);
+  return jsonResponse({ ok: true, entries });
+}
+
+async function handleGetContext(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const rawDate = url.searchParams.get("date");
+  const date =
+    rawDate === null || rawDate.trim() === ""
+      ? beijingDate()
+      : assertDateString(rawDate.trim());
+  const prompt = await readPromptConfig(env);
+  const calendar = buildCalendarContext(
+    date,
+    url.searchParams.get("campusPhase") ?? prompt.config.campusPhase,
+  );
+  return jsonResponse({
+    ok: true,
+    contextLabel: calendar.contextLabel,
+    promptText: calendar.promptText,
+    weekday: calendar.weekday,
+    season: calendar.season,
+    lunar: calendar.lunar,
+    solarTerm: calendar.solarTerm,
+    festival: calendar.festival,
+    activeBuckets: activeBucketsForDate(date),
+  });
 }
 
 async function handleDeletePrompt(env: Env): Promise<Response> {
   await deletePromptConfig(env);
-  const prompt = getDefaultPromptConfig();
+  const config = readConfig(env);
+  const prompt = getDefaultPromptConfig({
+    baseUrl: config.llmBaseUrl,
+    model: config.llmModel,
+  });
   return jsonResponse({ ok: true, prompt, isDefault: true });
 }
 
@@ -408,9 +597,18 @@ export async function handleAdminApi(
     if (method === "DELETE") return handleDeletePrompt(env);
     return methodNotAllowed("GET, PUT, DELETE");
   }
-  if (path === "/admin/api/generate") {
+  if (path === "/admin/api/generate" || path === "/admin/api/regenerate") {
     if (method !== "POST") return methodNotAllowed("POST");
     return handleGenerate(request, env);
+  }
+  if (path === "/admin/api/corpus") {
+    if (method === "GET") return handleGetCorpus(env);
+    if (method === "PUT") return handlePutCorpus(request, env);
+    return methodNotAllowed("GET, PUT");
+  }
+  if (path === "/admin/api/context") {
+    if (method !== "GET") return methodNotAllowed("GET");
+    return handleGetContext(request, env);
   }
   if (path === "/admin/api/publish") {
     if (method !== "POST") return methodNotAllowed("POST");

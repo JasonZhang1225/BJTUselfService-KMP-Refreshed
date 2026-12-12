@@ -15,6 +15,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
@@ -33,8 +34,8 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 class FlowerQuotesSettingsRenderTest {
     @Test fun rendersConfigPageInLightAndDark() = SwingUtilities.invokeAndWait {
         listOf(
-            Triple(false, "config-light.png", "启用自定义 AI 词库"),
-            Triple(true, "config-dark.png", "测试并生成预览"),
+            Triple(false, "config-light.png", "官方语料库"),
+            Triple(true, "config-dark.png", "立即拉取最新语料"),
         ).forEach { (dark, fileName, marker) ->
             val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { CacheDatabaseSql.Schema.create(it) }
             val store = CacheStore(driver)
@@ -73,9 +74,11 @@ class FlowerQuotesSettingsRenderTest {
                     frame += 16_000_000L
                 }
                 assertTrue(scene.texts().contains(marker), "$fileName 应包含 $marker")
-                assertTrue(scene.texts().contains("当前使用内置词库"))
-                assertTrue(scene.texts().contains("OpenAI 兼容服务"))
-                assertTrue(scene.texts().contains("查看预设提示词"))
+                assertTrue(scene.texts().contains("App 内置词库"))
+                assertTrue(scene.texts().contains("官方语料服务暂未开放，当前使用 App 内置词库"))
+                assertTrue(scene.texts().none { "兜底" in it }, "$fileName 不应再出现「兜底」文案")
+                assertTrue(scene.texts().contains("立即拉取最新语料"))
+                assertTrue(scene.texts().contains("分桶语料预览"))
                 val image = scene.render(frame + 16_000_000L)
                 try {
                     val data = image.encodeToData(EncodedImageFormat.PNG)!!
@@ -92,6 +95,28 @@ class FlowerQuotesSettingsRenderTest {
                 driver.close()
             }
         }
+    }
+
+    @Test
+    fun originChangeClearsPendingApiKeyInput() {
+        assertTrue(
+            shouldClearPendingApiKey(
+                "https://api.deepseek.com/v1",
+                "https://api.openai.com/v1",
+            ),
+        )
+        assertTrue(
+            shouldClearPendingApiKey(
+                "https://api.deepseek.com/v1",
+                "https://api.deepseek.com:8443/v1",
+            ),
+        )
+        assertFalse(
+            shouldClearPendingApiKey(
+                "https://api.deepseek.com/v1",
+                "https://api.deepseek.com/v2/chat",
+            ),
+        )
     }
 
     private fun ImageComposeScene.texts(): List<String> = semanticsOwners.flatMap { owner ->

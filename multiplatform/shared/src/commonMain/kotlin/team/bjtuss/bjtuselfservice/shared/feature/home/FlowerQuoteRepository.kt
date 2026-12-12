@@ -13,17 +13,26 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -41,15 +50,29 @@ import kotlin.time.Clock
 /** 首页文案加载的静态摘要；首页只在数据变化时重排，不在每次重组里读缓存。 */
 internal data class FlowerQuoteState(
     val hasApiKey: Boolean = false,
+    val savedApiKeyOrigin: String = "",
     val custom: Map<HomeIdleBucket, List<String>> = emptyMap(),
     val remote: Map<HomeIdleBucket, List<String>> = emptyMap(),
     val customUpdatedAt: Long = 0L,
     val remoteUpdatedAt: Long = 0L,
     val customDate: String = "",
     val remoteDate: String = "",
+    val remoteRevision: String = "",
+    val remoteSource: String = "",
+    val remoteContextLabel: String = "",
+    val remoteCorpusUsed: List<String> = emptyList(),
+    val remoteFetchedAt: Long = 0L,
     val generating: Boolean = false,
     val revision: Int = 0,
-)
+) {
+    /** 已保存的 Key 是否允许用于目标 Base URL（origin 必须明确绑定且完全一致；缺失 origin 一律拒绝复用）。 */
+    fun hasApiKeyFor(baseUrl: String): Boolean {
+        if (!hasApiKey) return false
+        if (savedApiKeyOrigin.isBlank()) return false
+        val target = openAiBaseUrlOrigin(baseUrl) ?: return false
+        return savedApiKeyOrigin == target
+    }
+}
 
 internal sealed interface FlowerGenerationResult {
     data class Success(val preview: List<String>, val updatedAt: Long) : FlowerGenerationResult
@@ -59,6 +82,13 @@ internal sealed interface FlowerGenerationResult {
 internal sealed interface FlowerModelsResult {
     data class Success(val models: List<String>) : FlowerModelsResult
     data class Failure(val message: String) : FlowerModelsResult
+}
+
+/** 手动「立即拉取最新语料」的明确结果，用于配置页就地反馈。 */
+internal sealed interface FlowerRemotePullResult {
+    data class Updated(val revision: String, val updatedAt: Long) : FlowerRemotePullResult
+    data object UpToDate : FlowerRemotePullResult
+    data class Failure(val message: String) : FlowerRemotePullResult
 }
 
 /**
@@ -72,7 +102,8 @@ internal class FlowerQuoteRepository(
     private val cache: CacheStore,
     private val apiKeyVault: CredentialVault?,
     private val client: HttpClient = sharedFlowerQuoteHttpClient,
-    private val remoteUrl: String = FLOWER_QUOTES_REMOTE_URL,
+    private val remoteUrls: List<String> = FLOWER_QUOTES_REMOTE_URLS,
+    private val remoteTimeoutMillis: Long = FLOWER_QUOTES_REMOTE_TIMEOUT_MS,
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val today: () -> LocalDate = {
         Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
@@ -81,104 +112,191 @@ internal class FlowerQuoteRepository(
     private var apiKey: String? = null
     private var keyLoaded = false
     private var remoteEtag: String? = cache.setting(KEY_REMOTE_ETAG)?.takeIf(String::isNotBlank)
-    private var remoteAttemptDate: String = cache.setting(KEY_REMOTE_ATTEMPT).orEmpty()
     private var customAttemptDate: String = cache.setting(KEY_CUSTOM_ATTEMPT).orEmpty()
-    private var dailyJob: Job? = null
+    private var lastRemoteFailureAt: Long = 0L
+    private val remoteJobState = MutableStateFlow<Job?>(null)
+    private val keyMutex = Mutex()
     private val mutex = Mutex()
+    private val remoteMutex = Mutex()
+    private val beijingTimeZone = TimeZone.of("Asia/Shanghai")
 
     private val mutableState = MutableStateFlow(loadCachedState())
     val state: StateFlow<FlowerQuoteState> = mutableState.asStateFlow()
 
     val revision: Int get() = mutableState.value.revision
+    val hasRemoteUrls: Boolean get() = usableRemoteUrls().isNotEmpty()
 
     fun poolsFor(preferences: AppPreferences): Map<HomeIdleBucket, List<String>> {
         val current = mutableState.value
+        val provider = FlowerAiProvider.fromSetting(preferences.flowerAiProvider)
+        val baseUrl = preferences.flowerAiBaseUrl.ifBlank { provider.defaultBaseUrl }
         return resolveFlowerQuotePools(
-            customAiActive = preferences.flowerAiEnabled && current.hasApiKey,
+            customAiActive = preferences.flowerAiEnabled && current.hasApiKeyFor(baseUrl),
             custom = current.custom,
             remote = current.remote,
         )
     }
 
-    /** 读取安全存储里的 Key；不进偏好、不上传。 */
+    /** 读取安全存储里的 Key 与绑定 Origin；与保存/清除共用 keyMutex，防止延迟返回覆盖新密钥状态。 */
     suspend fun initialize() {
-        if (keyLoaded) return
-        keyLoaded = true
-        val vault = apiKeyVault ?: return
-        val loaded = runCatching { vault.load() }
-        // 读取异常（如钥匙串暂时锁定）保留「曾保存」标记，继续用本地自定义缓存。
-        if (loaded.isFailure) return
-        val storedKey = loaded.getOrNull()?.password?.takeIf(String::isNotBlank)
-        apiKey = storedKey
-        if (storedKey == null) {
-            runCatching { cache.deleteSetting(KEY_AI_KEY_PRESENT) }
-            if (mutableState.value.hasApiKey) {
-                updateState(bumpRevision = true) { it.copy(hasApiKey = false) }
+        keyMutex.withLock {
+            if (keyLoaded) return
+            val vault = apiKeyVault
+            if (vault == null) {
+                keyLoaded = true
+                return
             }
-        } else if (!mutableState.value.hasApiKey) {
-            runCatching { cache.putSetting(KEY_AI_KEY_PRESENT, "true") }
-            updateState(bumpRevision = true) { it.copy(hasApiKey = true) }
+            val loaded = runCatching { vault.load() }
+            // 读取异常（如钥匙串暂时锁定）不标记 keyLoaded，保留「曾保存」标记待下次重试。
+            if (loaded.isFailure) return
+            val credentials = loaded.getOrNull()
+            val storedKey = credentials?.password?.takeIf(String::isNotBlank)
+            apiKey = storedKey
+            // Origin 以安全存储中随 Key 一起持久化的绑定值为准；旧版未绑定 Origin 的 Key 一律视为缺失。
+            val storedOrigin = credentials?.username?.let(::decodeFlowerAiVaultOrigin).orEmpty()
+            if (storedKey == null) {
+                runCatching {
+                    cache.deleteSetting(KEY_AI_KEY_PRESENT)
+                    cache.deleteSetting(KEY_AI_KEY_ORIGIN)
+                }
+                if (mutableState.value.hasApiKey || mutableState.value.savedApiKeyOrigin.isNotEmpty()) {
+                    updateState(bumpRevision = true) {
+                        it.copy(hasApiKey = false, savedApiKeyOrigin = "")
+                    }
+                }
+            } else {
+                runCatching {
+                    cache.putSetting(KEY_AI_KEY_PRESENT, "true")
+                    if (storedOrigin.isNotBlank()) {
+                        cache.putSetting(KEY_AI_KEY_ORIGIN, storedOrigin)
+                    } else {
+                        cache.deleteSetting(KEY_AI_KEY_ORIGIN)
+                    }
+                }
+                if (!mutableState.value.hasApiKey || mutableState.value.savedApiKeyOrigin != storedOrigin) {
+                    updateState(bumpRevision = true) {
+                        it.copy(hasApiKey = true, savedApiKeyOrigin = storedOrigin)
+                    }
+                }
+            }
+            keyLoaded = true
         }
     }
 
     /**
-     * 每天最多一次后台刷新：先远端共享词库，再按需批量生成 BYOK 词库。
-     * 失败静默，不阻塞首页，也不在当天反复重试烧额度。
+     * 冷启动或回到首页时的静默检查：距上次检查超过 15 分钟或跨天（按北京时间上次检查日）时，
+     * 带 `If-None-Match` 拉远端；304 只刷新 fetchedAt，200 且 revision/updatedAt
+     * 变化时热更新首页词库。失败静默并退避，不阻塞首页。
      */
-    fun refreshIfDue(preferences: AppPreferences, scope: CoroutineScope) {
-        if (!preferences.flowerQuotesEnabled) return
-        if (dailyJob?.isActive == true) return
-        dailyJob = scope.launch {
-            runCatching {
+    fun refreshIfDue(preferences: AppPreferences, scope: CoroutineScope): Job? {
+        if (!preferences.flowerQuotesEnabled) return null
+        val active = remoteJobState.value
+        if (active != null && !active.isCompleted) return active
+        val candidate = scope.launch(start = CoroutineStart.LAZY) {
+            try {
                 initialize()
+                if (remoteCheckDue()) {
+                    try {
+                        fetchRemoteIfDue()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // 单个地址失败已在 fetchRemoteLocked 内部汇总；这里只保护首页。
+                    }
+                }
                 val date = today().toString()
-                if (remoteAttemptDate != date) {
-                    runCatching { fetchRemoteDaily(date) }
+                val provider = FlowerAiProvider.fromSetting(preferences.flowerAiProvider)
+                val baseUrl = preferences.flowerAiBaseUrl.ifBlank { provider.defaultBaseUrl }
+                if (preferences.flowerAiEnabled &&
+                    mutableState.value.hasApiKeyFor(baseUrl) &&
+                    customAttemptDate != date
+                ) {
+                    try {
+                        generate(preferences, manual = false)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // 自定义 AI 静默失败不影响首页。
+                    }
                 }
-                if (preferences.flowerAiEnabled && mutableState.value.hasApiKey && customAttemptDate != date) {
-                    runCatching { generate(preferences, manual = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 后台静默刷新失败不打扰首页。
+            }
+        }
+        while (true) {
+            val current = remoteJobState.value
+            if (current != null && !current.isCompleted) {
+                candidate.cancel()
+                return current
+            }
+            if (remoteJobState.compareAndSet(current, candidate)) {
+                candidate.invokeOnCompletion {
+                    remoteJobState.compareAndSet(candidate, null)
                 }
+                candidate.start()
+                return candidate
             }
         }
     }
 
-    suspend fun saveApiKey(newKey: String): Boolean {
+    suspend fun saveApiKey(newKey: String, baseUrl: String = ""): Boolean {
         val trimmed = newKey.trim()
         val vault = apiKeyVault ?: return false
         if (trimmed.isEmpty()) return false
-        val saved = runCatching {
-            vault.save(Credentials(username = FLOWER_AI_KEY_USER, password = trimmed))
-        }.isSuccess
-        if (saved) {
-            apiKey = trimmed
-            keyLoaded = true
-            runCatching { cache.putSetting(KEY_AI_KEY_PRESENT, "true") }
-            updateState(bumpRevision = true) { it.copy(hasApiKey = true) }
+        val origin = openAiBaseUrlOrigin(baseUrl)?.takeIf(String::isNotBlank) ?: return false
+        return keyMutex.withLock {
+            val saved = runCatching {
+                vault.save(Credentials(username = encodeFlowerAiVaultUser(origin), password = trimmed))
+            }.isSuccess
+            if (saved) {
+                apiKey = trimmed
+                keyLoaded = true
+                runCatching {
+                    cache.putSetting(KEY_AI_KEY_PRESENT, "true")
+                    cache.putSetting(KEY_AI_KEY_ORIGIN, origin)
+                }
+                updateState(bumpRevision = true) {
+                    it.copy(hasApiKey = true, savedApiKeyOrigin = origin)
+                }
+            }
+            saved
         }
-        return saved
     }
 
-    suspend fun clearApiKey(): Boolean {
+    suspend fun clearApiKey(): Boolean = keyMutex.withLock {
         val cleared = runCatching { apiKeyVault?.clear() }.isSuccess
         if (cleared) {
             apiKey = null
             keyLoaded = true
-            runCatching { cache.deleteSetting(KEY_AI_KEY_PRESENT) }
-            updateState(bumpRevision = true) { it.copy(hasApiKey = false) }
+            runCatching {
+                cache.deleteSetting(KEY_AI_KEY_PRESENT)
+                cache.deleteSetting(KEY_AI_KEY_ORIGIN)
+            }
+            updateState(bumpRevision = true) {
+                it.copy(hasApiKey = false, savedApiKeyOrigin = "")
+            }
         }
-        return cleared
+        cleared
     }
 
     /** 手动测试并生成：批量调用一次，把 7 个桶的新词一次写入本地缓存。 */
     suspend fun generate(preferences: AppPreferences, manual: Boolean): FlowerGenerationResult {
         initialize()
         if (!preferences.flowerAiEnabled) return FlowerGenerationResult.Failure("请先开启自定义 AI 词库。")
-        val key = apiKey ?: return FlowerGenerationResult.Failure("请先填写并保存 API Key。")
         val provider = FlowerAiProvider.fromSetting(preferences.flowerAiProvider)
         val baseUrl = preferences.flowerAiBaseUrl.ifBlank { provider.defaultBaseUrl }
         if (baseUrl.isBlank()) return FlowerGenerationResult.Failure("请填写服务商 Base URL。")
         if (!isAllowedFlowerAiBaseUrl(baseUrl)) {
             return FlowerGenerationResult.Failure("Base URL 需要使用 https:// 开头（本机调试可用 localhost）。")
+        }
+        val (key, originAllowed) = keyMutex.withLock {
+            apiKey to mutableState.value.hasApiKeyFor(baseUrl)
+        }
+        if (key == null) return FlowerGenerationResult.Failure("请先填写并保存 API Key。")
+        if (!originAllowed) {
+            return FlowerGenerationResult.Failure("服务商地址已变更或旧密钥缺少地址绑定，为保护密钥安全，请重新输入当前服务商的 API Key。")
         }
         val model = preferences.flowerAiModel.trim().ifBlank { provider.defaultModel }
         if (model.isBlank()) return FlowerGenerationResult.Failure("请填写模型 ID，或先拉取模型列表。")
@@ -247,9 +365,12 @@ internal class FlowerQuoteRepository(
                 }
                 val updatedAt = nowMillis()
                 val stored = FlowerQuotePayload(
-                    version = 1,
+                    version = 2,
                     date = date,
                     updatedAt = updatedAt,
+                    revision = "$date-$updatedAt",
+                    source = "ai_generated",
+                    activeBuckets = buckets.keys.map { it.name },
                     buckets = buckets.mapKeys { it.key.name }.mapValues { it.value },
                 )
                 runCatching {
@@ -284,14 +405,21 @@ internal class FlowerQuoteRepository(
         keyOverride: String? = null,
     ): FlowerModelsResult {
         initialize()
-        val key = keyOverride?.trim()?.takeIf(String::isNotBlank) ?: apiKey
-            ?: return FlowerModelsResult.Failure("请先填写 API Key。")
         val provider = FlowerAiProvider.fromSetting(preferences.flowerAiProvider)
         val baseUrl = preferences.flowerAiBaseUrl.ifBlank { provider.defaultBaseUrl }
         if (baseUrl.isBlank()) return FlowerModelsResult.Failure("请填写服务商 Base URL。")
         if (!isAllowedFlowerAiBaseUrl(baseUrl)) {
             return FlowerModelsResult.Failure("Base URL 需要使用 https:// 开头（本机调试可用 localhost）。")
         }
+        val override = keyOverride?.trim()?.takeIf(String::isNotBlank)
+        val (storedKey, originAllowed) = keyMutex.withLock {
+            apiKey to mutableState.value.hasApiKeyFor(baseUrl)
+        }
+        if (override == null && storedKey != null && !originAllowed) {
+            return FlowerModelsResult.Failure("服务商地址已变更或旧密钥缺少地址绑定，为保护密钥安全，请重新输入当前服务商的 API Key。")
+        }
+        val key = override ?: storedKey
+            ?: return FlowerModelsResult.Failure("请先填写 API Key。")
         return try {
             val response = client.get(openAiModelsUrl(baseUrl)) {
                 header(HttpHeaders.Authorization, "Bearer $key")
@@ -333,34 +461,202 @@ internal class FlowerQuoteRepository(
         }
     }
 
-    private suspend fun fetchRemoteDaily(date: String) {
-        remoteAttemptDate = date
-        runCatching { cache.putSetting(KEY_REMOTE_ATTEMPT, date) }
-        val response = client.get(remoteUrl) {
-            remoteEtag?.let { header(HttpHeaders.IfNoneMatch, it) }
-        }
-        if (response.status == HttpStatusCode.NotModified) return
-        if (!response.status.isSuccess()) return
-        val payload = parseFlowerQuotePayload(response.bodyAsText()) ?: return
-        val buckets = flowerQuoteBuckets(payload)
-        if (buckets.values.all { it.isEmpty() }) return
-        val updatedAt = payload.updatedAt.takeIf { it > 0L } ?: nowMillis()
-        runCatching {
-            cache.putSetting(KEY_REMOTE_PAYLOAD, encodeFlowerQuotePayload(payload))
-            cache.putSetting(KEY_REMOTE_DATE, payload.date)
-            cache.putSetting(KEY_REMOTE_UPDATED_AT, updatedAt.toString())
-            response.headers[HttpHeaders.ETag]?.takeIf(String::isNotBlank)?.let {
-                remoteEtag = it
-                cache.putSetting(KEY_REMOTE_ETAG, it)
+    /**
+     * 「立即拉取最新语料」：绕过 15 分钟冷却与本地日期判断，依次尝试所有远端地址。
+     * 返回明确结果，供配置页就地显示。
+     */
+    suspend fun pullLatestRemote(): FlowerRemotePullResult {
+        initialize()
+        return remoteMutex.withLock { fetchRemoteLocked() }
+    }
+
+    /** 清除远端缓存，恢复 App 内置词库；自定义 AI 缓存不受影响。 */
+    suspend fun clearRemoteCache() {
+        remoteJobState.getAndUpdate { null }?.cancel()
+        remoteMutex.withLock {
+            remoteEtag = null
+            lastRemoteFailureAt = 0L
+            runCatching {
+                cache.deleteSetting(KEY_REMOTE_PAYLOAD)
+                cache.deleteSetting(KEY_REMOTE_DATE)
+                cache.deleteSetting(KEY_REMOTE_UPDATED_AT)
+                cache.deleteSetting(KEY_REMOTE_REVISION)
+                cache.deleteSetting(KEY_REMOTE_SOURCE)
+                cache.deleteSetting(KEY_REMOTE_CONTEXT)
+                cache.deleteSetting(KEY_REMOTE_CORPUS)
+                cache.deleteSetting(KEY_REMOTE_FETCHED_AT)
+                cache.deleteSetting(KEY_REMOTE_ETAG)
+                cache.deleteSetting(KEY_REMOTE_ATTEMPT)
+            }
+            updateState(bumpRevision = true) {
+                it.copy(
+                    remote = emptyMap(),
+                    remoteUpdatedAt = 0L,
+                    remoteDate = "",
+                    remoteRevision = "",
+                    remoteSource = "",
+                    remoteContextLabel = "",
+                    remoteCorpusUsed = emptyList(),
+                    remoteFetchedAt = 0L,
+                )
             }
         }
-        updateState(bumpRevision = true) {
-            it.copy(
-                remote = buckets,
-                remoteUpdatedAt = updatedAt,
-                remoteDate = payload.date,
-            )
+    }
+
+    private fun beijingDateOf(epochMillis: Long): LocalDate =
+        Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(beijingTimeZone).date
+
+    private fun remoteCheckDue(): Boolean {
+        if (usableRemoteUrls().isEmpty()) return false
+        val now = nowMillis()
+        if (lastRemoteFailureAt > 0L && now - lastRemoteFailureAt < FLOWER_QUOTES_FAILURE_BACKOFF_MS) {
+            return false
         }
+        val current = mutableState.value
+        if (current.remote.isEmpty()) return true
+        if (current.remoteFetchedAt <= 0L) return true
+        if (beijingDateOf(current.remoteFetchedAt) != beijingDateOf(now)) return true
+        return now - current.remoteFetchedAt >= FLOWER_QUOTES_CHECK_INTERVAL_MS
+    }
+
+    private fun usableRemoteUrls(): List<String> =
+        remoteUrls.map(String::trim).filter(String::isNotBlank).distinct()
+
+    private suspend fun fetchRemoteIfDue(): FlowerRemotePullResult? =
+        remoteMutex.withLock {
+            if (!remoteCheckDue()) return@withLock null
+            fetchRemoteLocked()
+        }
+
+    private suspend fun requestRemote(url: String, etag: String?): Triple<HttpStatusCode, String?, String> =
+        withTimeout(remoteTimeoutMillis) {
+            val response = client.get(url) {
+                etag?.let { header(HttpHeaders.IfNoneMatch, it) }
+            }
+            val status = response.status
+            val responseEtag = response.headers[HttpHeaders.ETag]
+            val body = if (status.isSuccess()) response.bodyAsText() else ""
+            Triple(status, responseEtag, body)
+        }
+
+    private suspend fun fetchRemoteLocked(): FlowerRemotePullResult {
+        val urls = usableRemoteUrls()
+        if (urls.isEmpty()) {
+            return FlowerRemotePullResult.Failure("官方语料服务暂未开放，当前使用 App 内置词库。")
+        }
+        var lastError = "未知错误"
+        for (url in urls) {
+            if (!url.startsWith("https://")) {
+                lastError = "地址必须使用 https"
+                continue
+            }
+            try {
+                var fetched = requestRemote(url, remoteEtag)
+                if (fetched.first == HttpStatusCode.NotModified) {
+                    if (mutableState.value.remote.isEmpty()) {
+                        // 本地无有效正文却收到 304（如旧 ETag 残留），清 ETag 后无条件补拉一次。
+                        remoteEtag = null
+                        runCatching { cache.deleteSetting(KEY_REMOTE_ETAG) }
+                        fetched = requestRemote(url, etag = null)
+                    } else {
+                        lastRemoteFailureAt = 0L
+                        markRemoteChecked()
+                        return FlowerRemotePullResult.UpToDate
+                    }
+                }
+                if (!fetched.first.isSuccess()) {
+                    lastError = "HTTP ${fetched.first.value}"
+                    continue
+                }
+                val payload = parseOfficialRemoteFlowerQuotePayload(fetched.third)
+                if (payload == null) {
+                    lastError = "返回内容不符合官方语料格式"
+                    continue
+                }
+                val incomingBuckets = flowerQuoteBuckets(payload)
+                if (incomingBuckets.values.all { it.isEmpty() }) {
+                    lastError = "返回词库没有可用台词"
+                    continue
+                }
+                val currentState = mutableState.value
+                val updatedAt = payload.updatedAt
+                if (currentState.remoteUpdatedAt > 0L && updatedAt < currentState.remoteUpdatedAt) {
+                    // 拒绝延迟备用源把本地较新的官方词库降级成旧版本。
+                    lastError = "远端版本早于本机缓存"
+                    continue
+                }
+                // 避免单个残缺桶覆写原有完整缓存：保留原有缓存中本次缺失的分桶。
+                val mergedBuckets = if (currentState.remote.isEmpty()) {
+                    incomingBuckets
+                } else {
+                    HomeIdleBucket.entries.mapNotNull { bucket ->
+                        val lines = incomingBuckets[bucket]?.takeIf { it.isNotEmpty() }
+                            ?: currentState.remote[bucket]?.takeIf { it.isNotEmpty() }
+                        lines?.let { bucket to it }
+                    }.toMap()
+                }
+                val revision = payload.effectiveRevision()
+                val changed = currentState.remoteRevision != revision ||
+                    currentState.remoteUpdatedAt != updatedAt ||
+                    currentState.remote.isEmpty()
+                val now = nowMillis()
+                lastRemoteFailureAt = 0L
+                val storedPayload = payload.copy(
+                    buckets = mergedBuckets.mapKeys { it.key.name },
+                )
+                runCatching {
+                    cache.putSetting(KEY_REMOTE_PAYLOAD, encodeFlowerQuotePayload(storedPayload))
+                    cache.putSetting(KEY_REMOTE_DATE, payload.date)
+                    cache.putSetting(KEY_REMOTE_UPDATED_AT, updatedAt.toString())
+                    cache.putSetting(KEY_REMOTE_REVISION, revision)
+                    cache.putSetting(KEY_REMOTE_SOURCE, payload.source)
+                    cache.putSetting(KEY_REMOTE_CONTEXT, payload.contextLabel)
+                    cache.putSetting(KEY_REMOTE_CORPUS, encodeStringList(payload.corpusUsed))
+                    cache.putSetting(KEY_REMOTE_FETCHED_AT, now.toString())
+                    val etag = fetched.second?.takeIf(String::isNotBlank)
+                    if (etag != null) {
+                        remoteEtag = etag
+                        cache.putSetting(KEY_REMOTE_ETAG, etag)
+                    } else {
+                        remoteEtag = null
+                        cache.deleteSetting(KEY_REMOTE_ETAG)
+                    }
+                }
+                updateState(bumpRevision = changed) {
+                    it.copy(
+                        remote = mergedBuckets,
+                        remoteUpdatedAt = updatedAt,
+                        remoteDate = payload.date,
+                        remoteRevision = revision,
+                        remoteSource = payload.source,
+                        remoteContextLabel = payload.contextLabel,
+                        remoteCorpusUsed = payload.corpusUsed,
+                        remoteFetchedAt = now,
+                    )
+                }
+                return if (changed) {
+                    FlowerRemotePullResult.Updated(revision, updatedAt)
+                } else {
+                    FlowerRemotePullResult.UpToDate
+                }
+            } catch (timeout: TimeoutCancellationException) {
+                lastError = "连接超时"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                lastError = "网络错误"
+            }
+        }
+        lastRemoteFailureAt = nowMillis()
+        return FlowerRemotePullResult.Failure(
+            "无法获取官方语料库：$lastError（已依次尝试 ${urls.size} 个地址）",
+        )
+    }
+
+    private fun markRemoteChecked() {
+        val now = nowMillis()
+        runCatching { cache.putSetting(KEY_REMOTE_FETCHED_AT, now.toString()) }
+        updateState { it.copy(remoteFetchedAt = now) }
     }
 
     private fun loadCachedState(): FlowerQuoteState {
@@ -370,12 +666,23 @@ internal class FlowerQuoteRepository(
         val custom = customPayload?.let(::flowerQuoteBuckets).orEmpty()
         return FlowerQuoteState(
             hasApiKey = cache.setting(KEY_AI_KEY_PRESENT) == "true",
+            savedApiKeyOrigin = cache.setting(KEY_AI_KEY_ORIGIN).orEmpty(),
             custom = custom,
             remote = remote,
-            customUpdatedAt = cache.setting(KEY_CUSTOM_UPDATED_AT)?.toLongOrNull() ?: customPayload?.updatedAt ?: 0L,
-            remoteUpdatedAt = cache.setting(KEY_REMOTE_UPDATED_AT)?.toLongOrNull() ?: remotePayload?.updatedAt ?: 0L,
+            customUpdatedAt = cache.setting(KEY_CUSTOM_UPDATED_AT)?.toLongOrNull()
+                ?: customPayload?.updatedAt ?: 0L,
+            remoteUpdatedAt = cache.setting(KEY_REMOTE_UPDATED_AT)?.toLongOrNull()
+                ?: remotePayload?.updatedAt ?: 0L,
             customDate = customPayload?.date.orEmpty(),
             remoteDate = remotePayload?.date.orEmpty(),
+            remoteRevision = cache.setting(KEY_REMOTE_REVISION)
+                ?: remotePayload?.effectiveRevision().orEmpty(),
+            remoteSource = cache.setting(KEY_REMOTE_SOURCE) ?: remotePayload?.source.orEmpty(),
+            remoteContextLabel = cache.setting(KEY_REMOTE_CONTEXT)
+                ?: remotePayload?.contextLabel.orEmpty(),
+            remoteCorpusUsed = decodeStringList(cache.setting(KEY_REMOTE_CORPUS))
+                .ifEmpty { remotePayload?.corpusUsed.orEmpty() },
+            remoteFetchedAt = cache.setting(KEY_REMOTE_FETCHED_AT)?.toLongOrNull() ?: 0L,
             revision = if (custom.isNotEmpty() || remote.isNotEmpty()) 1 else 0,
         )
     }
@@ -384,10 +691,11 @@ internal class FlowerQuoteRepository(
         bumpRevision: Boolean = false,
         transform: (FlowerQuoteState) -> FlowerQuoteState,
     ) {
-        val current = mutableState.value
-        mutableState.value = transform(current).copy(
-            revision = if (bumpRevision) current.revision + 1 else current.revision,
-        )
+        mutableState.update { current ->
+            transform(current).copy(
+                revision = if (bumpRevision) current.revision + 1 else current.revision,
+            )
+        }
     }
 
     private fun httpErrorMessage(status: Int): String = when (status) {
@@ -398,6 +706,16 @@ internal class FlowerQuoteRepository(
         in 500..599 -> "AI 服务暂时不可用（HTTP $status）。"
         else -> "请求失败（HTTP $status）。"
     }
+}
+
+private fun encodeStringList(values: List<String>): String =
+    Json.encodeToString(ListSerializer(String.serializer()), values.distinct())
+
+private fun decodeStringList(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        Json.decodeFromString(ListSerializer(String.serializer()), raw)
+    }.getOrDefault(emptyList())
 }
 
 internal fun buildFlowerAiSystemPrompt(date: String): String =
@@ -433,12 +751,28 @@ private fun createFlowerQuoteHttpClient(): HttpClient = HttpClient {
 /** 全 App 共享一个客户端；不随账号切换重复创建连接池。 */
 private val sharedFlowerQuoteHttpClient: HttpClient by lazy { createFlowerQuoteHttpClient() }
 
+private fun encodeFlowerAiVaultUser(origin: String): String =
+    "$FLOWER_AI_KEY_USER|$origin"
+
+private fun decodeFlowerAiVaultOrigin(username: String): String {
+    if (!username.startsWith("$FLOWER_AI_KEY_USER|")) return ""
+    val raw = username.substringAfter("$FLOWER_AI_KEY_USER|")
+    return openAiBaseUrlOrigin(raw).orEmpty()
+}
+
 private const val FLOWER_AI_KEY_USER = "flower-ai"
 private const val KEY_AI_KEY_PRESENT = "flower.quotes.ai.keyPresent"
+private const val KEY_AI_KEY_ORIGIN = "flower.quotes.ai.keyOrigin"
 private const val KEY_REMOTE_PAYLOAD = "flower.quotes.remote.payload"
 private const val KEY_REMOTE_DATE = "flower.quotes.remote.date"
 private const val KEY_REMOTE_UPDATED_AT = "flower.quotes.remote.updatedAt"
+private const val KEY_REMOTE_REVISION = "flower.quotes.remote.revision"
+private const val KEY_REMOTE_SOURCE = "flower.quotes.remote.source"
+private const val KEY_REMOTE_CONTEXT = "flower.quotes.remote.contextLabel"
+private const val KEY_REMOTE_CORPUS = "flower.quotes.remote.corpusUsed"
+private const val KEY_REMOTE_FETCHED_AT = "flower.quotes.remote.fetchedAt"
 private const val KEY_REMOTE_ETAG = "flower.quotes.remote.etag"
+/** v1 的「同一天只拉一次」标记；v2 已改用 fetchedAt + 15 分钟冷却，仅清理旧值。 */
 private const val KEY_REMOTE_ATTEMPT = "flower.quotes.remote.attemptDate"
 private const val KEY_CUSTOM_PAYLOAD = "flower.quotes.custom.payload"
 private const val KEY_CUSTOM_DATE = "flower.quotes.custom.date"

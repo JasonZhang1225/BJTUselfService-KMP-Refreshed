@@ -184,6 +184,10 @@ internal fun ShellDestination(
         if (route == AppSection.SETTINGS || route == FlowerQuotesSettingsRoute) {
             flowerQuotes?.initialize()
         }
+        if (route == AppSection.HOME) {
+            // 回到首页时按 15 分钟冷却与跨天判断静默检查远端，后台执行、不阻塞首帧。
+            homeModel.refreshQuotesIfDue()
+        }
     }
     LaunchedEffect(remoteAgent, route) {
         if (route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, AppSection.MANUAL_ASSIGNMENTS,

@@ -17,6 +17,9 @@ crons = ["5 16 * * *"]
 [vars]
 # Non-secret configuration. API_KEY and ADMIN_TOKEN are Worker Secrets.
 LLM_BASE_URL = "https://api.deepseek.com/v1"
+# Optional comma-separated HTTPS origin allowlist for API_KEY forwarding.
+# Defaults to the origin of LLM_BASE_URL when unset.
+# ALLOWED_LLM_ORIGINS = "https://api.deepseek.com"
 LLM_MODEL = "deepseek-flash"
 QUOTES_PER_BUCKET = "8"
 LLM_TEMPERATURE = "0.8"

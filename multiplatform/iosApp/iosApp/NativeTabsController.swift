@@ -230,6 +230,9 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
         navigationTransitionGeneration += 1
         let generation = navigationTransitionGeneration
         let showingRoot = viewController === navigationController.viewControllers.first
+        if showingRoot, selectedRouteId == "HOME", let session {
+            NativeShellKt.notifyHomeTabVisible(session: session)
+        }
         guard animated, let coordinator = navigationController.transitionCoordinator else {
             restoreTabBarToHost()
             contentCoversTabBar = !showingRoot
@@ -350,6 +353,9 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
             }
             nativeTabBar.selectedItem = nativeTabBar.items?[index]
             view.setNeedsLayout()
+            if routeId == "HOME", let session {
+                NativeShellKt.notifyHomeTabVisible(session: session)
+            }
             return
         }
         activeController?.loadViewIfNeeded()
@@ -392,7 +398,7 @@ func makeNativeTabs(session: AuthenticatedSession) -> UIViewController & NativeT
 
 /// Standard containers own the axes, safe content rectangle and transitions on Duo.
 @available(iOS 27.0, *)
-private final class AdaptiveAppTabBarController: UITabBarController, NativeTabsHosting {
+private final class AdaptiveAppTabBarController: UITabBarController, UITabBarControllerDelegate, NativeTabsHosting {
     private var session: AuthenticatedSession
     private var controllersByRoute: [String: TabRootNavigationController] = [:]
     private var tabsByRoute: [String: UITab] = [:]
@@ -410,6 +416,7 @@ private final class AdaptiveAppTabBarController: UITabBarController, NativeTabsH
     override func viewDidLoad() {
         super.viewDidLoad()
         applyHostBackground(view)
+        delegate = self
         mode = .tabSidebar
         sidebar.preferredPlacement = .automatic
         reloadTabs(session: session)
@@ -466,6 +473,9 @@ private final class AdaptiveAppTabBarController: UITabBarController, NativeTabsH
     private func select(routeId: String) {
         if let tab = tabsByRoute[routeId] {
             selectedTab = tab
+            if routeId == "HOME" {
+                NativeShellKt.notifyHomeTabVisible(session: session)
+            }
         } else if let route = selectedTab?.identifier, let navigation = controllersByRoute[route] {
             navigation.loadViewIfNeeded()
             navigation.openNativeRouteFromHost(routeId)
@@ -474,6 +484,12 @@ private final class AdaptiveAppTabBarController: UITabBarController, NativeTabsH
 
     override var childForStatusBarHidden: UIViewController? { selectedViewController }
     override var childForHomeIndicatorAutoHidden: UIViewController? { selectedViewController }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        if selectedTab?.identifier == "HOME" {
+            NativeShellKt.notifyHomeTabVisible(session: session)
+        }
+    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

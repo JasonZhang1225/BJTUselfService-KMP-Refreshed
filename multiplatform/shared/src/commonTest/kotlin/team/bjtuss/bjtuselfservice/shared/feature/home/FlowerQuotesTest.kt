@@ -19,11 +19,100 @@ class FlowerQuotesTest {
 
     @Test
     fun sharedWorkerContractMatchesHomeQuotes() {
-        assertTrue(FLOWER_QUOTES_REMOTE_URL.endsWith("/api/v1/quotes/latest"))
-        assertNull(parseFlowerQuotePayload("""{"version":2,"buckets":{}}"""))
-        val line = "周".repeat(24)
-        assertEquals(line, sanitizeFlowerQuoteLine(line))
-        assertNull(sanitizeFlowerQuoteLine("周".repeat(23) + "🌸"))
+        assertTrue(FLOWER_QUOTES_REMOTE_URLS.none { it.contains("workers.dev") })
+        assertNull(parseFlowerQuotePayload("""{"version":3,"buckets":{}}"""))
+        val exact18 = "周".repeat(18)
+        assertEquals(exact18, sanitizeFlowerQuoteLine(exact18, HomeIdleBucket.FREE_WEEKEND))
+        assertNull(sanitizeFlowerQuoteLine("周".repeat(19), HomeIdleBucket.FREE_WEEKEND))
+        // {ddlCount} counts as 2 display chars ("99"), so 16 Han + {ddlCount} = 18 display chars.
+        val ddl18 = "还有{ddlCount}项重要作业要尽快交上去呀"
+        assertEquals(ddl18, sanitizeFlowerQuoteLine(ddl18, HomeIdleBucket.URGENT_DDL))
+        assertNull(sanitizeFlowerQuoteLine("还有{ddlCount}项超级紧急的期末大作业要今晚交上去呀", HomeIdleBucket.URGENT_DDL))
+        // Reject newlines and Unicode line/paragraph separators.
+        assertNull(sanitizeFlowerQuoteLine("夜深了\n早点睡", HomeIdleBucket.LATE_NIGHT))
+        assertNull(sanitizeFlowerQuoteLine("夜深了\u2028早点睡", HomeIdleBucket.LATE_NIGHT))
+        assertNull(sanitizeFlowerQuoteLine("夜深了\u2029早点睡", HomeIdleBucket.LATE_NIGHT))
+        // Per-bucket placeholder rules.
+        assertNotNull(sanitizeFlowerQuoteLine("周五 {count} 节课全收工", HomeIdleBucket.FRIDAY_FINISHED))
+        assertNotNull(sanitizeFlowerQuoteLine("今天 {count} 节课圆满结束", HomeIdleBucket.FINISHED_TODAY))
+        assertNull(sanitizeFlowerQuoteLine("今天 {count} 节没课", HomeIdleBucket.FREE_WEEKDAY))
+        assertNull(sanitizeFlowerQuoteLine("还有 {ddlCount} 项", HomeIdleBucket.FINISHED_TODAY))
+    }
+
+    @Test
+    fun sourceLabelsAreUserFriendlyAndNeverLeakRawUnknownValues() {
+        assertEquals("官方默认词库", flowerQuoteSourceLabel("worker_fallback"))
+        assertEquals("官方在线语料库（其他来源）", flowerQuoteSourceLabel("internal_debug_v9"))
+        assertEquals("官方在线语料库", flowerQuoteSourceLabel(""))
+    }
+
+    @Test
+    fun switchingSourceModeImmediatelyInvalidatesDeckWhileHotUpdatePreservesCurrentQuote() {
+        var aiEnabled = true
+        var rev = 1
+        var remoteLine = "官方第一句"
+        val deck = HomeIdleQuoteDeck(
+            pools = {
+                if (aiEnabled) {
+                    mapOf(HomeIdleBucket.FREE_WEEKEND to listOf("专属自定义句"))
+                } else {
+                    mapOf(HomeIdleBucket.FREE_WEEKEND to listOf(remoteLine))
+                }
+            },
+            sourcesRevision = { rev },
+            sourceModeKey = { "$aiEnabled:true" },
+        )
+        val scene = HomeIdleScene(
+            bucket = HomeIdleBucket.FREE_WEEKEND,
+            day = LocalDate(2026, 12, 12),
+            courseCount = 0,
+            ddlCount = 0,
+            secondaryText = "周末全天无课",
+        )
+        assertEquals("专属自定义句", deck.settle(scene))
+
+        // Active switch from custom AI to official immediately switches the displayed quote.
+        aiEnabled = false
+        assertEquals("官方第一句", deck.settle(scene))
+
+        // Background hot-update bumps revision only -> current quote stays stable until advance().
+        remoteLine = "官方热更新句"
+        rev = 2
+        assertEquals("官方第一句", deck.settle(scene))
+        assertEquals("官方热更新句", deck.advance(scene))
+    }
+
+    @Test
+    fun parsesBothV2AndLegacyV1Payloads() {
+        val v2 = assertNotNull(
+            parseFlowerQuotePayload(
+                """
+                {
+                  "version": 2,
+                  "date": "2026-12-12",
+                  "updatedAt": 1765518720000,
+                  "revision": "2026-12-12-1765518720000",
+                  "source": "manual_override",
+                  "contextLabel": "农历冬月初四 · 冬季 · 周六",
+                  "activeBuckets": ["URGENT_DDL"],
+                  "corpusUsed": ["朋友的酒"],
+                  "buckets": {"URGENT_DDL": ["还有 {ddlCount} 项"]}
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(2, v2.version)
+        assertEquals("2026-12-12-1765518720000", v2.effectiveRevision())
+        assertEquals("官方在线语料库（手动下发）", flowerQuoteSourceLabel(v2.source))
+        assertEquals(listOf("朋友的酒"), v2.corpusUsed)
+
+        val v1 = assertNotNull(
+            parseFlowerQuotePayload(
+                """{"version":1,"date":"2026-12-12","updatedAt":123,"buckets":{"LATE_NIGHT":["夜深了"]}}""",
+            ),
+        )
+        assertEquals("2026-12-12-123", v1.effectiveRevision())
+        assertEquals("官方在线语料库", flowerQuoteSourceLabel(v1.source))
     }
 
     @Test
