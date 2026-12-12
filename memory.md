@@ -37,7 +37,7 @@
 
 ## 进行中
 
-- **首页 48 小时卡日期与展开 + macOS CI 修复（已合入 `feat/2.0.4-dev`，`8fc32a38`，未发版）**：截止时间统一按北京时间生成 `MM月dd日 HH:mm · 周X`（跨年补年份、等宽数字），条目改为课程名 / 来源胶囊、加粗标题、截止时间三行；超过 3 项可卡片内 `animateContentSize` 展开/收起，来源胶囊复用作业页配色并新增紧凑尺寸。同步修复 macOS `compileMacInputSourceHelper` 在 Xcode 27 SDK 下因未导入 / 链接 QuartzCore 而无法编译 `CAMetalLayer` 的问题。验证：本地 18 项定向桌面测试、Android Debug、桌面与 Windows Kotlin 编译通过；375dp 浅/深色折叠与展开截图在 `multiplatform/.artifacts/home-due-soon-card/ui/`。macOS 原生库修复待新一轮 KMP package 验证；iOS 未在本机构建。
+- **首页 48 小时卡日期与展开 + macOS CI 修复（已合入 `feat/2.0.4-dev`，`8fc32a38`，未发版）**：截止时间统一按北京时间生成 `MM月dd日 HH:mm · 周X`（跨年补年份、等宽数字），条目改为课程名 / 来源胶囊、加粗标题、截止时间三行；超过 3 项可卡片内 `animateContentSize` 展开/收起，来源胶囊复用作业页配色并新增紧凑尺寸。同步修复 macOS `compileMacInputSourceHelper` 在 Xcode 27 SDK 下因未导入 / 链接 QuartzCore 而无法编译 `CAMetalLayer` 的问题。验证：本地 18 项定向桌面测试、Android Debug、桌面与 Windows Kotlin 编译通过；375dp 浅/深色折叠与展开截图在 `multiplatform/.artifacts/home-due-soon-card/ui/`。KMP package [48928620461](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48928620461) 四端全部成功（macOS DMG 8m36s、Android 6m55s、Windows 7m39s、iOS IPA 32m44s，Release 按 workflow_dispatch 跳过）；iOS 交互未在本机验证。
 
 - **12 月 12 日整合**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker `34059b9f` 和客户端 `f24742b2` 统一使用 `/api/v1/quotes/latest`，契约版本 1。共享池只读，后台生成与用户自选 AI 分离。
 
