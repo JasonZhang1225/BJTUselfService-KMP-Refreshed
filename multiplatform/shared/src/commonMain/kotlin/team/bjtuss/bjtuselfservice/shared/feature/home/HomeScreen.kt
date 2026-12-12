@@ -41,11 +41,12 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetScrollContentPaddin
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -117,7 +118,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.datetime.DateTimeUnit
@@ -721,13 +721,22 @@ private fun HomeDueSoonSection(
     LaunchedEffect(items.size) {
         if (items.size <= 3) expanded = false
     }
-    val preview = if (expanded) items else items.take(3)
     val motion = rememberContentMotion()
-    val expansionSpec = if (motion.reduced) snap<IntSize>() else motion.scheme.defaultSpatialSpec<IntSize>()
-    Column(
-        Modifier.animateContentSize(animationSpec = expansionSpec),
-        verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
-    ) {
+    // 额外条目只做纵向展开/收起。外层不再挂 animateContentSize：它把宽度与高度一起插值并裁切，
+    // 侧栏收起/展开或拖窗口改变可用宽度时，卡片左右边缘会晚一拍，右边缘切掉小花与来源胶囊。
+    val itemExpand = expandVertically(motion.scheme.defaultSpatialSpec())
+    val itemShrink = shrinkVertically(motion.scheme.fastSpatialSpec())
+    val itemFadeIn = fadeIn(motion.scheme.defaultEffectsSpec())
+    val itemFadeOut = fadeOut(motion.scheme.fastEffectsSpec())
+    // 每一行回到自己的二级详情，不再统一落到作业一级页。
+    val openItem: (DueSoonSummaryItem) -> Unit = { item ->
+        when (val target = item.target) {
+            is DueSoonTarget.HomeworkItem -> onOpenHomeworkDetail(target.homework)
+            is DueSoonTarget.EventItem -> onOpenPhyVlab(target.event)
+            is DueSoonTarget.ManualItem -> onOpenManual(target.manual)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
         val headerColor = if (hero) colors.heroCard else colors.contentCard
         GroupedCardRow(GroupedCardPosition.FIRST, color = headerColor) {
             val deck = idleDeck
@@ -791,47 +800,18 @@ private fun HomeDueSoonSection(
                 }
             }
         }
-        preview.forEach { item ->
-            GroupedCardRow(GroupedCardPosition.MIDDLE, onClick = {
-                // 每一行回到自己的二级详情，不再统一落到作业一级页。
-                when (val target = item.target) {
-                    is DueSoonTarget.HomeworkItem -> onOpenHomeworkDetail(target.homework)
-                    is DueSoonTarget.EventItem -> onOpenPhyVlab(target.event)
-                    is DueSoonTarget.ManualItem -> onOpenManual(target.manual)
-                }
-            }) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            item.courseName,
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.primary,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        AssignmentSourceBadge(item.source, compact = true)
-                    }
-                    Text(
-                        item.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        item.dueText,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = colors.onSurfaceVariant,
-                    )
+        items.take(3).forEach { item ->
+            HomeDueSoonItemRow(item) { openItem(item) }
+        }
+        // 只有第 4 项及之后的额外条目参与动画，卡片宽度始终由 fillMaxWidth 直接决定。
+        AnimatedVisibility(
+            visible = expanded,
+            enter = itemExpand + itemFadeIn,
+            exit = itemShrink + itemFadeOut,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
+                items.drop(3).forEach { item ->
+                    HomeDueSoonItemRow(item) { openItem(item) }
                 }
             }
         }
@@ -860,6 +840,47 @@ private fun HomeDueSoonSection(
                     }
                 }
             }
+        }
+    }
+}
+
+/** 单条 48 小时条目：课程名 + 来源胶囊、标题、截止时间三行；展开/收起只在外部纵向动画。 */
+@Composable
+private fun HomeDueSoonItemRow(item: DueSoonSummaryItem, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    GroupedCardRow(GroupedCardPosition.MIDDLE, onClick = onClick) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    item.courseName,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                AssignmentSourceBadge(item.source, compact = true)
+            }
+            Text(
+                item.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                item.dueText,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.onSurfaceVariant,
+            )
         }
     }
 }
