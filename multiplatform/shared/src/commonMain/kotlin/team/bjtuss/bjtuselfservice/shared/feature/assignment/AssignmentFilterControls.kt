@@ -1,10 +1,14 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -82,8 +86,10 @@ internal fun AssignmentDeadlineFilter(
     // 切走再切回“指定日期”时沿用上次的日期，而不是每次重置。
     var lastUntil by remember { mutableStateOf(cutoff?.date ?: today.plus(DEFAULT_UNTIL_DAYS, DateTimeUnit.DAY)) }
     if (cutoff != null && cutoff.date != lastUntil) lastUntil = cutoff.date
-    // 展开日期行时整体高度平滑变化。
-    Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val untilDate = scope == DeadlineScope.UNTIL_DATE
+    val stale = untilEpoch != null && untilEpoch <= nowEpoch
+    // 展开日期行时只有纵向高度变化：不挂 animateContentSize，弹层宽度始终直接跟随屏幕。
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle("截止日期")
         // 2–3 项互斥切换用连接式选择行：按压只变轮廓，测高 sheet 的外高不抖动。
         ConnectedChoiceRow(
@@ -98,19 +104,22 @@ internal fun AssignmentDeadlineFilter(
                 }
             },
         )
-        if (scope == DeadlineScope.UNTIL_DATE) {
-            UntilDateRow(date = cutoff?.date ?: lastUntil, today = today, onPick = { picked ->
-                lastUntil = picked
-                onChange(true, endOfDayEpochSeconds(picked, zone))
-            })
-        }
-        val stale = untilEpoch != null && untilEpoch <= nowEpoch
-        if (scope == DeadlineScope.UNTIL_DATE) {
-            FilterFootnote(
-                if (stale) "所选日期已经过去，请重新选择。"
-                else "显示现在到 ${cutoff?.let { shortDateText(it.date, today) + " " + it.clock }.orEmpty()} 之间截止的作业。",
-                isError = stale,
-            )
+        AnimatedVisibility(
+            visible = untilDate,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UntilDateRow(date = cutoff?.date ?: lastUntil, today = today, onPick = { picked ->
+                    lastUntil = picked
+                    onChange(true, endOfDayEpochSeconds(picked, zone))
+                })
+                FilterFootnote(
+                    if (stale) "所选日期已经过去，请重新选择。"
+                    else "显示现在到 ${cutoff?.let { shortDateText(it.date, today) + " " + it.clock }.orEmpty()} 之间截止的作业。",
+                    isError = stale,
+                )
+            }
         }
     }
 }

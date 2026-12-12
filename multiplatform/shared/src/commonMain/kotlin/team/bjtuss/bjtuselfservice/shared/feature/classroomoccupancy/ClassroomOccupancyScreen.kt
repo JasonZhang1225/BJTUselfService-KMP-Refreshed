@@ -14,9 +14,10 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -441,9 +442,15 @@ private fun OccupancyDetailContent(
                 ClassroomOccupancyFilters(state, model, onOpenWeekPicker = { showWeekPicker = true })
             }
             var showSlotTimes by remember { mutableStateOf(false) }
-            Column(modifier = Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 只动画时段说明的纵向展开：外层不挂 animateContentSize，图例宽度始终直接跟随可用宽度，
+            // 侧栏收起/展开或拖窗口时不会晚一拍再插值。
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OccupancyLegendRow(showSlotTimes, onToggleSlotTimes = { showSlotTimes = !showSlotTimes })
-                AnimatedVisibility(visible = showSlotTimes, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(
+                    visible = showSlotTimes,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
                     SlotTimeRangesLegend(selectedSchoolDate)
                 }
             }
