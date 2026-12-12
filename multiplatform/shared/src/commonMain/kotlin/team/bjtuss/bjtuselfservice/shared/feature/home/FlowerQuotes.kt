@@ -16,7 +16,7 @@ import kotlin.time.Instant
  * 静默回退到本地缓存与内置词库，首页首帧从不等待它。
  */
 internal const val FLOWER_QUOTES_REMOTE_URL =
-    "https://flower-quotes.bjtuss.workers.dev/v1/home-idle-quotes.json"
+    "https://flower-quotes-worker.bjtuss.workers.dev/api/v1/quotes/latest"
 
 /** 单句硬上限：超过即视为异常内容，不进入首页文案池。 */
 internal const val FLOWER_QUOTE_MAX_CHARS = 24
@@ -113,10 +113,9 @@ internal fun openAiChatCompletionsUrl(baseUrl: String): String =
 internal fun isAllowedFlowerAiBaseUrl(baseUrl: String): Boolean {
     val normalized = normalizeOpenAiBaseUrl(baseUrl).lowercase()
     val host = normalized.substringAfter("://", "").substringBefore('/')
-    if (host.isBlank()) return false
+    if (host.isBlank() || '@' in host || '\\' in host) return false
     return normalized.startsWith("https://") ||
-        normalized.startsWith("http://localhost") ||
-        normalized.startsWith("http://127.0.0.1")
+        (normalized.startsWith("http://") && Regex("""(localhost|127\.0\.0\.1)(:\d{1,5})?""").matches(host))
 }
 
 /** 解析 `GET /models`：兼容 OpenAI `{data:[{id}]}` 与直接数组。 */
@@ -209,7 +208,7 @@ internal fun parseFlowerQuotePayload(text: String): FlowerQuotePayload? {
     val payload = runCatching {
         flowerQuoteJson.decodeFromString<FlowerQuotePayload>(jsonText)
     }.getOrNull() ?: return null
-    if (payload.version <= 0) return null
+    if (payload.version != 1) return null
     return payload
 }
 

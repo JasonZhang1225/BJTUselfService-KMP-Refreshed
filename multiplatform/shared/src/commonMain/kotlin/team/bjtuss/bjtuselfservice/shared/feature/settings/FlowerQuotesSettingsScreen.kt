@@ -194,7 +194,7 @@ internal fun FlowerQuotesSettingsScreen(
     if (confirmClearKey) {
         AppleAlert(
             title = "清除已保存的 API Key？",
-            message = "Key 会从系统安全存储中删除；自定义 AI 将停止使用并回退到官方共享词库。已生成的自定义缓存保留，可稍后重新填写 Key。",
+            message = "删除密钥后将停用自定义 AI，改用共享或内置词库。已生成的自定义缓存会保留，可稍后重新填写密钥。",
             actions = listOf(
                 AppleAlertAction("取消", AppleAlertRole.Cancel) { confirmClearKey = false },
                 AppleAlertAction("清除 Key", AppleAlertRole.Destructive) {
@@ -223,7 +223,7 @@ internal fun FlowerQuotesSettingsScreen(
     ) {
         FlowerSection("来源") {
             Text(
-                "默认使用官方每日共享词库（无需配置）；开启下方自定义 AI 后，将使用你自己的 API Key 生成专属词库。",
+                "小花自带台词，获取到共享词库后会优先使用共享台词。你也可以用自己的 API Key 生成专属台词。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -235,7 +235,7 @@ internal fun FlowerQuotesSettingsScreen(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("启用自定义 AI 词库", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "关闭时使用官方共享词库，网络不可用时自动回退内置词库。",
+                        "关闭后使用已缓存的共享台词，没有缓存时使用内置台词。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -250,9 +250,15 @@ internal fun FlowerQuotesSettingsScreen(
                     },
                 )
             }
-            val activeCustom = preferences.flowerAiEnabled && quoteState.hasApiKey
+            val activeCustom = preferences.flowerQuotesEnabled && preferences.flowerAiEnabled &&
+                quoteState.hasApiKey && quoteState.custom.isNotEmpty()
             Text(
-                if (activeCustom) "当前：自定义 AI 词库（优先）" else "当前：官方每日共享词库",
+                when {
+                    !preferences.flowerQuotesEnabled -> "小花台词已关闭"
+                    activeCustom -> "当前使用自定义 AI 词库"
+                    quoteState.remote.isNotEmpty() -> "当前使用官方共享词库"
+                    else -> "当前使用内置词库"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = if (activeCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -97,8 +97,10 @@ test("quotes require Han characters and a length limit", () => {
   expectValidation(() => validateQuoteBuckets(english), /汉字/);
 
   const long = makeBuckets(1);
-  long.FREE_WEEKEND = ["周".repeat(41)];
-  expectValidation(() => validateQuoteBuckets(long), /不能超过 40/);
+  long.FREE_WEEKEND = ["周".repeat(24)];
+  validateQuoteBuckets(long);
+  long.FREE_WEEKEND = ["周".repeat(23) + "🌸"];
+  expectValidation(() => validateQuoteBuckets(long), /不能超过 24/);
 });
 
 test("validateFlowerQuotes keeps the contract version fixed at 1", () => {

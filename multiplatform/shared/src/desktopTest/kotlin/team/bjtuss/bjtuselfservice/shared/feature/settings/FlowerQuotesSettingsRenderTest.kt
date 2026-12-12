@@ -73,6 +73,7 @@ class FlowerQuotesSettingsRenderTest {
                     frame += 16_000_000L
                 }
                 assertTrue(scene.texts().contains(marker), "$fileName 应包含 $marker")
+                assertTrue(scene.texts().contains("当前使用内置词库"))
                 assertTrue(scene.texts().contains("OpenAI 兼容服务"))
                 assertTrue(scene.texts().contains("查看预设提示词"))
                 val image = scene.render(frame + 16_000_000L)

@@ -1,18 +1,25 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-10）
+> ## 顶部摘要（2026-12-12）
+>
+> - 本地 `feat/2.0.4-dev` 已整合 `main` 的发布说明修订、桌面窗口材质、手动作业日期时间选择、小花 Worker 与客户端配置。尚未推送或部署。验收项集中在 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
 >
 > - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - `feat/2.0.4-dev` 纳入 macOS 四个一级页右侧空白修复，四端包由开发分支的 `KMP package` 手动构建，仍待合入 `main`。
 > - 审计修复分支 `feat/remote-site-template-refresh` 已合入 `feat/2.0.4-dev`，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认；私人 Site 已于 2026-12-10 原地升级（Site 版本 11，源码 `56f7fb21`，最终树等价 `668e086f`），仍待随开发分支合入 `main`。
 > - 12 月 10 日 `t3/macos-topbar-align-zoom`（macOS 宽屏顶栏贴合与双击缩放）与 `t3/unify-home-morphing-flower-quotes`（首页空闲态小花与趣味文案）已合入 `feat/2.0.4-dev`。合入后本地三端编译、Android Debug 打包通过，桌面测试仅余既有 7 项 Windows 环境/矮窗失败；[KMP package #48502742191](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48502742191) 四端打包全部成功。三个合入分支的工作树、本地分支与远端分支引用已删除。
-> - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。保留 iOS 回放分支作为后续实机迭代工作树。
+> - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
-> - 12 月 10 日：原私人 Site 原地升至 **2.0.4-Alpha**（站点版本 8；基于 Site 源码 `e00df19` 增量提交 `5bf3a0d`，部署 `appgdep_6b198f5ba9a081918d6669d2f28b755e`）。保留 owner-only 受众、Site ID、D1 `DB` 绑定和 MCP 能力；D1 从 `0006` 增量迁移到 `0007`，原 6 台设备、6 份快照和 14 个附件仍在，`manual_assignment_schema=2`、`user_sync_schema=1`。浏览器 owner 会话验证 `/api/v1/health` 返回 200 与 `releaseVersion=2.0.4-Alpha`、`templateVersion=2.0.4`。正式插件 `plugin_asdk_app_sites_966721eea194819196243f9e6759b1a1` 仍是 `2.0.5-Alpha`；Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。未触碰 GitHub `main`，未轮换设备 Token。
+> - 私人 Site 当前版本 11，正式插件仍为 `2.0.5-Alpha`。Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。
 
 ## 本轮验证
+
+- 12 月 12 日修正设置页词库来源后，重跑两端桌面编译与 Android Debug 打包通过。`:shared:desktopTest` 定向小花、首页空闲、设置、手动作业、窗口材质及更新日志 57/57 通过，含 `.artifacts/FlowerIntegrationLocalTest.kt` 临时联调。客户端直连 Wrangler 本地 KV 首次 200、同日不重复拉取、次日 304，七类台词均读到。模拟模型生成后自定义台词优先，清除密钥后恢复共享台词。已查看桌面 Compose 渲染图，未验证正式域名、真实模型、系统密钥存储及移动端实机。iOS、macOS 原生包未构建。
+
+- 12 月 12 日在 `multiplatform/` 运行 `./gradlew --offline --no-configuration-cache --continue :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest`。两项编译和 Android Debug 打包通过。桌面全量含临时联调 2,030 项，2,022 通过、1 跳过、7 失败，与 12 月 10 日的失败名单一致。报告在 `.artifacts/204-full-report/index.html`。`main` 带入的 `BundledChangelogTest` 弯引号及旧标题已修正。`python -X utf8 scripts/sync-bundled-changelog.py --check` 通过。
+- 小花 Worker `npm run typecheck` 与 `npm test` 31 项通过。Wrangler 本地 KV 验证管理页和健康检查 200、未授权管理 401、空池 503、发布与读取 200、条件读取 304。客户端与 Worker 统一 24 个 UTF-16 代码单元，HTTP 自定义模型地址只允许本机。模型列表与生成使用本地模拟服务，未调用付费模型。`remote-site-template` 的 `npm test` 133 项和 `npm run build` 通过，回放 `node --test shared/src/desktopTest/javascript/PlaybackWebPlayer.test.cjs` 27 项通过。
 
 - 12 月 10 日 [KMP package #48502742191](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48502742191) 在 `59f1a9cb` 四端打包全部成功：Android arm64 APK、Windows MSI、macOS DMG、iOS sideload IPA；workflow_dispatch 未发布 Release，GitHub Release 与 Gitee 镜像步骤按预期跳过。产物名为 `kmp-android-apk`、`kmp-windows-msi`、`kmp-macos-dmg`、`kmp-ios-ipa`。
 - 12 月 10 日三分支合入后：`./gradlew :shared:desktopTest :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug --offline --no-configuration-cache --continue` 的桌面、Windows 编译与 Android Debug 打包通过；桌面 2,003 项中 7 失败、1 跳过，均为既有 Windows 环境差异（`DesktopAgentIntegrationTest` 3、`MacUninstallCleanerTest` 2、`StorageMaintenanceTest` 1）与既有 `IndependentAssignmentScrollToTopTest` 矮窗回归。`multiplatform/remote-site-template` 的 `npm test` 133 项全通过。
@@ -21,12 +28,14 @@
 - 审计分支：`npm test` 133 项全通过，`npm run build` 通过，`package-template.mjs` 以 Git for Windows GNU tar 打包并校验；桌面浏览器回放 JS 27 项全通过。 `:shared:desktopTest` 定向 333 项（332 通过、1 个 Windows 原生回放预览测试跳过）；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 均通过。iOS 两个 ARM64 目标通过摘要 API 类型检查，Windows 设备面板的 Android 模拟器 ADB 超时，恢复后仍离线。
 
 - 12 月 9 日整合后，`:shared:desktopTest` 对回放、课表胶囊、登录、首页课程卡和打包配置运行定向测试，166 项中 165 通过、1 跳过；`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 均通过。`node --test multiplatform/shared/src/desktopTest/javascript/PlaybackWebPlayer.test.cjs` 27 项全通过。iOS/macOS 原生构建由 KMP package 验证。
-- 保留 `t3/fix-ios-replay-playback-stuck` 并快进到最新开发提交。其余三个已合入的工作树和本地分支已清理，原截图和诊断归档在 `.artifacts/retired-2.0.4-worktrees-2026-12-09/`。
+- 12 月 9 日的工作树截图和诊断归档在 `.artifacts/retired-2.0.4-worktrees-2026-12-09/`。12 月 12 日已清理四个 `t3/` 工作树和对应分支，验证产物归档在 `.artifacts/retired-204-1212/`，仅保留主工作区、`main` 和 `feat/2.0.4-dev`。
 - Windows 上运行 `./gradlew :shared:desktopTest :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug --offline --no-configuration-cache --continue`。Android Debug、Windows 与桌面编译通过。桌面共 1,933 项，7 失败、1 跳过，失败为下文 6 项 Windows 环境差异和既有 `IndependentAssignmentScrollToTopTest` 矮窗触区回归。
 - `multiplatform/remote-site-template` 的 `npm test` 107 项通过。两份工作流 YAML 可解析，`git diff --check` 与 `python scripts/sync-bundled-changelog.py --check` 通过。
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **12 月 12 日整合**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker `34059b9f` 和客户端 `f24742b2` 统一使用 `/api/v1/quotes/latest`，契约版本 1。共享池只读，后台生成与用户自选 AI 分离。正式域名尚未确认，KV ID 仍为占位值。
 
 - **macOS 宽屏主区空白修复（已纳入 `feat/2.0.4-dev`）**。安装版和本地旧版包均复现四个一级页白屏，辅助功能仍能读到页面标题，启动及切页日志无渲染异常。`57fd0fc2` 的 `ShellLayout.kt` 中，侧栏拖动热区参与父容器宽度测量，`fillMaxWidth()` 吞掉窗口整行，右侧 `NavDisplay` 宽度为 0。改用 `matchParentSize()` 并把手势限定在侧栏顶部，保留 6.dp + 52.dp 的主区顶栏。新增宽屏壳层回归，旧代码标题边界为 `0 × 0`，修复后定向 19 项全通过。重签副本停在 Keychain 读取，使用同一原生窗口和内存测试数据完成 Mac 验收：首页、作业、课表、应用均绘制，侧栏收起和窄窗切换正常。主区和侧栏顶部空白均可双击放大/还原，作业搜索按钮双击不触发缩放。`:shared:desktopTest` 共 2,004 项，1 跳过、1 项既有 `IndependentAssignmentScrollToTopTest` 失败。macOS `createDistributable`、Windows Kotlin 编译、Android Debug（调试签名）和 iOS 两个 arm64 目标编译通过。日志见 `.artifacts/macos-main-pane/`。
 

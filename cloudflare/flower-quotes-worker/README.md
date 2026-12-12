@@ -68,7 +68,7 @@ cloudflare/flower-quotes-worker/
 }
 ```
 
-七个桶都必须存在且非空。生成时默认每桶请求 8 句，校验至少 5 句；手动发布每桶至少 1 句。单句最多 40 个字符，不允许换行、控制字符、零宽字符、网址、同桶重复；必须至少包含一个汉字。
+七个桶都必须存在且非空。生成时默认每桶请求 8 句，校验至少 5 句；手动发布每桶至少 1 句。与客户端一致，单句最多 24 个 UTF-16 代码单元，含标点和占位符。禁止换行、控制字符、零宽字符、网址、同桶重复，每句至少包含一个汉字。
 
 占位符规则与客户端一致：
 
@@ -235,6 +235,14 @@ npm run dev       # 读取 .dev.vars，本地 KV
 
 本地 `.dev.vars` 从 `.dev.vars.example` 复制，填入**测试用**假值即可；不要提交真实密钥。`wrangler dev` 默认使用本地 KV，不会碰线上数据。
 
+在 Windows 上遇到 `CreateDirectory: #5` 且路径为 `miniflare-email-store` 时，可在 Worker 目录的新 PowerShell 会话内指定临时目录。关闭该会话后设置失效。
+
+```powershell
+$env:TMP = (New-Item -ItemType Directory -Force ../../.artifacts/worker-tmp).FullName
+$env:TEMP = $env:TMP
+npm run dev -- --local --ip 127.0.0.1
+```
+
 ## 9. 运维手册
 
 - **生成失败**：看后台「最近生成」或 `GET /admin/api/state` 的 `lastRun`；修好提示词/供应商后重新生成。线上保持上一版。
@@ -252,11 +260,11 @@ npm run dev       # 读取 .dev.vars，本地 KV
 GET https://<worker-domain>/api/v1/quotes/latest
 ```
 
-建议逻辑：
+部署后将 `FlowerQuotes.kt` 中的 `FLOWER_QUOTES_REMOTE_URL` 指向实际域名，保留 `/api/v1/quotes/latest` 路径。仓库里的 `bjtuss` 子域名尚未验证。客户端按本地日期每天最多尝试一次。
 
 1. 成功：按 `buckets` 渲染；保存响应头 `ETag`（可另存 `updatedAt` 作为业务版本），下次请求带 `If-None-Match: <ETag>`。
 2. `304`：沿用本地内容。
-3. `503` / 网络失败：使用 App 内置的本地兜底台词池；不要在客户端触发任何生成请求。
+3. `503` / 网络失败：沿用已有共享缓存，缺少的场景使用内置台词。客户端不触发共享池生成。
 4. 不要尝试在客户端保存、读取或传递 `API_KEY` / `ADMIN_TOKEN`。公开接口没有任何写入口。
 
 ## 11. 已知边界

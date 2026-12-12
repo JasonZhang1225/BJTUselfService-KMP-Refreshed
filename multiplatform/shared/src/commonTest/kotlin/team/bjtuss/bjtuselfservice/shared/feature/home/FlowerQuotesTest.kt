@@ -10,6 +10,23 @@ import kotlin.test.assertTrue
 
 class FlowerQuotesTest {
     @Test
+    fun plaintextAiEndpointsAreRestrictedToLoopback() {
+        assertTrue(isAllowedFlowerAiBaseUrl("http://localhost:18797/v1"))
+        assertTrue(isAllowedFlowerAiBaseUrl("http://127.0.0.1:18797"))
+        assertFalse(isAllowedFlowerAiBaseUrl("http://localhost.example.org"))
+        assertFalse(isAllowedFlowerAiBaseUrl("http://127.0.0.1@example.org"))
+    }
+
+    @Test
+    fun sharedWorkerContractMatchesHomeQuotes() {
+        assertTrue(FLOWER_QUOTES_REMOTE_URL.endsWith("/api/v1/quotes/latest"))
+        assertNull(parseFlowerQuotePayload("""{"version":2,"buckets":{}}"""))
+        val line = "周".repeat(24)
+        assertEquals(line, sanitizeFlowerQuoteLine(line))
+        assertNull(sanitizeFlowerQuoteLine("周".repeat(23) + "🌸"))
+    }
+
+    @Test
     fun openAiBaseUrlNormalizesTrailingSlashesAndVersionSegments() {
         val expected = "https://api.deepseek.com/v1"
         listOf(

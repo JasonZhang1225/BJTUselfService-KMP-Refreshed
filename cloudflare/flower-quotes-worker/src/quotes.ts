@@ -7,7 +7,7 @@ import {
 } from "./types.ts";
 
 export const SCHEMA_VERSION = 1;
-export const MAX_QUOTE_CODE_POINTS = 40;
+const MAX_QUOTE_LENGTH = 24;
 export const MIN_QUOTES_PER_BUCKET = 1;
 export const MAX_QUOTES_PER_BUCKET = 30;
 export const MAX_VALIDATION_ERRORS = 30;
@@ -117,10 +117,10 @@ export function validateQuoteBuckets(
         addIssue(path, "不能包含零宽字符");
         return;
       }
-      if (Array.from(text).length > MAX_QUOTE_CODE_POINTS) {
+      if (text.length > MAX_QUOTE_LENGTH) {
         addIssue(
           path,
-          `单句不能超过 ${MAX_QUOTE_CODE_POINTS} 个字符（当前 ${Array.from(text).length}）`,
+          `单句不能超过 ${MAX_QUOTE_LENGTH} 个字符（当前 ${text.length}）`,
         );
         return;
       }

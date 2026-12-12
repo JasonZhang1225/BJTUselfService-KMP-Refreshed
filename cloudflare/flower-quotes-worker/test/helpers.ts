@@ -103,7 +103,7 @@ export function makeBuckets(count = 1, label = "测试台词"): QuoteBuckets {
   const result = {} as QuoteBuckets;
   for (const bucket of BUCKET_NAMES) {
     result[bucket] = Array.from({ length: count }, (_, index) => {
-      const suffix = `${bucket}${index + 1}`;
+      const suffix = `${BUCKET_NAMES.indexOf(bucket)}-${index + 1}`;
       if (bucket === "URGENT_DDL") {
         return `${label}先清 {ddlCount} 项${suffix}`;
       }

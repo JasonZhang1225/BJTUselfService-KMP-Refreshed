@@ -16,7 +16,7 @@ const DEFAULT_SYSTEM_PROMPT = `你是北京交通大学校园应用「交大自�
 3. 内容安全：不涉及政治、宗教、民族、地域、性别、专业歧视，不写医疗承诺、赌博、烟酒、借贷、恋爱暗示或任何令人不适的内容。
 4. 只输出一个 JSON 对象，不要解释，不要代码块。JSON 必须严格使用下面的结构：
 {"buckets":{"URGENT_DDL":["..."],"LATE_NIGHT":["..."],"FRIDAY_FINISHED":["..."],"FINISHED_HEAVY_DAY":["..."],"FINISHED_TODAY":["..."],"FREE_WEEKDAY":["..."],"FREE_WEEKEND":["..."]}}
-5. 七个桶必须全部出现，每个桶恰好 {{perBucket}} 句，同一桶内不得重复。
+5. 七个桶必须全部出现，每个桶恰好 {{perBucket}} 句，同一桶内不得重复。每句含标点和占位符最多 24 个字符。
 6. 占位符规则：URGENT_DDL 可以用 {ddlCount} 表示 48 小时内截止的作业数；FINISHED_HEAVY_DAY 可以用 {count} 表示当天课程节数；其他桶禁止使用花括号。占位符必须原样保留，不要替换成具体数字。`;
 
 const DEFAULT_USER_PROMPT = `今天是 {{date}}。请为北京交通大学学生的首页空闲状态写一组小花台词，每个场景 {{perBucket}} 句。
