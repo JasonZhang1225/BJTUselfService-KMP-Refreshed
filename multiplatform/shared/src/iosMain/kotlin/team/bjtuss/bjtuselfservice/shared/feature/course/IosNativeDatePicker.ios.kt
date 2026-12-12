@@ -33,6 +33,7 @@ import platform.Foundation.NSLocale
 import platform.Foundation.NSTimeZone
 import platform.Foundation.timeZoneWithName
 import platform.Foundation.NSSelectorFromString
+import platform.UIKit.UIControlContentHorizontalAlignmentLeading
 import platform.UIKit.UIControlEventValueChanged
 import platform.UIKit.UIDatePicker
 import platform.UIKit.UIDatePickerMode
@@ -104,14 +105,16 @@ internal actual fun IosCompactSchoolDateTimePicker(
     modifier: Modifier,
 ) {
     val latestOnSelected = rememberUpdatedState(onDeadlineSelected)
-    var pickerSize by remember { mutableStateOf(DpSize(240.dp, 34.dp)) }
+    // 日期文字（如 2026年12月25日）比 12月17日更宽。控件若按上一次的固有宽度收紧，
+    // UIDatePicker 会退回 2026/12/25 的短格式；改为横向铺满，交给系统用中文长格式排版。
+    var pickerHeight by remember { mutableStateOf(34.dp) }
     UIKitView(
-        modifier = modifier.size(pickerSize),
+        modifier = modifier.fillMaxWidth().height(pickerHeight),
         factory = {
             NativeDatePickerView(
                 compact = true,
                 onDateSelected = { date -> latestOnSelected.value((epochSeconds(date) / 60) * 60) },
-                onSizeChanged = { width, height -> pickerSize = DpSize(width.toFloat().dp, height.toFloat().dp) },
+                onSizeChanged = { _, height -> pickerHeight = height.toFloat().dp },
                 schoolDateAndTime = true,
             )
         },
@@ -125,7 +128,7 @@ private class NativeDatePickerView(
     private val compact: Boolean,
     private val onDateSelected: (NSDate) -> Unit,
     private val onSizeChanged: (width: Double, height: Double) -> Unit,
-    schoolDateAndTime: Boolean = false,
+    private val schoolDateAndTime: Boolean = false,
 ) : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
     private var reportedWidth = 0.0
     private var reportedHeight = 0.0
@@ -147,6 +150,10 @@ private class NativeDatePickerView(
         }
         picker.preferredDatePickerStyle =
             if (compact) UIDatePickerStyle.UIDatePickerStyleCompact else UIDatePickerStyle.UIDatePickerStyleInline
+        if (compact) {
+            // 紧凑样式默认把内容靠右；整行铺满后必须显式靠左，才能与“截止时间”标签对齐。
+            picker.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading
+        }
         picker.addTarget(
             target = target,
             action = NSSelectorFromString("valueChanged:"),
@@ -161,19 +168,23 @@ private class NativeDatePickerView(
         val width: Double
         val height: Double
         if (compact) {
-            // 紧凑按钮按固有尺寸放在右侧，宽度随日期文字和动态字体变化。
-            // sizeThatFits 会把提议的宽度原样返回，要用压缩尺寸才是按钮本身的固有大小。
+            // 用压缩尺寸取紧凑按钮的固有高度；宽度由所在行决定。
             val fitted = picker.systemLayoutSizeFittingSize(UILayoutFittingCompressedSize.readValue())
-            width = fitted.useContents { this.width }.coerceIn(60.0, 320.0)
             height = fitted.useContents { this.height }.coerceAtLeast(28.0)
-            picker.setFrame(CGRectMake((boundsWidth - width).coerceAtLeast(0.0), 0.0, width, height))
+            // 截止时间控件铺满整行，日期格式不会被上一次的窄宽度挤成 2026/12/25；
+            // 筛选页的纯日期按钮仍按固有宽度收紧。
+            width = if (schoolDateAndTime) boundsWidth
+            else fitted.useContents { this.width }.coerceIn(60.0, 320.0)
+            picker.setFrame(CGRectMake(0.0, 0.0, width, height))
         } else {
             width = boundsWidth
             height = picker.sizeThatFits(CGSizeMake(width, 10000.0)).useContents { this.height }
                 .coerceAtLeast(320.0)
             picker.setFrame(CGRectMake(0.0, 0.0, width, height))
         }
-        if (kotlin.math.abs(reportedHeight - height) > 0.5 || (compact && kotlin.math.abs(reportedWidth - width) > 0.5)) {
+        if (kotlin.math.abs(reportedHeight - height) > 0.5 ||
+            (!schoolDateAndTime && compact && kotlin.math.abs(reportedWidth - width) > 0.5)
+        ) {
             reportedWidth = width
             reportedHeight = height
             onSizeChanged(width, height)

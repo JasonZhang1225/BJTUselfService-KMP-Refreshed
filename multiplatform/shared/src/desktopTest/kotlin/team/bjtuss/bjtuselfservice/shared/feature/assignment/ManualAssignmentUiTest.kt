@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TimePickerDisplayMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +16,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import javax.swing.SwingUtilities
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,11 +25,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.data.home.CacheStoreHomeChangeFeedRepository
 
 class ManualAssignmentUiTest {
+    @Test fun manualDeadlineTimeDialogDefaultsToDialOnAndroidAndInputOnDesktop() {
+        assertEquals(TimePickerDisplayMode.Picker, defaultTimeDisplayMode(PlatformFamily.Android, dialAvailable = true))
+        assertEquals(TimePickerDisplayMode.Input, defaultTimeDisplayMode(PlatformFamily.MacOS, dialAvailable = true))
+        assertEquals(TimePickerDisplayMode.Input, defaultTimeDisplayMode(PlatformFamily.Android, dialAvailable = false))
+    }
+
     @Test fun desktopEditorSwitchesCourseAndSavesNewAndExistingDrafts() = SwingUtilities.invokeAndWait {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         CacheDatabaseSql.Schema.create(driver)
@@ -79,7 +88,7 @@ class ManualAssignmentUiTest {
         }
     }
 
-    @Test fun desktopDeadlinePickerCancelsAndAppliesEndOfDay() = SwingUtilities.invokeAndWait {
+    @Test fun desktopDeadlinePickerAppliesEndOfDayWithoutOpeningDialogs() = SwingUtilities.invokeAndWait {
         val initial = ManualAssignmentForm(date = "2026-12-31", time = "21:18")
         var form by mutableStateOf(initial)
         val scene = ImageComposeScene(390, 840, coroutineContext = Dispatchers.Unconfined) {
@@ -92,17 +101,120 @@ class ManualAssignmentUiTest {
             }
         }
         try {
-            scene.await { scene.clickLabel("日期 2026-12-31") }
-            scene.await { "使用此日期" in scene.labels() }
-            assertTrue(scene.clickLabel("取消选择"))
-            assertEquals(initial, form)
-            scene.await { scene.clickLabel("时间 21:18") }
-            scene.await { scene.clickLabel("取消选择") }
-            assertEquals(initial, form)
-            scene.await { scene.clickLabel("时间 21:18") }
-            scene.await { scene.clickLabel("使用 24:00（当天结束）") }
+            scene.await { "日期 2026-12-31" in scene.labels() }
+            scene.await { "时间 21:18" in scene.labels() }
+            // 表内不再内联展开日历/表盘，日期与时间胶囊只负责打开独立弹窗。
+            assertTrue("使用此日期" !in scene.labels())
+            assertTrue("使用钟面时间" !in scene.labels())
+            scene.await { scene.clickLabel("设为 24:00") }
             scene.await { "时间 24:00" in scene.labels() }
             assertEquals("2026-12-31", form.date)
+            assertEquals("24:00", form.time)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun desktopDeadlinePickerDateDialogAppliesSelectionAndCancelKeepsForm() = SwingUtilities.invokeAndWait {
+        val previousLocale = Locale.getDefault()
+        Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
+        val initial = ManualAssignmentForm(date = "2026-12-31", time = "21:18")
+        var form by mutableStateOf(initial)
+        val scene = ImageComposeScene(390, 480, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                Column {
+                    ManualAssignmentDeadlinePicker(form, requireNotNull(initial.dueEpoch), enabled = true) { date, time ->
+                        form = form.copy(date = date, time = time)
+                    }
+                }
+            }
+        }
+        try {
+            scene.await { scene.clickLabel("日期 2026-12-31") }
+            scene.await { "确定" in scene.labels() }
+            // 底部按钮固定在弹窗里，矮窗口也不能被挤出去。
+            assertTrue(scene.labelBounds("确定").bottom <= 480f, "确定按钮超出窗口：${scene.labelBounds("确定")}")
+            assertTrue(scene.clickDateCell(25))
+            scene.await { scene.clickLabel("确定") }
+            scene.await { form.date == "2026-12-25" }
+            scene.await { "确定" !in scene.labels() }
+
+            scene.await { scene.clickLabel("日期 2026-12-25") }
+            scene.await { scene.clickLabel("取消") }
+            scene.await { "确定" !in scene.labels() }
+            assertEquals("2026-12-25", form.date)
+        } finally {
+            scene.close()
+            Locale.setDefault(previousLocale)
+        }
+    }
+
+    @Test fun desktopDeadlinePickerTimeDialogIsModalAndKeepsConfirmVisible() = SwingUtilities.invokeAndWait {
+        val initial = ManualAssignmentForm(date = "2026-12-31", time = "21:18")
+        var form by mutableStateOf(initial)
+        val scene = ImageComposeScene(390, 520, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                Column {
+                    ManualAssignmentDeadlinePicker(form, requireNotNull(initial.dueEpoch), enabled = true) { date, time ->
+                        form = form.copy(date = date, time = time)
+                    }
+                }
+            }
+        }
+        try {
+            scene.await { scene.clickLabel("时间 21:18") }
+            scene.await { "确定" in scene.labels() }
+            assertTrue("取消" in scene.labels())
+            assertTrue("设为 24:00" in scene.labels())
+            // 桌面默认数字输入，并可在弹窗内切到圆形表盘。
+            assertTrue("表盘" in scene.labels())
+            assertTrue(scene.labelBounds("确定").bottom <= 520f)
+
+            scene.await { scene.clickLabel("表盘") }
+            scene.await { "数字输入" in scene.labels() }
+            assertTrue(scene.labelBounds("确定").bottom <= 520f, "表盘模式确认按钮超出窗口：${scene.labelBounds("确定")}")
+            scene.await { scene.clickLabel("数字输入") }
+            scene.await { "表盘" in scene.labels() }
+            scene.await { scene.clickLabel("取消") }
+            scene.await { "确定" !in scene.labels() }
+            assertEquals(initial, form)
+
+            scene.await { scene.clickLabel("时间 21:18") }
+            // 表单里的快捷按钮与弹窗内的按钮同名，选位置上更低的那一个（弹窗底部）。
+            scene.await { scene.clickLowestLabel("设为 24:00") }
+            scene.await { form.time == "24:00" }
+            scene.await { "确定" !in scene.labels() }
+            scene.await { "时间 24:00" in scene.labels() }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun desktopDeadlinePickerShortWindowKeepsTimeActionsVisibleWhenSwitchingToDial() = SwingUtilities.invokeAndWait {
+        val initial = ManualAssignmentForm(date = "2026-12-31", time = "21:18")
+        var form by mutableStateOf(initial)
+        val scene = ImageComposeScene(390, 480, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                Column {
+                    ManualAssignmentDeadlinePicker(form, requireNotNull(initial.dueEpoch), enabled = true) { date, time ->
+                        form = form.copy(date = date, time = time)
+                    }
+                }
+            }
+        }
+        try {
+            scene.await { scene.clickLabel("时间 21:18") }
+            scene.await { "确定" in scene.labels() }
+            // 矮窗口默认数字输入；表盘仍可切换，但会在弹窗内滚动，底部按钮固定可见。
+            assertTrue("表盘" in scene.labels())
+            assertTrue(scene.labelBounds("确定").bottom <= 480f, "确定按钮超出窗口：${scene.labelBounds("确定")}")
+            scene.await { scene.clickLabel("表盘") }
+            scene.await { "数字输入" in scene.labels() }
+            assertTrue(scene.labelBounds("确定").bottom <= 480f, "表盘模式确认按钮超出窗口：${scene.labelBounds("确定")}")
+            assertTrue(scene.labelBounds("取消").top >= 0f)
+            assertTrue(scene.clickLabel("确定"))
+            scene.await { "确定" !in scene.labels() }
+            assertEquals(initial, form)
         } finally {
             scene.close()
         }
@@ -139,8 +251,30 @@ class ManualAssignmentUiTest {
     private fun ImageComposeScene.fields() = nodes().filter { it.config.getOrNull(SemanticsActions.SetText) != null }
     private fun ImageComposeScene.labels() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
 
+    private fun ImageComposeScene.labelBounds(label: String) = nodes()
+        .first { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true }
+        .boundsInRoot
+
     private fun ImageComposeScene.clickLabel(label: String): Boolean {
         val node = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
+        return generateSequence(node) { it.parent }
+            .firstNotNullOfOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action }?.invoke() == true
+    }
+
+    private fun ImageComposeScene.clickLowestLabel(label: String): Boolean {
+        val node = nodes()
+            .filter { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
+            .maxByOrNull { it.boundsInRoot.top }
+        return generateSequence(node) { it.parent }
+            .firstNotNullOfOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action }?.invoke() == true
+    }
+
+    private fun ImageComposeScene.clickDateCell(day: Int): Boolean {
+        val node = nodes().firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { text ->
+                text.text.contains("12月${day}日") || text.text.contains("December $day") || text.text.contains("$day December")
+            } == true
+        }
         return generateSequence(node) { it.parent }
             .firstNotNullOfOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action }?.invoke() == true
     }
