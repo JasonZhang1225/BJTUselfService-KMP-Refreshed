@@ -121,6 +121,8 @@ abstract class CompileMacInputSourceHelper : DefaultTask() {
                 "AppKit",
                 "-framework",
                 "Foundation",
+                "-framework",
+                "QuartzCore",
                 source.get().asFile.absolutePath,
                 "-o",
                 output.absolutePath,

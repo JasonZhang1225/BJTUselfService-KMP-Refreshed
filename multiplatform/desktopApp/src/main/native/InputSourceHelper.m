@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #include <dispatch/dispatch.h>
 #include <objc/runtime.h>
 #include <pthread.h>
