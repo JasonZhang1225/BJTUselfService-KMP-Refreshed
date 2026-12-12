@@ -13,6 +13,7 @@
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
 > - 私人 Site 当前版本 11，正式插件仍为 `2.0.5-Alpha`。Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。
+> - 12 月 12 日新增未合入分支 `t3/app-grid-card-uniform-height`：应用页网格卡片固定高度与标题单行缩字，验证与截图见「进行中」。
 
 ## 本轮验证
 
@@ -36,6 +37,8 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **应用页网格卡片统一高度与单行缩字（未合入，分支 `t3/app-grid-card-uniform-height`）**：`MoreWorkspace` 全部入口卡固定 104.dp，标题 17.sp 起按 0.25.sp 步进缩至 12.sp、仅下限仍溢出才省略；Compose Multiplatform 1.12.0-beta03 桌面端 `TextAutoSize.StepBased` 不报告省略号溢出（渲染探针验证），改用 `BoxWithConstraints` + `rememberTextMeasurer()` 在布局前同步实测，零闪烁。验证：`:shared:desktopTest` 定向 `MoreWorkspaceGridRenderTest`/`AgentPluginsRenderTest`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过；1000/840/640/375dp 浅深色渲染图在 `.artifacts/more-grid-ui/`。iOS/macOS 原生构建与实机未验证。
 
 - **首页 48 小时卡日期与展开 + macOS CI 修复（已合入 `feat/2.0.4-dev`，`8fc32a38`，未发版）**：截止时间统一按北京时间生成 `MM月dd日 HH:mm · 周X`（跨年补年份、等宽数字），条目改为课程名 / 来源胶囊、加粗标题、截止时间三行；超过 3 项可卡片内 `animateContentSize` 展开/收起，来源胶囊复用作业页配色并新增紧凑尺寸。同步修复 macOS `compileMacInputSourceHelper` 在 Xcode 27 SDK 下因未导入 / 链接 QuartzCore 而无法编译 `CAMetalLayer` 的问题。验证：本地 18 项定向桌面测试、Android Debug、桌面与 Windows Kotlin 编译通过；375dp 浅/深色折叠与展开截图在 `multiplatform/.artifacts/home-due-soon-card/ui/`。KMP package [48928620461](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48928620461) 四端全部成功（macOS DMG 8m36s、Android 6m55s、Windows 7m39s、iOS IPA 32m44s，Release 按 workflow_dispatch 跳过）；iOS 交互未在本机验证。
 
