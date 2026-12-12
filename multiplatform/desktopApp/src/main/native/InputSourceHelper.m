@@ -773,6 +773,28 @@ void bjtuDestroyCredentialFields(void *hostPointer) {
 
 static char BJTUWindowMaterialEffectKey;
 
+/**
+ * 纯背景模糊层：不参与鼠标命中测试、不触发原生背景拖动。
+ * 必须挂在 contentView.superview（NSThemeFrame）中且位于 AWTView 下方；
+ * 若误挂为 AWTView 的 subview，其 backing layer 会盖在 Skiko 的 AWTMetalLayer 之上，
+ * 导致整个窗口内容被遮挡，且 mouseDownCanMoveWindow=YES 会干扰窗口拖动。
+ */
+@interface BJTUWindowMaterialView : NSVisualEffectView
+@end
+
+@implementation BJTUWindowMaterialView
+
+- (NSView *)hitTest:(NSPoint)point {
+    (void)point;
+    return nil;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+    return NO;
+}
+
+@end
+
 static NSWindow *BJTUWindowForHandle(uint64_t windowHandle) {
     if (windowHandle == 0) return nil;
     id nativeObject = (__bridge id)(void *)(uintptr_t)windowHandle;
@@ -817,12 +839,15 @@ static int32_t BJTUApplyWindowMaterialOnMainThread(
     NSView *content = window.contentView;
     if (window == nil || content == nil) return 0;
 
-    NSVisualEffectView *effect =
+    BJTUWindowMaterialView *effect =
         objc_getAssociatedObject(window, &BJTUWindowMaterialEffectKey);
 
     if (enabled) {
+        NSView *host = content.superview;
+        if (host == nil) return 0;
+
         if (effect == nil) {
-            effect = [[NSVisualEffectView alloc] initWithFrame:content.bounds];
+            effect = [[BJTUWindowMaterialView alloc] initWithFrame:content.frame];
             // 规格要求的侧边栏材质：material 7 / behindWindow / followsWindowActiveState。
             effect.material = NSVisualEffectMaterialSidebar;
             effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
@@ -835,10 +860,20 @@ static int32_t BJTUApplyWindowMaterialOnMainThread(
                 OBJC_ASSOCIATION_RETAIN_NONATOMIC
             );
         }
-        effect.frame = content.bounds;
+        effect.frame = content.frame;
         effect.hidden = NO;
-        // 放在 AWTView / Skiko 视图下方；缩放时由 autoresizingMask 跟手铺满。
-        [content addSubview:effect positioned:NSWindowBelow relativeTo:nil];
+        // 挂在 NSThemeFrame（content.superview）里且严格位于 AWTView 下方，
+        // 避免其 backing layer 盖住 AWTView.layer 里的 Skiko AWTMetalLayer。
+        if (effect.superview != host) {
+            [effect removeFromSuperview];
+            [host addSubview:effect positioned:NSWindowBelow relativeTo:content];
+        } else {
+            NSUInteger effectIndex = [host.subviews indexOfObjectIdenticalTo:effect];
+            NSUInteger contentIndex = [host.subviews indexOfObjectIdenticalTo:content];
+            if (effectIndex != NSNotFound && contentIndex != NSNotFound && effectIndex > contentIndex) {
+                [host addSubview:effect positioned:NSWindowBelow relativeTo:content];
+            }
+        }
 
         // App 深色但系统浅色时，侧栏不能透出白底：按应用主题固定窗口外观。
         window.appearance = [NSAppearance appearanceNamed:
@@ -892,4 +927,40 @@ int32_t bjtuApplyWindowMaterial(
     };
     if (pthread_main_np() != 0) work(); else dispatch_sync(dispatch_get_main_queue(), work);
     return result;
+}
+
+/**
+ * 触发 macOS 原生窗口拖动（AppKit `performWindowDragWithEvent:`）。
+ * 必须异步派发到主线程，避免在模态拖拽循环结束前阻塞 AWT EDT 导致死锁。
+ */
+__attribute__((visibility("default")))
+int32_t bjtuStartWindowDrag(uint64_t windowHandle) {
+    if (windowHandle == 0) return 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = BJTUWindowForHandle(windowHandle);
+        if (window == nil) return;
+        // 左键已松开时不启动拖动，防止松手后窗口黏住光标。
+        if ((NSEvent.pressedMouseButtons & 1) == 0) return;
+        NSEvent *event = NSApp.currentEvent;
+        if (
+            event == nil ||
+            (event.type != NSEventTypeLeftMouseDown && event.type != NSEventTypeLeftMouseDragged)
+        ) {
+            NSPoint screenPoint = NSEvent.mouseLocation;
+            NSPoint windowPoint = [window convertPointFromScreen:screenPoint];
+            event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                       location:windowPoint
+                                  modifierFlags:NSEvent.modifierFlags
+                                      timestamp:NSProcessInfo.processInfo.systemUptime
+                                   windowNumber:window.windowNumber
+                                        context:nil
+                                    eventNumber:0
+                                     clickCount:1
+                                       pressure:1.0f];
+        }
+        if (event != nil) {
+            [window performWindowDragWithEvent:event];
+        }
+    });
+    return 1;
 }

@@ -67,7 +67,10 @@ internal fun AggregatedAssignmentWorkspace(
         if (filters.active) " · 已筛选" else ""
     val top = LocalTopBarClearance.current
     val bottom = LocalBottomBarClearance.current
-    val selected = selectedKey?.let { key -> assignments.firstOrNull { it.key == key } }
+    // 仅宽屏左右分栏存在并排详情面板，卡片才展示选中态与临时置顶；
+    // 移动端/窄屏返回列表后没有并排详情，不应残留选中高亮和左侧指示条。
+    val activeSelectionKey = selectedKey.takeIf { expanded }
+    val selected = activeSelectionKey?.let { key -> assignments.firstOrNull { it.key == key } }
     val displayed = if (searchActive) results else visible
     // 选中项被当前筛选/搜索藏住时临时钉在列表顶部并说明原因；不清空用户的筛选。
     val pinnedSelection = selected?.takeIf { item ->
@@ -132,13 +135,13 @@ internal fun AggregatedAssignmentWorkspace(
             items(displayed.filterNot { it.key == pinnedSelection?.key }, key = { it.key }) { item ->
                 Box(Modifier.animateItem()) {
                     CompositionLocalProvider(LocalAssignmentSwipeToIgnore provides !searchActive) {
-                        AggregatedAssignmentCard(item, now, item.key == selectedKey) { open(item) }
+                        AggregatedAssignmentCard(item, now, item.key == activeSelectionKey) { open(item) }
                     }
                 }
             }
             if (!searchActive) ignoredAssignmentsSection(ignored, ignoredExpanded, { ignoredExpanded = !ignoredExpanded },
                 key = { it.key }) { item ->
-                AggregatedAssignmentCard(item, now, item.key == selectedKey) { open(item) }
+                AggregatedAssignmentCard(item, now, item.key == activeSelectionKey) { open(item) }
             }
         }
         }
@@ -310,6 +313,7 @@ internal fun AssignmentMarkdownActions(item: AggregatedAssignment, gateway: File
                 "作业详情",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp),
             )
             TextButton(onClick = { clipboard.setText(AnnotatedString(markdown)); feedback = "已复制为 Markdown" }) { Text("复制为 Markdown") }

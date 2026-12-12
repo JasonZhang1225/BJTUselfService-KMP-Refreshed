@@ -162,6 +162,9 @@ fun main(args: Array<String>) {
                 LaunchedEffect(window) {
                     val nativeChrome = DesktopWindowAppearance.prepare(window)
                     if (nativeChrome) {
+                        desktopChrome.startNativeWindowDrag = {
+                            DesktopWindowAppearance.startMacWindowDrag(window)
+                        }
                         desktopChrome.dragWindowBy = { dx, dy ->
                             window.setLocation(
                                 window.x + dx.roundToInt(),

@@ -123,6 +123,9 @@ fun App(
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = if (LocalWindowMaterialActive.current) Color.Transparent else MaterialTheme.colorScheme.pageCanvas,
+                // Color.Transparent 无法匹配 contentColorFor，必须显式保留主题正文色，
+                // 否则深色模式开窗口材质时未指定 color 的 Text 会退回黑色。
+                contentColor = MaterialTheme.colorScheme.onBackground,
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().then(
                     if (currentPlatform().family == PlatformFamily.IOS) {
@@ -200,6 +203,9 @@ fun AuthenticatedDestinationApp(
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = if (LocalWindowMaterialActive.current) Color.Transparent else MaterialTheme.colorScheme.pageCanvas,
+                // Color.Transparent 无法匹配 contentColorFor，必须显式保留主题正文色，
+                // 否则深色模式开窗口材质时未指定 color 的 Text 会退回黑色。
+                contentColor = MaterialTheme.colorScheme.onBackground,
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().then(
                     if (currentPlatform().family == PlatformFamily.IOS &&

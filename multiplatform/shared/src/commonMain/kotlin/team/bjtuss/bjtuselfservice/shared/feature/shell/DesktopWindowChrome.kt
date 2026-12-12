@@ -59,6 +59,14 @@ class DesktopWindowChromeState {
     var toggleMaximize: (() -> Unit)? by mutableStateOf(null)
 
     /**
+     * 优先使用的原生窗口拖动入口（macOS：`NSWindow.performWindowDragWithEvent:`）。
+     *
+     * 返回 true 表示系统已接管本次拖动，Compose 不再调用 [dragWindowBy] 手动改窗口位置；
+     * 返回 false 或为 null 时自动回退到 [dragWindowBy]。
+     */
+    var startNativeWindowDrag: (() -> Boolean)? by mutableStateOf(null)
+
+    /**
      * 拖拽时的屏幕指针位置（可选，优先于 AWT 事件坐标）。
      *
      * macOS 的 Skiko 把鼠标拖拽转成 Compose `Move` 时，`nativeEvent` 可能为空，
@@ -84,9 +92,10 @@ internal fun Modifier.desktopTitleBarDrag(
     ignoreStartWidth: Dp = 0.dp,
     primaryButtonOnly: Boolean = false,
 ): Modifier {
-    if (chrome.dragWindowBy == null || chrome.fullscreen) return this
+    if ((chrome.dragWindowBy == null && chrome.startNativeWindowDrag == null) || chrome.fullscreen) return this
     val dpi = LocalDensity.current.density
     val ignoreStartPx = with(LocalDensity.current) { ignoreStartWidth.toPx() }
+    val nativeDragThresholdPx = 3f * dpi
     return pointerInput(chrome, dpi, ignoreStartPx, primaryButtonOnly) {
         var lastDownAt: TimeSource.Monotonic.ValueTimeMark? = null
         var lastDown = Offset.Zero
@@ -119,6 +128,17 @@ internal fun Modifier.desktopTitleBarDrag(
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) {
+                    change.consume()
+                    break
+                }
+                val startNativeDrag = chrome.startNativeWindowDrag
+                if (
+                    startNativeDrag != null &&
+                    (change.position - down.position).getDistance() >= nativeDragThresholdPx &&
+                    startNativeDrag.invoke()
+                ) {
+                    // 拖动已移交系统 WindowServer，清掉双击窗口避免松手后单击误缩放。
+                    lastDownAt = null
                     change.consume()
                     break
                 }

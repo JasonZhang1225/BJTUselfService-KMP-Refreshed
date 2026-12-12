@@ -123,6 +123,12 @@ internal interface MacWindowMaterialBridge : Library {
         backgroundArgb: Int,
     ): Int
 
+    /**
+     * 触发 AppKit 原生窗口拖动（`NSWindow.performWindowDragWithEvent:`）。
+     * @return 1 表示已成功派发到主线程。
+     */
+    fun bjtuStartWindowDrag(windowHandle: Long): Int
+
     companion object {
         fun loadOrNull(): MacWindowMaterialBridge? = runCatching {
             val library = locateInputSourceHelper() ?: return null

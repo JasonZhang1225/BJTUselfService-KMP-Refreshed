@@ -170,6 +170,17 @@ object DesktopWindowAppearance {
             current or Frame.MAXIMIZED_BOTH
         }
 
+    /**
+     * macOS 原生窗口拖动：委托给 AppKit `NSWindow.performWindowDragWithEvent:`，
+     * 避免 AWT `window.setLocation` 增量更新与原生标题栏拖动打架导致窗口跳动。
+     */
+    fun startMacWindowDrag(window: Window): Boolean {
+        if (!isMac()) return false
+        val handle = windowHandleOf(window) ?: return false
+        val bridge = macMaterialBridge ?: return false
+        return runCatching { bridge.bjtuStartWindowDrag(handle) == 1 }.getOrDefault(false)
+    }
+
     private fun windowHandleOf(window: Window): Long? {
         val handle = (window as? androidx.compose.ui.awt.ComposeWindow)?.windowHandle ?: return null
         return handle.takeIf { it != 0L }
@@ -351,10 +362,10 @@ object DesktopWindowAppearance {
         val root = window as? javax.swing.RootPaneContainer
         val content = root?.contentPane
         if (transparentSurfaces) {
-            // 仅 macOS 会走到这里。AWT 不允许装饰窗口使用 alpha<255 的窗口背景
-            // （会切到 JDK 的透明窗口路径，丢掉原生装饰/贴边分屏），所以窗口级背景保持不透明，
-            // 只让 Swing 不绘制、由 Skia 透明清屏把侧栏像素交还给 NSVisualEffectView。
-            window.background = awt
+            // 仅 macOS 会走到这里。`bjtuApplyWindowMaterial` 已将 NSWindow 设为
+            // opaque=NO + clearColor，这里不能再写 `window.background = awt`（否则
+            // AWT 的 CPlatformWindow.setBackground 会把 NSWindow 背景色覆盖回实色）；
+            // 只让 Swing 容器不绘制、由 Skia 透明清屏把侧栏像素交还给 NSVisualEffectView。
             root?.rootPane?.let {
                 it.isOpaque = false
                 it.background = TRANSPARENT

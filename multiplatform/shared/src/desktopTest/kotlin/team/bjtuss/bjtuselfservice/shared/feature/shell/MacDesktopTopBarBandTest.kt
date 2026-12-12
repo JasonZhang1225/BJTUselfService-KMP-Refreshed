@@ -167,4 +167,99 @@ class MacDesktopTopBarBandTest {
             scene.close()
         }
     }
+
+    @Test
+    fun draggingEmptyTitleBarUsesNativeWindowDragWithoutFallbackOrDoubleClick() = SwingUtilities.invokeAndWait {
+        val probe = Probe()
+        var nativeDrags = 0
+        var fallbackDrags = 0
+        var pointer = Offset(420f, 30f)
+        probe.chrome.startNativeWindowDrag = {
+            nativeDrags++
+            true
+        }
+        probe.chrome.dragWindowBy = { _, _ -> fallbackDrags++ }
+        probe.chrome.pointerScreenPositionFallback = { pointer }
+        val scene = scene(probe)
+        try {
+            repeat(4) { scene.renderFrame(1_000_000_000L + it * 16_000_000L) }
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Press,
+                position = pointer,
+                buttons = PointerButtons(isPrimaryPressed = true),
+                button = PointerButton.Primary,
+            )
+            pointer = Offset(432f, 34f)
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Move,
+                position = pointer,
+                buttons = PointerButtons(isPrimaryPressed = true),
+            )
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Release,
+                position = pointer,
+                buttons = PointerButtons(),
+                button = PointerButton.Primary,
+            )
+            scene.renderFrame(2_000_000_000L)
+
+            assertEquals(1, nativeDrags, "拖动超过阈值时应交由原生窗口拖动接管")
+            assertEquals(0, fallbackDrags, "原生拖动接管后不应再叠加 setLocation 回退拖动")
+
+            // 拖动松手后紧接着单击，绝不能被误判为双击缩放。
+            scene.tap(Offset(420f, 30f))
+            scene.renderFrame(2_100_000_000L)
+            assertEquals(0, probe.toggles, "拖动后紧接着单击不应误触发窗口缩放")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun draggingEmptyTitleBarFallsBackToDragWindowByWhenNativeDragDeclines() = SwingUtilities.invokeAndWait {
+        val probe = Probe()
+        var nativeDrags = 0
+        val deltas = mutableListOf<Offset>()
+        var pointer = Offset(420f, 30f)
+        probe.chrome.startNativeWindowDrag = {
+            nativeDrags++
+            false
+        }
+        probe.chrome.dragWindowBy = { dx, dy -> deltas += Offset(dx, dy) }
+        probe.chrome.pointerScreenPositionFallback = { pointer }
+        val scene = scene(probe)
+        try {
+            repeat(4) { scene.renderFrame(1_000_000_000L + it * 16_000_000L) }
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Press,
+                position = pointer,
+                buttons = PointerButtons(isPrimaryPressed = true),
+                button = PointerButton.Primary,
+            )
+            pointer = Offset(430f, 35f)
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Move,
+                position = pointer,
+                buttons = PointerButtons(isPrimaryPressed = true),
+            )
+            pointer = Offset(445f, 40f)
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Move,
+                position = pointer,
+                buttons = PointerButtons(isPrimaryPressed = true),
+            )
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Release,
+                position = pointer,
+                buttons = PointerButtons(),
+                button = PointerButton.Primary,
+            )
+            scene.renderFrame(2_000_000_000L)
+
+            assertTrue(nativeDrags >= 1, "应先尝试原生窗口拖动")
+            assertEquals(listOf(Offset(15f, 5f)), deltas, "原生拖动不可用时应回退到 dragWindowBy")
+        } finally {
+            scene.close()
+        }
+    }
 }
