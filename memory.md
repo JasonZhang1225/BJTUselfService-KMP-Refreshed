@@ -41,6 +41,8 @@
 
 - **12 月 12 日整合**。窗口材质 `2df362f6` 在 Windows 只能确认写入 DWM，AWT 装饰窗口客户区仍为实色。手动作业 `22e8e61d` 改为非 iOS 模态选择、桌面默认数字输入和 iOS 中文左对齐。小花 Worker `34059b9f` 和客户端 `f24742b2` 统一使用 `/api/v1/quotes/latest`，契约版本 1。共享池只读，后台生成与用户自选 AI 分离。
 
+- **手动作业时间弹窗按钮折行与「设为 24:00」重复修复（分支 `t3/fix-time-picker-popup-buttons`，未合入）**：非 iOS 时间弹窗删掉弹窗内的「设为 24:00」，只保留表单外快捷入口；`表盘` / `数字输入` 切换移到标题行右侧（左标题、右切换），去掉中间空行；`TimePickerDialog` 加 `widthIn(min = 280.dp)`，弹窗内所有按钮文字 `maxLines = 1, softWrap = false`，日期弹窗同样处理。验证：`*ManualAssignmentUiTest*` 7/7 通过（新增断言：弹窗内只剩一个「设为 24:00」、取消位于其下方、切换按钮与标题同排、取消/确定高度一致）、`:androidApp:assembleDebug`（x86_64）通过，桌面 Compose 渲染图确认数字输入与表盘两种模式均为单行右对齐。未验证：Android 实机/模拟器目视（本机模拟器 qemu 反复 `c0000005` 崩溃，用户要求跳过）、iOS（本次不涉及）。
+
 - **macOS 宽屏主区空白修复（已纳入 `feat/2.0.4-dev`）**。安装版和本地旧版包均复现四个一级页白屏，辅助功能仍能读到页面标题，启动及切页日志无渲染异常。`57fd0fc2` 的 `ShellLayout.kt` 中，侧栏拖动热区参与父容器宽度测量，`fillMaxWidth()` 吞掉窗口整行，右侧 `NavDisplay` 宽度为 0。改用 `matchParentSize()` 并把手势限定在侧栏顶部，保留 6.dp + 52.dp 的主区顶栏。新增宽屏壳层回归，旧代码标题边界为 `0 × 0`，修复后定向 19 项全通过。重签副本停在 Keychain 读取，使用同一原生窗口和内存测试数据完成 Mac 验收：首页、作业、课表、应用均绘制，侧栏收起和窄窗切换正常。主区和侧栏顶部空白均可双击放大/还原，作业搜索按钮双击不触发缩放。`:shared:desktopTest` 共 2,004 项，1 跳过、1 项既有 `IndependentAssignmentScrollToTopTest` 失败。macOS `createDistributable`、Windows Kotlin 编译、Android Debug（调试签名）和 iOS 两个 arm64 目标编译通过。日志见 `.artifacts/macos-main-pane/`。
 
 - **Sites / App 全链路审计修复（已合入 `feat/2.0.4-dev`，私人 Site 已应用）**。Sites 修复 0007 分段与版本门控、Dashboard 编辑 CAS 与双击、空作业区和折叠保留、MCP 查询与校验、来源合并、用户态写入授权及覆盖裁剪。App 修复 upId 匹配、同步串行与防抖、迟到回执、用户态协议降级、本地回放进度持久化及专用授权。Site 在新版 App 首次配对时固定账号摘要，原有设备继续使用现有令牌。私人 Site 已于 2026-12-10 升级到该分支，仍待随开发分支合入 `main`；线上插件版本未动。

@@ -165,9 +165,19 @@ class ManualAssignmentUiTest {
             scene.await { scene.clickLabel("时间 21:18") }
             scene.await { "确定" in scene.labels() }
             assertTrue("取消" in scene.labels())
-            assertTrue("设为 24:00" in scene.labels())
-            // 桌面默认数字输入，并可在弹窗内切到圆形表盘。
+            // 「设为 24:00」只留在弹窗外的表单里，弹窗底部不再重复。
+            assertEquals(1, scene.labels().count { it == "设为 24:00" })
+            assertTrue(scene.labelBounds("取消").top > scene.labelBounds("设为 24:00").top)
+            // 桌面默认数字输入，并可在弹窗内切到圆形表盘；切换按钮与标题同一行。
             assertTrue("表盘" in scene.labels())
+            val titleBounds = scene.labelBounds("截止时间")
+            val toggleBounds = scene.labelBounds("表盘")
+            assertTrue(
+                titleBounds.bottom > toggleBounds.top && toggleBounds.bottom > titleBounds.top,
+                "切换按钮未与标题同排：title=$titleBounds toggle=$toggleBounds",
+            )
+            // 两个底部按钮都是单行，且高度一致（文字折行会让其中一个变高）。
+            assertEquals(scene.labelBounds("取消").height, scene.labelBounds("确定").height, 1f)
             assertTrue(scene.labelBounds("确定").bottom <= 520f)
 
             scene.await { scene.clickLabel("表盘") }
@@ -180,8 +190,10 @@ class ManualAssignmentUiTest {
             assertEquals(initial, form)
 
             scene.await { scene.clickLabel("时间 21:18") }
-            // 表单里的快捷按钮与弹窗内的按钮同名，选位置上更低的那一个（弹窗底部）。
-            scene.await { scene.clickLowestLabel("设为 24:00") }
+            assertEquals(1, scene.labels().count { it == "设为 24:00" })
+            scene.await { scene.clickLabel("取消") }
+            scene.await { "确定" !in scene.labels() }
+            scene.await { scene.clickLabel("设为 24:00") }
             scene.await { form.time == "24:00" }
             scene.await { "确定" !in scene.labels() }
             scene.await { "时间 24:00" in scene.labels() }
@@ -257,14 +269,6 @@ class ManualAssignmentUiTest {
 
     private fun ImageComposeScene.clickLabel(label: String): Boolean {
         val node = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
-        return generateSequence(node) { it.parent }
-            .firstNotNullOfOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action }?.invoke() == true
-    }
-
-    private fun ImageComposeScene.clickLowestLabel(label: String): Boolean {
-        val node = nodes()
-            .filter { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
-            .maxByOrNull { it.boundsInRoot.top }
         return generateSequence(node) { it.parent }
             .firstNotNullOfOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action }?.invoke() == true
     }

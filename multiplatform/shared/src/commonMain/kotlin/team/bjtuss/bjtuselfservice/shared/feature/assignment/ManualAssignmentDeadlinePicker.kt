@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePicker
@@ -96,10 +98,6 @@ internal fun ManualAssignmentDeadlinePicker(
             dialAvailable = dialAvailable,
             dialViewportHeight = dialViewportHeight,
             onDismiss = { showTimeDialog = false },
-            onSetEndOfDay = {
-                onChange(form.date, "24:00")
-                showTimeDialog = false
-            },
             onConfirm = { time ->
                 onChange(form.date, time)
                 showTimeDialog = false
@@ -147,9 +145,11 @@ private fun ManualDeadlineDateDialog(
                         onConfirm(LocalDate.fromEpochDays(millis.floorDiv(MILLIS_PER_DAY).toInt()).toString())
                     }
                 },
-            ) { Text("确定") }
+            ) { Text("确定", maxLines = 1, softWrap = false) }
         },
-        dismissButton = { TextButton(enabled = enabled, onClick = onDismiss) { Text("取消") } },
+        dismissButton = {
+            TextButton(enabled = enabled, onClick = onDismiss) { Text("取消", maxLines = 1, softWrap = false) }
+        },
     ) {
         DatePicker(
             state = state,
@@ -160,7 +160,7 @@ private fun ManualDeadlineDateDialog(
 
 /**
  * 独立模态时间选择。桌面默认数字输入，Android 默认表盘；弹窗内可随时切换。
- * 底部固定“取消 / 设为 24:00 / 确定”，不再把控件展开在表单里。
+ * 标题行右侧是切换按钮，底部固定“取消 / 确定”；“设为 24:00”只留在弹窗外的表单里。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -170,7 +170,6 @@ private fun ManualDeadlineTimeDialog(
     dialAvailable: Boolean,
     dialViewportHeight: Dp,
     onDismiss: () -> Unit,
-    onSetEndOfDay: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
     var displayMode by remember {
@@ -184,34 +183,40 @@ private fun ManualDeadlineTimeDialog(
     TimePickerDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                "截止时间",
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(bottom = 20.dp),
-            )
+            // 标题与模式切换同排：左标题、右切换，避免中间多出一行空白。
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "截止时间",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                TextButton(
+                    enabled = enabled,
+                    onClick = {
+                        displayMode = if (displayMode == TimePickerDisplayMode.Picker) TimePickerDisplayMode.Input
+                        else TimePickerDisplayMode.Picker
+                    },
+                ) {
+                    Text(
+                        if (displayMode == TimePickerDisplayMode.Picker) "数字输入" else "表盘",
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
         },
+        modifier = Modifier.widthIn(min = 280.dp),
         confirmButton = {
             TextButton(enabled = enabled && state.isInputValid, onClick = {
                 onConfirm(clockText(state.hour, state.minute))
-            }) { Text("确定") }
+            }) { Text("确定", maxLines = 1, softWrap = false) }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(enabled = enabled, onClick = onDismiss) { Text("取消") }
-                TextButton(enabled = enabled, onClick = onSetEndOfDay) { Text("设为 24:00") }
-            }
+            TextButton(enabled = enabled, onClick = onDismiss) { Text("取消", maxLines = 1, softWrap = false) }
         },
     ) {
-        TextButton(
-            enabled = enabled,
-            onClick = {
-                displayMode = if (displayMode == TimePickerDisplayMode.Picker) TimePickerDisplayMode.Input
-                else TimePickerDisplayMode.Picker
-            },
-            modifier = Modifier.align(Alignment.End),
-        ) {
-            Text(if (displayMode == TimePickerDisplayMode.Picker) "数字输入" else "表盘")
-        }
         if (displayMode == TimePickerDisplayMode.Picker) {
             if (dialAvailable) {
                 TimePicker(state = state, layoutType = TimePickerLayoutType.Vertical)
