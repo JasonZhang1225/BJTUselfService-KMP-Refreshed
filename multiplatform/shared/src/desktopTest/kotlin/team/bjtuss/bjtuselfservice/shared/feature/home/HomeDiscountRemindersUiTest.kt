@@ -159,14 +159,36 @@ class HomeDiscountRemindersUiTest {
             }.map { it.text }
             val deadlines = summaryRows(deadlineTitle, buttons[0])
             val discounts = summaryRows(discountTitle, buttons[1])
-            assertEquals(listOf(1, 2, 3), discounts.filter { it.startsWith("CITEL · 折扣示例") }
-                .map { text -> (1..4).single { text.contains("折扣示例$it ·") } })
-            assertEquals(listOf(1, 2, 3), deadlines.filter { it.startsWith("CITEL · 截止示例") }
-                .map { text -> (1..4).single { text.contains("截止示例$it ·") } })
-            assertTrue("另有 1 项" in discounts && "另有 1 项" in deadlines)
+            assertEquals(listOf("折扣示例1", "折扣示例2", "折扣示例3"), discounts.filter { it.startsWith("折扣示例") })
+            assertEquals(listOf("截止示例1", "截止示例2", "截止示例3"), deadlines.filter { it.startsWith("截止示例") })
+            assertTrue("展开其余 1 项" in discounts && "展开其余 1 项" in deadlines)
             assertTrue(discounts.none { it.contains("折扣示例4") || it.contains("截止示例") })
             assertTrue(deadlines.none { it.contains("截止示例4") || it.contains("折扣示例") })
             fixture.capture("independent-overflow-large-dark")
+        } finally { fixture.close() }
+    }
+
+    @Test fun overflowToggleExpandsAndCollapsesWithoutOpeningHomework() = SwingUtilities.invokeAndWait {
+        val tasks = (1..4).map { index ->
+            f.deadlineTask.copy(
+                id = 300 + index,
+                title = "截止示例$index",
+                dueTime = f.seconds + index * 3600,
+            )
+        }
+        val fixture = Fixture(citelAgendaEvents(tasks), 375, 1f, false)
+        try {
+            fixture.pump()
+            assertTrue(fixture.texts().none { it.text == "截止示例4" })
+            fixture.clickText("展开其余 1 项")
+            fixture.pump(20)
+            assertTrue(fixture.texts().any { it.text == "截止示例4" })
+            assertTrue(fixture.texts().any { it.text == "收起" })
+            fixture.capture("expanded-375-light")
+            fixture.clickText("收起")
+            fixture.pump(20)
+            assertTrue(fixture.texts().none { it.text == "截止示例4" })
+            assertEquals(0, fixture.opened, "展开/收起不得误触查看作业")
         } finally { fixture.close() }
     }
 
@@ -212,7 +234,12 @@ class HomeDiscountRemindersUiTest {
                 }
             }
         }
-        fun pump() { repeat(5) { scene.render(System.nanoTime()).close(); Thread.sleep(10) } }
+        fun pump(repeat: Int = 5) { repeat(repeat) { scene.render(System.nanoTime()).close(); Thread.sleep(10) } }
+        fun clickText(label: String) {
+            val target = texts().first { it.text == label }.node.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, target)
+            scene.sendPointerEvent(PointerEventType.Release, target)
+        }
         private fun nodes(): List<SemanticsNode> {
             fun collect(node: SemanticsNode): List<SemanticsNode> =
                 listOf(node) + node.children.flatMap(::collect)
@@ -240,6 +267,7 @@ class HomeDiscountRemindersUiTest {
             assertEquals(if (discount) 1 else 0, discounts.size)
             assertEquals(if (deadline) 1 else 0, deadlines.size)
             assertEquals(listOf(discount, deadline).count { it }, buttons().size)
+            assertTrue(texts.none { it.text.startsWith("展开其余") }, "不超过 3 项不显示展开按钮")
             if (discount && deadline) assertTrue(
                 deadlines.single().node.boundsInRoot.bottom < discounts.single().node.boundsInRoot.top,
                 "无课时截止锚点必须显示在折扣上方，宽窗口也不能并排",

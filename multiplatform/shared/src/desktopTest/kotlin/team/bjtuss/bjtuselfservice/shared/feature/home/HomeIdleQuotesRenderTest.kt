@@ -350,7 +350,7 @@ class HomeIdleQuotesRenderTest {
                                     color = colors.onPrimaryContainer,
                                 )
                                 Text(
-                                    "最近截止 · 20:00",
+                                    "最近截止 · 12月09日 20:00 · 周三",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.onPrimaryContainer,
                                 )

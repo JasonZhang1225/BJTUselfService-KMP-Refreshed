@@ -41,6 +41,18 @@ fun formatSchoolDateTime(raw: String): String =
 /** Unix 秒（CITEL、物理在线时间戳），按手机时区显示。 */
 fun formatDeadlineEpoch(epochSeconds: Long): String = formatDeadline(epochToLocal(epochSeconds))
 
+/**
+ * 首页 48 小时卡统一截止文案：`12月12日 24:00 · 周六`，跨年时补年份。
+ * 始终按北京时间显示；00:00 保留为前一天 24:00。
+ */
+fun formatHomeDeadline(epochSeconds: Long, currentYear: Int): String {
+    val shown = deadlineDisplay(Instant.fromEpochSeconds(epochSeconds).toLocalDateTime(SchoolTimeZone))
+    val date = shown.date
+    val monthDay = "${(date.month.ordinal + 1).pad()}月${date.day.pad()}日"
+    val dateText = if (date.year == currentYear) monthDay else "${date.year}年$monthDay"
+    return "$dateText ${shown.clock} · ${date.dayOfWeek.chineseLabel()}"
+}
+
 // 物理在线（Moodle）原文在日期和时刻之间可能夹着星期（`2026年10月20日 Tuesday 00:00`），与解析器口径一致。
 private val chineseDatePattern = Regex("""(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s+[^\d\s]+)?\s+(\d{1,2}):(\d{2})""")
 

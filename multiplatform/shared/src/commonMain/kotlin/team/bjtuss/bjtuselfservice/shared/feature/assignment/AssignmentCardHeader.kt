@@ -44,7 +44,7 @@ private fun StatusChip(label: String, tone: SemanticTone) {
 }
 
 @Composable
-internal fun AssignmentSourceBadge(source: AssignmentSource) {
+internal fun AssignmentSourceBadge(source: AssignmentSource, compact: Boolean = false) {
     val semantics = monetSemanticColors()
     val tone = when (source) {
         AssignmentSource.MANUAL -> SemanticTone(
@@ -58,7 +58,12 @@ internal fun AssignmentSourceBadge(source: AssignmentSource) {
         AssignmentSource.CITEL -> semantics.citel
     }
     Surface(shape = RoundedCornerShape(999.dp), color = tone.container, contentColor = tone.onContainer) {
-        Text(source.displayLabel, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(
+            source.displayLabel,
+            Modifier.padding(horizontal = if (compact) 7.dp else 8.dp, vertical = if (compact) 2.dp else 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }

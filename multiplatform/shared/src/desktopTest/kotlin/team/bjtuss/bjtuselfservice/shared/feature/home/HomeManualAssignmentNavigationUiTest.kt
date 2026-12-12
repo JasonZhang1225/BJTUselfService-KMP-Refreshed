@@ -80,7 +80,7 @@ class HomeManualAssignmentNavigationUiTest {
             pump(scene)
             val row = scene.nodes().first { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty()
-                    .any { it.text == "手动添加 · 大学英语 · 准备课堂展示" }
+                    .any { it.text == "准备课堂展示" }
             }
             val center = row.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, Offset(center.x, center.y))

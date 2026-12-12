@@ -3,8 +3,10 @@ package team.bjtuss.bjtuselfservice.shared.domain.time
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.toInstant
 import team.bjtuss.bjtuselfservice.shared.domain.home.homeworkDueDate
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 
@@ -30,6 +32,18 @@ class DeadlineTextTest {
         val midnight = LocalDate(2026, 10, 20).atStartOfDayIn(TimeZone.of("Asia/Shanghai")).epochSeconds
         assertEquals("2026-10-19 24:00", formatDeadlineEpoch(midnight))
         assertEquals("2026-10-20 00:01", formatDeadlineEpoch(midnight + 60))
+    }
+
+    @Test
+    fun homeDeadlineUsesCompactDateAndAddsYearOnlyAcrossYears() {
+        val midnight = LocalDate(2026, 12, 13).atStartOfDayIn(TimeZone.of("Asia/Shanghai")).epochSeconds
+        val evening = LocalDateTime(2026, 12, 12, 20, 0).toInstant(SchoolTimeZone).epochSeconds
+        val nextYear = LocalDateTime(2027, 1, 2, 10, 0).toInstant(SchoolTimeZone).epochSeconds
+
+        assertEquals("12月12日 24:00 · 周六", formatHomeDeadline(midnight, 2026))
+        assertEquals("12月12日 20:00 · 周六", formatHomeDeadline(evening, 2026))
+        assertEquals("2026年12月12日 20:00 · 周六", formatHomeDeadline(evening, 2027))
+        assertEquals("2027年01月02日 10:00 · 周六", formatHomeDeadline(nextYear, 2026))
     }
 
     @Test

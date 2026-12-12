@@ -26,8 +26,10 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.heroCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberSemanticTone
+import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 import team.bjtuss.bjtuselfservice.shared.domain.time.chineseLabel
 import team.bjtuss.bjtuselfservice.shared.domain.time.deadlineDisplay
+import team.bjtuss.bjtuselfservice.shared.domain.time.formatHomeDeadline
 import team.bjtuss.bjtuselfservice.shared.domain.time.formatSchoolDeadline
 import team.bjtuss.bjtuselfservice.shared.feature.shell.bottomSystemBars
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,6 +41,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetScrollContentPaddin
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -110,8 +114,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.datetime.DateTimeUnit
@@ -146,6 +152,9 @@ import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgenda
 import team.bjtuss.bjtuselfservice.shared.domain.home.agendaWeekMarks
 import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSemanticColors
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignment
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSource
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSourceBadge
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgendaDay
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
@@ -166,6 +175,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.HOME_MAX_TEACHING_WEEK
 import team.bjtuss.bjtuselfservice.shared.domain.home.resolveHomeAgendaWeekStart
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
 
 @Composable
 fun HomeWorkspace(
@@ -282,11 +292,23 @@ fun HomeWorkspace(
             manualAssignments = activeManual)
     }
     val reminders = rememberHomeAssignmentReminders(reminderAgenda, reminderAssignments)
-    val dueSoonItems = remember(reminders, timeZone) {
-        dueSoonSummaryItems(reminders.dueSoonHomework, reminders.dueSoonEvents, timeZone, reminders.dueSoonManual)
+    val homeYear = nowInstant.toLocalDateTime(SchoolTimeZone).year
+    val dueSoonItems = remember(reminders, homeYear, reminderAssignments) {
+        dueSoonSummaryItems(
+            homework = reminders.dueSoonHomework,
+            events = reminders.dueSoonEvents,
+            currentYear = homeYear,
+            manual = reminders.dueSoonManual,
+            assignments = reminderAssignments,
+        )
     }
-    val discountSoonItems = remember(reminders, timeZone) {
-        dueSoonSummaryItems(emptyList(), reminders.dueSoonDiscountEvents, timeZone)
+    val discountSoonItems = remember(reminders, homeYear, reminderAssignments) {
+        dueSoonSummaryItems(
+            homework = emptyList(),
+            events = reminders.dueSoonDiscountEvents,
+            currentYear = homeYear,
+            assignments = reminderAssignments,
+        )
     }
     val hasMeaningfulChanges = remember(changes) { meaningfulHomeChanges(changes).isNotEmpty() }
     val status = state.status
@@ -695,8 +717,17 @@ private fun HomeDueSoonSection(
 ) {
     val colors = MaterialTheme.colorScheme
     val role = if (reminderLabel == "截止") SemanticRole.DEADLINE else SemanticRole.STARTING
-    val preview = items.take(3)
-    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(items.size) {
+        if (items.size <= 3) expanded = false
+    }
+    val preview = if (expanded) items else items.take(3)
+    val motion = rememberContentMotion()
+    val expansionSpec = if (motion.reduced) snap<IntSize>() else motion.scheme.defaultSpatialSpec<IntSize>()
+    Column(
+        Modifier.animateContentSize(animationSpec = expansionSpec),
+        verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
+    ) {
         val headerColor = if (hero) colors.heroCard else colors.contentCard
         GroupedCardRow(GroupedCardPosition.FIRST, color = headerColor) {
             val deck = idleDeck
@@ -723,8 +754,11 @@ private fun HomeDueSoonSection(
                             Text("48 小时内有 ${items.size} 项待完成作业$reminderLabel",
                                 style = MaterialTheme.typography.titleMedium, color = tone.text)
                         }
-                        Text("最近$reminderLabel · ${items.first().time}", style = MaterialTheme.typography.bodyMedium,
-                            color = if (hero) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                        Text(
+                            "最近$reminderLabel · ${items.first().dueText}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (hero) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        )
                     }
                     if (quote != null && scene != null) {
                         HomeDeadlineFlowerButton(
@@ -766,22 +800,95 @@ private fun HomeDueSoonSection(
                     is DueSoonTarget.ManualItem -> onOpenManual(target.manual)
                 }
             }) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(item.text, style = MaterialTheme.typography.bodyMedium)
-                    Text(item.time, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            item.courseName,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        AssignmentSourceBadge(item.source, compact = true)
+                    }
+                    Text(
+                        item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        item.dueText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
         }
-        GroupedCardRow(GroupedCardPosition.LAST, onClick = onOpenHomework) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("查看作业", style = MaterialTheme.typography.labelLargeEmphasized, color = colors.primary)
-                if (items.size > 3) Text("另有 ${items.size - 3} 项", style = MaterialTheme.typography.bodySmall)
+        GroupedCardRow(GroupedCardPosition.LAST) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HomeDueSoonFooterAction(onClick = onOpenHomework, modifier = Modifier.weight(1f)) {
+                    Text("查看作业", style = MaterialTheme.typography.labelLargeEmphasized, color = colors.primary)
+                }
+                if (items.size > 3) {
+                    HomeDueSoonFooterAction(
+                        onClick = { expanded = !expanded },
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                if (expanded) "收起" else "展开其余 ${items.size - 3} 项",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            HomeDueSoonChevron(expanded, colors.primary)
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeDueSoonFooterAction(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.CenterStart,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier
+            .expressiveClick(ExpressiveCorners.capsule, onClick, pressSize = ExpressivePressSize.ROW)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = contentAlignment,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun HomeDueSoonChevron(expanded: Boolean, tint: Color) {
+    Canvas(Modifier.size(16.dp)) {
+        val edgeY = size.height * if (expanded) .62f else .38f
+        val centerY = size.height * if (expanded) .38f else .62f
+        val stroke = 1.6.dp.toPx()
+        drawLine(tint, Offset(size.width * .25f, edgeY), Offset(size.width / 2f, centerY), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(size.width / 2f, centerY), Offset(size.width * .75f, edgeY), stroke, StrokeCap.Round)
     }
 }
 
@@ -1625,52 +1732,94 @@ private fun HomeWeekNavigationButton(
     }
 }
 
-/** 首页临近截止提醒的一行：课程平台作业与物理在线 / CITEL 截止事项按截止时间合并排序。 */
-private data class DueSoonSummaryItem(
+/** 首页临近截止提醒的一行：课程平台、物理在线、CITEL 与手动作业按截止时间合并排序。 */
+internal data class DueSoonSummaryItem(
     val sortKey: Long,
-    val text: String,
-    val time: String,
+    val courseName: String,
+    val title: String,
+    val source: AssignmentSource,
+    val dueText: String,
     /** 点按该行要打开的二级详情；不同来源各自回到自己的详情页。 */
     val target: DueSoonTarget,
 )
 
-private sealed interface DueSoonTarget {
+internal sealed interface DueSoonTarget {
     data class HomeworkItem(val homework: Homework) : DueSoonTarget
     data class EventItem(val event: PhyVlabEvent) : DueSoonTarget
     data class ManualItem(val manual: ManualAssignment) : DueSoonTarget
 }
 
-private fun dueSoonSummaryItems(
+internal fun dueSoonSummaryItems(
     homework: List<Homework>,
     events: List<PhyVlabEvent>,
-    timeZone: TimeZone,
+    currentYear: Int,
     manual: List<ManualAssignment> = emptyList(),
+    assignments: List<AggregatedAssignment> = emptyList(),
 ): List<DueSoonSummaryItem> {
     val manualItems = manual.map { item ->
         DueSoonSummaryItem(
             sortKey = item.dueEpoch,
-            text = listOf("手动添加", item.courseName, item.title).filter(String::isNotBlank).joinToString(" · "),
-            time = team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch),
+            courseName = item.courseName.trim().ifBlank { "其他" },
+            title = item.title,
+            source = AssignmentSource.MANUAL,
+            dueText = formatHomeDeadline(item.dueEpoch, currentYear),
             target = DueSoonTarget.ManualItem(item),
         )
     }
     val homeworkItems = homework.map { item ->
+        val dueEpoch = parseSchoolLocalDateTime(item.endTime)?.schoolEpochSeconds()
         DueSoonSummaryItem(
-            sortKey = parseSchoolLocalDateTime(item.endTime)?.schoolEpochSeconds() ?: Long.MAX_VALUE,
-            text = "${displayScheduleCourseName(item.courseName)} · ${item.title}",
-            time = formatSchoolDeadline(item.endTime),
+            sortKey = dueEpoch ?: Long.MAX_VALUE,
+            courseName = displayScheduleCourseName(item.courseName).trim().ifBlank { "其他" },
+            title = item.title,
+            source = AssignmentSource.COURSE_PLATFORM,
+            dueText = dueEpoch?.let { formatHomeDeadline(it, currentYear) } ?: "未指定",
             target = DueSoonTarget.HomeworkItem(item),
         )
     }
     val eventItems = events.map { event ->
+        val presentation = event.homeDueEventText(assignments)
         DueSoonSummaryItem(
-            event.dayTimestamp,
-            event.title,
-            formatPhyVlabAgendaDate(event, timeZone),
-            DueSoonTarget.EventItem(event),
+            sortKey = event.dayTimestamp,
+            courseName = presentation.courseName.trim().ifBlank { "其他" },
+            title = presentation.title.trim().ifBlank { event.title },
+            source = if (event.id.startsWith("citel-")) AssignmentSource.CITEL else AssignmentSource.PHYVLAB,
+            dueText = formatHomeDeadline(event.dayTimestamp, currentYear),
+            target = DueSoonTarget.EventItem(event),
         )
     }
     return (homeworkItems + eventItems + manualItems).sortedBy(DueSoonSummaryItem::sortKey)
+}
+
+private data class HomeDueEventText(val courseName: String, val title: String)
+
+/** 物理在线活动标题自带课程名；CITEL 事件只带任务名，课程名从聚合作业补回。 */
+private fun PhyVlabEvent.homeDueEventText(assignments: List<AggregatedAssignment>): HomeDueEventText {
+    if (id.startsWith("citel-")) {
+        val taskId = id.substringAfterLast('-').toIntOrNull()
+        val task = assignments.firstNotNullOfOrNull { assignment ->
+            assignment.citel?.takeIf { candidate ->
+                taskId != null && candidate.id == taskId && (eventUrl == null || candidate.url == eventUrl)
+            }
+        }
+        val taskTitle = title.removePrefix("CITEL · ")
+            .substringBefore(" · 截止")
+            .substringBefore(" · 开始折扣")
+            .substringBefore(" · 开始")
+        return HomeDueEventText(task?.courseName.orEmpty(), taskTitle.ifBlank { title })
+    }
+    val activity = eventUrl?.let { url ->
+        assignments.firstNotNullOfOrNull { it.physical?.takeIf { candidate -> candidate.activityUrl == url } }
+    }
+    val activitySplit = if (id.startsWith("activity-")) {
+        title.split(" · ", limit = 2).takeIf { it.size == 2 }
+    } else {
+        null
+    }
+    return HomeDueEventText(
+        courseName = activity?.courseName ?: activitySplit?.get(0).orEmpty(),
+        title = activitySplit?.get(1) ?: title,
+    )
 }
 
 internal fun agendaDayDescription(date: LocalDate, isToday: Boolean, selected: Boolean, marks: AgendaWeekMarks): String =
