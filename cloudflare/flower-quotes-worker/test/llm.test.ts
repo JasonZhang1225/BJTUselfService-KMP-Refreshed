@@ -53,14 +53,216 @@ test("extractJsonObject tolerates fences, prose and trailing commas", () => {
   );
 });
 
-test("DeepSeek Flash requests direct JSON output without thinking", async () => {
+test("DeepSeek enables thinking with max effort by default and omits temperature", async () => {
   const config = readConfig(makeEnv({
     LLM_BASE_URL: "https://api.deepseek.com/v1",
     LLM_MODEL: "deepseek-flash",
+    LLM_MAX_TOKENS: "16384",
+  }));
+  assert.equal(config.llmProvider, "deepseek");
+  assert.equal(config.thinkingEnabled, true);
+  assert.equal(config.reasoningEffort, "max");
+  await callChatCompletion(config, [{ role: "user", content: "JSON" }], async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.thinking, { type: "enabled" });
+    assert.equal(body.reasoning_effort, "max");
+    assert.equal(body.temperature, undefined);
+    assert.equal(body.max_tokens, 16384);
+    return llmResponse(makeBuckets(5));
+  });
+});
+
+test("DeepSeek disabled thinking clamps max_tokens and sends temperature", async () => {
+  const config = readConfig(makeEnv({
+    LLM_BASE_URL: "https://api.deepseek.com/v1",
+    LLM_MODEL: "deepseek-flash",
+    LLM_THINKING_ENABLED: "false",
+    LLM_MAX_TOKENS: "16384",
   }));
   await callChatCompletion(config, [{ role: "user", content: "JSON" }], async (_input, init) => {
     const body = JSON.parse(String(init?.body));
     assert.deepEqual(body.thinking, { type: "disabled" });
+    assert.equal(body.reasoning_effort, undefined);
+    assert.equal(body.temperature, 0.8);
+    assert.equal(body.max_tokens, 8192);
+    return llmResponse(makeBuckets(5));
+  });
+});
+
+test("DeepSeek extracts reasoning_content and echoes it back on repair turn", async () => {
+  const config = readConfig(makeEnv({
+    LLM_BASE_URL: "https://api.deepseek.com/v1",
+    LLM_MODEL: "deepseek-flash",
+    LLM_MAX_TOKENS: "16384",
+    LLM_TIMEOUT_MS: "90000",
+  }));
+  let calls = 0;
+  let secondBody: Record<string, unknown> | null = null;
+  const fetcher: typeof fetch = async (_input, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                reasoning_content: "第一轮先构思歌词意象",
+                content: '{"buckets":{"URGENT_DDL":[]}}',
+              },
+              finish_reason: "stop",
+            },
+          ],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 500,
+            completion_tokens_details: { reasoning_tokens: 420 },
+            total_tokens: 600,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    secondBody = JSON.parse(String(init?.body));
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              reasoning_content: "第二轮修复分桶数量",
+              content: JSON.stringify({ buckets: makeBuckets(5) }),
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: {
+          prompt_tokens: 120,
+          completion_tokens: 300,
+          completion_tokens_details: { reasoning_tokens: 180 },
+          total_tokens: 420,
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+
+  const result = await generateQuoteBuckets(
+    config,
+    getDefaultPromptConfig({
+      provider: "deepseek",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-flash",
+    }),
+    "2026-12-12",
+    5,
+    fetcher,
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.reasoningContent, "第二轮修复分桶数量");
+  assert.equal(result.usage?.reasoningTokens, 600);
+  const messages = (secondBody as { messages: Array<Record<string, unknown>> } | null)?.messages ?? [];
+  const assistantTurn = messages.find((m) => m.role === "assistant");
+  assert.equal(assistantTurn?.reasoning_content, "第一轮先构思歌词意象");
+});
+
+test("Gemini sends reasoning_effort by default without extra_body conflict", async () => {
+  const config = readConfig(makeEnv({
+    LLM_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    LLM_MODEL: "gemini-3-flash",
+    LLM_REASONING_EFFORT: "high",
+  }));
+  assert.equal(config.llmProvider, "gemini");
+  await callChatCompletion(config, [{ role: "user", content: "JSON" }], async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.reasoning_effort, "high");
+    assert.equal(body.extra_body, undefined);
+    assert.equal(body.thinking, undefined);
+    return llmResponse(makeBuckets(5));
+  });
+});
+
+test("Gemini includeThoughts uses extra_body.google.thinking_config without reasoning_effort and preserves thought_signature", async () => {
+  const config25 = readConfig(makeEnv({
+    LLM_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    LLM_MODEL: "gemini-2.5-flash",
+    LLM_REASONING_EFFORT: "medium",
+    LLM_INCLUDE_THOUGHTS: "true",
+    LLM_TIMEOUT_MS: "90000",
+  }));
+  let calls = 0;
+  let firstBody: Record<string, unknown> | null = null;
+  let secondBody: Record<string, unknown> | null = null;
+  const fetcher: typeof fetch = async (_input, init) => {
+    calls += 1;
+    if (calls === 1) {
+      firstBody = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '<thought>先检查每个分桶的要求</thought>\n{"buckets":{"URGENT_DDL":[]}}',
+                extra_content: { google: { thought_signature: "sig-xyz-123" } },
+              },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    secondBody = JSON.parse(String(init?.body));
+    return llmResponse(makeBuckets(5));
+  };
+
+  const result = await generateQuoteBuckets(
+    config25,
+    getDefaultPromptConfig({
+      provider: "gemini",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      model: "gemini-2.5-flash",
+      reasoningEffort: "medium",
+      includeThoughts: true,
+    }),
+    "2026-12-12",
+    5,
+    fetcher,
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.reasoningContent, "先检查每个分桶的要求");
+  assert.equal((firstBody as Record<string, unknown> | null)?.reasoning_effort, undefined);
+  assert.deepEqual((firstBody as Record<string, unknown> | null)?.extra_body, {
+    google: {
+      thinking_config: {
+        include_thoughts: true,
+        thinking_budget: 8192,
+      },
+    },
+  });
+  const messages = (secondBody as { messages: Array<Record<string, unknown>> } | null)?.messages ?? [];
+  const assistantTurn = messages.find((m) => m.role === "assistant");
+  assert.deepEqual(assistantTurn?.extra_content, {
+    google: { thought_signature: "sig-xyz-123" },
+  });
+  assert.equal(assistantTurn?.reasoning_content, undefined);
+
+  // Gemini 3/4 uses thinking_level instead of thinking_budget when includeThoughts is true.
+  const config3 = readConfig(makeEnv({
+    LLM_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    LLM_MODEL: "gemini-4-hydrogen",
+    LLM_REASONING_EFFORT: "xhigh",
+    LLM_INCLUDE_THOUGHTS: "true",
+  }));
+  await callChatCompletion(config3, [{ role: "user", content: "JSON" }], async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.reasoning_effort, undefined);
+    assert.deepEqual(body.extra_body, {
+      google: {
+        thinking_config: {
+          include_thoughts: true,
+          thinking_level: "xhigh",
+        },
+      },
+    });
     return llmResponse(makeBuckets(5));
   });
 });

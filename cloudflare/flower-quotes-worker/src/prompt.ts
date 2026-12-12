@@ -1,14 +1,26 @@
 import {
+  MAX_LLM_MAX_TOKENS,
+  MAX_LLM_TIMEOUT_MS,
   MAX_PROMPT_SYSTEM_CHARS,
   MAX_PROMPT_USER_CHARS,
+  MIN_LLM_MAX_TOKENS,
+  MIN_LLM_TIMEOUT_MS,
+  PROVIDER_PRESETS,
+  defaultReasoningEffortFor,
+  defaultThinkingEnabledFor,
+  inferProviderFromBaseUrl,
 } from "./config.ts";
 import { ValidationError } from "./errors.ts";
-import type {
-  BucketName,
-  ChatMessage,
-  PromptConfig,
+import {
+  BUCKET_NAMES,
+  LLM_PROVIDER_IDS,
+  REASONING_EFFORTS,
+  type BucketName,
+  type ChatMessage,
+  type LlmProviderId,
+  type PromptConfig,
+  type ReasoningEffort,
 } from "./types.ts";
-import { BUCKET_NAMES } from "./types.ts";
 import type { ValidationIssue } from "./quotes.ts";
 
 export const PROMPT_PLACEHOLDERS = [
@@ -49,16 +61,119 @@ const DEFAULT_USER_PROMPT = `今天是 {{date}}。请为北京交通大学学生
 只输出 JSON，不要输出任何解释。`;
 
 export function getDefaultPromptConfig(
-  defaults: { baseUrl?: string; model?: string } = {},
+  defaults: {
+    provider?: LlmProviderId;
+    baseUrl?: string;
+    model?: string;
+    thinkingEnabled?: boolean;
+    reasoningEffort?: ReasoningEffort;
+    includeThoughts?: boolean;
+    maxTokens?: number;
+    timeoutMs?: number;
+  } = {},
 ): PromptConfig {
+  const baseUrl = defaults.baseUrl ?? "";
+  const provider =
+    defaults.provider ??
+    (baseUrl ? inferProviderFromBaseUrl(baseUrl) : "deepseek");
   return {
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     userPrompt: DEFAULT_USER_PROMPT,
-    baseUrl: defaults.baseUrl ?? "",
+    provider,
+    baseUrl,
     model: defaults.model ?? "",
+    thinkingEnabled:
+      defaults.thinkingEnabled ?? defaultThinkingEnabledFor(provider),
+    reasoningEffort:
+      defaults.reasoningEffort ?? defaultReasoningEffortFor(provider),
+    includeThoughts: defaults.includeThoughts ?? false,
+    maxTokens: defaults.maxTokens ?? 0,
+    timeoutMs: defaults.timeoutMs ?? 0,
     campusPhase: "",
     updatedAt: 0,
   };
+}
+
+export function validateProviderId(value: unknown): LlmProviderId {
+  if (typeof value !== "string") {
+    throw new ValidationError("provider 必须是字符串");
+  }
+  const trimmed = value.trim().toLowerCase();
+  if (!(LLM_PROVIDER_IDS as readonly string[]).includes(trimmed)) {
+    throw new ValidationError(
+      `provider 必须是 ${LLM_PROVIDER_IDS.join(" / ")} 之一`,
+    );
+  }
+  return trimmed as LlmProviderId;
+}
+
+export function validateThinkingEnabled(value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw new ValidationError("thinkingEnabled 必须是布尔值");
+  }
+  return value;
+}
+
+export function validateIncludeThoughts(value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw new ValidationError("includeThoughts 必须是布尔值");
+  }
+  return value;
+}
+
+export function validateReasoningEffort(
+  value: unknown,
+  provider?: LlmProviderId,
+): ReasoningEffort {
+  if (typeof value !== "string") {
+    throw new ValidationError("reasoningEffort 必须是字符串");
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!(REASONING_EFFORTS as readonly string[]).includes(normalized)) {
+    throw new ValidationError(
+      `reasoningEffort 不合法：支持 none / minimal / low / medium / high / xhigh / max 或留空`,
+    );
+  }
+  const effort = normalized as ReasoningEffort;
+  if (effort !== "" && (provider === "deepseek" || provider === "gemini")) {
+    const allowed = PROVIDER_PRESETS[provider].supportedEfforts;
+    if (!allowed.includes(effort)) {
+      throw new ValidationError(
+        `${PROVIDER_PRESETS[provider].label} 仅支持思考强度：${allowed.join(" / ")}`,
+      );
+    }
+  }
+  return effort;
+}
+
+export function validateOptionalMaxTokens(value: unknown): number {
+  if (value === "" || value === null || value === 0) return 0;
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < MIN_LLM_MAX_TOKENS ||
+    value > MAX_LLM_MAX_TOKENS
+  ) {
+    throw new ValidationError(
+      `maxTokens 必须是 ${MIN_LLM_MAX_TOKENS}–${MAX_LLM_MAX_TOKENS} 的整数（或 0 表示跟随默认）`,
+    );
+  }
+  return value;
+}
+
+export function validateOptionalTimeoutMs(value: unknown): number {
+  if (value === "" || value === null || value === 0) return 0;
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < MIN_LLM_TIMEOUT_MS ||
+    value > MAX_LLM_TIMEOUT_MS
+  ) {
+    throw new ValidationError(
+      `timeoutMs 必须是 ${MIN_LLM_TIMEOUT_MS}–${MAX_LLM_TIMEOUT_MS} 的整数（或 0 表示跟随默认）`,
+    );
+  }
+  return value;
 }
 
 export function validatePromptText(
@@ -215,15 +330,31 @@ export function formatValidationIssues(issues: ValidationIssue[]): string {
     .join("\n");
 }
 
+export interface RepairAssistantMetadata {
+  reasoningContent?: string;
+  extraContent?: Record<string, unknown>;
+}
+
 export function buildRepairMessages(
   original: ChatMessage[],
   rawOutput: string,
   issues: ValidationIssue[],
   perBucket: number,
+  assistantMeta: RepairAssistantMetadata = {},
 ): ChatMessage[] {
+  const assistantMessage: ChatMessage = {
+    role: "assistant",
+    content: rawOutput.slice(0, 20_000),
+    ...(assistantMeta.reasoningContent
+      ? { reasoning_content: assistantMeta.reasoningContent.slice(0, 30_000) }
+      : {}),
+    ...(assistantMeta.extraContent
+      ? { extra_content: assistantMeta.extraContent }
+      : {}),
+  };
   return [
     ...original,
-    { role: "assistant", content: rawOutput.slice(0, 20_000) },
+    assistantMessage,
     {
       role: "user",
       content: [

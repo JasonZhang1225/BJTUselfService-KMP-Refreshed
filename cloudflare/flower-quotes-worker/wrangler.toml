@@ -15,14 +15,18 @@ id = "de5deca0f7fb41a6a15a67c85475e536"
 crons = ["5 16 * * *"]
 
 [vars]
-# Non-secret configuration. API_KEY and ADMIN_TOKEN are Worker Secrets.
+# Non-secret configuration. API_KEY / DEEPSEEK_API_KEY / GEMINI_API_KEY and
+# ADMIN_TOKEN are Worker Secrets (provider keys can also be saved encrypted via /admin).
 LLM_BASE_URL = "https://api.deepseek.com/v1"
 # Optional comma-separated HTTPS origin allowlist for API_KEY forwarding.
-# Defaults to the origin of LLM_BASE_URL when unset.
-# ALLOWED_LLM_ORIGINS = "https://api.deepseek.com"
+# When unset, defaults to LLM_BASE_URL's origin plus the preset origins
+# (https://api.deepseek.com and https://generativelanguage.googleapis.com).
+# ALLOWED_LLM_ORIGINS = "https://api.deepseek.com,https://generativelanguage.googleapis.com"
 LLM_MODEL = "deepseek-flash"
+LLM_THINKING_ENABLED = "true"
+LLM_REASONING_EFFORT = "max"
 QUOTES_PER_BUCKET = "8"
 LLM_TEMPERATURE = "0.8"
 LLM_JSON_MODE = "true"
-LLM_MAX_TOKENS = "3000"
-LLM_TIMEOUT_MS = "25000"
+LLM_MAX_TOKENS = "16384"
+LLM_TIMEOUT_MS = "90000"

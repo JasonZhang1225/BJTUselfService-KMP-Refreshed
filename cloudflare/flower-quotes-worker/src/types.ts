@@ -88,13 +88,64 @@ export interface CorpusSample {
   usedNames: string[];
 }
 
+export const LLM_PROVIDER_IDS = ["deepseek", "gemini", "custom"] as const;
+
+export type LlmProviderId = (typeof LLM_PROVIDER_IDS)[number];
+
+export const REASONING_EFFORTS = [
+  "",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+export interface ProviderPreset {
+  id: Exclude<LlmProviderId, "custom">;
+  label: string;
+  baseUrl: string;
+  origin: string;
+  defaultModel: string;
+  defaultThinkingEnabled: boolean;
+  defaultReasoningEffort: ReasoningEffort;
+  supportedEfforts: readonly ReasoningEffort[];
+  supportsIncludeThoughts: boolean;
+}
+
+export type ProviderKeySource = "kv" | "secret" | "default_secret" | "none";
+
+export interface ProviderKeyStatus {
+  provider: LlmProviderId;
+  configured: boolean;
+  source: ProviderKeySource;
+  hasKvKey: boolean;
+  hasEnvSecret: boolean;
+}
+
 export interface PromptConfig {
   systemPrompt: string;
   userPrompt: string;
-  /** OpenAI-compatible base URL. Empty means "use the Worker env value". */
+  /** Provider preset id (`deepseek`, `gemini`, or `custom`). */
+  provider: LlmProviderId;
+  /** OpenAI-compatible base URL. Empty means "use the provider / Worker default". */
   baseUrl: string;
-  /** Model id. Empty means "use the Worker env value". */
+  /** Model id. Empty means "use the provider / Worker default". */
   model: string;
+  /** Whether model thinking / chain-of-thought is enabled. */
+  thinkingEnabled: boolean;
+  /** Reasoning effort intensity (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/""). */
+  reasoningEffort: ReasoningEffort;
+  /** Gemini only: pass `extra_body.google.thinking_config.include_thoughts` instead of `reasoning_effort`. */
+  includeThoughts: boolean;
+  /** Optional `max_tokens` override (`0` means use Worker env default). */
+  maxTokens: number;
+  /** Optional per-request `timeoutMs` override (`0` means use Worker env default). */
+  timeoutMs: number;
   /** Optional campus calendar / phase label, e.g. `第13教学周 · 临近期末`. */
   campusPhase: string;
   updatedAt: number;
@@ -109,6 +160,7 @@ export interface PromptReadResult {
 export interface LlmUsage {
   promptTokens?: number;
   completionTokens?: number;
+  reasoningTokens?: number;
   totalTokens?: number;
 }
 
@@ -121,7 +173,10 @@ export interface LastRun {
   finishedAt: string;
   trigger: GenerationTrigger;
   ok: boolean;
+  provider?: LlmProviderId;
   model: string;
+  thinkingEnabled?: boolean;
+  reasoningEffort?: ReasoningEffort;
   durationMs: number;
   counts?: Partial<Record<BucketName, number>>;
   totalQuotes?: number;
@@ -131,10 +186,17 @@ export interface LastRun {
 
 export interface RuntimeConfig {
   apiKey?: string;
+  deepseekApiKey?: string;
+  geminiApiKey?: string;
   adminToken?: string;
+  llmProvider: LlmProviderId;
   llmBaseUrl: string;
+  defaultEnvBaseUrl: string;
   allowedLlmOrigins: string[];
   llmModel: string;
+  thinkingEnabled: boolean;
+  reasoningEffort: ReasoningEffort;
+  includeThoughts: boolean;
   perBucket: number;
   temperature: number;
   jsonMode: boolean;
@@ -162,10 +224,16 @@ export interface KVLike {
 export interface Env {
   FLOWER_KV: KVLike;
   API_KEY?: string;
+  DEEPSEEK_API_KEY?: string;
+  GEMINI_API_KEY?: string;
   ADMIN_TOKEN?: string;
+  LLM_PROVIDER?: string;
   LLM_BASE_URL?: string;
   ALLOWED_LLM_ORIGINS?: string;
   LLM_MODEL?: string;
+  LLM_THINKING_ENABLED?: string;
+  LLM_REASONING_EFFORT?: string;
+  LLM_INCLUDE_THOUGHTS?: string;
   QUOTES_PER_BUCKET?: string;
   LLM_TEMPERATURE?: string;
   LLM_JSON_MODE?: string;
@@ -186,6 +254,10 @@ export interface ScheduledControllerLike {
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+  /** Preserved on multi-turn assistant messages for DeepSeek/reasoning models. */
+  reasoning_content?: string;
+  /** Preserved on multi-turn assistant messages for Gemini thought_signature. */
+  extra_content?: Record<string, unknown>;
 }
 
 export interface GenerationOptions {
@@ -206,6 +278,7 @@ export interface GenerationOutcome {
   prompt: PromptConfig;
   isDefaultPrompt: boolean;
   usage?: LlmUsage;
+  reasoningContent?: string;
   corpusUsed: string[];
   activeBuckets: BucketName[];
 }

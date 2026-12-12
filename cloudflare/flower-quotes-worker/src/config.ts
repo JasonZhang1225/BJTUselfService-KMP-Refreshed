@@ -1,4 +1,12 @@
-import type { Env, RuntimeConfig } from "./types.ts";
+import {
+  LLM_PROVIDER_IDS,
+  REASONING_EFFORTS,
+  type Env,
+  type LlmProviderId,
+  type ProviderPreset,
+  type ReasoningEffort,
+  type RuntimeConfig,
+} from "./types.ts";
 
 /** Wrangler cron is UTC. 00:05 Asia/Shanghai == 16:05 UTC (previous day). */
 export const DEFAULT_CRON = "5 16 * * *";
@@ -9,11 +17,48 @@ export const MIN_PER_BUCKET = 5;
 export const MAX_PER_BUCKET = 20;
 export const DEFAULT_PER_BUCKET = 8;
 
+export const MIN_LLM_MAX_TOKENS = 256;
+export const MAX_LLM_MAX_TOKENS = 65_536;
+export const DEFAULT_LLM_MAX_TOKENS = 16_384;
+
+export const MIN_LLM_TIMEOUT_MS = 3_000;
+export const MAX_LLM_TIMEOUT_MS = 180_000;
+export const DEFAULT_LLM_TIMEOUT_MS = 90_000;
+
 export const MAX_PROMPT_SYSTEM_CHARS = 12_000;
 export const MAX_PROMPT_USER_CHARS = 20_000;
 export const MAX_ADMIN_JSON_BYTES = 256 * 1024;
 export const MAX_CORPUS_JSON_BYTES = 2 * 1024 * 1024;
 export const MAX_PROMPT_JSON_BYTES = 64 * 1024;
+
+export const PROVIDER_PRESETS: Readonly<Record<"deepseek" | "gemini", ProviderPreset>> = {
+  deepseek: {
+    id: "deepseek",
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    origin: "https://api.deepseek.com",
+    defaultModel: "deepseek-flash",
+    defaultThinkingEnabled: true,
+    defaultReasoningEffort: "max",
+    supportedEfforts: ["none", "low", "high", "max"],
+    supportsIncludeThoughts: false,
+  },
+  gemini: {
+    id: "gemini",
+    label: "Gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    origin: "https://generativelanguage.googleapis.com",
+    defaultModel: "gemini-2.5-flash",
+    defaultThinkingEnabled: true,
+    defaultReasoningEffort: "high",
+    supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh"],
+    supportsIncludeThoughts: true,
+  },
+};
+
+export const PRESET_PROVIDER_ORIGINS: readonly string[] = Object.values(
+  PROVIDER_PRESETS,
+).map((preset) => preset.origin);
 
 function trimmed(value: string | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -63,6 +108,48 @@ export function originOfHttpsUrl(raw: string): string | null {
   }
 }
 
+export function inferProviderFromBaseUrl(baseUrl: string): LlmProviderId {
+  const origin = originOfHttpsUrl(baseUrl);
+  if (origin === PROVIDER_PRESETS.deepseek.origin) return "deepseek";
+  if (origin === PROVIDER_PRESETS.gemini.origin) return "gemini";
+  return "custom";
+}
+
+export function parseProviderId(
+  raw: string | undefined,
+  fallbackBaseUrl: string,
+): LlmProviderId {
+  const value = trimmed(raw)?.toLowerCase();
+  if (value && (LLM_PROVIDER_IDS as readonly string[]).includes(value)) {
+    return value as LlmProviderId;
+  }
+  return inferProviderFromBaseUrl(fallbackBaseUrl);
+}
+
+export function defaultThinkingEnabledFor(provider: LlmProviderId): boolean {
+  if (provider === "deepseek") return PROVIDER_PRESETS.deepseek.defaultThinkingEnabled;
+  if (provider === "gemini") return PROVIDER_PRESETS.gemini.defaultThinkingEnabled;
+  return false;
+}
+
+export function defaultReasoningEffortFor(provider: LlmProviderId): ReasoningEffort {
+  if (provider === "deepseek") return PROVIDER_PRESETS.deepseek.defaultReasoningEffort;
+  if (provider === "gemini") return PROVIDER_PRESETS.gemini.defaultReasoningEffort;
+  return "";
+}
+
+function parseReasoningEffort(
+  raw: string | undefined,
+  fallback: ReasoningEffort,
+): ReasoningEffort {
+  if (raw === undefined) return fallback;
+  const value = raw.trim().toLowerCase();
+  if ((REASONING_EFFORTS as readonly string[]).includes(value)) {
+    return value as ReasoningEffort;
+  }
+  return fallback;
+}
+
 export function parseAllowedLlmOrigins(
   raw: string | undefined,
   defaultBaseUrl: string,
@@ -77,6 +164,9 @@ export function parseAllowedLlmOrigins(
   } else {
     const defaultOrigin = originOfHttpsUrl(defaultBaseUrl);
     if (defaultOrigin) result.add(defaultOrigin);
+    for (const presetOrigin of PRESET_PROVIDER_ORIGINS) {
+      result.add(presetOrigin);
+    }
   }
   return Array.from(result);
 }
@@ -96,16 +186,34 @@ export function isAllowedLlmOrigin(
  */
 export function readConfig(env: Env): RuntimeConfig {
   const llmBaseUrl =
-    trimmed(env.LLM_BASE_URL) ?? "https://api.deepseek.com/v1";
+    trimmed(env.LLM_BASE_URL) ?? PROVIDER_PRESETS.deepseek.baseUrl;
+  const llmProvider = parseProviderId(env.LLM_PROVIDER, llmBaseUrl);
+  const defaultThinking = defaultThinkingEnabledFor(llmProvider);
+  const defaultEffort = defaultReasoningEffortFor(llmProvider);
+  const defaultModel =
+    llmProvider === "gemini"
+      ? PROVIDER_PRESETS.gemini.defaultModel
+      : PROVIDER_PRESETS.deepseek.defaultModel;
+
   return {
     apiKey: trimmed(env.API_KEY),
+    deepseekApiKey: trimmed(env.DEEPSEEK_API_KEY),
+    geminiApiKey: trimmed(env.GEMINI_API_KEY),
     adminToken: trimmed(env.ADMIN_TOKEN),
+    llmProvider,
     llmBaseUrl,
+    defaultEnvBaseUrl: llmBaseUrl,
     allowedLlmOrigins: parseAllowedLlmOrigins(
       env.ALLOWED_LLM_ORIGINS,
       llmBaseUrl,
     ),
-    llmModel: trimmed(env.LLM_MODEL) ?? "deepseek-flash",
+    llmModel: trimmed(env.LLM_MODEL) ?? defaultModel,
+    thinkingEnabled: boolValue(env.LLM_THINKING_ENABLED, defaultThinking),
+    reasoningEffort: parseReasoningEffort(
+      env.LLM_REASONING_EFFORT,
+      defaultEffort,
+    ),
+    includeThoughts: boolValue(env.LLM_INCLUDE_THOUGHTS, false),
     perBucket: intInRange(
       env.QUOTES_PER_BUCKET,
       DEFAULT_PER_BUCKET,
@@ -114,7 +222,17 @@ export function readConfig(env: Env): RuntimeConfig {
     ),
     temperature: floatInRange(env.LLM_TEMPERATURE, 0.8, 0, 2),
     jsonMode: boolValue(env.LLM_JSON_MODE, true),
-    maxTokens: intInRange(env.LLM_MAX_TOKENS, 3000, 256, 8192),
-    timeoutMs: intInRange(env.LLM_TIMEOUT_MS, 25_000, 3000, 28_000),
+    maxTokens: intInRange(
+      env.LLM_MAX_TOKENS,
+      DEFAULT_LLM_MAX_TOKENS,
+      MIN_LLM_MAX_TOKENS,
+      MAX_LLM_MAX_TOKENS,
+    ),
+    timeoutMs: intInRange(
+      env.LLM_TIMEOUT_MS,
+      DEFAULT_LLM_TIMEOUT_MS,
+      MIN_LLM_TIMEOUT_MS,
+      MAX_LLM_TIMEOUT_MS,
+    ),
   };
 }

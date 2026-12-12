@@ -206,10 +206,19 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
 
   <section id="promptPanel" class="card hidden">
     <div class="cardHead">
-      <h2>提示词与时点</h2>
-      <p>保存后，下一次生成（定时或手动）立即使用</p>
+      <h2>模型、思考与提示词</h2>
+      <p>支持 DeepSeek 与 Gemini 预设，按供应商隔离密钥并适配思考开关、强度与多轮传递</p>
     </div>
     <div class="stack">
+      <div>
+        <label class="field">预设供应商</label>
+        <div class="tabs" id="providerPresets">
+          <button class="tab active" type="button" data-provider="deepseek">DeepSeek</button>
+          <button class="tab" type="button" data-provider="gemini">Gemini</button>
+          <button class="tab" type="button" data-provider="custom">自定义 OpenAI 兼容</button>
+        </div>
+        <p id="providerHint" class="hint">DeepSeek 默认开启思考并指定 max 强度；Gemini 默认开启思考并指定 high 强度。</p>
+      </div>
       <div class="two">
         <div>
           <label class="field" for="baseUrl">服务商 Base URL</label>
@@ -218,6 +227,41 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
         <div>
           <label class="field" for="model">模型 ID</label>
           <input id="model" spellcheck="false" placeholder="deepseek-flash">
+        </div>
+      </div>
+      <div class="corpusItem">
+        <div class="cardHead">
+          <h3>当前供应商 API Key</h3>
+          <span id="providerKeyBadge" class="badge">检测中</span>
+        </div>
+        <div class="row">
+          <input id="providerApiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入新 API Key（仅写入，不回显；支持按供应商分别保存）">
+        </div>
+        <div class="actions">
+          <button id="saveProviderKey" type="button">保存当前供应商 API Key</button>
+          <button id="deleteProviderKey" class="danger" type="button">清除后台保存的 Key</button>
+        </div>
+        <p id="providerKeyStatus" class="status"></p>
+      </div>
+      <div class="two">
+        <div class="stack">
+          <label class="field">思考模式与强度</label>
+          <label class="checkline" for="thinkingEnabled"><input id="thinkingEnabled" type="checkbox" checked> 启用思考模式（Chain-of-Thought）</label>
+          <div>
+            <label class="field" for="reasoningEffort">思考强度（reasoning_effort）</label>
+            <select id="reasoningEffort"></select>
+          </div>
+          <label id="includeThoughtsWrap" class="checkline hidden" for="includeThoughts"><input id="includeThoughts" type="checkbox"> Gemini 返回思考正文（改走 thinking_config.include_thoughts，避免与 reasoning_effort 冲突）</label>
+        </div>
+        <div class="stack">
+          <div>
+            <label class="field" for="maxTokens">输出上限 max_tokens（含思考 token，留空或 0 跟随默认）</label>
+            <input id="maxTokens" type="number" min="256" max="65536" step="256" placeholder="默认 16384">
+          </div>
+          <div>
+            <label class="field" for="timeoutMs">单次请求超时 ms（留空或 0 跟随默认）</label>
+            <input id="timeoutMs" type="number" min="3000" max="180000" step="1000" placeholder="默认 90000">
+          </div>
         </div>
       </div>
       <div>
@@ -239,8 +283,8 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     </div>
     <p class="hint">可用占位符：<code>{{date}}</code>、<code>{{perBucket}}</code>、<code>{{context}}</code>、<code>{{corpus}}</code>。客户端契约中的 <code>{ddlCount}</code> 与 <code>{count}</code> 请原样保留。</p>
     <div class="actions">
-      <button id="savePrompt" class="primary" type="button">保存提示词与时点</button>
-      <button id="resetPrompt" class="danger" type="button">恢复内置提示词</button>
+      <button id="savePrompt" class="primary" type="button">保存模型与提示词</button>
+      <button id="resetPrompt" class="danger" type="button">恢复内置默认</button>
       <button id="reloadPrompt" type="button">重新载入</button>
       <button id="previewContext" type="button">按今日重算语境</button>
     </div>
@@ -296,6 +340,10 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       <button id="rollback" class="danger" type="button">回滚上一版</button>
     </div>
     <p id="generateStatus" class="status"></p>
+    <details id="reasoningBox" class="corpusItem hidden">
+      <summary>本次模型思考内容（仅预览，不对外下发）</summary>
+      <pre id="reasoningResult"></pre>
+    </details>
     <pre id="generateResult" class="hidden"></pre>
   </section>
 
@@ -325,6 +373,41 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   var serverDraftRevision = null;
   var publishDraftBlocked = false;
   var busy = false;
+  var currentProvider = "deepseek";
+  var providerPresets = {
+    deepseek: {
+      id: "deepseek",
+      label: "DeepSeek",
+      baseUrl: "https://api.deepseek.com/v1",
+      defaultModel: "deepseek-flash",
+      defaultThinkingEnabled: true,
+      defaultReasoningEffort: "max",
+      supportedEfforts: ["none", "low", "high", "max"],
+      supportsIncludeThoughts: false
+    },
+    gemini: {
+      id: "gemini",
+      label: "Gemini",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      defaultModel: "gemini-2.5-flash",
+      defaultThinkingEnabled: true,
+      defaultReasoningEffort: "high",
+      supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh"],
+      supportsIncludeThoughts: true
+    }
+  };
+  var providerKeyStatuses = {};
+  var envDefaults = { maxTokens: 16384, timeoutMs: 90000 };
+  var effortLabels = {
+    "": "模型默认",
+    "none": "none（关闭思考）",
+    "minimal": "minimal（最低）",
+    "low": "low（低）",
+    "medium": "medium（中）",
+    "high": "high（高）",
+    "xhigh": "xhigh（极高 · Gemini 4）",
+    "max": "max（最大深度）"
+  };
 
   function byId(id) { return document.getElementById(id); }
   function setStatus(id, text, kind) {
@@ -353,7 +436,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     btn.disabled = busy || !canPublish;
   }
   function setDisabled(value) {
-    ["connect", "savePrompt", "resetPrompt", "reloadPrompt", "previewContext", "addCorpus", "saveCorpus", "reloadCorpus", "generate", "reloadDraftPreview", "rollback", "loadLatest", "loadDraft", "publishManual"].forEach(function (id) {
+    ["connect", "savePrompt", "resetPrompt", "reloadPrompt", "previewContext", "saveProviderKey", "deleteProviderKey", "addCorpus", "saveCorpus", "reloadCorpus", "generate", "reloadDraftPreview", "rollback", "loadLatest", "loadDraft", "publishManual"].forEach(function (id) {
       var el = byId(id);
       if (el) el.disabled = value;
     });
@@ -362,6 +445,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       if (publishBtn) publishBtn.disabled = true;
     } else {
       syncPublishDraftButton();
+      updateProviderKeyUi();
     }
   }
   function formatTime(ms) {
@@ -458,18 +542,121 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       setText("contextInfo", state.context.contextLabel + "\\n" + state.context.promptText);
     }
     if (state.lastRun) {
-      setText("lastRunDetail", "最近一次生成：" + state.lastRun.trigger + " · " + formatTime(Date.parse(state.lastRun.finishedAt)) + " · " + state.lastRun.durationMs + " ms" + (state.lastRun.totalQuotes ? " · " + state.lastRun.totalQuotes + " 句" : "") + (state.lastRun.error ? " · " + state.lastRun.error : ""));
+      var runParts = [
+        "最近一次生成：" + state.lastRun.trigger,
+        state.lastRun.provider ? state.lastRun.provider + " / " + state.lastRun.model : state.lastRun.model,
+        state.lastRun.thinkingEnabled ? ("思考:" + (state.lastRun.reasoningEffort || "默认")) : "思考:关",
+        formatTime(Date.parse(state.lastRun.finishedAt)),
+        state.lastRun.durationMs + " ms"
+      ];
+      if (state.lastRun.usage && typeof state.lastRun.usage.reasoningTokens === "number") {
+        runParts.push("思考 " + state.lastRun.usage.reasoningTokens + " tok");
+      }
+      if (state.lastRun.totalQuotes) runParts.push(state.lastRun.totalQuotes + " 句");
+      if (state.lastRun.error) runParts.push(state.lastRun.error);
+      setText("lastRunDetail", runParts.join(" · "));
     } else {
       setText("lastRunDetail", "还没有生成记录。");
     }
+    if (state.config && state.config.providerKeys) {
+      providerKeyStatuses = state.config.providerKeys;
+      updateProviderKeyUi();
+    }
     setText("latestError", state.latestError || "");
   }
-  function fillPrompt(prompt) {
+  function updateEffortOptions(providerId, selectedValue) {
+    var select = byId("reasoningEffort");
+    if (!select) return;
+    var preset = providerPresets[providerId];
+    var list = preset ? preset.supportedEfforts.slice() : ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    if (list.indexOf("") < 0) list.push("");
+    select.textContent = "";
+    list.forEach(function (val) {
+      var opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = effortLabels[val] || val;
+      select.appendChild(opt);
+    });
+    if (selectedValue !== undefined && list.indexOf(selectedValue) >= 0) {
+      select.value = selectedValue;
+    } else if (preset) {
+      select.value = preset.defaultReasoningEffort;
+    } else {
+      select.value = "";
+    }
+    select.disabled = !byId("thinkingEnabled").checked;
+    show("includeThoughtsWrap", providerId === "gemini");
+  }
+  function updateProviderButtons(providerId) {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-provider]"), function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-provider") === providerId);
+    });
+  }
+  function updateProviderKeyUi() {
+    var info = providerKeyStatuses[currentProvider];
+    var badge = byId("providerKeyBadge");
+    var delBtn = byId("deleteProviderKey");
+    if (!badge) return;
+    if (!info) {
+      badge.textContent = "待连接";
+      if (delBtn) delBtn.disabled = true;
+      return;
+    }
+    if (info.source === "kv") badge.textContent = "已配置（后台加密保存）";
+    else if (info.source === "secret") badge.textContent = "已配置（专属 Worker Secret）";
+    else if (info.source === "default_secret") badge.textContent = "已配置（默认 API_KEY Secret）";
+    else badge.textContent = "未配置（请填写并保存）";
+    if (delBtn) delBtn.disabled = busy || !info.hasKvKey;
+  }
+  function selectProviderPreset(providerId, resetFields) {
+    currentProvider = providerId;
+    updateProviderButtons(providerId);
+    var preset = providerPresets[providerId];
+    if (resetFields && preset) {
+      byId("baseUrl").value = preset.baseUrl;
+      byId("model").value = preset.defaultModel;
+      byId("thinkingEnabled").checked = Boolean(preset.defaultThinkingEnabled);
+      byId("includeThoughts").checked = false;
+      updateEffortOptions(providerId, preset.defaultReasoningEffort);
+    } else if (resetFields && providerId === "custom") {
+      byId("thinkingEnabled").checked = false;
+      byId("includeThoughts").checked = false;
+      updateEffortOptions(providerId, "");
+    } else {
+      updateEffortOptions(providerId, byId("reasoningEffort").value);
+    }
+    updateProviderKeyUi();
+  }
+  function fillPrompt(prompt, responseMeta) {
+    if (responseMeta && Array.isArray(responseMeta.presets)) {
+      responseMeta.presets.forEach(function (item) {
+        if (item && item.id) providerPresets[item.id] = item;
+      });
+    }
+    if (responseMeta && responseMeta.providerKeys) {
+      providerKeyStatuses = responseMeta.providerKeys;
+    }
+    if (responseMeta && responseMeta.envDefaults) {
+      envDefaults = responseMeta.envDefaults;
+      byId("maxTokens").placeholder = "默认 " + envDefaults.maxTokens;
+      byId("timeoutMs").placeholder = "默认 " + envDefaults.timeoutMs;
+    }
+    currentProvider = prompt.provider || "deepseek";
+    updateProviderButtons(currentProvider);
     byId("baseUrl").value = prompt.baseUrl || "";
     byId("model").value = prompt.model || "";
+    byId("thinkingEnabled").checked = prompt.thinkingEnabled !== false;
+    byId("includeThoughts").checked = Boolean(prompt.includeThoughts);
+    updateEffortOptions(currentProvider, prompt.reasoningEffort !== undefined ? prompt.reasoningEffort : "");
+    byId("maxTokens").value = prompt.maxTokens > 0 ? String(prompt.maxTokens) : "";
+    byId("timeoutMs").value = prompt.timeoutMs > 0 ? String(prompt.timeoutMs) : "";
     byId("campusPhase").value = prompt.campusPhase || "";
     byId("systemPrompt").value = prompt.systemPrompt || "";
     byId("userPrompt").value = prompt.userPrompt || "";
+    updateProviderKeyUi();
+    if (responseMeta && responseMeta.providerKeysWarning) {
+      setStatus("providerKeyStatus", responseMeta.providerKeysWarning, "warn");
+    }
   }
   function fillManual(latest) {
     latestPayload = latest;
@@ -484,8 +671,8 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   }
   async function loadPrompt() {
     var prompt = await api("/admin/api/prompt");
-    fillPrompt(prompt.prompt);
-    setStatus("promptStatus", prompt.isDefault ? "当前使用内置提示词。" : "已载入自定义提示词。", "warn");
+    fillPrompt(prompt.prompt, prompt);
+    setStatus("promptStatus", prompt.isDefault ? "当前使用内置默认配置。" : "已载入自定义模型与提示词配置。", "warn");
     await previewContext();
   }
   async function previewContext() {
@@ -685,17 +872,25 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     setDisabled(true);
     setStatus("promptStatus", "保存中…", "warn");
     try {
+      var rawMaxTokens = byId("maxTokens").value.trim();
+      var rawTimeoutMs = byId("timeoutMs").value.trim();
       await api("/admin/api/prompt", {
         method: "PUT",
         body: {
+          provider: currentProvider,
           baseUrl: byId("baseUrl").value,
           model: byId("model").value,
+          thinkingEnabled: byId("thinkingEnabled").checked,
+          reasoningEffort: byId("reasoningEffort").value,
+          includeThoughts: currentProvider === "gemini" ? byId("includeThoughts").checked : false,
+          maxTokens: rawMaxTokens === "" ? 0 : Number(rawMaxTokens),
+          timeoutMs: rawTimeoutMs === "" ? 0 : Number(rawTimeoutMs),
           campusPhase: byId("campusPhase").value,
           systemPrompt: byId("systemPrompt").value,
           userPrompt: byId("userPrompt").value
         }
       });
-      setStatus("promptStatus", "提示词与时点已保存，下一次生成生效。", "ok");
+      setStatus("promptStatus", "模型、思考与提示词配置已保存，下一次生成生效。", "ok");
       await refreshState();
       await previewContext();
     } catch (error) {
@@ -705,16 +900,69 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       setDisabled(false);
     }
   }
+  async function saveProviderKey() {
+    var value = byId("providerApiKey").value.trim();
+    if (!value) {
+      setStatus("providerKeyStatus", "请先输入 API Key。", "bad");
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    setDisabled(true);
+    setStatus("providerKeyStatus", "正在加密保存 API Key…", "warn");
+    try {
+      var response = await api("/admin/api/provider-key", {
+        method: "PUT",
+        body: { provider: currentProvider, apiKey: value }
+      });
+      byId("providerApiKey").value = "";
+      if (response && response.providerKeys) {
+        providerKeyStatuses = response.providerKeys;
+      }
+      updateProviderKeyUi();
+      setStatus("providerKeyStatus", "已加密保存 " + currentProvider + " 的 API Key。", "ok");
+      await refreshState();
+    } catch (error) {
+      setStatus("providerKeyStatus", errorText(error), "bad");
+    } finally {
+      busy = false;
+      setDisabled(false);
+    }
+  }
+  async function deleteProviderKey() {
+    if (!confirm("清除后台保存的 " + currentProvider + " API Key？（不会影响 Worker Secrets）")) return;
+    if (busy) return;
+    busy = true;
+    setDisabled(true);
+    setStatus("providerKeyStatus", "清除中…", "warn");
+    try {
+      var response = await api("/admin/api/provider-key", {
+        method: "DELETE",
+        body: { provider: currentProvider }
+      });
+      if (response && response.providerKeys) {
+        providerKeyStatuses = response.providerKeys;
+      }
+      updateProviderKeyUi();
+      setStatus("providerKeyStatus", "已清除后台保存的 " + currentProvider + " API Key。", "ok");
+      await refreshState();
+    } catch (error) {
+      setStatus("providerKeyStatus", errorText(error), "bad");
+    } finally {
+      busy = false;
+      setDisabled(false);
+    }
+  }
   async function resetPrompt() {
-    if (!confirm("恢复内置提示词？当前自定义提示词会被删除。")) return;
+    if (!confirm("恢复内置默认配置？当前自定义模型与提示词会被删除。")) return;
     if (busy) return;
     busy = true;
     setDisabled(true);
     setStatus("promptStatus", "恢复中…", "warn");
     try {
       var response = await api("/admin/api/prompt", { method: "DELETE" });
-      fillPrompt(response.prompt);
-      setStatus("promptStatus", "已恢复内置提示词。", "ok");
+      fillPrompt(response.prompt, null);
+      setStatus("promptStatus", "已恢复内置默认配置。", "ok");
       await refreshState();
     } catch (error) {
       setStatus("promptStatus", errorText(error), "bad");
@@ -744,8 +992,9 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     if (busy) return;
     busy = true;
     setDisabled(true);
-    setStatus("generateStatus", "生成中…（后台总预算约 27 秒，请勿关闭页面）", "warn");
+    setStatus("generateStatus", "生成中…（思考模式下最长等待约 2 分钟，请勿关闭页面）", "warn");
     show("generateResult", false);
+    show("reasoningBox", false);
     try {
       var publishNow = byId("publishNow").checked;
       var body = {
@@ -761,6 +1010,10 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
         method: "POST",
         body: body
       });
+      if (response.reasoningContent) {
+        setText("reasoningResult", response.reasoningContent);
+        show("reasoningBox", true);
+      }
       var payload = response.published || response.draft;
       var draftView = response.draft || payload;
       if (draftView) {
@@ -913,6 +1166,16 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (tab) {
     tab.addEventListener("click", function () { selectTab(tab.getAttribute("data-tab")); });
   });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-provider]"), function (btn) {
+    btn.addEventListener("click", function () {
+      selectProviderPreset(btn.getAttribute("data-provider"), true);
+    });
+  });
+  byId("thinkingEnabled").addEventListener("change", function () {
+    byId("reasoningEffort").disabled = !byId("thinkingEnabled").checked;
+  });
+  byId("saveProviderKey").addEventListener("click", saveProviderKey);
+  byId("deleteProviderKey").addEventListener("click", deleteProviderKey);
   byId("savePrompt").addEventListener("click", savePrompt);
   byId("resetPrompt").addEventListener("click", resetPrompt);
   byId("reloadPrompt").addEventListener("click", reloadPrompt);

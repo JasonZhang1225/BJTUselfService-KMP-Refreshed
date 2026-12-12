@@ -233,7 +233,12 @@ export default {
       const config = readConfig(env);
       const message = redactSecrets(
         error instanceof Error ? error.message : String(error),
-        [config.apiKey, config.adminToken],
+        [
+          config.apiKey,
+          config.deepseekApiKey,
+          config.geminiApiKey,
+          config.adminToken,
+        ],
       ).slice(0, 600);
       console.error(
         JSON.stringify({

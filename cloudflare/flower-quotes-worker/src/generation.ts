@@ -1,4 +1,9 @@
-import { MAX_PER_BUCKET, MIN_PER_BUCKET, readConfig } from "./config.ts";
+import {
+  MAX_PER_BUCKET,
+  MIN_PER_BUCKET,
+  PROVIDER_PRESETS,
+  readConfig,
+} from "./config.ts";
 import { buildCalendarContext } from "./context.ts";
 import { sampleCorpus } from "./corpus.ts";
 import { HttpError, ValidationError } from "./errors.ts";
@@ -19,6 +24,7 @@ import {
   readCorpus,
   readLatestOrNull,
   readPromptConfig,
+  resolveProviderApiKey,
   saveDraft,
   saveLastRun,
 } from "./store.ts";
@@ -30,17 +36,25 @@ import type {
   GenerationOptions,
   GenerationOutcome,
   LastRun,
+  PromptConfig,
   QuoteBuckets,
   QuoteSource,
   RuntimeConfig,
 } from "./types.ts";
 
-function safeError(error: unknown, config: RuntimeConfig): string {
+function safeError(
+  error: unknown,
+  config: RuntimeConfig,
+  extraSecrets: Array<string | undefined> = [],
+): string {
   const message = error instanceof Error ? error.message : String(error);
   const code = error instanceof HttpError ? `[${error.code}] ` : "";
   return redactSecrets(`${code}${message}`, [
     config.apiKey,
+    config.deepseekApiKey,
+    config.geminiApiKey,
     config.adminToken,
+    ...extraSecrets,
   ]).slice(0, 600);
 }
 
@@ -49,17 +63,40 @@ function logLine(data: Record<string, unknown>): void {
   console.log(JSON.stringify(data));
 }
 
-function effectiveRuntimeConfig(
+async function effectiveRuntimeConfig(
   env: Env,
-  promptBaseUrl: string,
-  promptModel: string,
-): RuntimeConfig {
-  const config = readConfig(env);
-  return {
-    ...config,
-    llmBaseUrl: promptBaseUrl || config.llmBaseUrl,
-    llmModel: promptModel || config.llmModel,
+  prompt: PromptConfig,
+): Promise<{
+  config: RuntimeConfig;
+  allSecrets: Array<string | undefined>;
+}> {
+  const base = readConfig(env);
+  const provider = prompt.provider;
+  const preset =
+    provider === "deepseek" || provider === "gemini"
+      ? PROVIDER_PRESETS[provider]
+      : null;
+  const llmBaseUrl = prompt.baseUrl || preset?.baseUrl || base.llmBaseUrl;
+  const llmModel = prompt.model || preset?.defaultModel || base.llmModel;
+  const resolvedKey = await resolveProviderApiKey(
+    env,
+    base,
+    provider,
+    llmBaseUrl,
+  );
+  const config: RuntimeConfig = {
+    ...base,
+    apiKey: resolvedKey.apiKey,
+    llmProvider: provider,
+    llmBaseUrl,
+    llmModel,
+    thinkingEnabled: prompt.thinkingEnabled,
+    reasoningEffort: prompt.reasoningEffort,
+    includeThoughts: prompt.includeThoughts,
+    maxTokens: prompt.maxTokens > 0 ? prompt.maxTokens : base.maxTokens,
+    timeoutMs: prompt.timeoutMs > 0 ? prompt.timeoutMs : base.timeoutMs,
   };
+  return { config, allSecrets: resolvedKey.allSecrets };
 }
 
 function strictlyValidInheritedLines(
@@ -104,17 +141,24 @@ export async function runGeneration(
 ): Promise<GenerationOutcome> {
   const startedAt = Date.now();
   const attemptedAt = new Date(startedAt).toISOString();
-  const totalBudgetMs = options.trigger === "cron" ? 10 * 60 * 1000 : 27_000;
-  const deadlineAt = startedAt + totalBudgetMs;
   let config: RuntimeConfig = readConfig(env);
+  let allSecrets: Array<string | undefined> = [
+    config.apiKey,
+    config.deepseekApiKey,
+    config.geminiApiKey,
+    config.adminToken,
+  ];
 
   try {
     const promptResult = await readPromptConfig(env);
-    config = effectiveRuntimeConfig(
-      env,
-      promptResult.config.baseUrl,
-      promptResult.config.model,
-    );
+    const resolved = await effectiveRuntimeConfig(env, promptResult.config);
+    config = resolved.config;
+    allSecrets = resolved.allSecrets;
+    const totalBudgetMs =
+      options.trigger === "cron"
+        ? 10 * 60 * 1000
+        : Math.max(120_000, config.timeoutMs + 15_000);
+    const deadlineAt = startedAt + totalBudgetMs;
     const date = options.date ?? beijingDate();
     assertDateString(date);
 
@@ -153,6 +197,7 @@ export async function runGeneration(
         corpus: corpus.text,
         corpusUsed: corpus.usedNames,
       },
+      allSecrets,
     );
 
     const merged = {} as QuoteBuckets;
@@ -207,7 +252,10 @@ export async function runGeneration(
       finishedAt: new Date().toISOString(),
       trigger: options.trigger,
       ok: true,
+      provider: config.llmProvider,
       model: generated.model,
+      thinkingEnabled: config.thinkingEnabled,
+      reasoningEffort: config.reasoningEffort,
       durationMs: Date.now() - startedAt,
       counts: countsFor(merged),
       totalQuotes: totalQuotes(merged),
@@ -217,7 +265,7 @@ export async function runGeneration(
       console.error(
         JSON.stringify({
           event: "flower_quotes_last_run_write_failed",
-          error: safeError(error, config),
+          error: safeError(error, config, allSecrets),
         }),
       );
     });
@@ -225,6 +273,9 @@ export async function runGeneration(
       event: "flower_quotes_generated",
       ok: true,
       trigger: options.trigger,
+      provider: config.llmProvider,
+      thinkingEnabled: config.thinkingEnabled,
+      reasoningEffort: config.reasoningEffort,
       date,
       scope,
       perBucket,
@@ -243,6 +294,7 @@ export async function runGeneration(
       prompt: promptResult.config,
       isDefaultPrompt: promptResult.isDefault,
       usage: generated.usage,
+      reasoningContent: generated.reasoningContent,
       corpusUsed: corpus.usedNames,
       activeBuckets: toGenerate,
     };
@@ -252,15 +304,18 @@ export async function runGeneration(
       finishedAt: new Date().toISOString(),
       trigger: options.trigger,
       ok: false,
+      provider: config.llmProvider,
       model: config.llmModel,
+      thinkingEnabled: config.thinkingEnabled,
+      reasoningEffort: config.reasoningEffort,
       durationMs: Date.now() - startedAt,
-      error: safeError(error, config),
+      error: safeError(error, config, allSecrets),
     };
     await saveLastRun(env, run).catch((writeError) => {
       console.error(
         JSON.stringify({
           event: "flower_quotes_last_run_write_failed",
-          error: safeError(writeError, config),
+          error: safeError(writeError, config, allSecrets),
         }),
       );
     });
@@ -268,6 +323,7 @@ export async function runGeneration(
       event: "flower_quotes_generation_failed",
       ok: false,
       trigger: options.trigger,
+      provider: config.llmProvider,
       durationMs: run.durationMs,
       error: run.error,
     });

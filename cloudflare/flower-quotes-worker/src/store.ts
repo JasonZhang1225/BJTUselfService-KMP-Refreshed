@@ -1,6 +1,14 @@
 import { defaultCorpusReadResult, validateCorpusEntries } from "./corpus.ts";
-import { readConfig } from "./config.ts";
 import {
+  PROVIDER_PRESETS,
+  defaultReasoningEffortFor,
+  defaultThinkingEnabledFor,
+  inferProviderFromBaseUrl,
+  originOfHttpsUrl,
+  readConfig,
+} from "./config.ts";
+import {
+  ConfigError,
   HttpError,
   StoredDataError,
   ValidationError,
@@ -8,9 +16,15 @@ import {
 import {
   getDefaultPromptConfig,
   validateCampusPhase,
+  validateIncludeThoughts,
+  validateOptionalMaxTokens,
+  validateOptionalTimeoutMs,
   validatePromptText,
   validateProviderBaseUrl,
+  validateProviderId,
   validateProviderModel,
+  validateReasoningEffort,
+  validateThinkingEnabled,
 } from "./prompt.ts";
 import {
   buildFlowerQuotes,
@@ -20,8 +34,13 @@ import {
   validateQuoteBuckets,
   validateStoredFlowerQuotes,
 } from "./quotes.ts";
-import { randomHex } from "./security.ts";
-import { BUCKET_NAMES } from "./types.ts";
+import {
+  decryptSecretPayload,
+  encryptSecretPayload,
+  randomHex,
+  type EncryptedEnvelope,
+} from "./security.ts";
+import { BUCKET_NAMES, LLM_PROVIDER_IDS } from "./types.ts";
 import type {
   BucketName,
   CorpusEntry,
@@ -30,10 +49,15 @@ import type {
   FlowerQuotes,
   FlowerQuotesDraft,
   LastRun,
+  LlmProviderId,
   PromptConfig,
   PromptReadResult,
+  ProviderKeySource,
+  ProviderKeyStatus,
   QuoteBuckets,
   QuoteSource,
+  ReasoningEffort,
+  RuntimeConfig,
 } from "./types.ts";
 
 export const KEY_LATEST = "quotes:latest";
@@ -42,6 +66,7 @@ export const KEY_PREVIOUS = "quotes:previous";
 export const KEY_PROMPT = "config:prompt";
 export const KEY_CORPUS = "config:corpus";
 export const KEY_LAST_RUN = "meta:last-run";
+export const KEY_PROVIDER_KEYS = "secret:provider-keys";
 
 async function readRaw(env: Env, key: string): Promise<string | null> {
   const value = await env.FLOWER_KV.get(key);
@@ -326,8 +351,14 @@ export async function rollbackQuotes(
 export async function readPromptConfig(env: Env): Promise<PromptReadResult> {
   const config = readConfig(env);
   const defaults = getDefaultPromptConfig({
+    provider: config.llmProvider,
     baseUrl: config.llmBaseUrl,
     model: config.llmModel,
+    thinkingEnabled: config.thinkingEnabled,
+    reasoningEffort: config.reasoningEffort,
+    includeThoughts: config.includeThoughts,
+    maxTokens: 0,
+    timeoutMs: 0,
   });
   const raw = await readRaw(env, KEY_PROMPT);
   if (raw === null) {
@@ -339,15 +370,48 @@ export async function readPromptConfig(env: Env): Promise<PromptReadResult> {
       throw new Error("not an object");
     }
     const record = parsed as Record<string, unknown>;
+    const baseUrl =
+      record.baseUrl === undefined
+        ? ""
+        : validateProviderBaseUrl(record.baseUrl);
+    const effectiveBaseUrl = baseUrl || config.llmBaseUrl;
+    const provider =
+      record.provider === undefined
+        ? inferProviderFromBaseUrl(effectiveBaseUrl)
+        : validateProviderId(record.provider);
+    const thinkingEnabled =
+      record.thinkingEnabled === undefined
+        ? defaultThinkingEnabledFor(provider)
+        : validateThinkingEnabled(record.thinkingEnabled);
+    const reasoningEffort =
+      record.reasoningEffort === undefined
+        ? defaultReasoningEffortFor(provider)
+        : validateReasoningEffort(record.reasoningEffort, provider);
+    const includeThoughts =
+      record.includeThoughts === undefined
+        ? false
+        : validateIncludeThoughts(record.includeThoughts);
+    const maxTokens =
+      record.maxTokens === undefined
+        ? 0
+        : validateOptionalMaxTokens(record.maxTokens);
+    const timeoutMs =
+      record.timeoutMs === undefined
+        ? 0
+        : validateOptionalTimeoutMs(record.timeoutMs);
+
     const promptConfig: PromptConfig = {
       systemPrompt: validatePromptText("systemPrompt", record.systemPrompt),
       userPrompt: validatePromptText("userPrompt", record.userPrompt),
-      baseUrl:
-        record.baseUrl === undefined
-          ? ""
-          : validateProviderBaseUrl(record.baseUrl),
+      provider,
+      baseUrl,
       model:
         record.model === undefined ? "" : validateProviderModel(record.model),
+      thinkingEnabled,
+      reasoningEffort,
+      includeThoughts,
+      maxTokens,
+      timeoutMs,
       campusPhase:
         record.campusPhase === undefined
           ? ""
@@ -374,21 +438,238 @@ export async function writePromptConfig(
   input: {
     systemPrompt: string;
     userPrompt: string;
+    provider?: LlmProviderId;
     baseUrl?: string;
     model?: string;
+    thinkingEnabled?: boolean;
+    reasoningEffort?: ReasoningEffort;
+    includeThoughts?: boolean;
+    maxTokens?: number;
+    timeoutMs?: number;
     campusPhase?: string;
   },
 ): Promise<PromptConfig> {
+  const baseUrl = input.baseUrl ?? "";
+  const provider =
+    input.provider ??
+    (baseUrl ? inferProviderFromBaseUrl(baseUrl) : "deepseek");
   const config: PromptConfig = {
     systemPrompt: input.systemPrompt,
     userPrompt: input.userPrompt,
-    baseUrl: input.baseUrl ?? "",
+    provider,
+    baseUrl,
     model: input.model ?? "",
+    thinkingEnabled:
+      input.thinkingEnabled ?? defaultThinkingEnabledFor(provider),
+    reasoningEffort:
+      input.reasoningEffort ?? defaultReasoningEffortFor(provider),
+    includeThoughts: input.includeThoughts ?? false,
+    maxTokens: input.maxTokens ?? 0,
+    timeoutMs: input.timeoutMs ?? 0,
     campusPhase: input.campusPhase ?? "",
     updatedAt: Date.now(),
   };
   await env.FLOWER_KV.put(KEY_PROMPT, JSON.stringify(config));
   return config;
+}
+
+export interface StoredProviderKeysResult {
+  keys: Partial<Record<LlmProviderId, string>>;
+  warning?: string;
+}
+
+export async function readStoredProviderKeys(
+  env: Env,
+): Promise<StoredProviderKeysResult> {
+  const raw = await readRaw(env, KEY_PROVIDER_KEYS);
+  if (raw === null) return { keys: {} };
+  const masterSecret = readConfig(env).adminToken;
+  if (!masterSecret) {
+    return {
+      keys: {},
+      warning: "ADMIN_TOKEN 未配置，无法解密后台保存的供应商 API Key",
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { keys: {}, warning: "后台保存的供应商 API Key 数据损坏，请重新保存" };
+  }
+  const envelope = parsed as EncryptedEnvelope;
+  const decrypted = await decryptSecretPayload(envelope, masterSecret);
+  if (decrypted === null) {
+    return {
+      keys: {},
+      warning:
+        "后台保存的供应商 API Key 无法解密（可能更换过 ADMIN_TOKEN），请重新保存或改用 Worker Secret",
+    };
+  }
+  try {
+    const obj = JSON.parse(decrypted) as Record<string, unknown>;
+    const keys: Partial<Record<LlmProviderId, string>> = {};
+    for (const provider of LLM_PROVIDER_IDS) {
+      const value = obj[provider];
+      if (typeof value === "string" && value.trim().length > 0) {
+        keys[provider] = value.trim();
+      }
+    }
+    return { keys };
+  } catch {
+    return { keys: {}, warning: "后台保存的供应商 API Key 格式异常，请重新保存" };
+  }
+}
+
+export async function writeStoredProviderKey(
+  env: Env,
+  provider: LlmProviderId,
+  apiKey: string,
+): Promise<void> {
+  const trimmed = apiKey.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) {
+    throw new ValidationError("API Key 不能为空且不超过 512 字符");
+  }
+  if (/[\r\n\u0000-\u001F\u007F]/.test(trimmed)) {
+    throw new ValidationError("API Key 不能包含换行或控制字符");
+  }
+  const masterSecret = readConfig(env).adminToken;
+  if (!masterSecret) {
+    throw new ConfigError("尚未配置 ADMIN_TOKEN，无法安全加密保存 API Key");
+  }
+  const current = await readStoredProviderKeys(env);
+  const next: Partial<Record<LlmProviderId, string>> = {
+    ...current.keys,
+    [provider]: trimmed,
+  };
+  const envelope = await encryptSecretPayload(
+    JSON.stringify(next),
+    masterSecret,
+  );
+  await env.FLOWER_KV.put(KEY_PROVIDER_KEYS, JSON.stringify(envelope));
+}
+
+export async function deleteStoredProviderKey(
+  env: Env,
+  provider: LlmProviderId,
+): Promise<void> {
+  const masterSecret = readConfig(env).adminToken;
+  if (!masterSecret) {
+    await env.FLOWER_KV.delete(KEY_PROVIDER_KEYS);
+    return;
+  }
+  const current = await readStoredProviderKeys(env);
+  const next: Partial<Record<LlmProviderId, string>> = { ...current.keys };
+  delete next[provider];
+  if (Object.keys(next).length === 0) {
+    await env.FLOWER_KV.delete(KEY_PROVIDER_KEYS);
+    return;
+  }
+  const envelope = await encryptSecretPayload(
+    JSON.stringify(next),
+    masterSecret,
+  );
+  await env.FLOWER_KV.put(KEY_PROVIDER_KEYS, JSON.stringify(envelope));
+}
+
+function envSecretForProvider(
+  config: RuntimeConfig,
+  provider: LlmProviderId,
+): string | undefined {
+  if (provider === "deepseek") return config.deepseekApiKey;
+  if (provider === "gemini") return config.geminiApiKey;
+  return undefined;
+}
+
+function defaultSecretAllowedFor(
+  config: RuntimeConfig,
+  provider: LlmProviderId,
+  effectiveBaseUrl: string,
+): boolean {
+  if (!config.apiKey) return false;
+  const defaultOrigin = originOfHttpsUrl(config.defaultEnvBaseUrl);
+  const targetOrigin = originOfHttpsUrl(effectiveBaseUrl);
+  if (defaultOrigin && targetOrigin && defaultOrigin === targetOrigin) {
+    return true;
+  }
+  // If provider matches the default env provider and no custom baseUrl redirected it elsewhere.
+  if (provider === config.llmProvider && !targetOrigin) {
+    return true;
+  }
+  return false;
+}
+
+export interface ResolvedProviderKey {
+  apiKey?: string;
+  source: ProviderKeySource;
+  allSecrets: Array<string | undefined>;
+}
+
+/**
+ * Resolves the API key for the active provider without leaking one provider's
+ * key to another provider's endpoint.
+ */
+export async function resolveProviderApiKey(
+  env: Env,
+  config: RuntimeConfig,
+  provider: LlmProviderId,
+  effectiveBaseUrl: string,
+): Promise<ResolvedProviderKey> {
+  const stored = await readStoredProviderKeys(env);
+  const allSecrets: Array<string | undefined> = [
+    config.apiKey,
+    config.deepseekApiKey,
+    config.geminiApiKey,
+    config.adminToken,
+    ...Object.values(stored.keys),
+  ];
+
+  const kvKey = stored.keys[provider];
+  if (kvKey) {
+    return { apiKey: kvKey, source: "kv", allSecrets };
+  }
+  const providerSecret = envSecretForProvider(config, provider);
+  if (providerSecret) {
+    return { apiKey: providerSecret, source: "secret", allSecrets };
+  }
+  if (defaultSecretAllowedFor(config, provider, effectiveBaseUrl)) {
+    return { apiKey: config.apiKey, source: "default_secret", allSecrets };
+  }
+  return { apiKey: undefined, source: "none", allSecrets };
+}
+
+export async function listProviderKeyStatuses(
+  env: Env,
+  config: RuntimeConfig,
+  customBaseUrl = "",
+): Promise<{
+  statuses: Record<LlmProviderId, ProviderKeyStatus>;
+  warning?: string;
+}> {
+  const stored = await readStoredProviderKeys(env);
+  const statuses = {} as Record<LlmProviderId, ProviderKeyStatus>;
+  for (const provider of LLM_PROVIDER_IDS) {
+    const baseUrl =
+      provider === "deepseek"
+        ? PROVIDER_PRESETS.deepseek.baseUrl
+        : provider === "gemini"
+          ? PROVIDER_PRESETS.gemini.baseUrl
+          : customBaseUrl || config.defaultEnvBaseUrl;
+    const hasKvKey = Boolean(stored.keys[provider]);
+    const hasProviderSecret = Boolean(envSecretForProvider(config, provider));
+    const hasDefaultSecret = defaultSecretAllowedFor(config, provider, baseUrl);
+    let source: ProviderKeySource = "none";
+    if (hasKvKey) source = "kv";
+    else if (hasProviderSecret) source = "secret";
+    else if (hasDefaultSecret) source = "default_secret";
+    statuses[provider] = {
+      provider,
+      configured: source !== "none",
+      source,
+      hasKvKey,
+      hasEnvSecret: hasProviderSecret || hasDefaultSecret,
+    };
+  }
+  return { statuses, warning: stored.warning };
 }
 
 export async function readCorpus(env: Env): Promise<CorpusReadResult> {

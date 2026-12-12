@@ -91,3 +91,89 @@ export function randomHex(byteLength = 16): string {
 export function nowIso(): string {
   return new Date().toISOString();
 }
+
+const KEY_DERIVATION_CONTEXT = "flower-quotes-provider-keys-v1:";
+
+async function deriveAesKey(masterSecret: string): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${KEY_DERIVATION_CONTEXT}${masterSecret}`),
+  );
+  return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(encoded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export interface EncryptedEnvelope {
+  v: 1;
+  iv: string;
+  ciphertext: string;
+}
+
+/**
+ * Encrypts a JSON-serializable secret payload with AES-256-GCM using a key
+ * derived from `masterSecret` (`ADMIN_TOKEN`), so KV never holds plaintext API keys.
+ */
+export async function encryptSecretPayload(
+  plaintext: string,
+  masterSecret: string,
+): Promise<EncryptedEnvelope> {
+  const key = await deriveAesKey(masterSecret);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    new TextEncoder().encode(plaintext),
+  );
+  return {
+    v: 1,
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(encrypted)),
+  };
+}
+
+export async function decryptSecretPayload(
+  envelope: EncryptedEnvelope,
+  masterSecret: string,
+): Promise<string | null> {
+  if (
+    envelope.v !== 1 ||
+    typeof envelope.iv !== "string" ||
+    typeof envelope.ciphertext !== "string"
+  ) {
+    return null;
+  }
+  try {
+    const key = await deriveAesKey(masterSecret);
+    const iv = base64ToBytes(envelope.iv);
+    const ciphertext = base64ToBytes(envelope.ciphertext);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv },
+      key,
+      ciphertext,
+    );
+    return new TextDecoder().decode(decrypted);
+  } catch {
+    return null;
+  }
+}

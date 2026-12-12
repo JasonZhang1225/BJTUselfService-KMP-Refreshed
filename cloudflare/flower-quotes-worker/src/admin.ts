@@ -5,8 +5,12 @@ import {
   MAX_PER_BUCKET,
   MAX_PROMPT_JSON_BYTES,
   MIN_PER_BUCKET,
+  PROVIDER_PRESETS,
   SERVICE_NAME,
   TIME_ZONE,
+  defaultReasoningEffortFor,
+  defaultThinkingEnabledFor,
+  inferProviderFromBaseUrl,
   isAllowedLlmOrigin,
   readConfig,
 } from "./config.ts";
@@ -18,9 +22,15 @@ import {
   PROMPT_PLACEHOLDERS,
   getDefaultPromptConfig,
   validateCampusPhase,
+  validateIncludeThoughts,
+  validateOptionalMaxTokens,
+  validateOptionalTimeoutMs,
   validatePromptText,
   validateProviderBaseUrl,
+  validateProviderId,
   validateProviderModel,
+  validateReasoningEffort,
+  validateThinkingEnabled,
 } from "./prompt.ts";
 import {
   activeBucketsForDate,
@@ -33,6 +43,8 @@ import {
 import { redactSecrets } from "./security.ts";
 import {
   deletePromptConfig,
+  deleteStoredProviderKey,
+  listProviderKeyStatuses,
   publishDraft,
   publishQuotes,
   readCorpus,
@@ -43,6 +55,7 @@ import {
   rollbackQuotes,
   writeCorpus,
   writePromptConfig,
+  writeStoredProviderKey,
 } from "./store.ts";
 import { BUCKET_NAMES } from "./types.ts";
 import type {
@@ -52,6 +65,7 @@ import type {
   FlowerQuotesDraft,
   GenerationScope,
   PromptConfig,
+  ReasoningEffort,
 } from "./types.ts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -140,7 +154,12 @@ function safeMessage(error: unknown, env: Env): string {
   const config = readConfig(env);
   return redactSecrets(
     error instanceof Error ? error.message : String(error),
-    [config.apiKey, config.adminToken],
+    [
+      config.apiKey,
+      config.deepseekApiKey,
+      config.geminiApiKey,
+      config.adminToken,
+    ],
   ).slice(0, 600);
 }
 
@@ -171,8 +190,25 @@ async function handleState(env: Env): Promise<Response> {
   const lastRunResult = await tryRead(() => readLastRun(env), env);
   const corpusResult = await tryRead(() => readCorpus(env), env);
   const prompt = promptResult.value?.config;
-  const effectiveBaseUrl = prompt?.baseUrl || config.llmBaseUrl;
-  const effectiveModel = prompt?.model || config.llmModel;
+  const effectiveProvider = prompt?.provider ?? config.llmProvider;
+  const preset =
+    effectiveProvider === "deepseek" || effectiveProvider === "gemini"
+      ? PROVIDER_PRESETS[effectiveProvider]
+      : null;
+  const effectiveBaseUrl =
+    prompt?.baseUrl || preset?.baseUrl || config.llmBaseUrl;
+  const effectiveModel =
+    prompt?.model || preset?.defaultModel || config.llmModel;
+  const effectiveMaxTokens =
+    prompt && prompt.maxTokens > 0 ? prompt.maxTokens : config.maxTokens;
+  const effectiveTimeoutMs =
+    prompt && prompt.timeoutMs > 0 ? prompt.timeoutMs : config.timeoutMs;
+  const keyStatuses = await listProviderKeyStatuses(
+    env,
+    config,
+    effectiveProvider === "custom" ? effectiveBaseUrl : "",
+  );
+  const activeKeyStatus = keyStatuses.statuses[effectiveProvider];
   const today = beijingDate();
   const calendar = buildCalendarContext(today, prompt?.campusPhase ?? "");
 
@@ -216,16 +252,24 @@ async function handleState(env: Env): Promise<Response> {
       : null,
     corpusError: corpusResult.error ?? null,
     config: {
+      provider: effectiveProvider,
       model: effectiveModel,
       baseUrl: effectiveBaseUrl,
       baseUrlHost: baseUrlHost(effectiveBaseUrl),
+      thinkingEnabled: prompt?.thinkingEnabled ?? config.thinkingEnabled,
+      reasoningEffort: prompt?.reasoningEffort ?? config.reasoningEffort,
+      includeThoughts: prompt?.includeThoughts ?? config.includeThoughts,
       perBucket: config.perBucket,
       temperature: config.temperature,
       jsonMode: config.jsonMode,
-      maxTokens: config.maxTokens,
-      timeoutMs: config.timeoutMs,
+      maxTokens: effectiveMaxTokens,
+      timeoutMs: effectiveTimeoutMs,
+      allowedLlmOrigins: config.allowedLlmOrigins,
+      presets: Object.values(PROVIDER_PRESETS),
+      providerKeys: keyStatuses.statuses,
+      providerKeysWarning: keyStatuses.warning ?? null,
       secrets: {
-        apiKeyConfigured: Boolean(config.apiKey),
+        apiKeyConfigured: Boolean(activeKeyStatus?.configured),
         adminTokenConfigured: Boolean(config.adminToken),
       },
     },
@@ -320,6 +364,7 @@ async function handleGenerate(
       isDefault: outcome.isDefaultPrompt,
     },
     usage: outcome.usage ?? null,
+    reasoningContent: outcome.reasoningContent ?? null,
     corpusUsed: outcome.corpusUsed,
     activeBuckets: outcome.activeBuckets,
   });
@@ -431,19 +476,46 @@ async function handleGetPrompt(env: Env): Promise<Response> {
   const prompt = await readPromptConfig(env);
   const config = readConfig(env);
   const defaults = getDefaultPromptConfig({
+    provider: config.llmProvider,
     baseUrl: config.llmBaseUrl,
     model: config.llmModel,
+    thinkingEnabled: config.thinkingEnabled,
+    reasoningEffort: config.reasoningEffort,
+    includeThoughts: config.includeThoughts,
+    maxTokens: 0,
+    timeoutMs: 0,
   });
+  const preset =
+    prompt.config.provider === "deepseek" || prompt.config.provider === "gemini"
+      ? PROVIDER_PRESETS[prompt.config.provider]
+      : null;
+  const effectiveBaseUrl =
+    prompt.config.baseUrl || preset?.baseUrl || defaults.baseUrl;
+  const effectiveModel =
+    prompt.config.model || preset?.defaultModel || defaults.model;
+  const keyStatuses = await listProviderKeyStatuses(
+    env,
+    config,
+    prompt.config.provider === "custom" ? effectiveBaseUrl : "",
+  );
+
   return jsonResponse({
     ok: true,
     prompt: {
       ...prompt.config,
-      baseUrl: prompt.config.baseUrl || defaults.baseUrl,
-      model: prompt.config.model || defaults.model,
+      baseUrl: effectiveBaseUrl,
+      model: effectiveModel,
     },
     isDefault: prompt.isDefault,
     warning: prompt.warning ?? null,
     defaults,
+    envDefaults: {
+      maxTokens: config.maxTokens,
+      timeoutMs: config.timeoutMs,
+    },
+    presets: Object.values(PROVIDER_PRESETS),
+    providerKeys: keyStatuses.statuses,
+    providerKeysWarning: keyStatuses.warning ?? null,
     placeholders: PROMPT_PLACEHOLDERS,
   });
 }
@@ -458,11 +530,17 @@ async function handlePutPrompt(
   if (
     body.systemPrompt === undefined &&
     body.userPrompt === undefined &&
+    body.provider === undefined &&
     body.baseUrl === undefined &&
     body.model === undefined &&
+    body.thinkingEnabled === undefined &&
+    body.reasoningEffort === undefined &&
+    body.includeThoughts === undefined &&
+    body.maxTokens === undefined &&
+    body.timeoutMs === undefined &&
     body.campusPhase === undefined
   ) {
-    throw new ValidationError("至少提供一项提示词或时点配置");
+    throw new ValidationError("至少提供一项提示词、模型或时点配置");
   }
   const current = await readPromptConfig(env);
   const systemPrompt =
@@ -477,9 +555,20 @@ async function handlePutPrompt(
     body.baseUrl === undefined
       ? current.config.baseUrl
       : validateProviderBaseUrl(body.baseUrl);
-  if (baseUrl !== "") {
+  const provider =
+    body.provider !== undefined
+      ? validateProviderId(body.provider)
+      : body.baseUrl !== undefined && baseUrl !== ""
+        ? inferProviderFromBaseUrl(baseUrl)
+        : current.config.provider;
+  const effectiveBaseUrl =
+    baseUrl ||
+    (provider === "deepseek" || provider === "gemini"
+      ? PROVIDER_PRESETS[provider].baseUrl
+      : "");
+  if (effectiveBaseUrl !== "") {
     const config = readConfig(env);
-    if (!isAllowedLlmOrigin(baseUrl, config.allowedLlmOrigins)) {
+    if (!isAllowedLlmOrigin(effectiveBaseUrl, config.allowedLlmOrigins)) {
       throw new ValidationError(
         "baseUrl 不在允许的服务商白名单内（请通过 ALLOWED_LLM_ORIGINS 显式授权）",
       );
@@ -489,6 +578,35 @@ async function handlePutPrompt(
     body.model === undefined
       ? current.config.model
       : validateProviderModel(body.model);
+  const providerChanged = provider !== current.config.provider;
+  const thinkingEnabled =
+    body.thinkingEnabled === undefined
+      ? providerChanged
+        ? defaultThinkingEnabledFor(provider)
+        : current.config.thinkingEnabled
+      : validateThinkingEnabled(body.thinkingEnabled);
+  let reasoningEffort: ReasoningEffort;
+  if (body.reasoningEffort !== undefined) {
+    reasoningEffort = validateReasoningEffort(body.reasoningEffort, provider);
+  } else if (providerChanged) {
+    reasoningEffort = defaultReasoningEffortFor(provider);
+  } else {
+    reasoningEffort = current.config.reasoningEffort;
+  }
+  const includeThoughts =
+    body.includeThoughts === undefined
+      ? provider === "gemini"
+        ? current.config.includeThoughts
+        : false
+      : validateIncludeThoughts(body.includeThoughts);
+  const maxTokens =
+    body.maxTokens === undefined
+      ? current.config.maxTokens
+      : validateOptionalMaxTokens(body.maxTokens);
+  const timeoutMs =
+    body.timeoutMs === undefined
+      ? current.config.timeoutMs
+      : validateOptionalTimeoutMs(body.timeoutMs);
   const campusPhase =
     body.campusPhase === undefined
       ? current.config.campusPhase
@@ -497,11 +615,56 @@ async function handlePutPrompt(
   const prompt = await writePromptConfig(env, {
     systemPrompt,
     userPrompt,
+    provider,
     baseUrl,
     model,
+    thinkingEnabled,
+    reasoningEffort,
+    includeThoughts: provider === "gemini" ? includeThoughts : false,
+    maxTokens,
+    timeoutMs,
     campusPhase,
   });
   return jsonResponse({ ok: true, prompt, isDefault: false });
+}
+
+async function handlePutProviderKey(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, {
+    maxBytes: MAX_ADMIN_JSON_BYTES,
+  });
+  const provider = validateProviderId(body.provider);
+  if (typeof body.apiKey !== "string") {
+    throw new ValidationError("apiKey 必须是字符串");
+  }
+  await writeStoredProviderKey(env, provider, body.apiKey);
+  const config = readConfig(env);
+  const keyStatuses = await listProviderKeyStatuses(env, config);
+  return jsonResponse({
+    ok: true,
+    provider,
+    providerKeys: keyStatuses.statuses,
+  });
+}
+
+async function handleDeleteProviderKey(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, {
+    maxBytes: MAX_ADMIN_JSON_BYTES,
+  });
+  const provider = validateProviderId(body.provider);
+  await deleteStoredProviderKey(env, provider);
+  const config = readConfig(env);
+  const keyStatuses = await listProviderKeyStatuses(env, config);
+  return jsonResponse({
+    ok: true,
+    provider,
+    providerKeys: keyStatuses.statuses,
+  });
 }
 
 async function handleGetCorpus(env: Env): Promise<Response> {
@@ -561,8 +724,14 @@ async function handleDeletePrompt(env: Env): Promise<Response> {
   await deletePromptConfig(env);
   const config = readConfig(env);
   const prompt = getDefaultPromptConfig({
+    provider: config.llmProvider,
     baseUrl: config.llmBaseUrl,
     model: config.llmModel,
+    thinkingEnabled: config.thinkingEnabled,
+    reasoningEffort: config.reasoningEffort,
+    includeThoughts: config.includeThoughts,
+    maxTokens: 0,
+    timeoutMs: 0,
   });
   return jsonResponse({ ok: true, prompt, isDefault: true });
 }
@@ -596,6 +765,11 @@ export async function handleAdminApi(
     if (method === "PUT") return handlePutPrompt(request, env);
     if (method === "DELETE") return handleDeletePrompt(env);
     return methodNotAllowed("GET, PUT, DELETE");
+  }
+  if (path === "/admin/api/provider-key") {
+    if (method === "PUT") return handlePutProviderKey(request, env);
+    if (method === "DELETE") return handleDeleteProviderKey(request, env);
+    return methodNotAllowed("PUT, DELETE");
   }
   if (path === "/admin/api/generate" || path === "/admin/api/regenerate") {
     if (method !== "POST") return methodNotAllowed("POST");

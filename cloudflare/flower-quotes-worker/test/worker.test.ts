@@ -10,6 +10,7 @@ import {
   KEY_LATEST,
   KEY_PREVIOUS,
   KEY_PROMPT,
+  KEY_PROVIDER_KEYS,
 } from "../src/store.ts";
 import type { Env, FlowerQuotes, FlowerQuotesDraft, FlowerQuotesV1 } from "../src/types.ts";
 import {
@@ -1129,4 +1130,152 @@ test("rollback after cron heals legacy 19-char v1 KV succeeds with strict 7-buck
   // Valid <=18-char legacy line is preserved while 19-char line is stripped; empty buckets receive safe defaults.
   assert.deepEqual(rolled.buckets.URGENT_DDL, ["还有{ddlCount}项待办先挑最快的"]);
   assert.equal(Object.keys(rolled.buckets).length, 7);
+});
+
+test("provider presets, encrypted per-provider API keys, and cross-provider key isolation", async () => {
+  const env = makeEnv({
+    LLM_BASE_URL: "https://api.deepseek.com/v1",
+    LLM_MODEL: "deepseek-flash",
+    API_KEY: "sk-deepseek-env-SECRET-1111",
+  });
+
+  // Switch provider to Gemini without setting a Gemini key.
+  const saveGemini = await fetchWorker(
+    jsonRequest(
+      "/admin/api/prompt",
+      "PUT",
+      {
+        provider: "gemini",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+        model: "gemini-3-flash",
+        thinkingEnabled: true,
+        reasoningEffort: "high",
+        includeThoughts: true,
+        maxTokens: 24576,
+        timeoutMs: 120000,
+      },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(saveGemini.status, 200);
+
+  // Must NOT send DeepSeek's API_KEY to Gemini!
+  let calledFetch = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    calledFetch = true;
+    return llmResponse(makeBuckets(5));
+  };
+  try {
+    const missingKey = await fetchWorker(
+      jsonRequest(
+        "/admin/api/generate",
+        "POST",
+        { publish: false, date: "2026-12-12", perBucket: 5 },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(missingKey.status, 503);
+    assert.equal(calledFetch, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Save Gemini API key via admin API: must be AES-GCM encrypted in KV, never plaintext.
+  const geminiSecret = "AIza-gemini-test-SECRET-9999";
+  const putKey = await fetchWorker(
+    jsonRequest(
+      "/admin/api/provider-key",
+      "PUT",
+      { provider: "gemini", apiKey: geminiSecret },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(putKey.status, 200);
+  const putKeyText = await putKey.text();
+  assert.equal(putKeyText.includes(geminiSecret), false);
+  const rawKv = env.FLOWER_KV.raw(KEY_PROVIDER_KEYS) ?? "";
+  assert.ok(rawKv.length > 0);
+  assert.equal(rawKv.includes(geminiSecret), false);
+
+  // Now generate with Gemini: verify Authorization uses the encrypted Gemini key & payload uses thinking_config.
+  let seenAuth = "";
+  let seenUrl = "";
+  let seenBody: Record<string, unknown> | null = null;
+  globalThis.fetch = async (input, init) => {
+    seenUrl = String(input);
+    seenAuth = new Headers(init?.headers).get("authorization") ?? "";
+    seenBody = JSON.parse(String(init?.body));
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: `<thought>用周深歌词意象写短句</thought>\n${JSON.stringify({ buckets: makeBuckets(5) })}`,
+            },
+            finish_reason: "stop",
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const gen = await fetchWorker(
+      jsonRequest(
+        "/admin/api/generate",
+        "POST",
+        { publish: false, date: "2026-12-12", perBucket: 5 },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(gen.status, 200);
+    const genBody = await readJson<{
+      ok: boolean;
+      reasoningContent: string;
+      run: { provider: string; thinkingEnabled: boolean; reasoningEffort: string };
+    }>(gen);
+    assert.equal(genBody.ok, true);
+    assert.equal(genBody.reasoningContent, "用周深歌词意象写短句");
+    assert.equal(genBody.run.provider, "gemini");
+    assert.equal(genBody.run.thinkingEnabled, true);
+    assert.equal(genBody.run.reasoningEffort, "high");
+    assert.equal(
+      seenUrl,
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    );
+    assert.equal(seenAuth, `Bearer ${geminiSecret}`);
+    assert.equal((seenBody as Record<string, unknown> | null)?.max_tokens, 24576);
+    assert.deepEqual((seenBody as Record<string, unknown> | null)?.extra_body, {
+      google: {
+        thinking_config: {
+          include_thoughts: true,
+          thinking_level: "high",
+        },
+      },
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Delete KV key for Gemini and verify status returns to none.
+  const delKey = await fetchWorker(
+    jsonRequest(
+      "/admin/api/provider-key",
+      "DELETE",
+      { provider: "gemini" },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(delKey.status, 200);
+  const delBody = await readJson<{
+    providerKeys: Record<string, { configured: boolean; source: string }>;
+  }>(delKey);
+  assert.equal(delBody.providerKeys.gemini.configured, false);
+  assert.equal(delBody.providerKeys.deepseek.configured, true);
 });
