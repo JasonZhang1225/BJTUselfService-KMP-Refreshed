@@ -4,10 +4,12 @@ import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusFailure
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusRefreshResult
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusRepository
@@ -19,24 +21,41 @@ data class HomeUiState(
     val failure: HomeStatusFailure? = null,
 )
 
-class HomeScreenModel(private val repository: HomeStatusRepository,
+class HomeScreenModel internal constructor(
+    private val repository: HomeStatusRepository,
     private val accountWork: AccountWork? = null,
+    /** 小花台词三级数据源；预览/旧调用方不传时只使用内置词库。 */
+    internal val flowerQuotes: FlowerQuoteRepository? = null,
+    private val preferencesProvider: () -> AppPreferences = { AppPreferences() },
 ) {
     /**
      * 首页空闲文案的会话级状态：洗牌队列、当前分桶与游标都随模型存活，
      * 切换底部 Tab 或页面重建后不会突然换句。
      */
-    internal val idleQuotes = HomeIdleQuoteDeck()
+    internal val idleQuotes = HomeIdleQuoteDeck(
+        pools = { flowerQuotes?.poolsFor(preferencesProvider()) ?: HomeIdleQuotePools.all() },
+        sourcesRevision = { flowerQuotes?.revision ?: 0 },
+    )
 
     private val mutableState = accountWork.accountState(HomeUiState())
     val state: StateFlow<HomeUiState> = mutableState.asStateFlow()
     private val refreshMutex = Mutex()
     private var pendingInitialRefresh = false
+    private var quoteRefreshStarted = false
 
     suspend fun initialize(refreshFromNetwork: Boolean = true) =
         accountWork.inAccount { initializeInAccount(refreshFromNetwork) }
 
     private suspend fun initializeInAccount(refreshFromNetwork: Boolean) {
+        if (refreshFromNetwork && !quoteRefreshStarted) {
+            quoteRefreshStarted = true
+            flowerQuotes?.let { quotes ->
+                quotes.initialize()
+                accountWork?.let { work ->
+                    quotes.refreshIfDue(preferencesProvider(), work.scope(Dispatchers.Default))
+                }
+            }
+        }
         if (mutableState.value.status == null && !pendingInitialRefresh) {
             mutableState.value = mutableState.value.copy(status = runCatching(repository::load).getOrNull())
             pendingInitialRefresh = true

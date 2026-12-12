@@ -138,6 +138,27 @@ class SettingsScreenModel(
     fun setAggregateAssignments(enabled: Boolean) = updatePreferences { copy(aggregateAssignments = enabled) }
     fun setCitelEnabled(enabled: Boolean) = updatePreferences { copy(citelEnabled = enabled) }
     fun setStaggeredSecondSlot(enabled: Boolean) = updatePreferences { copy(staggeredSecondSlot = enabled) }
+    fun setFlowerQuotesEnabled(enabled: Boolean) = updatePreferences { copy(flowerQuotesEnabled = enabled) }
+    fun setFlowerAiEnabled(enabled: Boolean) = updatePreferences { copy(flowerAiEnabled = enabled) }
+    fun setFlowerAiProvider(provider: String) = updatePreferences { copy(flowerAiProvider = provider) }
+    fun setFlowerAiBaseUrl(baseUrl: String) = updatePreferences { copy(flowerAiBaseUrl = baseUrl) }
+    fun setFlowerAiModel(model: String) = updatePreferences { copy(flowerAiModel = model) }
+    fun setFlowerAiUserPrompt(prompt: String) = updatePreferences { copy(flowerAiUserPrompt = prompt) }
+
+    /** 配置页一次性保存服务商、地址、模型与补充偏好，避免多次落盘造成中间态。 */
+    fun updateFlowerAiConfig(
+        provider: String,
+        baseUrl: String,
+        model: String,
+        userPrompt: String,
+    ) = updatePreferences {
+        copy(
+            flowerAiProvider = provider,
+            flowerAiBaseUrl = baseUrl,
+            flowerAiModel = model,
+            flowerAiUserPrompt = userPrompt,
+        )
+    }
 
     fun setAgentGradesAllowed(allowed: Boolean) = updatePreferences { copy(agentGradesAllowed = allowed) }
 

@@ -156,6 +156,9 @@ internal fun ShellDestination(
     val settingsState = data.settingsState
     val homeModel = session.homeModel
     val homeState = data.homeState
+    val flowerQuotes = homeModel.flowerQuotes
+    val flowerQuoteState = flowerQuotes?.state?.collectAsState()?.value
+    val flowerAiConfigured = settingsState.preferences.flowerAiEnabled && flowerQuoteState?.hasApiKey == true
     val homeChangeFeed = session.homeChangeFeed
     val homeScheduleEvents = data.homeScheduleEvents
     val homeChanges = data.homeChanges
@@ -175,6 +178,11 @@ internal fun ShellDestination(
     LaunchedEffect(remoteAgent, session) {
         session.lightSyncGeneration.drop(1).collect {
             remoteAgent?.requestLightSync(delayMillis = 0, minIntervalMillis = 30_000)
+        }
+    }
+    LaunchedEffect(flowerQuotes, route) {
+        if (route == AppSection.SETTINGS || route == FlowerQuotesSettingsRoute) {
+            flowerQuotes?.initialize()
         }
     }
     LaunchedEffect(remoteAgent, route) {
@@ -434,6 +442,7 @@ internal fun ShellDestination(
                         courseState.isLoading || (phyVlabEnabled && phyVlabState.isLoading) || citelState.refreshing,
                     animateAgendaChanges = !homeSyncInProgress &&
                         homeSyncItems.none { it.state == HomeSyncItemState.SYNCING },
+                    flowerQuotesEnabled = settingsState.preferences.flowerQuotesEnabled,
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
                     onOpenHomework = { navigateToSection(AppSection.HOMEWORK) },
                     onOpenHomeworkDetail = { homework ->
@@ -1138,6 +1147,10 @@ internal fun ShellDestination(
                 physicsDemoConfigured = physicsDemoState.configured,
                 phyVlabConfigured = phyVlabAccountState.configured,
                 onPhyVlabSettings = openPhyVlabSettings,
+                flowerAiConfigured = flowerAiConfigured,
+                onOpenFlowerQuotesSettings = {
+                    navigator.pushOrOpen(FlowerQuotesSettingsRoute, FLOWER_QUOTES_SETTINGS_ROUTE_ID)
+                },
                 onAgentPluginEnabled = { enabled ->
                     settingsModel.setAgentPluginEnabled(enabled)
                     // 关闭功能同时暂停上云同步，不在入口隐藏后继续悄悄上传。
@@ -1330,6 +1343,23 @@ internal fun ShellDestination(
                 increasedContrast = team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast(),
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+        FlowerQuotesSettingsRoute -> DestinationPage(
+            title = nativeRouteTitle(FLOWER_QUOTES_SETTINGS_ROUTE_ID),
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            flowerQuotes?.let { quotes ->
+                team.bjtuss.bjtuselfservice.shared.feature.settings.FlowerQuotesSettingsScreen(
+                    model = settingsModel,
+                    quotes = quotes,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         StorageUsageRoute -> DestinationPage(
             title = nativeRouteTitle(STORAGE_USAGE_ROUTE_ID),

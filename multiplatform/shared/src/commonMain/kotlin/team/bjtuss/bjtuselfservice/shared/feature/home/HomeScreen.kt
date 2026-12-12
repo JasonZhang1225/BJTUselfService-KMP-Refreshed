@@ -209,6 +209,8 @@ fun HomeWorkspace(
     hasCachedAgenda: Boolean = false,
     animateAgendaChanges: Boolean = true,
     hasCourseSchedule: Boolean = true,
+    /** 关闭后只显示事实主行；小花保留动效与点按彩蛋，但不切台词。 */
+    flowerQuotesEnabled: Boolean = true,
 ) {
     val state by model.state.collectAsState()
     val pageListState = rememberLazyListState()
@@ -413,6 +415,7 @@ fun HomeWorkspace(
                                 if (hasSessionNow.value != present) hasSessionNow.value = present
                             },
                             idleQuotes = model.idleQuotes,
+                            quotesEnabled = flowerQuotesEnabled,
                         )
                     }
                 }
@@ -422,7 +425,7 @@ fun HomeWorkspace(
                         Box(Modifier.fillMaxWidth().padding(top = discountGap)) {
                             HomeDueSoonSection(
                                 discountSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab,
-                                onOpenManual, reminderLabel = "开始折扣",
+                                onOpenManual, reminderLabel = "开始折扣", quotesEnabled = flowerQuotesEnabled,
                             )
                         }
                     }
@@ -445,6 +448,7 @@ fun HomeWorkspace(
                                     hasFollowUpCourses = true,
                                 ),
                                 idleDeck = model.idleQuotes,
+                                quotesEnabled = flowerQuotesEnabled,
                             )
                         }
                     }
@@ -503,6 +507,7 @@ private fun HomeAnchorSection(
     onOpenManual: (ManualAssignment) -> Unit,
     onSessionPresence: (Boolean) -> Unit,
     idleQuotes: HomeIdleQuoteDeck,
+    quotesEnabled: Boolean,
 ) {
     val schoolNow = rememberHomeSchoolTime(nowInstant, SchoolTimeZone)
     val schedule = LocalHomeSchedule.current
@@ -536,6 +541,7 @@ private fun HomeAnchorSection(
                 hasFollowUpCourses = sessions.isNotEmpty(),
             ),
             idleDeck = idleQuotes,
+            quotesEnabled = quotesEnabled,
         )
         HomeAnchor.EMPTY -> if (showEmpty) {
             val scene = homeIdleSceneForEmpty(
@@ -545,7 +551,7 @@ private fun HomeAnchorSection(
                 allCoursesEnded = sessions.isEmpty(),
             )
             if (scene != null) {
-                HomeIdleEmptyBanner(scene, idleQuotes)
+                HomeIdleEmptyBanner(scene, idleQuotes, quotesEnabled = quotesEnabled)
             } else {
                 // 课表时间无法确认时保留原来的保守文案，不臆测「全天无课」。
                 HomeEmptyStatus("今天没有后续课程。")
@@ -685,6 +691,7 @@ private fun HomeDueSoonSection(
     hero: Boolean = false,
     idleScene: HomeIdleScene? = null,
     idleDeck: HomeIdleQuoteDeck? = null,
+    quotesEnabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val role = if (reminderLabel == "截止") SemanticRole.DEADLINE else SemanticRole.STARTING
@@ -723,9 +730,10 @@ private fun HomeDueSoonSection(
                         HomeDeadlineFlowerButton(
                             bucket = scene.bucket,
                             tapSignal = tapSignal,
+                            switchQuotes = quotesEnabled,
                             onClick = {
                                 tapSignal++
-                                quote.advance()
+                                if (quotesEnabled) quote.advance()
                             },
                         )
                     }
@@ -737,11 +745,13 @@ private fun HomeDueSoonSection(
                         courseCount = scene.courseCount,
                         ddlCount = scene.ddlCount,
                         secondaryText = scene.secondaryText,
+                        factText = scene.factText,
+                        quotesEnabled = quotesEnabled,
                         hero = hero,
                         headerColor = headerColor,
                         onTap = {
                             tapSignal++
-                            quote.advance()
+                            if (quotesEnabled) quote.advance()
                         },
                     )
                 }

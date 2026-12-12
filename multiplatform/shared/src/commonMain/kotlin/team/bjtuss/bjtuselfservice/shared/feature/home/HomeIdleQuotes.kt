@@ -128,6 +128,11 @@ internal data class HomeIdleScene(
     val courseCount: Int,
     val ddlCount: Int,
     val secondaryText: String,
+    /**
+     * 关闭「小花会说台词」时唯一显示的事实主行。
+     * 与 [secondaryText] 分开：开启时副行可以降级成「点小花换一句」，关闭时仍要保留事实。
+     */
+    val factText: String = secondaryText,
 )
 
 /** 「48 小时内截止」卡片：固定 URGENT_DDL；有后续课程时副行降级为「点小花换一句」。 */
@@ -147,6 +152,8 @@ internal fun homeIdleSceneForDeadline(
     } else {
         homeIdleFactLine(factBucket, courseCount)
     },
+    factText = factBucket?.let { homeIdleFactLine(it, courseCount) }
+        ?: "48 小时内还有 $ddlCount 项待完成",
 )
 
 /** 纯空态横幅：按 [homeIdleBucket] 唯一分桶，无匹配时不渲染（例如课表时间尚未确认）。 */
@@ -164,6 +171,7 @@ internal fun homeIdleSceneForEmpty(
         courseCount = courseCount,
         ddlCount = ddlCount,
         secondaryText = homeIdleFactLine(bucket, courseCount),
+        factText = homeIdleFactLine(bucket, courseCount),
     )
 }
 
@@ -283,6 +291,10 @@ internal object HomeIdleQuotePools {
         HomeIdleBucket.FREE_WEEKDAY -> freeWeekday
         HomeIdleBucket.FREE_WEEKEND -> freeWeekend
     }
+
+    /** 内置词库永远作为最终离线兜底；按桶粒度使用。 */
+    fun all(): Map<HomeIdleBucket, List<String>> =
+        HomeIdleBucket.entries.associateWith(::forBucket)
 }
 
 /** 占位符替换：句子在选中时确定，刷新数字时只重渲染，不换句。 */
@@ -340,11 +352,14 @@ internal class HomeIdleQuoteBag(
  */
 internal class HomeIdleQuoteDeck(
     private val random: Random = Random.Default,
+    private val pools: () -> Map<HomeIdleBucket, List<String>> = { HomeIdleQuotePools.all() },
+    private val sourcesRevision: () -> Int = { 0 },
 ) {
     private val bags = mutableMapOf<HomeIdleBucket, HomeIdleQuoteBag>()
     private var bucket: HomeIdleBucket? = null
     private var day: LocalDate? = null
     private var template: String = ""
+    private var lastSourcesRevision = sourcesRevision()
 
     /** 冷启动、分桶变化或跨天时取新句；否则保持当前句并更新数字。 */
     fun settle(scene: HomeIdleScene): String {
@@ -365,8 +380,17 @@ internal class HomeIdleQuoteDeck(
 
     internal fun currentTemplate(): String = template
 
-    private fun bagFor(bucket: HomeIdleBucket): HomeIdleQuoteBag = bags.getOrPut(bucket) {
-        HomeIdleQuoteBag(HomeIdleQuotePools.forBucket(bucket), random)
+    private fun bagFor(bucket: HomeIdleBucket): HomeIdleQuoteBag {
+        // 远端/BYOK 缓存到达后只重建后续选择的队列；当前句保留，避免首页突然跳句。
+        val revision = sourcesRevision()
+        if (revision != lastSourcesRevision) {
+            bags.clear()
+            lastSourcesRevision = revision
+        }
+        return bags.getOrPut(bucket) {
+            val templates = pools()[bucket].orEmpty().ifEmpty { HomeIdleQuotePools.forBucket(bucket) }
+            HomeIdleQuoteBag(templates, random)
+        }
     }
 
     private fun render(template: String, courseCount: Int, ddlCount: Int): String =
@@ -419,11 +443,13 @@ internal fun HomeIdleEmptyBanner(
     scene: HomeIdleScene,
     deck: HomeIdleQuoteDeck,
     modifier: Modifier = Modifier,
+    quotesEnabled: Boolean = true,
 ) {
     val quote = rememberHomeIdleQuote(deck, scene)
     var tapSignal by remember { mutableIntStateOf(0) }
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(20.dp)
+    val text = homeIdleText(scene, quotesEnabled, quote.template)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -431,7 +457,7 @@ internal fun HomeIdleEmptyBanner(
             .clip(shape)
             .clickable(interaction, indication = null, role = Role.Button) {
                 tapSignal++
-                quote.advance()
+                if (quotesEnabled) quote.advance()
             }
             .expressivePress(interaction, shape, ExpressivePressSize.ROW)
             .padding(vertical = 6.dp),
@@ -444,20 +470,22 @@ internal fun HomeIdleEmptyBanner(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             HomeIdleAnimatedQuote(
-                template = quote.template,
+                template = text.main,
                 courseCount = scene.courseCount,
                 ddlCount = scene.ddlCount,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
             )
-            Text(
-                scene.secondaryText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            text.secondary?.let { secondary ->
+                Text(
+                    secondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -476,6 +504,8 @@ internal fun HomeIdleQuoteBox(
     headerColor: Color,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
+    factText: String = secondaryText,
+    quotesEnabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val darkHeader = headerColor.luminance() < 0.18f
@@ -492,6 +522,7 @@ internal fun HomeIdleQuoteBox(
     }
     val shape = RoundedCornerShape(13.dp)
     val interaction = remember { MutableInteractionSource() }
+    val text = homeIdleText(quotesEnabled, quoteTemplate, secondaryText, factText)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -503,20 +534,22 @@ internal fun HomeIdleQuoteBox(
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         HomeIdleAnimatedQuote(
-            template = quoteTemplate,
+            template = text.main,
             courseCount = courseCount,
             ddlCount = ddlCount,
             style = MaterialTheme.typography.bodyMedium,
             color = mainColor,
             fontWeight = FontWeight.Medium,
         )
-        Text(
-            secondaryText,
-            style = MaterialTheme.typography.bodySmall,
-            color = secondaryColor,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        text.secondary?.let { secondary ->
+            Text(
+                secondary,
+                style = MaterialTheme.typography.bodySmall,
+                color = secondaryColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -528,6 +561,7 @@ internal fun HomeDeadlineFlowerButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 52.dp,
+    switchQuotes: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
@@ -536,7 +570,7 @@ internal fun HomeDeadlineFlowerButton(
             .clip(CircleShape)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
             .expressivePress(interaction, CircleShape, ExpressivePressSize.CHROME)
-            .semantics { contentDescription = "点小花换一句" },
+            .semantics { contentDescription = if (switchQuotes) "点小花换一句" else "点小花转一转" },
         contentAlignment = Alignment.Center,
     ) {
         MorphingFlower(bucket = bucket, size = size, tapSignal = tapSignal)
