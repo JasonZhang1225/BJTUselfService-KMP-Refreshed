@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
@@ -112,10 +113,17 @@ fun App(
         paletteVariant = appPreferences.paletteVariant,
         pureBlack = appPreferences.pureBlack,
         liquidGlassEnabled = appPreferences.liquidGlassEnabled,
+        windowMaterialEnabled = appPreferences.windowMaterialEnabled,
         themeMode = themeMode,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.pageCanvas) {
+            // 材质生效时根画布不铺实色：macOS 上侧栏遮罩才能叠在 NSVisualEffectView 上，
+            // Windows 上由 Skia 用 pageCanvas 清屏（两者视觉一致）。
+            // 登录页与右侧内容各自补实色，保证除侧栏外没有像素透出桌面。
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = if (LocalWindowMaterialActive.current) Color.Transparent else MaterialTheme.colorScheme.pageCanvas,
+            ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().then(
                     if (currentPlatform().family == PlatformFamily.IOS) {
                         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -182,10 +190,17 @@ fun AuthenticatedDestinationApp(
         paletteVariant = settingsState.preferences.paletteVariant,
         pureBlack = settingsState.preferences.pureBlack,
         liquidGlassEnabled = settingsState.preferences.liquidGlassEnabled,
+        windowMaterialEnabled = settingsState.preferences.windowMaterialEnabled,
         themeMode = themeMode,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.pageCanvas) {
+            // 材质生效时根画布不铺实色：macOS 上侧栏遮罩才能叠在 NSVisualEffectView 上，
+            // Windows 上由 Skia 用 pageCanvas 清屏（两者视觉一致）。
+            // 页面自己（ShellPageScaffold / NavDisplay）补实色，保证除侧栏外没有像素透出。
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = if (LocalWindowMaterialActive.current) Color.Transparent else MaterialTheme.colorScheme.pageCanvas,
+            ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().then(
                     if (currentPlatform().family == PlatformFamily.IOS &&
                         !hostState.systemManagedContentBounds &&
@@ -232,6 +247,8 @@ internal fun PlatformAppTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     paletteVariant: MonetVariant = MonetVariant.STANDARD,
     liquidGlassEnabled: Boolean = true,
+    /** 桌面端原生窗口材质开关（macOS 侧边栏模糊 / Windows 11 云母）；移动端忽略。 */
+    windowMaterialEnabled: Boolean = true,
     content: @Composable (effectiveFontScale: Float) -> Unit,
 ) {
     val systemDensity = LocalDensity.current
@@ -247,7 +264,11 @@ internal fun PlatformAppTheme(
         pureBlack = pureBlack,
         paletteVariant = paletteVariant,
     )
-    ApplyPlatformSystemBarAppearance(colorScheme.pageCanvas)
+    // 减少透明度/增强对比度是系统级可访问性要求，此时不启用原生材质，侧栏保持实色。
+    val windowMaterialActive = ApplyPlatformSystemBarAppearance(
+        background = colorScheme.pageCanvas,
+        windowMaterialEnabled = windowMaterialEnabled && !reduceTransparency && !increasedContrast,
+    )
     // iOS 宿主在 Compose 首帧之前先画底色，顶栏玻璃色调也取自它；换色卡后要同步。
     SideEffect {
         val darkOverride = useDarkTheme.takeUnless { themeMode == ThemeMode.SYSTEM }
@@ -258,6 +279,7 @@ internal fun PlatformAppTheme(
         LocalReduceMotion provides reduceMotion,
         LocalReduceTransparency provides reduceTransparency,
         LocalLiquidGlassEnabled provides liquidGlassEnabled,
+        LocalWindowMaterialActive provides windowMaterialActive,
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

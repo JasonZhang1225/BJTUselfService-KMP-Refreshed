@@ -67,4 +67,7 @@ internal actual fun publishPlatformHostBackground(
 }
 
 @Composable
-internal actual fun ApplyPlatformSystemBarAppearance(background: Color) = Unit
+internal actual fun ApplyPlatformSystemBarAppearance(
+    background: Color,
+    windowMaterialEnabled: Boolean,
+): Boolean = false

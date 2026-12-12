@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
+#include <objc/runtime.h>
 #include <pthread.h>
 
 typedef void (*BJTUCredentialCallback)(int32_t event, const char *value);
@@ -760,4 +761,134 @@ void bjtuDestroyCredentialFields(void *hostPointer) {
         [host removeFromSuperview];
         (void)host;
     });
+}
+
+// ---------------------------------------------------------------------------------------------
+// 窗口材质：侧边栏背景模糊（NSVisualEffectView）
+//
+// 只调整已创建 NSWindow 的透明背景与最底层材质视图，不重建窗口、不改 styleMask，
+// 因此原生阴影、红绿灯、双击顶部空白缩放全部保持不变。Swift/Kotlin 侧通过 JNA 调用。
+// ---------------------------------------------------------------------------------------------
+
+static char BJTUWindowMaterialEffectKey;
+
+static NSWindow *BJTUWindowForHandle(uint64_t windowHandle) {
+    if (windowHandle == 0) return nil;
+    id nativeObject = (__bridge id)(void *)(uintptr_t)windowHandle;
+    if ([nativeObject isKindOfClass:NSWindow.class]) {
+        return (NSWindow *)nativeObject;
+    }
+    if ([nativeObject isKindOfClass:NSView.class]) {
+        return ((NSView *)nativeObject).window;
+    }
+    return nil;
+}
+
+/** Skiko 的 CAMetalLayer 默认不透明；材质开启时必须允许 alpha 清屏透出下层视图。 */
+static void BJTUConfigureMetalLayerTransparency(CALayer *layer, BOOL transparent) {
+    if (layer == nil) return;
+    if ([layer isKindOfClass:CAMetalLayer.class]) {
+        CAMetalLayer *metalLayer = (CAMetalLayer *)layer;
+        metalLayer.opaque = !transparent;
+        if (transparent) {
+            metalLayer.backgroundColor = NSColor.clearColor.CGColor;
+        }
+    }
+    for (CALayer *sublayer in layer.sublayers) {
+        BJTUConfigureMetalLayerTransparency(sublayer, transparent);
+    }
+}
+
+static NSColor *BJTUWindowMaterialColorFromRGB(uint32_t rgb) {
+    return [NSColor colorWithSRGBRed:((rgb >> 16) & 0xFF) / 255.0
+                               green:((rgb >> 8) & 0xFF) / 255.0
+                                blue:(rgb & 0xFF) / 255.0
+                               alpha:1.0];
+}
+
+static int32_t BJTUApplyWindowMaterialOnMainThread(
+    uint64_t windowHandle,
+    BOOL enabled,
+    BOOL dark,
+    uint32_t backgroundArgb
+) {
+    NSWindow *window = BJTUWindowForHandle(windowHandle);
+    NSView *content = window.contentView;
+    if (window == nil || content == nil) return 0;
+
+    NSVisualEffectView *effect =
+        objc_getAssociatedObject(window, &BJTUWindowMaterialEffectKey);
+
+    if (enabled) {
+        if (effect == nil) {
+            effect = [[NSVisualEffectView alloc] initWithFrame:content.bounds];
+            // 规格要求的侧边栏材质：material 7 / behindWindow / followsWindowActiveState。
+            effect.material = NSVisualEffectMaterialSidebar;
+            effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            effect.state = NSVisualEffectStateFollowsWindowActiveState;
+            effect.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            objc_setAssociatedObject(
+                window,
+                &BJTUWindowMaterialEffectKey,
+                effect,
+                OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            );
+        }
+        effect.frame = content.bounds;
+        effect.hidden = NO;
+        // 放在 AWTView / Skiko 视图下方；缩放时由 autoresizingMask 跟手铺满。
+        [content addSubview:effect positioned:NSWindowBelow relativeTo:nil];
+
+        // App 深色但系统浅色时，侧栏不能透出白底：按应用主题固定窗口外观。
+        window.appearance = [NSAppearance appearanceNamed:
+            dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        window.opaque = NO;
+        window.backgroundColor = NSColor.clearColor;
+
+        content.wantsLayer = YES;
+        content.layer.opaque = NO;
+        content.layer.backgroundColor = NSColor.clearColor.CGColor;
+        BJTUConfigureMetalLayerTransparency(content.layer, YES);
+        return 1;
+    }
+
+    if (effect != nil) {
+        [effect removeFromSuperview];
+        objc_setAssociatedObject(
+            window,
+            &BJTUWindowMaterialEffectKey,
+            nil,
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        );
+    }
+    // 关闭时恢复普通不透明窗口；深色标题栏/红绿灯仍由系统/Compose 决定。
+    window.appearance = nil;
+    window.opaque = YES;
+    window.backgroundColor = BJTUWindowMaterialColorFromRGB(backgroundArgb);
+    if (content.layer != nil) {
+        content.layer.opaque = YES;
+        BJTUConfigureMetalLayerTransparency(content.layer, NO);
+        content.layer.backgroundColor = BJTUWindowMaterialColorFromRGB(backgroundArgb).CGColor;
+    }
+    return 1;
+}
+
+__attribute__((visibility("default")))
+int32_t bjtuApplyWindowMaterial(
+    uint64_t windowHandle,
+    int32_t enabled,
+    int32_t dark,
+    uint32_t backgroundArgb
+) {
+    __block int32_t result = 0;
+    dispatch_block_t work = ^{
+        result = BJTUApplyWindowMaterialOnMainThread(
+            windowHandle,
+            enabled != 0,
+            dark != 0,
+            backgroundArgb
+        );
+    };
+    if (pthread_main_np() != 0) work(); else dispatch_sync(dispatch_get_main_queue(), work);
+    return result;
 }

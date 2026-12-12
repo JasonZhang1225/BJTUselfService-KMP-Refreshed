@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
+import team.bjtuss.bjtuselfservice.shared.LocalWindowMaterialActive
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -28,6 +29,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
@@ -85,8 +88,26 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 
 /** 侧栏右缘分隔线（FlClash `Surface(shape: BorderDirectional(end: Divider...)`）。 */
 internal val SidebarDividerWidth = 0.5.dp
+
+/** 原生材质透出时，侧栏叠加的极轻主题色遮罩（规格 6%–10%），保留主题色调统一。 */
+internal const val SidebarMaterialTintAlpha = 0.08f
+
+/** 原生材质透出时右缘改用 1.dp 克制分割线，避免 0.5.dp 在壁纸纹理上发虚。 */
+internal val SidebarMaterialDividerWidth = 1.dp
+
 private val SidebarGutter = 10.dp
 private val SidebarIndicatorInset = 3.dp
+
+/**
+ * 侧栏底色：材质生效时只铺 8% 主题色遮罩——macOS 上让 NSVisualEffectView 透出来；
+ * Windows 的装饰窗口无法逐像素透明，遮罩叠在 pageCanvas 实色上表达云母配色。
+ * 关闭或后端不支持时恢复原来的实色 `surfaceContainerLow`，零视觉回归。
+ */
+internal fun sidebarBackgroundColor(colors: ColorScheme, materialActive: Boolean): Color =
+    if (materialActive) colors.primary.copy(alpha = SidebarMaterialTintAlpha) else colors.surfaceContainerLow
+
+internal fun sidebarDividerWidth(materialActive: Boolean): Dp =
+    if (materialActive) SidebarMaterialDividerWidth else SidebarDividerWidth
 
 internal val SidebarExpandedWidth = 228.dp
 internal val SidebarCollapsedWidth = 74.dp
@@ -172,6 +193,7 @@ internal fun AppSidebar(
 ) {
     val motion = rememberContentMotion()
     val colors = MaterialTheme.colorScheme
+    val materialActive = LocalWindowMaterialActive.current
     val scroll = rememberScrollState()
     val targetWidth = sidebarWidth(expanded)
     val visualWidth = animateDpAsState(
@@ -196,11 +218,11 @@ internal fun AppSidebar(
 
     Layout(
         modifier = modifier.zIndex(1f).drawBehind {
-            drawRect(colors.surfaceContainerLow)
-            val divider = SidebarDividerWidth.toPx()
+            drawRect(sidebarBackgroundColor(colors, materialActive))
+            val divider = sidebarDividerWidth(materialActive).toPx()
             val x = if (rtl) 0f else size.width - divider
             drawRect(
-                colors.outlineVariant.copy(alpha = 0.55f),
+                colors.outlineVariant.copy(alpha = if (materialActive) 0.5f else 0.55f),
                 topLeft = Offset(x, 0f),
                 size = Size(divider, size.height),
             )
