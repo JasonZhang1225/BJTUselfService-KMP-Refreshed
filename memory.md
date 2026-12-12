@@ -16,6 +16,8 @@
 
 ## 本轮验证
 
+- 12 月 12 日晚间整合 4 个未合入分支（`t3/fix-time-picker-popup-buttons`、`t3/app-grid-card-uniform-height`、`t3/fix-card-width-animation-lag`、`t3/flower-quotes-v2-alignment`）至 `feat/2.0.4-dev`，清理 5 个旧工作树与 5 个本地 `t3/*` 分支（含已合入的 `t3/homepage-assignment-card-refine`）。合并后验证：`cloudflare/flower-quotes-worker` 的 `npm run typecheck` 与 `npm test` 55/55 通过；`multiplatform/` 的 `:desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug` 及 7 组定向桌面测试（`MoreWorkspaceGridRenderTest`、`HomeDueSoonWidthTrackingTest`、`ManualAssignmentUiTest`、`FlowerQuotesTest`、`FlowerQuoteRepositorySyncTest`、`FlowerQuotesSettingsRenderTest`、`WindowsDpapiCredentialVaultTest`）全部通过。Wrangler 部署在线 Worker `flower-quotes-worker.zjgworkpsn.workers.dev` 至版本 `76bf0e64-2083-494a-bb8e-e309455987dd`（cron `5 16 * * *`），线上验证 `/api/v1/health` 200、`/v1/flower-quotes.json` 200（7 桶，`source=worker_fallback`，`If-None-Match` 304）、`/api/v1/quotes/latest` 200（独立 ETag 兼容 v1）、`/admin` 200。
+
 - 12 月 12 日 Wrangler 部署 `flower-quotes-worker.zjgworkpsn.workers.dev`，版本 `afb76bb5-0af1-409a-8c8a-ecd58c787690`。KV 初始 7×8 条内置台词，健康检查、管理页、公开读取均 200，ETag 304，管理状态匿名 401、授权 200。DeepSeek Flash 首次空正文，关闭思考后线上预览 200、56 条、5029 ms，未覆盖公开词库。北京时间 00:05 cron 已注册，待核实首次自动发布。Worker `npm run typecheck`、`npm test` 32/32 通过；客户端改用正式地址后 `:desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest --tests '*FlowerQuotesTest'` 构建成功。尚未实机验证。
 
 - 12 月 12 日修正设置页词库来源后，重跑两端桌面编译与 Android Debug 打包通过。`:shared:desktopTest` 定向小花、首页空闲、设置、手动作业、窗口材质及更新日志 57/57 通过，含 `.artifacts/FlowerIntegrationLocalTest.kt` 临时联调。客户端直连 Wrangler 本地 KV 首次 200、同日不重复拉取、次日 304，七类台词均读到。模拟模型生成后自定义台词优先，清除密钥后恢复共享台词。已查看桌面 Compose 渲染图，未验证正式域名、真实模型、系统密钥存储及移动端实机。iOS、macOS 原生包未构建。
