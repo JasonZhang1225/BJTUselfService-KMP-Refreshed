@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -22,9 +23,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
@@ -117,11 +123,11 @@ internal fun MoreWorkspace(
         ) {
             items(rows.size) { rowIndex ->
                 val row = rows[rowIndex]
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { entry ->
                         ApplicationTileCard(
                             entry,
-                            Modifier.weight(1f).fillMaxHeight(),
+                            Modifier.weight(1f),
                         )
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -140,6 +146,12 @@ private data class ApplicationTile(
     val onClick: () -> Unit,
 )
 
+/** 全网格统一卡片高度：标题永远单行自适应缩字，不允许任何一行被长文案撑高。 */
+private val ApplicationTileHeight = 104.dp
+private const val ApplicationTileTitleMaxFontSize = 17f
+private const val ApplicationTileTitleMinFontSize = 12f
+private const val ApplicationTileTitleFontStep = 0.25f
+
 @Composable
 private fun ApplicationTileCard(entry: ApplicationTile, modifier: Modifier) {
     val tint = when (entry.specialIcon) {
@@ -150,7 +162,7 @@ private fun ApplicationTileCard(entry: ApplicationTile, modifier: Modifier) {
     }
     val shape = RoundedCornerShape(ExpressiveCorners.group)
     Surface(
-        modifier = modifier.heightIn(min = 104.dp)
+        modifier = modifier.height(ApplicationTileHeight)
             .expressiveClick(shape, entry.onClick, pressSize = ExpressivePressSize.CONTROL),
         shape = shape,
         color = MaterialTheme.colorScheme.contentCard,
@@ -178,13 +190,63 @@ private fun ApplicationTileCard(entry: ApplicationTile, modifier: Modifier) {
                     }
                 }
             }
-            Text(
-                entry.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 23.sp),
-                fontWeight = FontWeight.SemiBold,
-            )
+            ApplicationTileTitle(entry.title)
         }
     }
+}
+
+/**
+ * 标题固定单行：默认 17.sp，超出卡片内宽就按 0.25.sp 步进缩到 12.sp，
+ * 只有缩到下限仍放不下才交给 [TextOverflow.Ellipsis]。
+ *
+ * 这里不用 [androidx.compose.foundation.text.TextAutoSize.StepBased]：在 Compose Multiplatform
+ * 1.12.0-beta03 的桌面渲染中，被省略号截断的单行文本没有报告溢出，StepBased 会一直停在最大字号
+ * （已用渲染探针验证）。改为在布局前用 [TextMeasurer] 同步实测宽度，零 `onTextLayout` 回写、零闪烁。
+ */
+@Composable
+private fun ApplicationTileTitle(title: String) {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = MaterialTheme.typography.titleMedium.copy(
+        lineHeight = 23.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val availableWidth = maxWidth
+        val availableWidthPx = with(density) { availableWidth.toPx() }
+        val fontSize = remember(title, availableWidthPx, style, textMeasurer) {
+            fitApplicationTileTitleFontSize(title, availableWidthPx, style, textMeasurer)
+        }
+        Text(
+            text = title,
+            style = style.copy(fontSize = fontSize.sp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun fitApplicationTileTitleFontSize(
+    title: String,
+    availableWidthPx: Float,
+    style: TextStyle,
+    textMeasurer: TextMeasurer,
+): Float {
+    if (!availableWidthPx.isFinite()) return ApplicationTileTitleMaxFontSize
+    val steps = ((ApplicationTileTitleMaxFontSize - ApplicationTileTitleMinFontSize) / ApplicationTileTitleFontStep).roundToInt()
+    for (step in steps downTo 0) {
+        val size = ApplicationTileTitleMinFontSize + ApplicationTileTitleFontStep * step
+        val measuredWidth = textMeasurer.measure(
+            text = title,
+            style = style.copy(fontSize = size.sp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        ).size.width
+        if (measuredWidth <= availableWidthPx) return size
+    }
+    return ApplicationTileTitleMinFontSize
 }
 
 @Composable
