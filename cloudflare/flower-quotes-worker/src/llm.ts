@@ -1,4 +1,8 @@
-import { MIN_PER_BUCKET, isAllowedLlmOrigin } from "./config.ts";
+import {
+  GEMINI_RELAY_ORIGIN,
+  MIN_PER_BUCKET,
+  isAllowedLlmOrigin,
+} from "./config.ts";
 import { ConfigError, LlmError, ValidationError } from "./errors.ts";
 import {
   buildPromptMessages,
@@ -76,9 +80,15 @@ function effectiveProviderFor(
   config: RuntimeConfig,
   endpoint: string,
 ): LlmProviderId {
-  const hostname = new URL(endpoint).hostname.toLowerCase();
+  const url = new URL(endpoint);
+  const hostname = url.hostname.toLowerCase();
   if (hostname === "api.deepseek.com") return "deepseek";
-  if (hostname === "generativelanguage.googleapis.com") return "gemini";
+  if (
+    hostname === "generativelanguage.googleapis.com" ||
+    url.origin.toLowerCase() === GEMINI_RELAY_ORIGIN
+  ) {
+    return "gemini";
+  }
   return config.llmProvider;
 }
 
@@ -360,13 +370,34 @@ export async function callChatCompletion(
     );
   }
   const payload = buildChatCompletionPayload(config, messages, endpoint);
+  const endpointUrl = new URL(endpoint);
+  const isGeminiRelay =
+    endpointUrl.origin.toLowerCase() === GEMINI_RELAY_ORIGIN;
+  if (
+    isGeminiRelay &&
+    !config.geminiProxyKey &&
+    !endpointUrl.pathname.startsWith("/k/")
+  ) {
+    throw new ConfigError(
+      "尚未配置 GEMINI_PROXY_KEY，无法访问春川 Gemini 出站中继",
+    );
+  }
   const secrets = [
     config.apiKey,
     config.deepseekApiKey,
     config.geminiApiKey,
+    config.geminiProxyKey,
     config.adminToken,
     ...extraRedactionSecrets,
   ];
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${config.apiKey}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  if (isGeminiRelay && config.geminiProxyKey) {
+    headers["X-Proxy-Key"] = config.geminiProxyKey;
+  }
 
   const controller = new AbortController();
   const timer: ReturnType<typeof setTimeout> = setTimeout(
@@ -379,11 +410,7 @@ export async function callChatCompletion(
   try {
     response = await fetcher(endpoint, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers,
       body: JSON.stringify(payload),
       redirect: "manual",
       signal: controller.signal,

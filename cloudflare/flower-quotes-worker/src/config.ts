@@ -31,6 +31,10 @@ export const MAX_ADMIN_JSON_BYTES = 256 * 1024;
 export const MAX_CORPUS_JSON_BYTES = 2 * 1024 * 1024;
 export const MAX_PROMPT_JSON_BYTES = 64 * 1024;
 
+export const GEMINI_OFFICIAL_ORIGIN = "https://generativelanguage.googleapis.com";
+export const GEMINI_RELAY_ORIGIN = "https://gemini.540832606.xyz";
+export const GEMINI_RELAY_BASE_URL = `${GEMINI_RELAY_ORIGIN}/v1beta/openai`;
+
 export const PROVIDER_PRESETS: Readonly<Record<"deepseek" | "gemini", ProviderPreset>> = {
   deepseek: {
     id: "deepseek",
@@ -46,8 +50,8 @@ export const PROVIDER_PRESETS: Readonly<Record<"deepseek" | "gemini", ProviderPr
   gemini: {
     id: "gemini",
     label: "Gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    origin: "https://generativelanguage.googleapis.com",
+    baseUrl: GEMINI_RELAY_BASE_URL,
+    origin: GEMINI_RELAY_ORIGIN,
     defaultModel: "gemini-2.5-flash",
     defaultThinkingEnabled: true,
     defaultReasoningEffort: "high",
@@ -56,9 +60,11 @@ export const PROVIDER_PRESETS: Readonly<Record<"deepseek" | "gemini", ProviderPr
   },
 };
 
-export const PRESET_PROVIDER_ORIGINS: readonly string[] = Object.values(
-  PROVIDER_PRESETS,
-).map((preset) => preset.origin);
+export const PRESET_PROVIDER_ORIGINS: readonly string[] = [
+  PROVIDER_PRESETS.deepseek.origin,
+  GEMINI_RELAY_ORIGIN,
+  GEMINI_OFFICIAL_ORIGIN,
+];
 
 function trimmed(value: string | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -111,7 +117,9 @@ export function originOfHttpsUrl(raw: string): string | null {
 export function inferProviderFromBaseUrl(baseUrl: string): LlmProviderId {
   const origin = originOfHttpsUrl(baseUrl);
   if (origin === PROVIDER_PRESETS.deepseek.origin) return "deepseek";
-  if (origin === PROVIDER_PRESETS.gemini.origin) return "gemini";
+  if (origin === GEMINI_OFFICIAL_ORIGIN || origin === GEMINI_RELAY_ORIGIN) {
+    return "gemini";
+  }
   return "custom";
 }
 
@@ -199,6 +207,7 @@ export function readConfig(env: Env): RuntimeConfig {
     apiKey: trimmed(env.API_KEY),
     deepseekApiKey: trimmed(env.DEEPSEEK_API_KEY),
     geminiApiKey: trimmed(env.GEMINI_API_KEY),
+    geminiProxyKey: trimmed(env.GEMINI_PROXY_KEY),
     adminToken: trimmed(env.ADMIN_TOKEN),
     llmProvider,
     llmBaseUrl,

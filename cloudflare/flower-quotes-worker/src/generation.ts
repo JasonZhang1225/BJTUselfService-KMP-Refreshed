@@ -53,6 +53,7 @@ function safeError(
     config.apiKey,
     config.deepseekApiKey,
     config.geminiApiKey,
+    config.geminiProxyKey,
     config.adminToken,
     ...extraSecrets,
   ]).slice(0, 600);

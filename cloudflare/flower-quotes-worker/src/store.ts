@@ -619,6 +619,7 @@ export async function resolveProviderApiKey(
     config.apiKey,
     config.deepseekApiKey,
     config.geminiApiKey,
+    config.geminiProxyKey,
     config.adminToken,
     ...Object.values(stored.keys),
   ];

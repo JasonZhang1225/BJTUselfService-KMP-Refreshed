@@ -388,7 +388,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     gemini: {
       id: "gemini",
       label: "Gemini",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      baseUrl: "https://gemini.540832606.xyz/v1beta/openai",
       defaultModel: "gemini-2.5-flash",
       defaultThinkingEnabled: true,
       defaultReasoningEffort: "high",

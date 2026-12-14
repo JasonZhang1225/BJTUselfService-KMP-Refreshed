@@ -237,6 +237,7 @@ export default {
           config.apiKey,
           config.deepseekApiKey,
           config.geminiApiKey,
+          config.geminiProxyKey,
           config.adminToken,
         ],
       ).slice(0, 600);

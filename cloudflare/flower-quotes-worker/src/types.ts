@@ -188,6 +188,7 @@ export interface RuntimeConfig {
   apiKey?: string;
   deepseekApiKey?: string;
   geminiApiKey?: string;
+  geminiProxyKey?: string;
   adminToken?: string;
   llmProvider: LlmProviderId;
   llmBaseUrl: string;
@@ -226,6 +227,7 @@ export interface Env {
   API_KEY?: string;
   DEEPSEEK_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  GEMINI_PROXY_KEY?: string;
   ADMIN_TOKEN?: string;
   LLM_PROVIDER?: string;
   LLM_BASE_URL?: string;

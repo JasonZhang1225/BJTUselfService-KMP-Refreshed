@@ -267,6 +267,43 @@ test("Gemini includeThoughts uses extra_body.google.thinking_config without reas
   });
 });
 
+test("Gemini Chuncheon relay attaches X-Proxy-Key and fails safely when missing", async () => {
+  const missing = readConfig(makeEnv({
+    LLM_BASE_URL: "https://gemini.540832606.xyz/v1beta/openai",
+    LLM_MODEL: "gemini-2.5-flash",
+  }));
+  assert.equal(missing.llmProvider, "gemini");
+  await assert.rejects(
+    callChatCompletion(missing, [{ role: "user", content: "JSON" }]),
+    (error: unknown) => error instanceof ConfigError,
+  );
+
+  const configured = readConfig(makeEnv({
+    LLM_BASE_URL: "https://gemini.540832606.xyz/v1beta/openai",
+    LLM_MODEL: "gemini-2.5-flash",
+    GEMINI_PROXY_KEY: "krg_test-PROXY-SECRET-8888",
+  }));
+  await callChatCompletion(configured, [{ role: "user", content: "JSON" }], async (_input, init) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-proxy-key"), "krg_test-PROXY-SECRET-8888");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.reasoning_effort, "high");
+    return llmResponse(makeBuckets(5));
+  });
+
+  // Never leak GEMINI_PROXY_KEY to DeepSeek or direct Google.
+  const deepseek = readConfig(makeEnv({
+    LLM_BASE_URL: "https://api.deepseek.com/v1",
+    LLM_MODEL: "deepseek-flash",
+    GEMINI_PROXY_KEY: "krg_test-PROXY-SECRET-8888",
+  }));
+  await callChatCompletion(deepseek, [{ role: "user", content: "JSON" }], async (_input, init) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-proxy-key"), null);
+    return llmResponse(makeBuckets(5));
+  });
+});
+
 test("callChatCompletion sends the key only in the Authorization header", async () => {
   const env = makeEnv();
   const config = readConfig(env);
