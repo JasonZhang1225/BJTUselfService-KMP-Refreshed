@@ -279,7 +279,7 @@ internal class FlowerQuoteRepository(
         cleared
     }
 
-    /** 手动测试并生成：批量调用一次，把 7 个桶的新词一次写入本地缓存。 */
+    /** 手动测试并生成：批量调用一次，把 10 个桶的新词一次写入本地缓存（每桶 8–10 句）。 */
     suspend fun generate(preferences: AppPreferences, manual: Boolean): FlowerGenerationResult {
         initialize()
         if (!preferences.flowerAiEnabled) return FlowerGenerationResult.Failure("请先开启自定义 AI 词库。")
@@ -330,7 +330,7 @@ internal class FlowerQuoteRepository(
                 val requestBody = buildJsonObject {
                     put("model", model)
                     put("temperature", 0.9)
-                    put("max_tokens", 3000)
+                    put("max_tokens", 4096)
                     put(
                         "messages",
                         buildJsonArray {
@@ -585,6 +585,8 @@ internal class FlowerQuoteRepository(
                     continue
                 }
                 // 避免单个残缺桶覆写原有完整缓存：保留原有缓存中本次缺失的分桶。
+                // 旧版远端 v2 可能没有 IN_CLASS / UPCOMING_SOON / UPCOMING_LATER，
+                // 缺失的桶交由 resolveFlowerQuotePools 按桶回退 App 内置，不整体拒收。
                 val mergedBuckets = if (currentState.remote.isEmpty()) {
                     incomingBuckets
                 } else {

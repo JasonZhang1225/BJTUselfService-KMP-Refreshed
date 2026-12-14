@@ -2,20 +2,29 @@ package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutBack
+import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,11 +38,13 @@ import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -45,8 +56,15 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -64,9 +82,11 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.formatCountdownDuration
 import team.bjtuss.bjtuselfservice.shared.domain.home.countdownMinutes
 import team.bjtuss.bjtuselfservice.shared.domain.time.displaySchoolClockText
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseDetailContent
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
@@ -104,14 +124,23 @@ internal fun rememberHomeSchoolTime(initialTime: Instant, timeZone: TimeZone): L
  *   controlSurface 圆形 + 铃铛斜杠；不支持实时活动的端保留花瓣装饰（打开课程详情）。
  */
 @Composable
-internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) {
+internal fun HomeNowSection(
+    sessions: List<HomeNowSession>,
+    now: LocalDateTime,
+    idleDeck: HomeIdleQuoteDeck? = null,
+    quotesEnabled: Boolean = true,
+) {
     val schedule = LocalHomeSchedule.current
     var selected by remember { mutableStateOf<Course?>(null) }
     val minute = now.hour * 60 + now.minute
+    // 同屏只有排序第一的主课程卡具备宿主资格；其余次级卡纯信息展示。
+    val hostIndex = if (sessions.isEmpty() || idleDeck == null) -1 else 0
+    val hostScene = if (hostIndex >= 0) homeIdleSceneForClassCard(now.date, sessions, minute) else null
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val containerWidth = maxWidth
         // 宽屏只要最终展示 ≥2 张（多节同时进行，或「进行中 + 20 分钟内待开始」）就并排双列；
         // 三条及以上竖排，避免每列过窄。
-        val sideBySide = sessions.size == 2 && maxWidth >= 720.dp
+        val sideBySide = sessions.size == 2 && containerWidth >= 720.dp
         /**
          * 背景图形按**合并后的整组**卡序轮换（第 1 张右上波浪、第 2 张右下四叶草、第 3 张右侧菱形），
          * 「1 节进行中 + 1 节待开始」并排时才会自然形成对角错落，而不是两张都用波浪。
@@ -122,7 +151,10 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
             else -> HomeBackdropStyle.Diamond
         }
         if (sideBySide) {
+            val cardWidth = (containerWidth - ExpressiveSpacing.group) / 2
+            // 两张卡并排时按最大内在高度拉齐：左侧带台词卡与右侧纯信息卡底边必须齐平。
             Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(ExpressiveSpacing.group),
                 verticalAlignment = Alignment.Top,
             ) {
@@ -130,21 +162,29 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
                     sessions.first(),
                     now,
                     minute,
+                    cardWidth = cardWidth,
                     backdropStyle = backdropStyle(0),
                     backdropAngle = 0f,
                     backdropTintAlpha = 0.10f,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     onOpenCourse = { selected = sessions.first().course },
+                    idleDeck = if (hostIndex == 0) idleDeck else null,
+                    idleScene = if (hostIndex == 0) hostScene else null,
+                    quotesEnabled = quotesEnabled,
                 )
                 HomeSessionCard(
                     sessions.last(),
                     now,
                     minute,
+                    cardWidth = cardWidth,
                     backdropStyle = backdropStyle(1),
                     backdropAngle = 18f,
                     backdropTintAlpha = 0.06f,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     onOpenCourse = { selected = sessions.last().course },
+                    idleDeck = if (hostIndex == 1) idleDeck else null,
+                    idleScene = if (hostIndex == 1) hostScene else null,
+                    quotesEnabled = quotesEnabled,
                 )
             }
         } else {
@@ -154,11 +194,15 @@ internal fun HomeNowSection(sessions: List<HomeNowSession>, now: LocalDateTime) 
                         session,
                         now,
                         minute,
+                        cardWidth = containerWidth,
                         backdropStyle = backdropStyle(index),
                         backdropAngle = index * 18f,
                         backdropTintAlpha = if (index == 0) 0.10f else 0.06f,
                         modifier = Modifier.fillMaxWidth(),
                         onOpenCourse = { selected = session.course },
+                        idleDeck = if (index == hostIndex) idleDeck else null,
+                        idleScene = if (index == hostIndex) hostScene else null,
+                        quotesEnabled = quotesEnabled,
                     )
                 }
             }
@@ -187,11 +231,15 @@ private fun HomeSessionCard(
     session: HomeNowSession,
     now: LocalDateTime,
     minute: Int,
+    cardWidth: Dp,
     backdropStyle: HomeBackdropStyle,
     backdropAngle: Float,
     backdropTintAlpha: Float,
     modifier: Modifier = Modifier,
     onOpenCourse: () -> Unit,
+    idleDeck: HomeIdleQuoteDeck? = null,
+    idleScene: HomeIdleScene? = null,
+    quotesEnabled: Boolean = true,
 ) {
     val schedule = LocalHomeSchedule.current
     val category = remember(session, schedule) {
@@ -199,6 +247,11 @@ private fun HomeSessionCard(
     }
     val liveTarget = remember(session, now.date, category) { session.liveActivityTarget(now.date, category) }
     val colors = MaterialTheme.colorScheme
+    val scene = idleScene
+    val quote = if (idleDeck != null && scene != null) rememberHomeIdleQuote(idleDeck, scene) else null
+    val showQuoteRow = quotesEnabled && quote != null && scene != null
+    var spinSignal by remember { mutableIntStateOf(0) }
+    val haptics = LocalHapticFeedback.current
     Surface(
         onClick = onOpenCourse,
         modifier = modifier,
@@ -207,48 +260,131 @@ private fun HomeSessionCard(
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight()) {
             // 背景超大裁切花瓣：样式与锚点按卡序错落（右上波浪 / 右下四叶草 / 右侧偏下菱形）。
             HomeNowBackdrop(
                 running = session.ongoing,
                 style = backdropStyle,
                 angleOffset = backdropAngle,
                 tintAlpha = backdropTintAlpha,
+                spinSignal = spinSignal,
                 modifier = Modifier.matchParentSize(),
             )
-            val wide = maxWidth >= 480.dp
-            val compact = maxWidth / LocalDensity.current.fontScale < 290.dp
+            val wide = cardWidth >= 480.dp
+            val compact = cardWidth / LocalDensity.current.fontScale < 290.dp
             // 375dp 屏扣掉首页 16dp×2 边距后卡片可用约 343dp，再减内边距与 84dp 花瓣槽，
             // 文本列只剩约 227dp：两列时间区需要收紧间距并降 1sp 才能完整显示
             // 「10 小时 16 分」+「10:30–12:20」。402dp 屏卡片约 370dp，保持原排版。
-            val tightTimeRow = maxWidth < 360.dp
-            Row(
-                Modifier.padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (tightTimeRow) 0.dp else 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val tightTimeRow = cardWidth < 360.dp
+            // 等高并排时：主内容贴顶对齐，带台词的卡片用 SpaceBetween 把分割线/台词
+            // 固定在卡片底部；无台词的次级卡保持干净的顶部信息与等高底边。
+            Column(
+                modifier = Modifier.fillMaxSize().padding(top = 18.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(
+                        start = 20.dp,
+                        end = 12.dp,
+                        bottom = if (showQuoteRow) 14.dp else 18.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(if (tightTimeRow) 0.dp else 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    NowHeaderRow(session)
-                    Text(
-                        session.course.scheduleTitle(),
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NowHeaderRow(session)
+                        Text(
+                            session.course.scheduleTitle(),
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        NowCapsuleRow(session, category, compact)
+                        NowTimeRow(session, now, wide, tight = tightTimeRow)
+                    }
+                    // 原有右侧前景进度花瓣章（灵动岛 / 实时动态 / 进度环点击行为保持不变）。
+                    LiveActivityButton(
+                        liveTarget,
+                        onOpenCourse = onOpenCourse,
+                        nowMinute = minute,
+                        spinSignal = spinSignal,
                     )
-                    NowCapsuleRow(session, category, compact)
-                    NowTimeRow(session, now, wide, tight = tightTimeRow)
                 }
-                // 花瓣槽位垂直居中，宽屏下与信息列并肩。
-                LiveActivityButton(
-                    liveTarget,
-                    onOpenCourse = onOpenCourse,
-                    nowMinute = minute,
-                )
+                if (showQuoteRow && quote != null && scene != null) {
+                    Column(Modifier.fillMaxWidth()) {
+                        // 极细分割线 + 轻量单行文字：不再使用厚重的实心圆角框。
+                        Box(
+                            Modifier
+                                .padding(horizontal = 20.dp)
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(colors.outlineVariant.copy(alpha = 0.32f)),
+                        )
+                        CourseCardQuoteRow(
+                            quoteTemplate = quote.template,
+                            scene = scene,
+                            onTap = {
+                                spinSignal++
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                quote.advance()
+                            },
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+/**
+ * 课程卡底部单行台词：无实心背景、13.sp 常规字重柔和次高亮色，自适应缩字下限 11.sp。
+ * 点击整行切到当前分桶下一句，只切句并触发双花瓣加速旋转，不冒泡到课程详情/灵动岛。
+ */
+@Composable
+private fun CourseCardQuoteRow(
+    quoteTemplate: String,
+    scene: HomeIdleScene,
+    onTap: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .semantics { contentDescription = "小花台词" }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "换一句台词",
+                onClick = onTap,
+            )
+            .expressivePress(interaction, shape, ExpressivePressSize.ROW, ink = colors.onSurfaceVariant)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        HomeIdleAnimatedQuote(
+            template = quoteTemplate,
+            courseCount = scene.courseCount,
+            ddlCount = scene.ddlCount,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Normal,
+            ),
+            color = colors.onSurfaceVariant.copy(alpha = 0.88f),
+            fontWeight = FontWeight.Normal,
+            maxFontSize = 13.sp,
+            minFontSize = 11.sp,
+            lineHeight = 20.sp,
+        )
     }
 }
 
@@ -496,11 +632,16 @@ private fun backdropGeometry(style: HomeBackdropStyle): BackdropGeometry = when 
     HomeBackdropStyle.Diamond -> BackdropGeometry(0.95f, 0.12f) { height, _ -> height * 0.70f }
 }
 
+/** 换句时的背景角度冲量：90° 是三种花形的公共对称周期倍数，停稳后姿态与冲量前一致。 */
+private const val BACKDROP_SPIN_IMPULSE_DEGREES = 90f
+private const val BACKDROP_SPIN_IMPULSE_MILLIS = 650
+
 /**
  * 背景超大裁切花瓣：进行中 = 低透明度主题色 + 极慢旋转（样式间方向/转速/锚点错开）；
  * 待开始 = 同款主题色但淡一档，且旋转放慢到进行中的 1/2（用户 2026-12-08 要求：
  * 倒计时阶段也要有时间流动感，用更慢一档的转速与「正在上课」自然区分节奏）。
  * [angleOffset] 错开初始角，[tintAlpha] 让第 2 张起淡一档。
+ * [spinSignal] 递增时叠加 ease-out 角度冲量，与前景花瓣同步加速一下后回落原节奏。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -509,6 +650,7 @@ private fun HomeNowBackdrop(
     style: HomeBackdropStyle,
     angleOffset: Float,
     tintAlpha: Float,
+    spinSignal: Int = 0,
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -535,6 +677,22 @@ private fun HomeNowBackdrop(
             angle.animateTo(angle.value + stepDegrees, tween(period, easing = LinearEasing))
         }
     }
+    val spinBoost = remember { Animatable(0f) }
+    var seenSpinSignal by remember { mutableIntStateOf(spinSignal) }
+    LaunchedEffect(spinSignal, reduced) {
+        if (reduced) {
+            spinBoost.snapTo(0f)
+            seenSpinSignal = spinSignal
+            return@LaunchedEffect
+        }
+        if (spinSignal == seenSpinSignal) return@LaunchedEffect
+        seenSpinSignal = spinSignal
+        val direction = if (stepDegrees >= 0f) 1f else -1f
+        spinBoost.animateTo(
+            targetValue = spinBoost.value + direction * BACKDROP_SPIN_IMPULSE_DEGREES,
+            animationSpec = tween(BACKDROP_SPIN_IMPULSE_MILLIS, easing = EaseOutCubic),
+        )
+    }
     // 状态切换脉冲：转一棒 + 12% 放大 + 色彩向主题色渐变，450ms easeOutBack。
     val pulse by animateFloatAsState(
         targetValue = if (running) 1f else 0f,
@@ -559,7 +717,7 @@ private fun HomeNowBackdrop(
             val cx = size.width - diameter * geometry.centerXRatio
             val cy = geometry.centerY(size.height, diameter)
             transformOrigin = TransformOrigin(cx / size.width, cy / size.height)
-            rotationZ = angle.value + pulse * 30f
+            rotationZ = angle.value + spinBoost.value + pulse * 30f
         },
     ) {
         // 波浪贴右上出血；四叶草贴右下出血（上缘约在按钮中线，只托住按钮下半）；

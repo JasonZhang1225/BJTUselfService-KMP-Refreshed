@@ -1,14 +1,18 @@
 import {
+  DEFAULT_PER_BUCKET,
   MAX_LLM_MAX_TOKENS,
   MAX_LLM_TIMEOUT_MS,
   MAX_PROMPT_SYSTEM_CHARS,
   MAX_PROMPT_USER_CHARS,
+  MAX_QUOTES_PER_BUCKET_CONFIG,
   MIN_LLM_MAX_TOKENS,
   MIN_LLM_TIMEOUT_MS,
+  MIN_QUOTES_PER_BUCKET_CONFIG,
   PROVIDER_PRESETS,
   defaultReasoningEffortFor,
   defaultThinkingEnabledFor,
   inferProviderFromBaseUrl,
+  minQuotesPerBucket,
 } from "./config.ts";
 import { ValidationError } from "./errors.ts";
 import {
@@ -38,9 +42,13 @@ export const BUCKET_LABELS: Record<BucketName, string> = {
   FINISHED_TODAY: "今天课程已结束",
   FREE_WEEKDAY: "工作日没有课",
   FREE_WEEKEND: "周末没有课",
+  IN_CLASS: "当前正在上课中",
+  UPCOMING_SOON: "距开课不超过 60 分钟，即将上课的准备与临近感",
+  UPCOMING_LATER:
+    "距开课超过 60 分钟，今天稍后还有课且时间宽裕、从容；禁止出现「快出门」「马上上课」「要迟到了」「冲去教室」等催促词",
 };
 
-const DEFAULT_SYSTEM_PROMPT = `你是北京交通大学校园应用「交大自由行」的文案编辑。你为一朵会变形的小花写首页空闲状态台词。
+const DEFAULT_SYSTEM_PROMPT = `你是北京交通大学校园应用「交大自由行」的文案编辑。你为一朵会变形的小花写首页状态台词。
 
 写作要求：
 1. 每句是单行中文短句，建议 8–18 个汉字（含标点），口语化、轻快，可以有一点诗意或幽默。可以化用校园生活、天气、夜晚、周末的意象，但必须是原创表达。
@@ -48,7 +56,9 @@ const DEFAULT_SYSTEM_PROMPT = `你是北京交通大学校园应用「交大自�
 3. 内容安全：不涉及政治、宗教、民族、地域、性别、专业歧视，不写医疗承诺、赌博、烟酒、借贷、恋爱暗示或任何令人不适的内容。
 4. 参考语料只用于理解意象、气质和节奏：自然化用、改编或致敬即可。严禁捏造语料里不存在的“原句”，严禁连续大段照抄歌词或文案；任意一句与参考文本的连续重合不得超过 6 个汉字。
 5. 单句严格不超过 18 个汉字（含标点），宁短勿长。
-6. 按本次指定的分桶输出，只输出一个 JSON 对象，不要解释，不要代码块。`;
+6. 如提供天气参考，只借用冷暖体感、温差变化和明显雨雪趋势做自然关心或氛围点缀；严禁把具体温度数字写死进台词，也不要每句都强行提天气。
+7. 分桶语义要准确：IN_CLASS 写课中陪伴；UPCOMING_SOON 写 60 分钟内开课的准备、带齐东西和临近感；UPCOMING_LATER 写 60 分钟以后才开课的从容感，严禁出现「快出门」「马上上课」「要迟到了」「冲去教室」等催促词。
+8. 按本次指定的分桶输出，只输出一个 JSON 对象，不要解释，不要代码块。`;
 
 const DEFAULT_USER_PROMPT = `今天是 {{date}}。请为北京交通大学学生的首页空闲状态写一组小花台词，每个场景 {{perBucket}} 句。
 
@@ -70,6 +80,7 @@ export function getDefaultPromptConfig(
     includeThoughts?: boolean;
     maxTokens?: number;
     timeoutMs?: number;
+    quotesPerBucket?: number;
   } = {},
 ): PromptConfig {
   const baseUrl = defaults.baseUrl ?? "";
@@ -89,6 +100,7 @@ export function getDefaultPromptConfig(
     includeThoughts: defaults.includeThoughts ?? false,
     maxTokens: defaults.maxTokens ?? 0,
     timeoutMs: defaults.timeoutMs ?? 0,
+    quotesPerBucket: defaults.quotesPerBucket ?? DEFAULT_PER_BUCKET,
     campusPhase: "",
     updatedAt: 0,
   };
@@ -156,6 +168,25 @@ export function validateOptionalMaxTokens(value: unknown): number {
   ) {
     throw new ValidationError(
       `maxTokens 必须是 ${MIN_LLM_MAX_TOKENS}–${MAX_LLM_MAX_TOKENS} 的整数（或 0 表示跟随默认）`,
+    );
+  }
+  return value;
+}
+
+export function validateQuotesPerBucket(value: unknown): number {
+  if (value === "" || value === null || value === undefined) {
+    throw new ValidationError(
+      `quotesPerBucket 必须是 ${MIN_QUOTES_PER_BUCKET_CONFIG}–${MAX_QUOTES_PER_BUCKET_CONFIG} 的整数`,
+    );
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < MIN_QUOTES_PER_BUCKET_CONFIG ||
+    value > MAX_QUOTES_PER_BUCKET_CONFIG
+  ) {
+    throw new ValidationError(
+      `quotesPerBucket 必须是 ${MIN_QUOTES_PER_BUCKET_CONFIG}–${MAX_QUOTES_PER_BUCKET_CONFIG} 的整数`,
     );
   }
   return value;
@@ -265,12 +296,14 @@ function contractBlock(
   );
   return [
     "本次输出硬约束：",
-    `1. 只输出下面这些分桶，每个桶目标 ${perBucket} 句（校验底线至少 ${Math.min(perBucket, 5)} 句），同一桶内不得重复：`,
+    `1. 只输出下面这些分桶，每个桶目标 ${perBucket} 句（校验底线至少 ${minQuotesPerBucket(perBucket)} 句），同一桶内不得重复：`,
     ...bucketLines,
     `2. JSON 必须严格使用这个结构（不要增加或删减分桶）：${outputShape(activeBuckets)}`,
     "3. 单句按实际显示长度（占位符按两位数字计）严格不超过 18 字；不要换行、不要引号包裹整句、不要序号。",
-    "4. 占位符规则：URGENT_DDL 仅允许 {ddlCount}；FRIDAY_FINISHED、FINISHED_HEAVY_DAY、FINISHED_TODAY 仅允许 {count}；其余桶禁止任何花括号。占位符必须原样保留，不要替换成具体数字。",
-    "5. 参考语料只能帮助把握意象和语气，不得编造不存在的原句，不得连续照抄；没有把握就只写自己的原创短句。",
+    "4. 占位符规则：URGENT_DDL 仅允许 {ddlCount}；FRIDAY_FINISHED、FINISHED_HEAVY_DAY、FINISHED_TODAY 仅允许 {count}；其余桶（含 IN_CLASS、UPCOMING_SOON、UPCOMING_LATER）禁止任何花括号。占位符必须原样保留，不要替换成具体数字。",
+    "5. UPCOMING_SOON 仅用于距开课不超过 60 分钟的临近场景（准备出门、带齐东西、往教室走、别迟到）；UPCOMING_LATER 仅用于距开课超过 60 分钟的从容场景（今天稍后还有课、时间宽裕、先缓一缓或做点别的事），严禁出现「快出门」「马上上课」「要迟到了」「冲去教室」等催促词。",
+    "6. 参考语料只能帮助把握意象和语气，不得编造不存在的原句，不得连续照抄；没有把握就只写自己的原创短句。",
+    "7. 如提供天气参考，只借用冷暖体感、温差变化和明显雨雪趋势做自然关心或氛围点缀；严禁把具体温度数字写死进台词，也不要每句都强行提天气。",
   ].join("\n");
 }
 

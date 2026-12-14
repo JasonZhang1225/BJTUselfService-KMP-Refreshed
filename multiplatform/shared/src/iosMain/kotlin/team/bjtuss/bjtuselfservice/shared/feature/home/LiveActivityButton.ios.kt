@@ -114,11 +114,12 @@ internal actual fun LiveActivityButton(
     modifier: Modifier,
     onOpenCourse: () -> Unit,
     nowMinute: Int?,
+    spinSignal: Int,
 ) {
     val status = rememberLiveActivityStatus()
     if (status == null) {
         // 宿主协调器没接入（旧构建/侧载缺 entitlements）：保留花瓣装饰，点击打开课程详情。
-        DecorativePetalButton(target, modifier, onOpenCourse, nowMinute)
+        DecorativePetalButton(target, modifier, onOpenCourse, nowMinute, spinSignal)
         return
     }
     val active = status.activeId == target.id
@@ -164,6 +165,7 @@ internal actual fun LiveActivityButton(
                 ongoing = false,
                 pressed = pressed,
                 focused = false,
+                spinSignal = spinSignal,
                 modifier = Modifier.align(Alignment.Center),
             )
             UIKitView(

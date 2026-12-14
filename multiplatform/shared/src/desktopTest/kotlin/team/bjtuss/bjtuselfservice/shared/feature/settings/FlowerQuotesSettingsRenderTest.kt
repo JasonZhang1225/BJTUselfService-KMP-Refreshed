@@ -76,6 +76,27 @@ class FlowerQuotesSettingsRenderTest {
     }
 
     @Test
+    fun previewCapsulesListTenScenariosInRequiredOrder() {
+        assertEquals(
+            listOf(
+                "上课中",
+                "即将上课",
+                "稍后有课",
+                "DDL 提醒",
+                "深夜",
+                "周五",
+                "满课",
+                "下课",
+                "无课",
+                "周末",
+            ),
+            flowerPreviewBucketOrder.map(::flowerBucketChipLabel),
+        )
+        assertEquals(10, flowerPreviewBucketOrder.size)
+        assertEquals(HomeIdleBucket.entries.toSet(), flowerPreviewBucketOrder.toSet())
+    }
+
+    @Test
     fun originChangeClearsPendingApiKeyInput() {
         assertTrue(
             shouldClearPendingApiKey(
@@ -167,7 +188,7 @@ class FlowerQuotesSettingsRenderTest {
             assertTrue(texts.none { "旧桶继承" in it || "分桶" in it }, "$fileName 不应出现开发黑话")
             assertTrue(texts.none { "{ddlCount}" in it || "{count}" in it }, "$fileName 不应裸露模板占位符")
             assertTrue(texts.none { Regex("""\d+\s*·\s*官方""").containsMatchIn(it) }, "$fileName 胶囊不应再拼句数与来源")
-            val sceneChipTops = listOf("DDL 提醒", "深夜", "周五", "满课", "下课").map { label ->
+            val sceneChipTops = listOf("上课中", "即将上课", "稍后有课").map { label ->
                 val node = assertNotNull(
                     scene.nodeWithText(label),
                     "$fileName 缺少场景胶囊 $label",
@@ -177,7 +198,7 @@ class FlowerQuotesSettingsRenderTest {
             assertEquals(
                 1,
                 sceneChipTops.map { it.roundToInt() }.distinct().size,
-                "$fileName 的 7 个场景筛选应保持单行横向滑动",
+                "$fileName 的 10 个场景筛选应保持单行横向滑动",
             )
             if (customAiActive) {
                 val providerTops = listOf("DeepSeek", "Gemini", "OpenRouter", "自定义").map { label ->
@@ -199,7 +220,7 @@ class FlowerQuotesSettingsRenderTest {
             } else {
                 assertTrue(texts.any { "官方每日更新" in it })
                 assertTrue(texts.contains("gemini-4-neon"))
-                assertTrue(texts.contains("56 句"))
+                assertTrue(texts.contains("80 句"))
                 assertTrue(texts.contains("共 8 句 · 官方每日更新"))
                 assertTrue(texts.contains("台词预览"))
                 assertTrue(texts.contains("还有 3 项待办 1"))
@@ -216,7 +237,8 @@ class FlowerQuotesSettingsRenderTest {
             val image = scene.render(frame + 16_000_000L)
             try {
                 val data = image.encodeToData(EncodedImageFormat.PNG)!!
-                val file = File("build/reports/flower-quotes/$fileName")
+                val outputDir = File(System.getenv("BJTU_FLOWER_QUOTES_UI_OUTPUT") ?: "build/reports/flower-quotes")
+                val file = File(outputDir, fileName)
                 file.parentFile.mkdirs()
                 file.writeBytes(data.bytes)
                 data.close()
@@ -283,6 +305,9 @@ class FlowerQuotesSettingsRenderTest {
         HomeIdleBucket.FINISHED_TODAY -> "今日下课 $index"
         HomeIdleBucket.FREE_WEEKDAY -> "今天没课 $index"
         HomeIdleBucket.FREE_WEEKEND -> "周末愉快 $index"
+        HomeIdleBucket.IN_CLASS -> "上课中 $index"
+        HomeIdleBucket.UPCOMING_SOON -> "即将上课 $index"
+        HomeIdleBucket.UPCOMING_LATER -> "稍后有课 $index"
     }
 
     private fun customLine(bucket: HomeIdleBucket, index: Int): String = when (bucket) {
@@ -293,6 +318,9 @@ class FlowerQuotesSettingsRenderTest {
         HomeIdleBucket.FINISHED_TODAY -> "专属下课 $index"
         HomeIdleBucket.FREE_WEEKDAY -> "专属无课 $index"
         HomeIdleBucket.FREE_WEEKEND -> "专属周末 $index"
+        HomeIdleBucket.IN_CLASS -> "专属上课中 $index"
+        HomeIdleBucket.UPCOMING_SOON -> "专属即将上课 $index"
+        HomeIdleBucket.UPCOMING_LATER -> "专属稍后有课 $index"
     }
 
     private fun ImageComposeScene.texts(): List<String> = textNodes().mapNotNull { node ->

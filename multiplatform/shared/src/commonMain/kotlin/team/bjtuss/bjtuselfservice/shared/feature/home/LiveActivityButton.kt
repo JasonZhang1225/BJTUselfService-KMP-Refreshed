@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInCubic
 import androidx.compose.animation.core.EaseOutBack
+import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,7 +25,9 @@ import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -118,6 +121,8 @@ internal expect fun LiveActivityButton(
     modifier: Modifier = Modifier,
     onOpenCourse: () -> Unit = {},
     nowMinute: Int? = null,
+    /** 递增信号：仅叠加一段短暂的前景花瓣加速旋转，不改变任何点击/菜单行为。 */
+    spinSignal: Int = 0,
 )
 
 /** 花瓣按钮的三种视觉状态：实时活动显示中 / 已关闭待机 / 不支持端的纯装饰。 */
@@ -159,6 +164,11 @@ private const val PETAL_SPIN_STEP_DEGREES = 40f
 /** 前景一步的时长：9 步一圈 ≈ 20s/圈，慢而不晃眼。 */
 private const val PETAL_SPIN_STEP_MILLIS = 2_200
 
+/** 点台词换句时的前景角度冲量：3 步 = 120°，正好回到 9 折对称位，随后自然回落原节奏。 */
+private const val PETAL_SPIN_IMPULSE_DEGREES = PETAL_SPIN_STEP_DEGREES * 3f
+
+private const val PETAL_SPIN_IMPULSE_MILLIS = 650
+
 /**
  * 花瓣按钮本体（四端共用）：只画视觉——形状形变（圆 ↔ cookie9）、持续慢转、中心图标、
  * 内缩焦点描边与按压回弹。不带任何点击或语义——点击/菜单由各平台的原生实现负责。
@@ -181,6 +191,8 @@ internal fun LiveActivityPetal(
     petalSize: Dp = LiveActivityPetalSize,
     /** 装饰态环形进度（0..1，课前剩余或课中已过）；null 画时钟。 */
     progress: Float? = null,
+    /** 递增信号：叠加一段 ease-out 角度冲量，不打断持续慢转或进度环。 */
+    spinSignal: Int = 0,
 ) {
     val motion = LocalReduceMotion.current
     val focusRingVisible = LocalFocusRingVisible.current
@@ -228,6 +240,22 @@ internal fun LiveActivityPetal(
             )
         }
     }
+    // 换句冲量：叠加在持续慢转之上；尊重减少动态效果，连续点按从当前位置继续加速。
+    val spinBoost = remember { Animatable(0f) }
+    var seenSpinSignal by remember { mutableIntStateOf(spinSignal) }
+    LaunchedEffect(spinSignal, motion) {
+        if (motion) {
+            spinBoost.snapTo(0f)
+            seenSpinSignal = spinSignal
+            return@LaunchedEffect
+        }
+        if (spinSignal == seenSpinSignal) return@LaunchedEffect
+        seenSpinSignal = spinSignal
+        spinBoost.animateTo(
+            targetValue = spinBoost.value + PETAL_SPIN_IMPULSE_DEGREES,
+            animationSpec = tween(PETAL_SPIN_IMPULSE_MILLIS, easing = EaseOutCubic),
+        )
+    }
     // 按压缩放：按下立即到 0.92，松手走 MediumBouncy 弹回（用户规格）；减少动效时不缩放。
     val pressScale = remember { Animatable(1f) }
     LaunchedEffect(pressed, motion) {
@@ -246,7 +274,7 @@ internal fun LiveActivityPetal(
         // 形变路径按 0..1 取（easeOutBack 会短暂越过 1，路径插值必须夹住）；转体用原始值，
         // 过冲的那 4° 会平滑落回对称位。
         val path = morph.toPath(morphProgress.coerceIn(0f, 1f))
-        rotate(spinAngle.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
+        rotate(spinAngle.value + spinBoost.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
             translate((size.width - edge) / 2f, (size.height - edge) / 2f) {
                 scale(edge * grow, edge * grow, pivot = Offset.Zero) {
                     drawPath(path, tintedFill)
@@ -266,7 +294,7 @@ internal fun LiveActivityPetal(
             val ringEdge = (edge - inset * 2f).coerceAtLeast(1f)
             val strokeWidthPx = 2.dp.toPx()
             val ringColor = if (mode == PetalMode.Idle) scheme.primary else scheme.onPrimary
-            rotate(spinAngle.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
+            rotate(spinAngle.value + spinBoost.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
                 translate((size.width - ringEdge) / 2f, (size.height - ringEdge) / 2f) {
                     scale(ringEdge, ringEdge, pivot = Offset.Zero) {
                         drawPath(path, ringColor, style = Stroke(width = strokeWidthPx / ringEdge))
@@ -297,6 +325,7 @@ internal fun DecorativePetalButton(
     modifier: Modifier = Modifier,
     onOpenCourse: () -> Unit = {},
     nowMinute: Int? = null,
+    spinSignal: Int = 0,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -327,6 +356,7 @@ internal fun DecorativePetalButton(
                 pressed = pressed,
                 focused = focused,
                 progress = ring?.fraction,
+                spinSignal = spinSignal,
                 modifier = Modifier.align(Alignment.Center),
             )
         }

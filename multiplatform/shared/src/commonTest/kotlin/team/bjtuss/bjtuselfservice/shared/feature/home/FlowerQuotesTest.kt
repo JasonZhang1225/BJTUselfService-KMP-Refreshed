@@ -271,10 +271,108 @@ class FlowerQuotesTest {
     fun presetPromptLocksBucketsPlaceholdersAndLength() {
         val prompt = buildFlowerAiSystemPrompt("2026-12-12")
         HomeIdleBucket.entries.forEach { assertTrue("\"${it.name}\"" in prompt, "缺少分桶 ${it.name}") }
+        assertEquals(10, HomeIdleBucket.entries.size)
+        assertTrue("UPCOMING_SOON" in prompt && "UPCOMING_LATER" in prompt)
+        assertFalse("UPCOMING_CLASS" in prompt)
+        for (forbidden in listOf("快出门", "马上上课", "要迟到了", "冲去教室")) {
+            assertTrue(forbidden in prompt, "UPCOMING_LATER 提示词应明确禁止 $forbidden")
+        }
         assertTrue("{ddlCount}" in prompt)
         assertTrue("{count}" in prompt)
         assertTrue("18" in prompt)
         assertFalse("YYYY-MM-DD" in prompt)
         assertTrue("2026-12-12" in prompt)
+    }
+
+    @Test
+    fun classBucketsParseWithoutPlaceholdersAndRespectThirtyCap() {
+        assertEquals(30, MAX_PER_BUCKET)
+        listOf(
+            HomeIdleBucket.IN_CLASS,
+            HomeIdleBucket.UPCOMING_SOON,
+            HomeIdleBucket.UPCOMING_LATER,
+        ).forEach { bucket ->
+            assertTrue(allowedFlowerPlaceholders(bucket).isEmpty(), bucket.name)
+        }
+        assertNull(sanitizeFlowerQuoteLine("这节课有 {count} 节", HomeIdleBucket.IN_CLASS))
+        assertNull(sanitizeFlowerQuoteLine("还有 {ddlCount} 项", HomeIdleBucket.UPCOMING_SOON))
+        assertNull(sanitizeFlowerQuoteLine("还有 {count} 节", HomeIdleBucket.UPCOMING_LATER))
+        val payload = parseFlowerQuotePayload(
+            """
+            {
+              "version": 2,
+              "date": "2026-12-14",
+              "updatedAt": 1766000000000,
+              "revision": "2026-12-14-1766000000000",
+              "buckets": {
+                "IN_CLASS": ["撑住，这节课很快就过去", "认真听讲别犯困"],
+                "UPCOMING_SOON": ["收拾好东西，准备去上课"],
+                "UPCOMING_LATER": ["今天稍后还有课，先缓一缓"]
+              }
+            }
+            """.trimIndent(),
+        )
+        val buckets = flowerQuoteBuckets(assertNotNull(payload))
+        assertEquals(listOf("撑住，这节课很快就过去", "认真听讲别犯困"), buckets[HomeIdleBucket.IN_CLASS])
+        assertEquals(listOf("收拾好东西，准备去上课"), buckets[HomeIdleBucket.UPCOMING_SOON])
+        assertEquals(listOf("今天稍后还有课，先缓一缓"), buckets[HomeIdleBucket.UPCOMING_LATER])
+
+        val many = mapOf(
+            "IN_CLASS" to (1..40).map { index -> "课堂短句${index}要专心" },
+        )
+        assertEquals(30, sanitizeFlowerQuoteBuckets(many)[HomeIdleBucket.IN_CLASS]?.size)
+    }
+
+    @Test
+    fun oldRemoteOrCustomCacheMissingClassBucketsFallsBackOnlyThoseBucketsToBuiltin() {
+        val builtin = HomeIdleQuotePools.all()
+        val remoteOld = mapOf(
+            HomeIdleBucket.URGENT_DDL to listOf("远端催交句"),
+            HomeIdleBucket.FREE_WEEKEND to listOf("远端周末句"),
+        )
+        val official = resolveFlowerQuotePools(
+            customAiActive = false,
+            custom = emptyMap(),
+            remote = remoteOld,
+            builtin = builtin,
+        )
+        assertEquals(listOf("远端催交句"), official[HomeIdleBucket.URGENT_DDL])
+        assertEquals(builtin.getValue(HomeIdleBucket.IN_CLASS), official[HomeIdleBucket.IN_CLASS])
+        assertEquals(builtin.getValue(HomeIdleBucket.UPCOMING_SOON), official[HomeIdleBucket.UPCOMING_SOON])
+        assertEquals(builtin.getValue(HomeIdleBucket.UPCOMING_LATER), official[HomeIdleBucket.UPCOMING_LATER])
+
+        // Old BYOK cache with only the original seven buckets: new class buckets fall back
+        // to builtin (not the official remote pool) while existing custom buckets win.
+        val customOld = mapOf(
+            HomeIdleBucket.URGENT_DDL to listOf("自定义催交句"),
+            HomeIdleBucket.FREE_WEEKEND to listOf("自定义周末句"),
+        )
+        val remoteWithNew = mapOf(
+            HomeIdleBucket.URGENT_DDL to listOf("远端催交句"),
+            HomeIdleBucket.IN_CLASS to listOf("远端上课句"),
+            HomeIdleBucket.UPCOMING_SOON to listOf("远端即将上课句"),
+            HomeIdleBucket.UPCOMING_LATER to listOf("远端稍后有课句"),
+        )
+        val custom = resolveFlowerQuotePools(
+            customAiActive = true,
+            custom = customOld,
+            remote = remoteWithNew,
+            builtin = builtin,
+        )
+        assertEquals(listOf("自定义催交句"), custom[HomeIdleBucket.URGENT_DDL])
+        assertEquals(builtin.getValue(HomeIdleBucket.IN_CLASS), custom[HomeIdleBucket.IN_CLASS])
+        assertEquals(builtin.getValue(HomeIdleBucket.UPCOMING_SOON), custom[HomeIdleBucket.UPCOMING_SOON])
+        assertEquals(builtin.getValue(HomeIdleBucket.UPCOMING_LATER), custom[HomeIdleBucket.UPCOMING_LATER])
+        assertEquals(builtin.getValue(HomeIdleBucket.LATE_NIGHT), custom[HomeIdleBucket.LATE_NIGHT])
+
+        val officialNew = resolveFlowerQuotePools(
+            customAiActive = false,
+            custom = emptyMap(),
+            remote = remoteWithNew,
+            builtin = builtin,
+        )
+        assertEquals(listOf("远端上课句"), officialNew[HomeIdleBucket.IN_CLASS])
+        assertEquals(listOf("远端即将上课句"), officialNew[HomeIdleBucket.UPCOMING_SOON])
+        assertEquals(listOf("远端稍后有课句"), officialNew[HomeIdleBucket.UPCOMING_LATER])
     }
 }

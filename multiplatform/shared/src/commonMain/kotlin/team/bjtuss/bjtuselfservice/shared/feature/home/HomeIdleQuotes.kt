@@ -43,11 +43,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
+import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
+import team.bjtuss.bjtuselfservice.shared.domain.home.countdownMinutes
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
@@ -60,7 +63,7 @@ import kotlin.random.Random
 
 /**
  * 首页空闲文案的唯一分桶。URGENT_DDL 固定用于「48 小时内截止」卡片内嵌态，
- * 其余六桶按 [homeIdleBucket] 的优先级只命中一个。
+ * 其余桶按 [homeIdleBucket] 与课程卡分档只命中一个。
  */
 internal enum class HomeIdleBucket {
     URGENT_DDL,
@@ -70,7 +73,13 @@ internal enum class HomeIdleBucket {
     FINISHED_TODAY,
     FREE_WEEKDAY,
     FREE_WEEKEND,
+    IN_CLASS,
+    UPCOMING_SOON,
+    UPCOMING_LATER,
 }
+
+/** 距开课 ≤ 60 分钟视为「即将上课」，超过 60 分钟视为「稍后有课」。 */
+internal const val HOME_UPCOMING_SOON_MINUTES: Int = 60
 
 /**
  * 纯空态横幅的分桶判定（优先级从上到下，命中即返回）：
@@ -115,6 +124,9 @@ internal fun homeIdleFactLine(bucket: HomeIdleBucket, courseCount: Int): String 
     HomeIdleBucket.FREE_WEEKDAY -> "今天全天无课"
     HomeIdleBucket.FREE_WEEKEND -> "周末全天无课"
     HomeIdleBucket.URGENT_DDL -> "点小花换一句"
+    HomeIdleBucket.IN_CLASS -> "正在上课中"
+    HomeIdleBucket.UPCOMING_SOON -> "马上要去上课"
+    HomeIdleBucket.UPCOMING_LATER -> "今天稍后还有课"
 }
 
 /**
@@ -172,6 +184,115 @@ internal fun homeIdleSceneForEmpty(
         ddlCount = ddlCount,
         secondaryText = homeIdleFactLine(bucket, courseCount),
         factText = homeIdleFactLine(bucket, courseCount),
+    )
+}
+
+/** 首页唯一小花宿主的确定性优先级：课程卡 / 48h 截止卡 / 纯空态横幅。 */
+internal enum class HomeFlowerHost { CLASS_CARD, DEADLINE_CARD, EMPTY_BANNER }
+
+/**
+ * 同屏唯一宿主仲裁结果。只允许一个宿主为 true，避免双花与双台词框打架。
+ */
+internal data class HomeFlowerArbitration(
+    val host: HomeFlowerHost,
+    val bucket: HomeIdleBucket?,
+    val showOnClassCard: Boolean,
+    val showOnDeadlineCard: Boolean,
+    val showOnEmptyBanner: Boolean,
+)
+
+/** 课程卡分桶：正在上课 → IN_CLASS；60 分钟内开课 → UPCOMING_SOON；更远 → UPCOMING_LATER。 */
+internal fun homeIdleBucketForClassCard(
+    session: HomeNowSession,
+    nowMinute: Int,
+): HomeIdleBucket = when {
+    session.ongoing -> HomeIdleBucket.IN_CLASS
+    session.countdownMinutes(nowMinute) <= HOME_UPCOMING_SOON_MINUTES -> HomeIdleBucket.UPCOMING_SOON
+    else -> HomeIdleBucket.UPCOMING_LATER
+}
+
+internal fun arbitrateHomeFlowerHost(
+    sessions: List<HomeNowSession>,
+    nowMinute: Int,
+    hasDeadlineCard: Boolean,
+): HomeFlowerArbitration {
+    val top = sessions.firstOrNull()
+    return arbitrateHomeFlowerHost(
+        hasClassCard = top != null,
+        hasOngoingClass = top?.ongoing == true,
+        minutesUntilClass = top?.takeIf { !it.ongoing }?.countdownMinutes(nowMinute),
+        hasDeadlineCard = hasDeadlineCard,
+    )
+}
+
+/**
+ * 首页 6 档唯一宿主仲裁（纯函数，按优先级从高到低）：
+ * 1. 正在上课 → 顶部课程卡抽 IN_CLASS；
+ * 2. 距开课 ≤ 60 分钟 → 顶部课程卡抽 UPCOMING_SOON；
+ * 3. 距开课 > 60 分钟且存在 48h 待完成作业 → 课程卡让渡给 48h 卡抽 URGENT_DDL；
+ * 4. 距开课 > 60 分钟且无 48h 作业 → 顶部课程卡抽 UPCOMING_LATER；
+ * 5. 今日无后续课且有 48h 作业 → 48h 卡抽 URGENT_DDL；
+ * 6. 都没有 → 纯空态横幅抽原有空闲/深夜分桶。
+ */
+internal fun arbitrateHomeFlowerHost(
+    hasClassCard: Boolean,
+    hasOngoingClass: Boolean,
+    minutesUntilClass: Int? = null,
+    hasDeadlineCard: Boolean,
+): HomeFlowerArbitration {
+    if (hasClassCard) {
+        if (hasOngoingClass) return classCardHost(HomeIdleBucket.IN_CLASS)
+        if (minutesUntilClass != null && minutesUntilClass <= HOME_UPCOMING_SOON_MINUTES) {
+            return classCardHost(HomeIdleBucket.UPCOMING_SOON)
+        }
+        if (hasDeadlineCard) return deadlineCardHost()
+        return classCardHost(HomeIdleBucket.UPCOMING_LATER)
+    }
+    if (hasDeadlineCard) return deadlineCardHost()
+    return HomeFlowerArbitration(
+        host = HomeFlowerHost.EMPTY_BANNER,
+        bucket = null,
+        showOnClassCard = false,
+        showOnDeadlineCard = false,
+        showOnEmptyBanner = true,
+    )
+}
+
+private fun classCardHost(bucket: HomeIdleBucket): HomeFlowerArbitration =
+    HomeFlowerArbitration(
+        host = HomeFlowerHost.CLASS_CARD,
+        bucket = bucket,
+        showOnClassCard = true,
+        showOnDeadlineCard = false,
+        showOnEmptyBanner = false,
+    )
+
+private fun deadlineCardHost(): HomeFlowerArbitration =
+    HomeFlowerArbitration(
+        host = HomeFlowerHost.DEADLINE_CARD,
+        bucket = HomeIdleBucket.URGENT_DDL,
+        showOnClassCard = false,
+        showOnDeadlineCard = true,
+        showOnEmptyBanner = false,
+    )
+
+/**
+ * 课程卡台词场景：只由排序第一的主课程卡决定；多张课程卡并存时次级卡保持纯信息展示。
+ * 课程卡只有单行台词，不需要第二行课表事实。
+ */
+internal fun homeIdleSceneForClassCard(
+    day: LocalDate,
+    sessions: List<HomeNowSession>,
+    nowMinute: Int,
+): HomeIdleScene? {
+    val host = sessions.firstOrNull() ?: return null
+    return HomeIdleScene(
+        bucket = homeIdleBucketForClassCard(host, nowMinute),
+        day = day,
+        courseCount = sessions.size,
+        ddlCount = 0,
+        secondaryText = "",
+        factText = "",
     )
 }
 
@@ -264,6 +385,47 @@ internal object HomeIdleQuotePools {
         "六百年一粟，沧海一梦",
     )
 
+    val inClass: List<String> = listOf(
+        "撑住，这节课很快就过去",
+        "别犯困，认真听讲这会儿",
+        "把手机收好，专心听这一节",
+        "窗外风再轻，也先听完这节课",
+        "抬头跟上老师的节奏吧",
+        "笔记记两笔，下课本领多一分",
+        "稳住别睡，下课就去干饭",
+        "黑板上的重点别漏掉哦",
+        "坐直一点，把这一节听进心里",
+        "这节课听懂，回头就轻松",
+    )
+
+    /** 距开课 ≤ 60 分钟：准备出门、带齐东西、往教室走的临近感短句。 */
+    val upcomingSoon: List<String> = listOf(
+        "收拾好东西，准备去上课",
+        "下一节课别迟到，早点出门",
+        "带好课本和笔，出发去教学楼",
+        "提前几分钟到教室，不慌张",
+        "喝口水，准备迎接下一节课",
+        "走快点，快上课了别磨蹭",
+        "下一节在等着你，别迟到哦",
+        "别忘带水杯，上课去啦",
+        "课间别走太远，快回来上课",
+        "把上一节课的困意收一收",
+    )
+
+    /** 距开课 > 60 分钟：今天稍后还有课、时间宽裕的从容短句，不含任何催促词。 */
+    val upcomingLater: List<String> = listOf(
+        "今天稍后还有课，先缓一缓",
+        "离上课还早，先吃口饭吧",
+        "还有一阵才上课，慢慢来",
+        "时间还宽裕，先做点别的",
+        "下一节课还早，先歇一会儿",
+        "午后才有课，现在很从容",
+        "今天还有课，但时间很宽裕",
+        "先把手里的事收个尾吧",
+        "稍后要上课，现在先喘口气",
+        "课还早，先喝口水看看书",
+    )
+
     fun forBucket(bucket: HomeIdleBucket): List<String> = when (bucket) {
         HomeIdleBucket.URGENT_DDL -> urgentDdl
         HomeIdleBucket.LATE_NIGHT -> lateNight
@@ -272,6 +434,9 @@ internal object HomeIdleQuotePools {
         HomeIdleBucket.FINISHED_TODAY -> finishedToday
         HomeIdleBucket.FREE_WEEKDAY -> freeWeekday
         HomeIdleBucket.FREE_WEEKEND -> freeWeekend
+        HomeIdleBucket.IN_CLASS -> inClass
+        HomeIdleBucket.UPCOMING_SOON -> upcomingSoon
+        HomeIdleBucket.UPCOMING_LATER -> upcomingLater
     }
 
     /** 内置词库永远作为最终离线兜底；按桶粒度使用。 */
@@ -511,6 +676,8 @@ internal fun HomeIdleQuoteBox(
     modifier: Modifier = Modifier,
     factText: String = secondaryText,
     quotesEnabled: Boolean = true,
+    /** 课程卡内嵌台词只需要单行自适应主行，不显示第二行副行。 */
+    showSecondary: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val darkHeader = headerColor.luminance() < 0.18f
@@ -531,6 +698,7 @@ internal fun HomeIdleQuoteBox(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .semantics { contentDescription = "小花台词" }
             .clip(shape)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onTap)
             .expressivePress(interaction, shape, ExpressivePressSize.ROW, ink = mainColor)
@@ -546,7 +714,7 @@ internal fun HomeIdleQuoteBox(
             color = mainColor,
             fontWeight = FontWeight.Medium,
         )
-        text.secondary?.let { secondary ->
+        if (showSecondary) text.secondary?.let { secondary ->
             Text(
                 secondary,
                 style = MaterialTheme.typography.bodySmall,
@@ -591,20 +759,25 @@ internal fun HomeDeadlineFlowerButton(
  * 容器高度固定为默认字号的行高并垂直居中，短句和长句切换时卡片高度零跳变。
  */
 @Composable
-private fun HomeIdleAnimatedQuote(
+internal fun HomeIdleAnimatedQuote(
     template: String,
     courseCount: Int,
     ddlCount: Int,
     style: TextStyle,
     color: Color,
     fontWeight: FontWeight,
+    maxFontSize: TextUnit = HomeIdleQuoteMaxFontSize,
+    minFontSize: TextUnit = HomeIdleQuoteMinFontSize,
+    lineHeight: TextUnit = HomeIdleQuoteLineHeight,
+    stepSize: TextUnit = HomeIdleQuoteFontStep,
 ) {
     val reduceMotion = LocalReduceMotion.current
     val duration = if (reduceMotion) 120 else 200
     val density = LocalDensity.current
-    // 固定行高随系统字体缩放一起变化，但同一字号区间内绝不随句子长短或缩字结果变化。
-    val fixedLineHeight = remember(density) {
-        with(density) { HomeIdleQuoteLineHeight.toDp() }
+    // 固定行高随系统字体缩放一起变化，但同一字号区间内绝不随句子长短或缩字结果变化；
+    // 预留 2.dp 吸收 Skia 行高向上取整与缩放取整，避免单行文字被裁切。
+    val fixedLineHeight = remember(density, lineHeight) {
+        with(density) { lineHeight.toDp() } + 2.dp
     }
     AnimatedContent(
         targetState = template,
@@ -616,13 +789,13 @@ private fun HomeIdleAnimatedQuote(
         Text(
             text = renderHomeIdleQuote(current, courseCount = courseCount, ddlCount = ddlCount),
             modifier = Modifier.fillMaxWidth(),
-            style = style.copy(lineHeight = HomeIdleQuoteLineHeight),
+            style = style.copy(lineHeight = lineHeight),
             color = color,
             fontWeight = fontWeight,
             autoSize = TextAutoSize.StepBased(
-                minFontSize = HomeIdleQuoteMinFontSize,
-                maxFontSize = HomeIdleQuoteMaxFontSize,
-                stepSize = HomeIdleQuoteFontStep,
+                minFontSize = minFontSize,
+                maxFontSize = maxFontSize,
+                stepSize = stepSize,
             ),
             maxLines = 1,
             softWrap = false,

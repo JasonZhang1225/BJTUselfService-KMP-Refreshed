@@ -1,6 +1,8 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import kotlinx.datetime.DateTimeUnit
+import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
 import kotlin.random.Random
@@ -219,6 +221,204 @@ class HomeIdleQuotesTest {
         )
         assertNotEquals(beforeTap, deck.currentTemplate(), "点按必须顺次取下一条")
         assertTrue(tapped in freeTemplates)
+    }
+
+    @Test fun builtinClassBucketsProvideEightToTenValidShortLinesWithoutPlaceholders() {
+        val classBuckets = listOf(
+            HomeIdleBucket.IN_CLASS,
+            HomeIdleBucket.UPCOMING_SOON,
+            HomeIdleBucket.UPCOMING_LATER,
+        )
+        classBuckets.forEach { bucket ->
+            val lines = HomeIdleQuotePools.forBucket(bucket)
+            assertTrue(lines.size in 8..10, "${bucket.name}: ${lines.size}")
+            lines.forEach { line ->
+                assertTrue(flowerQuoteDisplayLength(line) <= 18, "${bucket.name}: $line")
+                assertFalse("{" in line || "}" in line, "${bucket.name}: $line")
+                assertEquals(sanitizeFlowerQuoteLine(line, bucket), line)
+            }
+        }
+        val rushWords = listOf("快出门", "马上上课", "要迟到了", "冲去教室", "赶", "迟到", "快")
+        HomeIdleQuotePools.upcomingLater.forEach { line ->
+            rushWords.forEach { word ->
+                assertFalse(word in line, "UPCOMING_LATER 不得出现催促词「$word」：$line")
+            }
+        }
+    }
+
+    @Test fun uniqueFlowerHostArbitrationMatrixNeverShowsTwoHostsAtAllSixTiers() {
+        fun assertSingleHost(result: HomeFlowerArbitration) {
+            assertEquals(
+                1,
+                listOf(result.showOnClassCard, result.showOnDeadlineCard, result.showOnEmptyBanner).count { it },
+                "同屏必须恰好一个宿主：$result",
+            )
+        }
+
+        // 1. 正在上课（即使同时有 48h DDL 和第二节课）→ 顶部课程卡 IN_CLASS。
+        val tier1 = arbitrateHomeFlowerHost(
+            hasClassCard = true,
+            hasOngoingClass = true,
+            minutesUntilClass = 15,
+            hasDeadlineCard = true,
+        )
+        assertEquals(HomeFlowerHost.CLASS_CARD, tier1.host)
+        assertEquals(HomeIdleBucket.IN_CLASS, tier1.bucket)
+        assertTrue(tier1.showOnClassCard)
+        assertFalse(tier1.showOnDeadlineCard)
+        assertFalse(tier1.showOnEmptyBanner)
+
+        // 2. 距开课 ≤ 60 分钟（正好 60 分钟仍算即将上课）→ 顶部课程卡 UPCOMING_SOON，48h 让位。
+        val tier2 = arbitrateHomeFlowerHost(
+            hasClassCard = true,
+            hasOngoingClass = false,
+            minutesUntilClass = 60,
+            hasDeadlineCard = true,
+        )
+        assertEquals(HomeFlowerHost.CLASS_CARD, tier2.host)
+        assertEquals(HomeIdleBucket.UPCOMING_SOON, tier2.bucket)
+        assertTrue(tier2.showOnClassCard)
+        assertFalse(tier2.showOnDeadlineCard)
+
+        // 3. 61 分钟（> 60）且有 48h DDL → 课程卡让渡给 48h 卡 URGENT_DDL。
+        val tier3Boundary = arbitrateHomeFlowerHost(
+            hasClassCard = true,
+            hasOngoingClass = false,
+            minutesUntilClass = 61,
+            hasDeadlineCard = true,
+        )
+        assertEquals(HomeFlowerHost.DEADLINE_CARD, tier3Boundary.host)
+        assertEquals(HomeIdleBucket.URGENT_DDL, tier3Boundary.bucket)
+        assertFalse(tier3Boundary.showOnClassCard)
+        assertTrue(tier3Boundary.showOnDeadlineCard)
+
+        val tier3EightHours = arbitrateHomeFlowerHost(
+            hasClassCard = true,
+            hasOngoingClass = false,
+            minutesUntilClass = 8 * 60,
+            hasDeadlineCard = true,
+        )
+        assertEquals(HomeFlowerHost.DEADLINE_CARD, tier3EightHours.host)
+        assertEquals(HomeIdleBucket.URGENT_DDL, tier3EightHours.bucket)
+
+        // 4. 61 分钟 / 8 小时且无 48h DDL → 顶部课程卡 UPCOMING_LATER。
+        val tier4Boundary = arbitrateHomeFlowerHost(
+            hasClassCard = true,
+            hasOngoingClass = false,
+            minutesUntilClass = 61,
+            hasDeadlineCard = false,
+        )
+        assertEquals(HomeFlowerHost.CLASS_CARD, tier4Boundary.host)
+        assertEquals(HomeIdleBucket.UPCOMING_LATER, tier4Boundary.bucket)
+        val tier4EightHours = arbitrateHomeFlowerHost(
+            hasClassCard = true,
+            hasOngoingClass = false,
+            minutesUntilClass = 8 * 60,
+            hasDeadlineCard = false,
+        )
+        assertEquals(HomeFlowerHost.CLASS_CARD, tier4EightHours.host)
+        assertEquals(HomeIdleBucket.UPCOMING_LATER, tier4EightHours.bucket)
+
+        // 5. 今日无后续课且有 48h 作业 → 48h 卡 URGENT_DDL + 课表空态副行。
+        val tier5 = arbitrateHomeFlowerHost(
+            hasClassCard = false,
+            hasOngoingClass = false,
+            minutesUntilClass = null,
+            hasDeadlineCard = true,
+        )
+        assertEquals(HomeFlowerHost.DEADLINE_CARD, tier5.host)
+        assertEquals(HomeIdleBucket.URGENT_DDL, tier5.bucket)
+        assertTrue(tier5.showOnDeadlineCard)
+
+        // 6. 今日无课且无 48h 作业 → 纯空态横幅。
+        val tier6 = arbitrateHomeFlowerHost(
+            hasClassCard = false,
+            hasOngoingClass = false,
+            minutesUntilClass = null,
+            hasDeadlineCard = false,
+        )
+        assertEquals(HomeFlowerHost.EMPTY_BANNER, tier6.host)
+        assertNull(tier6.bucket)
+        assertTrue(tier6.showOnEmptyBanner)
+
+        listOf(
+            tier1,
+            tier2,
+            tier3Boundary,
+            tier3EightHours,
+            tier4Boundary,
+            tier4EightHours,
+            tier5,
+            tier6,
+        ).forEach(::assertSingleHost)
+    }
+
+    @Test fun classCardSceneUsesFirstPrimaryCardAndSplitsUpcomingAtSixtyMinutes() {
+        val ongoing = HomeNowSession(
+            course = Course(
+                courseId = "physics",
+                courseName = "大学物理",
+                courseTeacher = "闫君",
+                courseLocationIndex = 3,
+                courseTime = "第14周",
+                coursePlace = "海淀主校区,思源西楼,SX305",
+                isCurrentSemester = false,
+            ),
+            timeRange = "08:00–09:50",
+            startMinutes = 8 * 60,
+            endMinutes = 9 * 60 + 50,
+            ongoing = true,
+            isLab = false,
+        )
+        val upcoming = ongoing.copy(
+            timeRange = "10:10–12:00",
+            startMinutes = 10 * 60 + 10,
+            endMinutes = 12 * 60,
+            ongoing = false,
+        )
+        val day = LocalDate(2026, 12, 9)
+        assertEquals(
+            HomeIdleBucket.IN_CLASS,
+            homeIdleSceneForClassCard(day, listOf(ongoing, upcoming), nowMinute = 9 * 60)?.bucket,
+        )
+        // 10:10 开课：09:10 剩 60 分钟 → UPCOMING_SOON；09:09 剩 61 分钟 → UPCOMING_LATER。
+        assertEquals(
+            HomeIdleBucket.UPCOMING_SOON,
+            homeIdleSceneForClassCard(day, listOf(upcoming), nowMinute = 9 * 60 + 10)?.bucket,
+        )
+        assertEquals(
+            HomeIdleBucket.UPCOMING_LATER,
+            homeIdleSceneForClassCard(day, listOf(upcoming), nowMinute = 9 * 60 + 9)?.bucket,
+        )
+        // 只有排序第一的主课程卡决定分桶：第一张 60 分钟内、第二张很远时仍取 SOON。
+        val farUpcoming = upcoming.copy(
+            timeRange = "16:00–17:50",
+            startMinutes = 16 * 60,
+            endMinutes = 17 * 60 + 50,
+        )
+        assertEquals(
+            HomeIdleBucket.UPCOMING_SOON,
+            homeIdleSceneForClassCard(day, listOf(upcoming, farUpcoming), nowMinute = 9 * 60 + 30)?.bucket,
+        )
+        assertEquals(
+            HomeIdleBucket.UPCOMING_LATER,
+            homeIdleSceneForClassCard(day, listOf(farUpcoming), nowMinute = 8 * 60)?.bucket,
+        )
+        assertNull(homeIdleSceneForClassCard(day, emptyList(), nowMinute = 8 * 60))
+
+        // sessions overload: 主卡优先；8 小时远期待上课 + DDL 让渡给 48h 卡。
+        assertEquals(
+            HomeIdleBucket.IN_CLASS,
+            arbitrateHomeFlowerHost(listOf(ongoing, upcoming), nowMinute = 9 * 60, hasDeadlineCard = true).bucket,
+        )
+        assertEquals(
+            HomeFlowerHost.DEADLINE_CARD,
+            arbitrateHomeFlowerHost(listOf(farUpcoming), nowMinute = 8 * 60, hasDeadlineCard = true).host,
+        )
+        assertEquals(
+            HomeIdleBucket.UPCOMING_LATER,
+            arbitrateHomeFlowerHost(listOf(farUpcoming), nowMinute = 8 * 60, hasDeadlineCard = false).bucket,
+        )
     }
 
     @Test fun morphingShapesAreSymmetricPositiveAndDistinct() {

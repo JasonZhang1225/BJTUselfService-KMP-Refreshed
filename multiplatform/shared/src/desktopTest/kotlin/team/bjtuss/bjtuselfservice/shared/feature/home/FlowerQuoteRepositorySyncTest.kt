@@ -588,6 +588,49 @@ class FlowerQuoteRepositorySyncTest {
     }
 
     @Test
+    fun oldV2RemoteMissingNewClassBucketsFallsBackOnlyMissingBucketToBuiltin() = runBlocking {
+        val body = """
+            {
+              "version": 2,
+              "date": "2026-12-14",
+              "updatedAt": 970,
+              "revision": "2026-12-14-970",
+              "source": "ai_generated",
+              "buckets": {
+                "FREE_WEEKEND": ["远端周末"],
+                "IN_CLASS": ["远端上课中"],
+                "UPCOMING_CLASS": ["旧版待上课"]
+              }
+            }
+        """.trimIndent()
+        val engine = MockEngine {
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"r970\""))
+        }
+        val test = fixture(engine, { 1_000L })
+        try {
+            val pulled = test.repository.pullLatestRemote()
+            assertIs<FlowerRemotePullResult.Updated>(pulled, pulled.toString())
+            val pools = test.repository.poolsFor(
+                AppPreferences(flowerQuotesEnabled = true, flowerAiEnabled = false),
+            )
+            assertEquals(listOf("远端周末"), pools[HomeIdleBucket.FREE_WEEKEND])
+            assertEquals(listOf("远端上课中"), pools[HomeIdleBucket.IN_CLASS])
+            assertEquals(
+                HomeIdleQuotePools.upcomingSoon,
+                pools[HomeIdleBucket.UPCOMING_SOON],
+                "缺少的 UPCOMING_SOON 只回退这一桶的 App 内置",
+            )
+            assertEquals(
+                HomeIdleQuotePools.upcomingLater,
+                pools[HomeIdleBucket.UPCOMING_LATER],
+                "缺少的 UPCOMING_LATER 只回退这一桶的 App 内置，旧 UPCOMING_CLASS 不整体拒收",
+            )
+        } finally {
+            test.close()
+        }
+    }
+
+    @Test
     fun concurrentRefreshIfDueStartsSingleRemoteFetch() = runBlocking {
         var now = 1_000L
         var calls = 0

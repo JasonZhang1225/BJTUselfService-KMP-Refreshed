@@ -165,3 +165,24 @@ export function llmRawResponse(
 export async function readJson<T = unknown>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
+
+/** Detects weather source GET requests in test fetch mocks. */
+export function isWeatherRequest(input: RequestInfo | URL): boolean {
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+  return (
+    url.includes("open-meteo.com") ||
+    url.includes("/v7/weather/")
+  );
+}
+
+export function weatherDownResponse(): Response {
+  return new Response("{}", {
+    status: 503,
+    headers: { "Content-Type": "application/json" },
+  });
+}

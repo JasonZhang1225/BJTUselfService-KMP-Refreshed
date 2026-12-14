@@ -13,7 +13,8 @@ internal actual fun LiveActivityButton(
     modifier: Modifier,
     onOpenCourse: () -> Unit,
     nowMinute: Int?,
-) = DecorativePetalButton(target, modifier, onOpenCourse, nowMinute)
+    spinSignal: Int,
+) = DecorativePetalButton(target, modifier, onOpenCourse, nowMinute, spinSignal)
 
 /** 桌面端没有实时活动。 */
 @Composable

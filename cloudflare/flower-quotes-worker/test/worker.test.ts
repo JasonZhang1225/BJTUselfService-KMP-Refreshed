@@ -15,6 +15,7 @@ import {
 import type { Env, FlowerQuotes, FlowerQuotesDraft, FlowerQuotesV1 } from "../src/types.ts";
 import {
   authHeaders,
+  isWeatherRequest,
   jsonRequest,
   llmRawResponse,
   llmResponse,
@@ -23,6 +24,7 @@ import {
   makeEnv,
   readJson,
   request,
+  weatherDownResponse,
 } from "./helpers.ts";
 
 async function fetchWorker(
@@ -125,7 +127,7 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
     assert.equal(body.revision, "2026-12-11-1766000000000");
     assert.equal(body.source, "ai_generated");
     assert.equal(body.contextLabel.length > 0, true);
-    assert.equal(body.activeBuckets.length, 7);
+    assert.equal(body.activeBuckets.length, 10);
     assert.equal(body.model, "gemini-4-neon");
     assert.deepEqual(Object.keys(body.buckets), [
       "URGENT_DDL",
@@ -135,6 +137,9 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
       "FINISHED_TODAY",
       "FREE_WEEKDAY",
       "FREE_WEEKEND",
+      "IN_CLASS",
+      "UPCOMING_SOON",
+      "UPCOMING_LATER",
     ]);
     const serialized = JSON.stringify(body);
     assert.equal(serialized.includes("corpusUsed"), false);
@@ -387,7 +392,8 @@ test("admin generation publishes and stores a draft without leaking the key", as
   const env = makeEnv();
   const originalFetch = globalThis.fetch;
   let seenInit: RequestInit | undefined;
-  globalThis.fetch = async (_input, init) => {
+  globalThis.fetch = async (input, init) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
     seenInit = init;
     return llmResponse(makeBuckets(5));
   };
@@ -410,10 +416,10 @@ test("admin generation publishes and stores a draft without leaking the key", as
     assert.equal(body.published.version, 2);
     assert.equal(body.published.source, "ai_generated");
     assert.equal(body.published.model, "test-model");
-    // First-ever generation has no previous buckets to inherit, so all 7 are generated.
-    assert.equal(body.published.activeBuckets.length, 7);
+    // First-ever generation has no previous buckets to inherit, so all 10 are generated.
+    assert.equal(body.published.activeBuckets.length, 10);
     assert.equal(body.run.ok, true);
-    assert.equal(body.run.totalQuotes, 35);
+    assert.equal(body.run.totalQuotes, 50);
     assert.equal(body.usage.totalTokens, 300);
     assert.ok(env.FLOWER_KV.raw(KEY_LATEST));
     assert.ok(env.FLOWER_KV.raw(KEY_DRAFT));
@@ -448,7 +454,7 @@ test("admin generation publishes and stores a draft without leaking the key", as
 test("generation preview can be published separately", async () => {
   const env = makeEnv();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => llmResponse(makeBuckets(5));
+  globalThis.fetch = async (input) => isWeatherRequest(input) ? weatherDownResponse() : llmResponse(makeBuckets(5));
   try {
     const generated = await fetchWorker(
       jsonRequest(
@@ -504,7 +510,8 @@ test("invalid model output leaves the published quotes unchanged", async () => {
 
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (input) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
     calls += 1;
     return llmRawResponse('{"buckets":{"URGENT_DDL":[]}}');
   };
@@ -539,7 +546,7 @@ test("invalid model output leaves the published quotes unchanged", async () => {
 test("cron publishes the Beijing date from the scheduled timestamp", async () => {
   const env = makeEnv();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => llmResponse(makeBuckets(5));
+  globalThis.fetch = async (input) => isWeatherRequest(input) ? weatherDownResponse() : llmResponse(makeBuckets(5));
   const ctx = makeCtx();
   try {
     await worker.scheduled(
@@ -614,7 +621,8 @@ test("weekday regeneration inherits buckets that were not regenerated", async ()
 
   const originalFetch = globalThis.fetch;
   let sentPrompt = "";
-  globalThis.fetch = async (_input, init) => {
+  globalThis.fetch = async (input, init) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
     const body = JSON.parse(String(init?.body));
     sentPrompt = body.messages.map((message: { content: string }) => message.content).join("\n");
     const buckets: Record<string, string[]> = {};
@@ -624,6 +632,9 @@ test("weekday regeneration inherits buckets that were not regenerated", async ()
       "FREE_WEEKDAY",
       "FRIDAY_FINISHED",
       "FREE_WEEKEND",
+      "IN_CLASS",
+      "UPCOMING_SOON",
+      "UPCOMING_LATER",
     ]) {
       buckets[name] = Array.from(
         { length: 5 },
@@ -656,6 +667,9 @@ test("weekday regeneration inherits buckets that were not regenerated", async ()
       "FREE_WEEKDAY",
       "FRIDAY_FINISHED",
       "FREE_WEEKEND",
+      "IN_CLASS",
+      "UPCOMING_SOON",
+      "UPCOMING_LATER",
     ]);
     assert.match(body.published.buckets.URGENT_DDL[0], /新版/);
     assert.match(body.published.buckets.FINISHED_HEAVY_DAY[0], /旧版/);
@@ -669,7 +683,7 @@ test("weekday regeneration inherits buckets that were not regenerated", async ()
   }
 });
 
-test("weekday regeneration can force all seven buckets", async () => {
+test("weekday regeneration can force all ten buckets", async () => {
   const env = makeEnv();
   const seeded = await fetchWorker(
     jsonRequest(
@@ -683,8 +697,8 @@ test("weekday regeneration can force all seven buckets", async () => {
   assert.equal(seeded.status, 200);
 
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () =>
-    llmResponse(makeBuckets(5, "全量新版"));
+  globalThis.fetch = async (input) =>
+    isWeatherRequest(input) ? weatherDownResponse() : llmResponse(makeBuckets(5, "全量新版"));
   try {
     const response = await fetchWorker(
       jsonRequest(
@@ -700,7 +714,7 @@ test("weekday regeneration can force all seven buckets", async () => {
       response,
     );
     assert.equal(body.published.source, "ai_generated");
-    assert.equal(body.activeBuckets.length, 7);
+    assert.equal(body.activeBuckets.length, 10);
     assert.match(body.published.buckets.FINISHED_TODAY[0], /全量新版/);
     assert.match(body.published.buckets.FRIDAY_FINISHED[0], /全量新版/);
   } finally {
@@ -746,7 +760,8 @@ test("corpus can be replaced and is used by the generation prompt", async () => 
 
   const originalFetch = globalThis.fetch;
   let sentPrompt = "";
-  globalThis.fetch = async (_input, init) => {
+  globalThis.fetch = async (input, init) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
     const body = JSON.parse(String(init?.body));
     sentPrompt = body.messages.map((message: { content: string }) => message.content).join("\n");
     return llmResponse(makeBuckets(5));
@@ -774,12 +789,20 @@ test("corpus can be replaced and is used by the generation prompt", async () => 
 
 test("context preview reports lunar date, solar term and active buckets", async () => {
   const env = makeEnv();
-  const response = await fetchWorker(
-    request("/admin/api/context?date=2026-12-07", {
-      headers: authHeaders(env),
-    }),
-    env,
-  );
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => weatherDownResponse();
+  const response = await (async () => {
+    try {
+      return await fetchWorker(
+        request("/admin/api/context?date=2026-12-07", {
+          headers: authHeaders(env),
+        }),
+        env,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  })();
   assert.equal(response.status, 200);
   const body = await readJson<{
     contextLabel: string;
@@ -794,6 +817,9 @@ test("context preview reports lunar date, solar term and active buckets", async 
     "FINISHED_HEAVY_DAY",
     "FINISHED_TODAY",
     "FREE_WEEKDAY",
+    "IN_CLASS",
+    "UPCOMING_SOON",
+    "UPCOMING_LATER",
   ]);
 });
 
@@ -872,7 +898,8 @@ test("concurrent draft publish returns 409 when expectedDraftRevision is stale",
   const env = makeEnv();
   const originalFetch = globalThis.fetch;
   let round = 0;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (input) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
     round += 1;
     return llmResponse(makeBuckets(5, round === 1 ? "甲" : "乙"));
   };
@@ -961,7 +988,8 @@ test("allowlist blocks unauthorized baseUrl and LLM redirects never follow Beare
   // 302 redirect from LLM endpoint must be blocked (redirect: "manual").
   const originalFetch = globalThis.fetch;
   let seenRedirect: RequestRedirect | undefined;
-  globalThis.fetch = async (_input, init) => {
+  globalThis.fetch = async (input, init) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
     seenRedirect = init?.redirect;
     return new Response(null, {
       status: 302,
@@ -1056,7 +1084,8 @@ test("legacy v1 KV with 19-char quotes serves 200 on v1/v2 endpoints and cron he
 
   // Scheduled cron run must succeed and overwrite KV with strict <=18-char v2.
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => llmResponse(makeBuckets(5, "合规"));
+  globalThis.fetch = async (input) =>
+    isWeatherRequest(input) ? weatherDownResponse() : llmResponse(makeBuckets(5, "合规"));
   const ctx = makeCtx();
   try {
     await worker.scheduled(
@@ -1122,7 +1151,8 @@ test("rollback after cron heals legacy 19-char v1 KV succeeds with strict 7-buck
 
   // Cron heals KV and moves the legacy v1 payload into quotes:previous.
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => llmResponse(makeBuckets(5, "自愈"));
+  globalThis.fetch = async (input) =>
+    isWeatherRequest(input) ? weatherDownResponse() : llmResponse(makeBuckets(5, "自愈"));
   const ctx = makeCtx();
   try {
     await worker.scheduled(
@@ -1157,11 +1187,14 @@ test("rollback after cron heals legacy 19-char v1 KV succeeds with strict 7-buck
   const rolled = (await readJson<{ latest: FlowerQuotes }>(rollbackRes)).latest;
   assert.equal(rolled.version, 2);
   assert.ok(rolled.updatedAt > healed.updatedAt);
-  // Strict validation of all 7 buckets must pass without error.
+  // Strict validation of all 10 buckets must pass without error.
   assert.doesNotThrow(() => validateQuoteBuckets(rolled.buckets));
   // Valid <=18-char legacy line is preserved while 19-char line is stripped; empty buckets receive safe defaults.
   assert.deepEqual(rolled.buckets.URGENT_DDL, ["还有{ddlCount}项待办先挑最快的"]);
-  assert.equal(Object.keys(rolled.buckets).length, 7);
+  assert.equal(Object.keys(rolled.buckets).length, 10);
+  assert.ok(rolled.buckets.IN_CLASS.length > 0);
+  assert.ok(rolled.buckets.UPCOMING_SOON.length > 0);
+  assert.ok(rolled.buckets.UPCOMING_LATER.length > 0);
 });
 
 test("provider presets, encrypted per-provider API keys, and cross-provider key isolation", async () => {
@@ -1238,6 +1271,7 @@ test("provider presets, encrypted per-provider API keys, and cross-provider key 
   let seenUrl = "";
   let seenBody: Record<string, unknown> | null = null;
   globalThis.fetch = async (input, init) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
     seenUrl = String(input);
     seenAuth = new Headers(init?.headers).get("authorization") ?? "";
     seenBody = JSON.parse(String(init?.body));

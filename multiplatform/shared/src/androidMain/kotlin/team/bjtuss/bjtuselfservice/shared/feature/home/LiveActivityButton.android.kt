@@ -95,12 +95,13 @@ internal actual fun LiveActivityButton(
     modifier: Modifier,
     onOpenCourse: () -> Unit,
     nowMinute: Int?,
+    spinSignal: Int,
 ) {
     val host = liveActivityHost
     val status = host?.status?.collectAsState()?.value
     if (host == null || status == null) {
         // 系统不支持实时动态（Android 16 以下）或宿主未接入：保留花瓣装饰，点击打开课程详情。
-        DecorativePetalButton(target, modifier, onOpenCourse, nowMinute)
+        DecorativePetalButton(target, modifier, onOpenCourse, nowMinute, spinSignal)
         return
     }
     val active = status.activeId == target.id
@@ -132,6 +133,7 @@ internal actual fun LiveActivityButton(
                 ongoing = false,
                 pressed = pressed || expanded,
                 focused = focused,
+                spinSignal = spinSignal,
             )
         }
         DropdownMenu(

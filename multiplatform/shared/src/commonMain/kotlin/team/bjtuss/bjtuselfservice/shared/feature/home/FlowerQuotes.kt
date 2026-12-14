@@ -34,6 +34,9 @@ internal const val FLOWER_QUOTE_MAX_DISPLAY_CHARS = 18
 /** 单句原始字符串安全上限（含占位符名称）。 */
 internal const val FLOWER_QUOTE_MAX_RAW_CHARS = 40
 
+/** 每个分桶最多保留的句数，与 Worker 端 `MAX_PER_BUCKET` 保持同步。 */
+internal const val MAX_PER_BUCKET = 30
+
 /** 兼容旧引用别名。 */
 internal const val FLOWER_QUOTE_MAX_CHARS = FLOWER_QUOTE_MAX_DISPLAY_CHARS
 
@@ -83,23 +86,26 @@ internal enum class FlowerAiProvider(
 }
 
 /**
- * 内置预设提示词：锁住 JSON 结构、7 个分桶、条数、字数与占位符。
- * 用户补充偏好只追加在后面，不能覆盖这些硬约束。
+ * 内置预设提示词：锁住 JSON 结构、10 个分桶、条数、字数与占位符。
+ * 用户补充偏好只追加在后面，不能覆盖这些硬约束；BYOK 保持每桶 8–10 句。
  */
 internal val FLOWER_AI_SYSTEM_PROMPT: String = """
 你是北京交通大学学生常用 App 的文案编辑。请只输出一个 JSON 对象，不要输出 Markdown 代码块、解释或前后缀文字。
 
 输出格式必须严格为：
-{"version":1,"date":"YYYY-MM-DD","updatedAt":0,"buckets":{"URGENT_DDL":["..."],"LATE_NIGHT":["..."],"FRIDAY_FINISHED":["..."],"FINISHED_HEAVY_DAY":["..."],"FINISHED_TODAY":["..."],"FREE_WEEKDAY":["..."],"FREE_WEEKEND":["..."]}}
+{"version":1,"date":"YYYY-MM-DD","updatedAt":0,"buckets":{"URGENT_DDL":["..."],"LATE_NIGHT":["..."],"FRIDAY_FINISHED":["..."],"FINISHED_HEAVY_DAY":["..."],"FINISHED_TODAY":["..."],"FREE_WEEKDAY":["..."],"FREE_WEEKEND":["..."],"IN_CLASS":["..."],"UPCOMING_SOON":["..."],"UPCOMING_LATER":["..."]}}
 
 要求：
-1. 七个场景键必须全部出现，顺序不限；每个场景生成 8–10 条中文短句。
+1. 十个场景键必须全部出现，顺序不限；每个场景生成 8–10 条中文短句。
 2. 单句严格控制在 18 个汉字以内，宁短勿长；不要多余引号、序号、项目符号或换行。
 3. 面向中国大学生日常：轻松、有画面感，可以吐槽，但不要鸡汤说教、不要低俗、不要政治或敏感内容。
 4. URGENT_DDL 表示 48 小时内有多项作业待完成，仅允许用 {ddlCount} 指代数量，例如“还有 {ddlCount} 项，先别急着睡”。
 5. FRIDAY_FINISHED、FINISHED_HEAVY_DAY、FINISHED_TODAY 仅允许用 {count} 指代今日课程节数，例如“熬完 {count} 节，先奖励自己一口饭”。
-6. 其它场景（LATE_NIGHT、FREE_WEEKDAY、FREE_WEEKEND）禁止使用任何占位符或花括号。
-7. 每句必须是独立、可直接展示的完整短句；不要重复同一句。
+6. 其它场景（LATE_NIGHT、FREE_WEEKDAY、FREE_WEEKEND、IN_CLASS、UPCOMING_SOON、UPCOMING_LATER）禁止使用任何占位符或花括号。
+7. IN_CLASS 表示当前正在上课中，写提醒专心听讲、撑住这节课、别犯困等轻松陪伴短句。
+8. UPCOMING_SOON 表示距离开课不超过 60 分钟，写准备出门、带齐东西、往教室走、别迟到等带有临近感的短句。
+9. UPCOMING_LATER 表示距离上课还有超过 60 分钟（今天稍后还有课但时间宽裕），写今天稍后有课、现在时间还宽裕、先缓一缓、吃口饭、做点别的事等从容短句；严禁出现“快出门”“马上上课”“要迟到了”“冲去教室”等催促词，也不要写赶路、迟到、冲刺一类表达。
+10. 每句必须是独立、可直接展示的完整短句；不要重复同一句。
 """.trim()
 
 private val flowerQuoteJson = Json {
@@ -206,7 +212,10 @@ internal fun allowedFlowerPlaceholders(bucket: HomeIdleBucket): Set<String> = wh
     HomeIdleBucket.FINISHED_TODAY -> setOf("count")
     HomeIdleBucket.LATE_NIGHT,
     HomeIdleBucket.FREE_WEEKDAY,
-    HomeIdleBucket.FREE_WEEKEND -> emptySet()
+    HomeIdleBucket.FREE_WEEKEND,
+    HomeIdleBucket.IN_CLASS,
+    HomeIdleBucket.UPCOMING_SOON,
+    HomeIdleBucket.UPCOMING_LATER -> emptySet()
 }
 
 private fun stripOuterQuotes(raw: String): String {
@@ -284,12 +293,12 @@ internal fun sanitizeFlowerQuoteLine(raw: String, bucket: HomeIdleBucket? = null
     return text
 }
 
-/** 把远端/BYOK 的原始分桶过滤成首页可用的 7 桶。只保留非空桶。 */
+/** 把远端/BYOK 的原始分桶过滤成首页可用的 10 桶。只保留非空桶，每桶最多 30 句。 */
 internal fun sanitizeFlowerQuoteBuckets(raw: Map<String, List<String>>): Map<HomeIdleBucket, List<String>> {
     val result = mutableMapOf<HomeIdleBucket, List<String>>()
     HomeIdleBucket.entries.forEach { bucket ->
         val entries = raw.entries.firstOrNull { it.key.equals(bucket.name, ignoreCase = true) }?.value.orEmpty()
-        val cleaned = entries.mapNotNull { sanitizeFlowerQuoteLine(it, bucket) }.distinct().take(30)
+        val cleaned = entries.mapNotNull { sanitizeFlowerQuoteLine(it, bucket) }.distinct().take(MAX_PER_BUCKET)
         if (cleaned.isNotEmpty()) result[bucket] = cleaned
     }
     return result
@@ -356,15 +365,23 @@ internal fun parseOfficialRemoteFlowerQuotePayload(text: String): FlowerQuotePay
 internal fun flowerQuoteBuckets(payload: FlowerQuotePayload): Map<HomeIdleBucket, List<String>> =
     sanitizeFlowerQuoteBuckets(payload.buckets)
 
-/** 三级优先级：自定义 AI → 远端共享词库 → 内置词库；按单个桶独立回退。 */
+/**
+ * 三级优先级：自定义 AI → 远端共享词库 → 内置词库；按单个桶独立回退。
+ * 旧版远端或旧自定义缓存缺少新增的上课/临课三桶时，仅缺失的桶回退 App 内置，
+ * 不整体拒收；自定义词库激活时也不会把官方课程台词混入用户词库。
+ */
 internal fun resolveFlowerQuotePools(
     customAiActive: Boolean,
     custom: Map<HomeIdleBucket, List<String>>,
     remote: Map<HomeIdleBucket, List<String>>,
     builtin: Map<HomeIdleBucket, List<String>> = HomeIdleQuotePools.all(),
 ): Map<HomeIdleBucket, List<String>> = HomeIdleBucket.entries.associateWith { bucket ->
+    val isClassBucket = bucket == HomeIdleBucket.IN_CLASS ||
+        bucket == HomeIdleBucket.UPCOMING_SOON ||
+        bucket == HomeIdleBucket.UPCOMING_LATER
     when {
         customAiActive && !custom[bucket].isNullOrEmpty() -> custom.getValue(bucket)
+        customAiActive && isClassBucket -> builtin[bucket].orEmpty()
         !remote[bucket].isNullOrEmpty() -> remote.getValue(bucket)
         else -> builtin[bucket].orEmpty()
     }

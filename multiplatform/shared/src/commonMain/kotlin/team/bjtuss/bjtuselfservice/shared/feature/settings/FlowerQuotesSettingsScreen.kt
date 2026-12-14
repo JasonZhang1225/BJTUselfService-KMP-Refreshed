@@ -525,7 +525,7 @@ internal fun FlowerQuotesSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "补充偏好会接在内置提示词之后；7 个场景各 8–10 条、单句 18 字以内等要求不会被覆盖。",
+                        "补充偏好会接在内置提示词之后；10 个场景各 8–10 条、单句 18 字以内等要求不会被覆盖。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -788,7 +788,7 @@ private fun FlowerQuotePreview(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(HomeIdleBucket.entries, key = { it.name }) { bucket ->
+        items(flowerPreviewBucketOrder, key = { it.name }) { bucket ->
             FlowerChoicePill(
                 label = flowerBucketChipLabel(bucket),
                 selected = selectedBucket == bucket,
@@ -977,8 +977,24 @@ private fun FlowerSection(
     }
 }
 
-private fun flowerBucketChipLabel(bucket: HomeIdleBucket): String = when (bucket) {
+internal val flowerPreviewBucketOrder: List<HomeIdleBucket> = listOf(
+    HomeIdleBucket.IN_CLASS,
+    HomeIdleBucket.UPCOMING_SOON,
+    HomeIdleBucket.UPCOMING_LATER,
+    HomeIdleBucket.URGENT_DDL,
+    HomeIdleBucket.LATE_NIGHT,
+    HomeIdleBucket.FRIDAY_FINISHED,
+    HomeIdleBucket.FINISHED_HEAVY_DAY,
+    HomeIdleBucket.FINISHED_TODAY,
+    HomeIdleBucket.FREE_WEEKDAY,
+    HomeIdleBucket.FREE_WEEKEND,
+)
+
+internal fun flowerBucketChipLabel(bucket: HomeIdleBucket): String = when (bucket) {
     HomeIdleBucket.URGENT_DDL -> "DDL 提醒"
+    HomeIdleBucket.IN_CLASS -> "上课中"
+    HomeIdleBucket.UPCOMING_SOON -> "即将上课"
+    HomeIdleBucket.UPCOMING_LATER -> "稍后有课"
     HomeIdleBucket.LATE_NIGHT -> "深夜"
     HomeIdleBucket.FRIDAY_FINISHED -> "周五"
     HomeIdleBucket.FINISHED_HEAVY_DAY -> "满课"

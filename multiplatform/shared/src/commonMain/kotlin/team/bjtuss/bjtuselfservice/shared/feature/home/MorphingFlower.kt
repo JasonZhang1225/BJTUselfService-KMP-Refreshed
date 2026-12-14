@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.channels.Channel
@@ -112,6 +114,7 @@ internal fun MorphingFlower(
     Canvas(
         modifier = modifier
             .size(size)
+            .semantics { contentDescription = "小花" }
             .graphicsLayer { rotationZ = rotation.value + spin.value },
     ) {
         val extent = this.size.minDimension
@@ -235,6 +238,9 @@ private fun rememberFlowerPalette(bucket: HomeIdleBucket): FlowerPalette {
             HomeIdleBucket.FINISHED_TODAY -> 9.0
             HomeIdleBucket.FREE_WEEKDAY -> 22.0
             HomeIdleBucket.FREE_WEEKEND -> -22.0
+            HomeIdleBucket.IN_CLASS -> 6.0
+            HomeIdleBucket.UPCOMING_SOON -> 12.0
+            HomeIdleBucket.UPCOMING_LATER -> -6.0
         }
         val hue = ((hct.hue + shift) % 360.0 + 360.0) % 360.0
         val lightTheme = hct.tone < 50.0

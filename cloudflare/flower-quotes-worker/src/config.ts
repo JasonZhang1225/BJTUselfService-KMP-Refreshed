@@ -14,11 +14,24 @@ export const TIME_ZONE = "Asia/Shanghai";
 export const SERVICE_NAME = "flower-quotes-worker";
 
 export const MIN_PER_BUCKET = 5;
-export const MAX_PER_BUCKET = 20;
-export const DEFAULT_PER_BUCKET = 8;
+export const MAX_PER_BUCKET = 30;
+export const DEFAULT_PER_BUCKET = 20;
+
+/** Persisted `quotesPerBucket` in `config:prompt` accepts 8–30. */
+export const MIN_QUOTES_PER_BUCKET_CONFIG = 8;
+export const MAX_QUOTES_PER_BUCKET_CONFIG = 30;
+
+/**
+ * Dynamic validation floor: a 20-quote batch should not fail wholesale just
+ * because a few lines were filtered by the 18-char rule.
+ */
+export function minQuotesPerBucket(perBucket: number): number {
+  return Math.max(5, Math.min(12, Math.ceil(perBucket * 0.6)));
+}
 
 export const MIN_LLM_MAX_TOKENS = 256;
 export const MAX_LLM_MAX_TOKENS = 65_536;
+/** Enough for 10 buckets × 20 quotes plus reasoning; never below 6144. */
 export const DEFAULT_LLM_MAX_TOKENS = 16_384;
 
 export const MIN_LLM_TIMEOUT_MS = 3_000;

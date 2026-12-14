@@ -7,6 +7,8 @@ import {
 import { buildCalendarContext } from "./context.ts";
 import { sampleCorpus } from "./corpus.ts";
 import { HttpError, ValidationError } from "./errors.ts";
+import { emptyWeatherContext, fetchWeatherContext } from "./weather.ts";
+import type { WeatherContext } from "./weather.ts";
 import { generateQuoteBuckets } from "./llm.ts";
 import {
   activeBucketsForDate,
@@ -28,7 +30,7 @@ import {
   saveDraft,
   saveLastRun,
 } from "./store.ts";
-import { BUCKET_NAMES } from "./types.ts";
+import { BUCKET_NAMES, CLASS_BUCKET_NAMES } from "./types.ts";
 import type {
   BucketName,
   Env,
@@ -113,18 +115,25 @@ function generationBucketsFor(
   date: string,
   scope: "today" | "all",
   previous: FlowerQuotes | null,
+  previousHasClassBuckets: boolean,
 ): { active: BucketName[]; toGenerate: BucketName[] } {
   if (scope === "all") {
     return { active: [...BUCKET_NAMES], toGenerate: [...BUCKET_NAMES] };
   }
   const active = activeBucketsForDate(date);
   const inherited = inheritedBucketsForDate(date);
-  // A first run (or a legacy v1 KV row whose inherited bucket has no strict
-  // <=18-char quotes) generates the missing buckets too so the published v2
-  // payload always satisfies the strict contract across all seven buckets.
-  const missing = inherited.filter(
-    (bucket) => strictlyValidInheritedLines(previous, bucket).length === 0,
-  );
+  // A first run (or an older stored KV row whose inherited bucket has no
+  // strict <=18-char quotes) generates the missing buckets too so the
+  // published v2 payload always satisfies the strict 10-bucket contract.
+  const missing = inherited.filter((bucket) => {
+    if (
+      !previousHasClassBuckets &&
+      (CLASS_BUCKET_NAMES as readonly string[]).includes(bucket)
+    ) {
+      return true;
+    }
+    return strictlyValidInheritedLines(previous, bucket).length === 0;
+  });
   return {
     active,
     toGenerate:
@@ -147,7 +156,10 @@ export async function runGeneration(
     config.apiKey,
     config.deepseekApiKey,
     config.geminiApiKey,
+    config.geminiProxyKey,
     config.adminToken,
+    env.QWEATHER_API_KEY,
+    env.QWEATHER_PRIVATE_KEY,
   ];
 
   try {
@@ -163,7 +175,10 @@ export async function runGeneration(
     const date = options.date ?? beijingDate();
     assertDateString(date);
 
-    const perBucket = options.perBucket ?? config.perBucket;
+    const perBucket =
+      options.perBucket ??
+      promptResult.config.quotesPerBucket ??
+      config.perBucket;
     if (
       !Number.isInteger(perBucket) ||
       perBucket < MIN_PER_BUCKET ||
@@ -180,10 +195,26 @@ export async function runGeneration(
       date,
       scope,
       previous?.payload ?? null,
+      previous?.hasClassBuckets ?? false,
     );
     const corpusResult = await readCorpus(env);
     const corpus = sampleCorpus(corpusResult.entries);
     const calendar = buildCalendarContext(date, promptResult.config.campusPhase);
+    let weather: WeatherContext = emptyWeatherContext(startedAt);
+    if (config.apiKey) {
+      try {
+        weather = await fetchWeatherContext(env, {
+          fetcher: options.weatherFetcher,
+          nowMs: startedAt,
+        });
+      } catch {
+        // Weather is optional context; never fail generation because of it.
+        weather = emptyWeatherContext(startedAt);
+      }
+    }
+    const promptContextText = [calendar.promptText, weather.promptText]
+      .filter((part) => part.length > 0)
+      .join("\n\n");
 
     const generated = await generateQuoteBuckets(
       config,
@@ -194,7 +225,7 @@ export async function runGeneration(
       deadlineAt,
       {
         activeBuckets: toGenerate,
-        context: calendar.promptText,
+        context: promptContextText,
         corpus: corpus.text,
         corpusUsed: corpus.usedNames,
       },
@@ -299,6 +330,7 @@ export async function runGeneration(
       reasoningContent: generated.reasoningContent,
       corpusUsed: corpus.usedNames,
       activeBuckets: toGenerate,
+      weatherSummary: weather.summary || undefined,
     };
   } catch (error) {
     const run: LastRun = {

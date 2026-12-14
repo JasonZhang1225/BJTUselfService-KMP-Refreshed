@@ -240,6 +240,8 @@ export default {
           config.geminiApiKey,
           config.geminiProxyKey,
           config.adminToken,
+          env.QWEATHER_API_KEY,
+          env.QWEATHER_PRIVATE_KEY,
         ],
       ).slice(0, 600);
       console.error(

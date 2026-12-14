@@ -49,8 +49,11 @@ test("validateQuoteBuckets accepts a minimal complete payload", () => {
     "FINISHED_TODAY",
     "FREE_WEEKDAY",
     "FREE_WEEKEND",
+    "IN_CLASS",
+    "UPCOMING_SOON",
+    "UPCOMING_LATER",
   ]);
-  assert.equal(totalQuotes(buckets), 7);
+  assert.equal(totalQuotes(buckets), 10);
   assert.equal(countsFor(buckets).URGENT_DDL, 1);
 });
 
@@ -159,7 +162,7 @@ test("validateFlowerQuotes emits v2 and upgrades legacy v1 payloads", () => {
   assert.equal(upgraded.version, 2);
   assert.equal(upgraded.source, "worker_fallback");
   assert.equal(upgraded.revision, "2026-12-11-1766000000000");
-  assert.equal(upgraded.activeBuckets.length, 7);
+  assert.equal(upgraded.activeBuckets.length, 10);
 
   expectValidation(
     () => validateFlowerQuotes({ ...payload, version: 3 }),
@@ -175,13 +178,16 @@ test("validateFlowerQuotes emits v2 and upgrades legacy v1 payloads", () => {
   );
 });
 
-test("weekday rules choose five buckets and inherit the rest", () => {
+test("weekday rules choose weekday buckets and inherit the rest", () => {
   assert.deepEqual(activeBucketsForDate("2026-12-14"), [
     "URGENT_DDL",
     "LATE_NIGHT",
     "FINISHED_HEAVY_DAY",
     "FINISHED_TODAY",
     "FREE_WEEKDAY",
+    "IN_CLASS",
+    "UPCOMING_SOON",
+    "UPCOMING_LATER",
   ]);
   assert.deepEqual(activeBucketsForDate("2026-12-18"), [
     "URGENT_DDL",
@@ -189,6 +195,9 @@ test("weekday rules choose five buckets and inherit the rest", () => {
     "FREE_WEEKDAY",
     "FRIDAY_FINISHED",
     "FREE_WEEKEND",
+    "IN_CLASS",
+    "UPCOMING_SOON",
+    "UPCOMING_LATER",
   ]);
   assert.deepEqual(activeBucketsForDate("2026-12-12"), [
     "URGENT_DDL",
@@ -200,6 +209,13 @@ test("weekday rules choose five buckets and inherit the rest", () => {
   assert.deepEqual(inheritedBucketsForDate("2026-12-18"), [
     "FINISHED_HEAVY_DAY",
     "FINISHED_TODAY",
+  ]);
+  assert.deepEqual(inheritedBucketsForDate("2026-12-12"), [
+    "FRIDAY_FINISHED",
+    "FREE_WEEKDAY",
+    "IN_CLASS",
+    "UPCOMING_SOON",
+    "UPCOMING_LATER",
   ]);
 });
 

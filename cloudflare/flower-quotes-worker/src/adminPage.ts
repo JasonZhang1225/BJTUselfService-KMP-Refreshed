@@ -269,6 +269,10 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
         <input id="campusPhase" spellcheck="false" placeholder="例如：第13教学周 · 临近期末">
       </div>
       <div>
+        <label class="field" for="quotesPerBucket">服务端默认每桶生成句数（8–30，Cron 与手动生成默认沿用）</label>
+        <input id="quotesPerBucket" type="number" min="8" max="30" step="1" placeholder="默认 20">
+      </div>
+      <div>
         <label class="field">系统自动算出的今日语境</label>
         <pre id="contextPreview">连接后显示</pre>
       </div>
@@ -310,7 +314,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   <section id="generatePanel" class="card hidden">
     <div class="cardHead">
       <h2>生成与覆盖</h2>
-      <p>按今日星期只生成当天桶，其余继承上一版；也可强制重生成全 7 桶</p>
+      <p>按今日星期只生成当天桶，其余继承上一版；也可强制重生成全 10 桶</p>
     </div>
     <div class="grid">
       <div>
@@ -318,14 +322,14 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
         <input id="genDate" type="date">
       </div>
       <div>
-        <label class="field" for="perBucket">每桶句数</label>
-        <input id="perBucket" type="number" min="5" max="20" step="1" value="8">
+        <label class="field" for="perBucket">每桶句数（默认跟随提示词配置）</label>
+        <input id="perBucket" type="number" min="8" max="30" step="1" value="20">
       </div>
       <div>
         <label class="field" for="genScope">生成范围</label>
         <select id="genScope">
           <option value="today">按今日星期生成</option>
-          <option value="all">全 7 桶生成</option>
+          <option value="all">全 10 桶生成</option>
         </select>
       </div>
       <div>
@@ -640,6 +644,9 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       envDefaults = responseMeta.envDefaults;
       byId("maxTokens").placeholder = "默认 " + envDefaults.maxTokens;
       byId("timeoutMs").placeholder = "默认 " + envDefaults.timeoutMs;
+      if (envDefaults.quotesPerBucket !== undefined) {
+        byId("quotesPerBucket").placeholder = "默认 " + envDefaults.quotesPerBucket;
+      }
     }
     currentProvider = prompt.provider || "deepseek";
     updateProviderButtons(currentProvider);
@@ -650,6 +657,9 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     updateEffortOptions(currentProvider, prompt.reasoningEffort !== undefined ? prompt.reasoningEffort : "");
     byId("maxTokens").value = prompt.maxTokens > 0 ? String(prompt.maxTokens) : "";
     byId("timeoutMs").value = prompt.timeoutMs > 0 ? String(prompt.timeoutMs) : "";
+    var quotesPerBucket = prompt.quotesPerBucket !== undefined ? prompt.quotesPerBucket : (envDefaults.quotesPerBucket || 20);
+    byId("quotesPerBucket").value = String(quotesPerBucket);
+    byId("perBucket").value = String(quotesPerBucket);
     byId("campusPhase").value = prompt.campusPhase || "";
     byId("systemPrompt").value = prompt.systemPrompt || "";
     byId("userPrompt").value = prompt.userPrompt || "";
@@ -681,7 +691,13 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     var query = "/admin/api/context?campusPhase=" + encodeURIComponent(phase);
     if (date) query += "&date=" + encodeURIComponent(date);
     var context = await api(query);
-    setText("contextPreview", context.contextLabel + "\\n\\n" + context.promptText);
+    var previewText = context.contextLabel + "\\n\\n" + context.promptText;
+    if (context.weather) {
+      previewText += "\\n\\n双信源：和风 " + (context.weather.qweatherOk ? "已命中" : "未命中") +
+        " · Open-Meteo " + (context.weather.openMeteoOk ? "已命中" : "未命中") +
+        "；最近归档：" + (context.weather.historyLatestDate || "暂无");
+    }
+    setText("contextPreview", previewText);
   }
   async function loadLatest() {
     var response = await optionalApi("/admin/api/quotes");
@@ -885,6 +901,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
           includeThoughts: currentProvider === "gemini" ? byId("includeThoughts").checked : false,
           maxTokens: rawMaxTokens === "" ? 0 : Number(rawMaxTokens),
           timeoutMs: rawTimeoutMs === "" ? 0 : Number(rawTimeoutMs),
+          quotesPerBucket: Number(byId("quotesPerBucket").value),
           campusPhase: byId("campusPhase").value,
           systemPrompt: byId("systemPrompt").value,
           userPrompt: byId("userPrompt").value
@@ -1001,7 +1018,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
         scope: byId("genScope").value,
         publish: publishNow,
         date: byId("genDate").value,
-        perBucket: Number(byId("perBucket").value) || 8
+        perBucket: Number(byId("perBucket").value) || 20
       };
       if (publishNow) {
         body.expectedUpdatedAt = latestPayload ? latestPayload.updatedAt : 0;

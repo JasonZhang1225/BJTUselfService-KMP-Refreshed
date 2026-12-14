@@ -328,9 +328,12 @@ fun HomeWorkspace(
         return
     }
     val agendaCompletion = rememberHomeAgendaCompletion(reminderAssignments)
-    // 30 秒时钟只在 Hero 锚点那一项里读；这里只保留「有没有正在上的课」这一位，
-    // 值不变就不写快照状态，周历与日事件列表不会因为 tick 每 30 秒大面积重组。
+    // 30 秒时钟只在 Hero 锚点那一项里读；这里只保留「有没有正在上的课」与
+    // 48h 卡是否需要承接台词宿主这两项摘要，值不变就不写快照状态，避免周历随 tick 大面积重组。
     val hasSessionNow = remember { mutableStateOf<Boolean?>(null) }
+    val sessionNowPresent = hasSessionNow.value == true
+    val dueSoonHostScene = remember { mutableStateOf<HomeIdleScene?>(null) }
+    val dueSoonHostSceneValue = dueSoonHostScene.value
     val agendaHost = rememberHomeAgendaHost(
         todayRequest = todayRequest,
         platform = platform,
@@ -436,6 +439,9 @@ fun HomeWorkspace(
                             onSessionPresence = { present ->
                                 if (hasSessionNow.value != present) hasSessionNow.value = present
                             },
+                            onDueSoonHostScene = { scene ->
+                                if (dueSoonHostScene.value != scene) dueSoonHostScene.value = scene
+                            },
                             idleQuotes = model.idleQuotes,
                             quotesEnabled = flowerQuotesEnabled,
                         )
@@ -455,21 +461,14 @@ fun HomeWorkspace(
                 // 有一节课在进行/即将开始时，48 小时截止提醒排在折扣下面；
                 // 无课时它已经在首屏锚点里升格显示，这里不再重复一遍。
                 val dueSoonGap = gap()
-                if (dueSoonItems.isNotEmpty() && hasSessionNow.value == true) {
+                if (dueSoonItems.isNotEmpty() && sessionNowPresent) {
                     item(key = "home-due-soon") {
                         Box(Modifier.fillMaxWidth().padding(top = dueSoonGap)) {
                             HomeDueSoonSection(
                                 dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual,
-                                // 有后续课程时 48 小时卡退居其次；副行降级为「点小花换一句」，
-                                // 绝不再叠一条独立空态横幅。
-                                idleScene = homeIdleSceneForDeadline(
-                                    day = nowInstant.toLocalDateTime(SchoolTimeZone).date,
-                                    courseCount = 0,
-                                    ddlCount = dueSoonItems.size,
-                                    factBucket = null,
-                                    hasFollowUpCourses = true,
-                                ),
-                                idleDeck = model.idleQuotes,
+                                // 远期待上课且有 48h 作业时，48h 卡承接唯一宿主；其余情况保持紧凑事实。
+                                idleScene = dueSoonHostSceneValue,
+                                idleDeck = if (dueSoonHostSceneValue != null) model.idleQuotes else null,
                                 quotesEnabled = flowerQuotesEnabled,
                             )
                         }
@@ -528,6 +527,7 @@ private fun HomeAnchorSection(
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
     onOpenManual: (ManualAssignment) -> Unit,
     onSessionPresence: (Boolean) -> Unit,
+    onDueSoonHostScene: (HomeIdleScene?) -> Unit,
     idleQuotes: HomeIdleQuoteDeck,
     quotesEnabled: Boolean,
 ) {
@@ -535,7 +535,6 @@ private fun HomeAnchorSection(
     val schedule = LocalHomeSchedule.current
     val schoolMinute = schoolNow.hour * 60 + schoolNow.minute
     val sessions = remember(schedule, schoolNow.date, schoolMinute) { schedule.nowSessions(schoolNow) }
-    SideEffect { onSessionPresence(sessions.isNotEmpty()) }
     // 今日课表事实：只用于文案副行与分桶，不参与 Hero 优先级。
     val todayCourseCount = remember(schedule, schoolNow.date) {
         homeCoursesOnDate(schedule, schoolNow.date).size +
@@ -550,8 +549,37 @@ private fun HomeAnchorSection(
             hasFollowUpCourses = sessions.isNotEmpty(),
         )
     }
+    val arbitration = arbitrateHomeFlowerHost(
+        sessions = sessions,
+        nowMinute = schoolMinute,
+        hasDeadlineCard = dueSoonItems.isNotEmpty(),
+    )
+    val dueSoonHostScene = if (
+        sessions.isNotEmpty() &&
+        arbitration.showOnDeadlineCard &&
+        dueSoonItems.isNotEmpty()
+    ) {
+        homeIdleSceneForDeadline(
+            day = schoolNow.date,
+            courseCount = todayCourseCount,
+            ddlCount = dueSoonItems.size,
+            factBucket = null,
+            hasFollowUpCourses = true,
+        )
+    } else {
+        null
+    }
+    SideEffect {
+        onSessionPresence(sessions.isNotEmpty())
+        onDueSoonHostScene(dueSoonHostScene)
+    }
     when (homeAnchor(sessions.isNotEmpty(), dueSoonItems.size)) {
-        HomeAnchor.SESSION -> HomeNowSection(sessions, schoolNow)
+        HomeAnchor.SESSION -> HomeNowSection(
+            sessions,
+            schoolNow,
+            idleDeck = if (arbitration.showOnClassCard) idleQuotes else null,
+            quotesEnabled = quotesEnabled,
+        )
         HomeAnchor.DEADLINES -> HomeDueSoonSection(
             dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual, hero = true,
             // 小花与催交文案直接嵌在 48 小时卡片顶部色块内，不再另叠空态横幅。
@@ -562,7 +590,7 @@ private fun HomeAnchorSection(
                 factBucket = factBucket,
                 hasFollowUpCourses = sessions.isNotEmpty(),
             ),
-            idleDeck = idleQuotes,
+            idleDeck = if (arbitration.showOnDeadlineCard) idleQuotes else null,
             quotesEnabled = quotesEnabled,
         )
         HomeAnchor.EMPTY -> if (showEmpty) {
@@ -758,6 +786,14 @@ private fun HomeDueSoonSection(
                                 style = if (LocalDensity.current.fontScale >= 1.3f) MaterialTheme.typography.headlineMediumEmphasized
                                     else MaterialTheme.typography.displaySmallEmphasized,
                                 color = colors.onPrimaryContainer,
+                            )
+                        } else if (role == SemanticRole.DEADLINE) {
+                            // 非首屏 hero 的 48h 卡：保留紧凑标题、计数与最近截止；成为宿主时再由下方内嵌台词。
+                            Text("48 小时内截止", style = MaterialTheme.typography.titleMedium, color = tone.text)
+                            Text(
+                                "${items.size} 项待完成",
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                color = colors.onSurface,
                             )
                         } else {
                             Text("48 小时内有 ${items.size} 项待完成作业$reminderLabel",

@@ -29,6 +29,7 @@ import {
   validateProviderBaseUrl,
   validateProviderId,
   validateProviderModel,
+  validateQuotesPerBucket,
   validateReasoningEffort,
   validateThinkingEnabled,
 } from "./prompt.ts";
@@ -58,6 +59,7 @@ import {
   writeStoredProviderKey,
 } from "./store.ts";
 import { BUCKET_NAMES } from "./types.ts";
+import { fetchWeatherContext, weatherAdminView } from "./weather.ts";
 import type {
   CorpusEntry,
   Env,
@@ -139,6 +141,7 @@ function summarizePrompt(prompt: PromptConfig) {
     updatedAt: prompt.updatedAt,
     systemPromptLength: prompt.systemPrompt.length,
     userPromptLength: prompt.userPrompt.length,
+    quotesPerBucket: prompt.quotesPerBucket,
     campusPhase: prompt.campusPhase,
   };
 }
@@ -161,6 +164,8 @@ function safeMessage(error: unknown, env: Env): string {
       config.geminiApiKey,
       config.geminiProxyKey,
       config.adminToken,
+      env.QWEATHER_API_KEY,
+      env.QWEATHER_PRIVATE_KEY,
     ],
   ).slice(0, 600);
 }
@@ -261,7 +266,7 @@ async function handleState(env: Env): Promise<Response> {
       thinkingEnabled: prompt?.thinkingEnabled ?? config.thinkingEnabled,
       reasoningEffort: prompt?.reasoningEffort ?? config.reasoningEffort,
       includeThoughts: prompt?.includeThoughts ?? config.includeThoughts,
-      perBucket: config.perBucket,
+      perBucket: prompt?.quotesPerBucket ?? config.perBucket,
       temperature: config.temperature,
       jsonMode: config.jsonMode,
       maxTokens: effectiveMaxTokens,
@@ -369,6 +374,7 @@ async function handleGenerate(
     reasoningContent: outcome.reasoningContent ?? null,
     corpusUsed: outcome.corpusUsed,
     activeBuckets: outcome.activeBuckets,
+    weatherSummary: outcome.weatherSummary ?? null,
   });
 }
 
@@ -486,6 +492,7 @@ async function handleGetPrompt(env: Env): Promise<Response> {
     includeThoughts: config.includeThoughts,
     maxTokens: 0,
     timeoutMs: 0,
+    quotesPerBucket: config.perBucket,
   });
   const preset =
     prompt.config.provider === "deepseek" || prompt.config.provider === "gemini"
@@ -514,6 +521,7 @@ async function handleGetPrompt(env: Env): Promise<Response> {
     envDefaults: {
       maxTokens: config.maxTokens,
       timeoutMs: config.timeoutMs,
+      quotesPerBucket: config.perBucket,
     },
     presets: Object.values(PROVIDER_PRESETS),
     providerKeys: keyStatuses.statuses,
@@ -540,6 +548,7 @@ async function handlePutPrompt(
     body.includeThoughts === undefined &&
     body.maxTokens === undefined &&
     body.timeoutMs === undefined &&
+    body.quotesPerBucket === undefined &&
     body.campusPhase === undefined
   ) {
     throw new ValidationError("至少提供一项提示词、模型或时点配置");
@@ -609,6 +618,10 @@ async function handlePutPrompt(
     body.timeoutMs === undefined
       ? current.config.timeoutMs
       : validateOptionalTimeoutMs(body.timeoutMs);
+  const quotesPerBucket =
+    body.quotesPerBucket === undefined
+      ? current.config.quotesPerBucket
+      : validateQuotesPerBucket(body.quotesPerBucket);
   const campusPhase =
     body.campusPhase === undefined
       ? current.config.campusPhase
@@ -625,6 +638,7 @@ async function handlePutPrompt(
     includeThoughts: provider === "gemini" ? includeThoughts : false,
     maxTokens,
     timeoutMs,
+    quotesPerBucket,
     campusPhase,
   });
   return jsonResponse({ ok: true, prompt, isDefault: false });
@@ -709,16 +723,21 @@ async function handleGetContext(
     date,
     url.searchParams.get("campusPhase") ?? prompt.config.campusPhase,
   );
+  const weather = await fetchWeatherContext(env);
+  const promptText = [calendar.promptText, weather.promptText]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
   return jsonResponse({
     ok: true,
     contextLabel: calendar.contextLabel,
-    promptText: calendar.promptText,
+    promptText,
     weekday: calendar.weekday,
     season: calendar.season,
     lunar: calendar.lunar,
     solarTerm: calendar.solarTerm,
     festival: calendar.festival,
     activeBuckets: activeBucketsForDate(date),
+    weather: weatherAdminView(weather),
   });
 }
 
@@ -734,6 +753,7 @@ async function handleDeletePrompt(env: Env): Promise<Response> {
     includeThoughts: config.includeThoughts,
     maxTokens: 0,
     timeoutMs: 0,
+    quotesPerBucket: config.perBucket,
   });
   return jsonResponse({ ok: true, prompt, isDefault: true });
 }

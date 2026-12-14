@@ -3,10 +3,13 @@ import { MAX_CORPUS_ENTRIES } from "./corpus.ts";
 import { ValidationError } from "./errors.ts";
 import {
   BUCKET_NAMES,
+  CLASS_BUCKET_NAMES,
+  LEGACY_BUCKET_NAMES,
   QUOTE_SOURCES,
   type BucketName,
   type FlowerQuotes,
   type FlowerQuotesV1,
+  type LegacyQuoteBuckets,
   type QuoteBuckets,
   type QuoteSource,
 } from "./types.ts";
@@ -32,6 +35,9 @@ const COMPAT_FALLBACK_QUOTES: Record<BucketName, readonly string[]> = {
   FINISHED_TODAY: ["今天{count}节课全部下课，放松一下吧"],
   FREE_WEEKDAY: ["今天没课，按自己的节奏慢慢安排"],
   FREE_WEEKEND: ["周末无课，把时间留给喜欢的日常"],
+  IN_CLASS: ["撑住，这节课很快就过去"],
+  UPCOMING_SOON: ["收拾好东西，准备去上课"],
+  UPCOMING_LATER: ["今天稍后还有课，先缓一缓"],
 };
 
 const ALLOWED_PLACEHOLDERS: Record<BucketName, ReadonlySet<string>> = {
@@ -42,6 +48,9 @@ const ALLOWED_PLACEHOLDERS: Record<BucketName, ReadonlySet<string>> = {
   FINISHED_TODAY: new Set(["count"]),
   FREE_WEEKDAY: new Set(),
   FREE_WEEKEND: new Set(),
+  IN_CLASS: new Set(),
+  UPCOMING_SOON: new Set(),
+  UPCOMING_LATER: new Set(),
 };
 
 const OUTER_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
@@ -116,11 +125,15 @@ export function isStrictValidQuoteForBucket(
 }
 
 export function projectToV1(payload: FlowerQuotes): FlowerQuotesV1 {
+  const buckets = {} as LegacyQuoteBuckets;
+  for (const bucket of LEGACY_BUCKET_NAMES) {
+    buckets[bucket] = payload.buckets[bucket] ?? [];
+  }
   return {
     version: LEGACY_SCHEMA_VERSION,
     date: payload.date,
     updatedAt: payload.updatedAt,
-    buckets: payload.buckets,
+    buckets,
   };
 }
 
@@ -386,9 +399,12 @@ function weekdayIndexFor(date: string): number {
 
 /**
  * Weekday bucket strategy:
- * - Mon–Thu: urgent, late-night, heavy-day, finished-today, free-weekday.
- * - Fri: urgent, late-night, free-weekday, friday-finished, free-weekend.
- * - Sat/Sun: urgent, late-night, free-weekend, finished-today, heavy-day.
+ * - Mon–Thu: urgent, late-night, heavy-day, finished-today, free-weekday,
+ *   in-class, upcoming-soon, upcoming-later.
+ * - Fri: urgent, late-night, free-weekday, friday-finished, free-weekend,
+ *   in-class, upcoming-soon, upcoming-later.
+ * - Sat/Sun: urgent, late-night, free-weekend, finished-today, heavy-day;
+ *   class buckets are inherited from the previous publish.
  */
 export function activeBucketsForDate(date: string): BucketName[] {
   const weekday = weekdayIndexFor(date);
@@ -399,6 +415,7 @@ export function activeBucketsForDate(date: string): BucketName[] {
       "FINISHED_HEAVY_DAY",
       "FINISHED_TODAY",
       "FREE_WEEKDAY",
+      ...CLASS_BUCKET_NAMES,
     ];
   }
   if (weekday === 5) {
@@ -408,6 +425,7 @@ export function activeBucketsForDate(date: string): BucketName[] {
       "FREE_WEEKDAY",
       "FRIDAY_FINISHED",
       "FREE_WEEKEND",
+      ...CLASS_BUCKET_NAMES,
     ];
   }
   return [
@@ -476,6 +494,45 @@ function normalizeActiveBuckets(value: unknown, issues: ValidationIssue[]): Buck
       continue;
     }
     if (!result.includes(item as BucketName)) result.push(item as BucketName);
+  }
+  if (result.length === 0) {
+    issues.push({ path: "activeBuckets", message: "至少需要一个分桶" });
+    return [...BUCKET_NAMES];
+  }
+  return result;
+}
+
+/**
+ * Compatibility flavor of `normalizeActiveBuckets` for rows written by the
+ * previous 9-bucket v2 release. `UPCOMING_CLASS` was split into
+ * `UPCOMING_SOON`/`UPCOMING_LATER`; map it to both instead of rejecting the
+ * whole stored payload with a 503. Any other unknown name remains an error.
+ */
+function normalizeStoredActiveBuckets(
+  value: unknown,
+  issues: ValidationIssue[],
+): BucketName[] {
+  if (!Array.isArray(value)) {
+    issues.push({ path: "activeBuckets", message: "必须是数组" });
+    return [...BUCKET_NAMES];
+  }
+  const result: BucketName[] = [];
+  let sawLegacyUpcoming = false;
+  for (const item of value) {
+    if (item === "UPCOMING_CLASS") {
+      sawLegacyUpcoming = true;
+      continue;
+    }
+    if (typeof item !== "string" || !BUCKET_NAMES.includes(item as BucketName)) {
+      issues.push({ path: "activeBuckets", message: `未知分桶 ${String(item)}` });
+      continue;
+    }
+    if (!result.includes(item as BucketName)) result.push(item as BucketName);
+  }
+  if (sawLegacyUpcoming) {
+    for (const bucket of ["UPCOMING_SOON", "UPCOMING_LATER"] as const) {
+      if (!result.includes(bucket)) result.push(bucket);
+    }
   }
   if (result.length === 0) {
     issues.push({ path: "activeBuckets", message: "至少需要一个分桶" });
@@ -647,11 +704,14 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
   if (!bucketsRoot) {
     issues.push({ path: "buckets", message: "必须是 JSON 对象" });
   } else {
-    for (const bucket of BUCKET_NAMES) {
+    for (const bucket of LEGACY_BUCKET_NAMES) {
       if (!Array.isArray(bucketsRoot[bucket])) {
         issues.push({ path: `buckets.${bucket}`, message: "必须是字符串数组" });
       }
     }
+    // Older stored v2 rows only contain the original seven buckets or the
+    // old nine-bucket `UPCOMING_CLASS` key; the new class buckets are filled
+    // with safe fallbacks below instead of failing with 503.
   }
 
   if (root.version === SCHEMA_VERSION) {
@@ -673,7 +733,7 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
         message: `必须是字符串且不超过 ${MAX_CONTEXT_LABEL_LENGTH} 字符`,
       });
     }
-    normalizeActiveBuckets(root.activeBuckets, issues);
+    normalizeStoredActiveBuckets(root.activeBuckets, issues);
     normalizeCorpusUsed(root.corpusUsed, issues);
   }
 
@@ -683,8 +743,14 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
 
   const sanitizedBuckets = {} as QuoteBuckets;
   let usedFallback = false;
+  const classBuckets = new Set<string>(CLASS_BUCKET_NAMES);
   for (const bucket of BUCKET_NAMES) {
-    const rawBucket = bucketsRoot[bucket] as unknown[];
+    const rawBucket = bucketsRoot[bucket];
+    if (!Array.isArray(rawBucket)) {
+      // Missing class buckets from an older stored payload fall back quietly.
+      sanitizedBuckets[bucket] = [...COMPAT_FALLBACK_QUOTES[bucket]];
+      continue;
+    }
     const seen = new Set<string>();
     const kept: string[] = [];
     for (const item of rawBucket) {
@@ -701,7 +767,7 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
       }
     }
     if (kept.length === 0) {
-      usedFallback = true;
+      if (!classBuckets.has(bucket)) usedFallback = true;
       sanitizedBuckets[bucket] = [...COMPAT_FALLBACK_QUOTES[bucket]];
     } else {
       sanitizedBuckets[bucket] = kept;
@@ -732,7 +798,7 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
         : buildCalendarContext(date).contextLabel,
     activeBuckets:
       root.version === SCHEMA_VERSION
-        ? normalizeActiveBuckets(root.activeBuckets, [])
+        ? normalizeStoredActiveBuckets(root.activeBuckets, [])
         : [...BUCKET_NAMES],
     corpusUsed:
       root.version === SCHEMA_VERSION

@@ -1,7 +1,7 @@
 import {
   GEMINI_RELAY_ORIGIN,
-  MIN_PER_BUCKET,
   isAllowedLlmOrigin,
+  minQuotesPerBucket,
 } from "./config.ts";
 import { ConfigError, LlmError, ValidationError } from "./errors.ts";
 import {
@@ -616,7 +616,7 @@ export async function generateQuoteBuckets(
       extractJsonObject(first.content),
       promptContext.activeBuckets,
       {
-        minPerBucket: Math.min(perBucket, MIN_PER_BUCKET),
+        minPerBucket: minQuotesPerBucket(perBucket),
         maxPerBucket: 30,
       },
     );
@@ -661,7 +661,7 @@ export async function generateQuoteBuckets(
         extractJsonObject(second.content),
         promptContext.activeBuckets,
         {
-          minPerBucket: Math.min(perBucket, MIN_PER_BUCKET),
+          minPerBucket: minQuotesPerBucket(perBucket),
           maxPerBucket: 30,
         },
       );

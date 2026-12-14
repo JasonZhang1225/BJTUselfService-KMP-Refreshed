@@ -5,7 +5,8 @@
  * exercised with Node's built-in test runner.
  */
 
-export const BUCKET_NAMES = [
+/** Original seven buckets served by the legacy v1 projection. */
+export const LEGACY_BUCKET_NAMES = [
   "URGENT_DDL",
   "LATE_NIGHT",
   "FRIDAY_FINISHED",
@@ -15,9 +16,25 @@ export const BUCKET_NAMES = [
   "FREE_WEEKEND",
 ] as const;
 
+/** Buckets added in the v2 weekday/class-card upgrades. */
+export const CLASS_BUCKET_NAMES = [
+  "IN_CLASS",
+  "UPCOMING_SOON",
+  "UPCOMING_LATER",
+] as const;
+
+export const BUCKET_NAMES = [
+  ...LEGACY_BUCKET_NAMES,
+  ...CLASS_BUCKET_NAMES,
+] as const;
+
 export type BucketName = (typeof BUCKET_NAMES)[number];
 
+export type LegacyBucketName = (typeof LEGACY_BUCKET_NAMES)[number];
+
 export type QuoteBuckets = Record<BucketName, string[]>;
+
+export type LegacyQuoteBuckets = Record<LegacyBucketName, string[]>;
 
 export const QUOTE_SOURCES = [
   "ai_generated",
@@ -59,7 +76,7 @@ export interface FlowerQuotesV1 {
   version: 1;
   date: string;
   updatedAt: number;
-  buckets: QuoteBuckets;
+  buckets: LegacyQuoteBuckets;
 }
 
 /**
@@ -153,6 +170,8 @@ export interface PromptConfig {
   maxTokens: number;
   /** Optional per-request `timeoutMs` override (`0` means use Worker env default). */
   timeoutMs: number;
+  /** Default number of quotes generated per bucket (persisted, 8–30). */
+  quotesPerBucket: number;
   /** Optional campus calendar / phase label, e.g. `第13教学周 · 临近期末`. */
   campusPhase: string;
   updatedAt: number;
@@ -248,6 +267,19 @@ export interface Env {
   LLM_JSON_MODE?: string;
   LLM_MAX_TOKENS?: string;
   LLM_TIMEOUT_MS?: string;
+  /** QWeather dedicated API host (e.g. `xxx.qweatherapi.com`). */
+  QWEATHER_API_HOST?: string;
+  /** QWeather location id (defaults to 101010200, Haidian Beijing). */
+  QWEATHER_LOCATION?: string;
+  /** Ed25519 PKCS#8 PEM for QWeather JWT authentication. */
+  QWEATHER_PRIVATE_KEY?: string;
+  QWEATHER_KEY_ID?: string;
+  QWEATHER_PROJECT_ID?: string;
+  /** Legacy/simple QWeather API key sent via `X-QW-Api-Key`. */
+  QWEATHER_API_KEY?: string;
+  /** Open-Meteo coordinates (default Beijing Jiaotong University Haidian campus). */
+  WEATHER_LAT?: string;
+  WEATHER_LON?: string;
 }
 
 export interface ExecutionContextLike {
@@ -272,12 +304,14 @@ export interface ChatMessage {
 export interface GenerationOptions {
   trigger: GenerationTrigger;
   publish: boolean;
-  /** `today` follows weekday bucket rules; `all` regenerates 7 buckets. */
+  /** `today` follows weekday bucket rules; `all` regenerates all 10 buckets. */
   scope?: GenerationScope;
   date?: string;
   perBucket?: number;
   expectedUpdatedAt?: number;
   fetcher?: typeof fetch;
+  /** Dedicated fetcher for weather sources (defaults to global fetch). */
+  weatherFetcher?: typeof fetch;
 }
 
 export interface GenerationOutcome {
@@ -290,6 +324,8 @@ export interface GenerationOutcome {
   reasoningContent?: string;
   corpusUsed: string[];
   activeBuckets: BucketName[];
+  /** Live weather summary injected into the prompt (never published verbatim). */
+  weatherSummary?: string;
 }
 
 export type Fetcher = typeof fetch;

@@ -1,6 +1,7 @@
 import { defaultCorpusReadResult, validateCorpusEntries } from "./corpus.ts";
 import {
   PROVIDER_PRESETS,
+  DEFAULT_PER_BUCKET,
   defaultReasoningEffortFor,
   defaultThinkingEnabledFor,
   inferProviderFromBaseUrl,
@@ -23,11 +24,13 @@ import {
   validateProviderBaseUrl,
   validateProviderId,
   validateProviderModel,
+  validateQuotesPerBucket,
   validateReasoningEffort,
   validateThinkingEnabled,
 } from "./prompt.ts";
 import {
   buildFlowerQuotes,
+  extractBucketsCandidate,
   MAX_DISPLAY_QUOTE_LENGTH,
   MAX_QUOTES_PER_BUCKET,
   normalizeQuoteForBucket,
@@ -40,7 +43,7 @@ import {
   randomHex,
   type EncryptedEnvelope,
 } from "./security.ts";
-import { BUCKET_NAMES, LLM_PROVIDER_IDS } from "./types.ts";
+import { BUCKET_NAMES, CLASS_BUCKET_NAMES, LLM_PROVIDER_IDS } from "./types.ts";
 import type {
   BucketName,
   CorpusEntry,
@@ -76,6 +79,23 @@ async function readRaw(env: Env, key: string): Promise<string | null> {
 export interface LatestRecord {
   payload: FlowerQuotes;
   raw: string;
+  /** Whether the stored row itself contained all class buckets (not fallbacks). */
+  hasClassBuckets: boolean;
+}
+
+function rawHasClassBuckets(parsed: unknown): boolean {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return false;
+  }
+  const root = parsed as Record<string, unknown>;
+  const buckets = extractBucketsCandidate(root.buckets);
+  if (typeof buckets !== "object" || buckets === null || Array.isArray(buckets)) {
+    return false;
+  }
+  const record = buckets as Record<string, unknown>;
+  return CLASS_BUCKET_NAMES.every(
+    (bucket) => Array.isArray(record[bucket]) && record[bucket].length > 0,
+  );
 }
 
 export async function readLatestOrNull(env: Env): Promise<LatestRecord | null> {
@@ -89,7 +109,11 @@ export async function readLatestOrNull(env: Env): Promise<LatestRecord | null> {
     throw new StoredDataError("quotes:latest 不是合法 JSON");
   }
   try {
-    return { payload: validateStoredFlowerQuotes(parsed), raw };
+    return {
+      payload: validateStoredFlowerQuotes(parsed),
+      raw,
+      hasClassBuckets: rawHasClassBuckets(parsed),
+    };
   } catch (error) {
     if (error instanceof ValidationError) {
       throw new StoredDataError(
@@ -307,6 +331,9 @@ const ROLLBACK_FALLBACK_QUOTES: Record<BucketName, readonly string[]> = {
   FINISHED_TODAY: ["今天{count}节课全部下课，放松一下吧"],
   FREE_WEEKDAY: ["今天没课，按自己的节奏慢慢安排"],
   FREE_WEEKEND: ["周末无课，把时间留给喜欢的日常"],
+  IN_CLASS: ["撑住，这节课很快就过去"],
+  UPCOMING_SOON: ["收拾好东西，准备去上课"],
+  UPCOMING_LATER: ["今天稍后还有课，先缓一缓"],
 };
 
 function sanitizeBucketsForRollback(buckets: QuoteBuckets): QuoteBuckets {
@@ -363,6 +390,7 @@ export async function readPromptConfig(env: Env): Promise<PromptReadResult> {
     includeThoughts: config.includeThoughts,
     maxTokens: 0,
     timeoutMs: 0,
+    quotesPerBucket: config.perBucket,
   });
   const raw = await readRaw(env, KEY_PROMPT);
   if (raw === null) {
@@ -403,6 +431,10 @@ export async function readPromptConfig(env: Env): Promise<PromptReadResult> {
       record.timeoutMs === undefined
         ? 0
         : validateOptionalTimeoutMs(record.timeoutMs);
+    const quotesPerBucket =
+      record.quotesPerBucket === undefined
+        ? config.perBucket
+        : validateQuotesPerBucket(record.quotesPerBucket);
 
     const promptConfig: PromptConfig = {
       systemPrompt: validatePromptText("systemPrompt", record.systemPrompt),
@@ -416,6 +448,7 @@ export async function readPromptConfig(env: Env): Promise<PromptReadResult> {
       includeThoughts,
       maxTokens,
       timeoutMs,
+      quotesPerBucket,
       campusPhase:
         record.campusPhase === undefined
           ? ""
@@ -450,6 +483,7 @@ export async function writePromptConfig(
     includeThoughts?: boolean;
     maxTokens?: number;
     timeoutMs?: number;
+    quotesPerBucket?: number;
     campusPhase?: string;
   },
 ): Promise<PromptConfig> {
@@ -470,6 +504,7 @@ export async function writePromptConfig(
     includeThoughts: input.includeThoughts ?? false,
     maxTokens: input.maxTokens ?? 0,
     timeoutMs: input.timeoutMs ?? 0,
+    quotesPerBucket: input.quotesPerBucket ?? DEFAULT_PER_BUCKET,
     campusPhase: input.campusPhase ?? "",
     updatedAt: Date.now(),
   };
