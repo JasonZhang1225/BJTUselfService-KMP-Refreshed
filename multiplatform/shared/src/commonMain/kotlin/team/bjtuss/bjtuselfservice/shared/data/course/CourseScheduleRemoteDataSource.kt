@@ -46,11 +46,10 @@ class SchoolCourseScheduleRemoteDataSource(
     private val endpoint: SmartPlatformEndpoint? = null,
 ) : CourseScheduleRemoteDataSource {
     override suspend fun fetchSchedule(): RemoteCourseScheduleSnapshot {
-        val teacherResponse = request(TEACHER_URL)
-        val teachers = when (val parsed = parseOffMain { parseTeacherTable(teacherResponse.bodyText()) }) {
-            is TeacherTableParseResult.Failure -> malformed()
-            is TeacherTableParseResult.Success -> parsed.teachersByCourse
-        }
+        // 2026-12-14：aa 部分节点把课表路径 404（闸门已带 404 退避，此处处理残余失败）。
+        // 教师映射页失败可降级——课表格子内嵌教师（i 节点）通常仍在，缺映射只回退“?”；
+        // 两张课表页都失败才让整张快照失败。
+        val teachers = fetchTeacherMapOrNull()
 
         val currentResponse = request(CURRENT_SCHEDULE_URL)
         val currentCourses = parseOffMain {
@@ -81,6 +80,25 @@ class SchoolCourseScheduleRemoteDataSource(
             },
             currentWeek = resolveCurrentWeek(),
         )
+    }
+
+    /**
+     * 教师映射尽力而为：404（节点故障）或解析失败返回空映射，不拦快照；
+     * 只有会话失效仍按原样上抛（降级不能掩盖需要重新登录的事实）。
+     */
+    private suspend fun fetchTeacherMapOrNull(): Map<String, String> = try {
+        val teacherResponse = request(TEACHER_URL)
+        when (val parsed = parseOffMain { parseTeacherTable(teacherResponse.bodyText()) }) {
+            is TeacherTableParseResult.Failure -> emptyMap()
+            is TeacherTableParseResult.Success -> parsed.teachersByCourse
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: CourseScheduleRemoteException) {
+        if (error.reason == CourseScheduleRemoteFailure.SESSION_EXPIRED) throw error
+        emptyMap()
+    } catch (_: Exception) {
+        emptyMap()
     }
 
     /**
