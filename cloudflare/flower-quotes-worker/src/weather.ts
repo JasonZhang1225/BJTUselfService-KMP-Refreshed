@@ -14,6 +14,7 @@ import type { Env } from "./types.ts";
  */
 
 export const KEY_WEATHER_HISTORY = "weather:history";
+export const KEY_WEATHER_ALERTS = "weather:alerts";
 export const WEATHER_HISTORY_DAYS = 14;
 export const WEATHER_FETCH_TIMEOUT_MS = 5_000;
 export const DEFAULT_QWEATHER_LOCATION = "101010200";
@@ -21,7 +22,7 @@ export const DEFAULT_WEATHER_LAT = 39.9517;
 export const DEFAULT_WEATHER_LON = 116.3426;
 export const OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
 export const WEATHER_PROMPT_GUIDANCE =
-  "天气参考仅用于氛围与关心：仅借用冷暖体感、温差变化和明显雨雪趋势做自然关心或氛围点缀，严禁把具体温度数字写死进台词，也不要每句都强行提天气。";
+  "天气参考仅用于氛围与关心：可结合温度区间、昼夜温差、升降温、明显雨雪和气象预警做自然关心或氛围点缀；只写口语化表达，不要像天气预报那样生硬报数，也不要每句都强行提天气。";
 
 export type WeatherSource = "qweather" | "open-meteo";
 
@@ -47,6 +48,15 @@ export interface WeatherSourceReport {
   error?: string;
 }
 
+export interface WeatherAlert {
+  title: string;
+  typeName?: string;
+  level?: string;
+  severity?: string;
+  description?: string;
+  instruction?: string;
+}
+
 export interface WeatherContext {
   date: string;
   ok: boolean;
@@ -54,8 +64,11 @@ export interface WeatherContext {
   promptText: string;
   qweatherOk: boolean;
   openMeteoOk: boolean;
+  warningOk: boolean;
+  alerts: WeatherAlert[];
   qweatherAuth: "jwt" | "api-key" | "none";
   qweatherError?: string;
+  warningError?: string;
   openMeteoError?: string;
   sources: {
     qweather: WeatherSourceReport;
@@ -255,9 +268,181 @@ function errorMessage(error: unknown): string {
 
 interface SourceResult<T> {
   days: T[];
+  alerts?: WeatherAlert[];
+  warningOk?: boolean;
+  warningError?: string;
   auth: "jwt" | "api-key" | "none";
   skipped: boolean;
   error?: string;
+}
+
+const COLOR_LEVEL_ZH: Record<string, string> = {
+  blue: "蓝色",
+  yellow: "黄色",
+  orange: "橙色",
+  red: "红色",
+  white: "白色",
+};
+
+function clipAlertText(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+}
+
+function parseQWeatherAlertsV1(parsed: Record<string, unknown>): {
+  recognized: boolean;
+  alerts: WeatherAlert[];
+} {
+  if (!Array.isArray(parsed.alerts) && !(parsed.metadata && typeof parsed.metadata === "object")) {
+    return { recognized: false, alerts: [] };
+  }
+  const list = Array.isArray(parsed.alerts) ? parsed.alerts : [];
+  const alerts: WeatherAlert[] = [];
+  for (const item of list) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const eventType =
+      typeof record.eventType === "object" && record.eventType !== null
+        ? (record.eventType as Record<string, unknown>)
+        : null;
+    const color =
+      typeof record.color === "object" && record.color !== null
+        ? (record.color as Record<string, unknown>)
+        : null;
+    const typeName = clipAlertText(eventType?.name, 24);
+    const colorCode =
+      typeof color?.code === "string" ? color.code.trim().toLowerCase() : "";
+    const level = COLOR_LEVEL_ZH[colorCode] ?? clipAlertText(color?.code, 16);
+    const title =
+      clipAlertText(record.headline, 60) ??
+      (typeName ? `${typeName}${level ? `${level}预警` : "预警"}` : undefined);
+    if (!title) continue;
+    alerts.push({
+      title,
+      ...(typeName ? { typeName } : {}),
+      ...(level ? { level } : {}),
+      ...(clipAlertText(record.severity, 24)
+        ? { severity: clipAlertText(record.severity, 24) }
+        : {}),
+      ...(clipAlertText(record.description, 100)
+        ? { description: clipAlertText(record.description, 100) }
+        : {}),
+      ...(clipAlertText(record.instruction, 80)
+        ? { instruction: clipAlertText(record.instruction, 80) }
+        : {}),
+    });
+  }
+  return { recognized: true, alerts };
+}
+
+function parseQWeatherWarningsV7(parsed: Record<string, unknown>): {
+  ok: boolean;
+  alerts: WeatherAlert[];
+  error?: string;
+} {
+  if (typeof parsed.code !== "string") {
+    return { ok: false, alerts: [], error: "和风预警响应格式异常" };
+  }
+  if (parsed.code !== "200") {
+    return { ok: false, alerts: [], error: `和风预警返回 code ${parsed.code}` };
+  }
+  const list = Array.isArray(parsed.warning) ? parsed.warning : [];
+  const alerts: WeatherAlert[] = [];
+  for (const item of list) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const typeName = clipAlertText(record.typeName, 24);
+    const level =
+      clipAlertText(record.level, 16) ??
+      clipAlertText(record.severityColor, 16);
+    const title =
+      clipAlertText(record.title, 60) ??
+      (typeName ? `${typeName}${level ? `${level}预警` : "预警"}` : undefined);
+    if (!title) continue;
+    alerts.push({
+      title,
+      ...(typeName ? { typeName } : {}),
+      ...(level ? { level } : {}),
+      ...(clipAlertText(record.severity, 24)
+        ? { severity: clipAlertText(record.severity, 24) }
+        : {}),
+      ...(clipAlertText(record.text, 100)
+        ? { description: clipAlertText(record.text, 100) }
+        : {}),
+    });
+  }
+  return { ok: true, alerts };
+}
+
+async function fetchQWeatherWarnings(
+  env: Env,
+  fetcher: typeof fetch,
+  host: string,
+  location: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<{ warningOk: boolean; alerts: WeatherAlert[]; warningError?: string }> {
+  const lat = numberOr(trimmed(env.WEATHER_LAT), DEFAULT_WEATHER_LAT);
+  const lon = numberOr(trimmed(env.WEATHER_LON), DEFAULT_WEATHER_LON);
+  const alertUrl = `https://${host}/weatheralert/v1/current/${lat}/${lon}?lang=zh`;
+  let primaryError: string | undefined;
+
+  try {
+    const res = await fetchTextWithTimeout(
+      fetcher,
+      alertUrl,
+      { method: "GET", headers },
+      timeoutMs,
+    );
+    if (res.ok) {
+      const parsed = JSON.parse(res.text) as Record<string, unknown>;
+      const v1 = parseQWeatherAlertsV1(parsed);
+      if (v1.recognized) {
+        return { warningOk: true, alerts: v1.alerts };
+      }
+      primaryError = "weatheralert 格式未识别";
+    } else {
+      primaryError = `weatheralert HTTP ${res.status}`;
+    }
+  } catch (error) {
+    primaryError = `weatheralert ${errorMessage(error)}`;
+  }
+
+  // Fallback to v7/warning/now for accounts or mocks using v7 warning endpoints.
+  const v7Url = `https://${host}/v7/warning/now?location=${encodeURIComponent(location)}&lang=zh`;
+  try {
+    const res = await fetchTextWithTimeout(
+      fetcher,
+      v7Url,
+      { method: "GET", headers },
+      timeoutMs,
+    );
+    if (!res.ok) {
+      return {
+        warningOk: false,
+        alerts: [],
+        warningError: `${primaryError ?? ""}; v7 HTTP ${res.status}`.replace(/^;\s*/, ""),
+      };
+    }
+    const parsed = JSON.parse(res.text) as Record<string, unknown>;
+    const v7 = parseQWeatherWarningsV7(parsed);
+    if (v7.ok) {
+      return { warningOk: true, alerts: v7.alerts };
+    }
+    return {
+      warningOk: false,
+      alerts: [],
+      warningError: v7.error ?? primaryError,
+    };
+  } catch (error) {
+    return {
+      warningOk: false,
+      alerts: [],
+      warningError: `${primaryError ?? ""}; v7 ${errorMessage(error)}`.replace(/^;\s*/, ""),
+    };
+  }
 }
 
 async function fetchQWeather(
@@ -303,57 +488,72 @@ async function fetchQWeather(
   }
 
   const url = `https://${host}/v7/weather/7d?location=${encodeURIComponent(location)}&lang=zh`;
-  try {
-    const { ok, status, text } = await fetchTextWithTimeout(
-      fetcher,
-      url,
-      { method: "GET", headers },
-      timeoutMs,
-    );
-    if (!ok) {
-      return { days: [], auth, skipped: false, error: `HTTP ${status}` };
-    }
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    if (typeof parsed.code === "string" && parsed.code !== "200") {
-      return { days: [], auth, skipped: false, error: `和风返回 code ${parsed.code}` };
-    }
-    const daily = Array.isArray(parsed.daily) ? parsed.daily : [];
-    const days: WeatherDay[] = [];
-    for (const item of daily) {
-      if (typeof item !== "object" || item === null) continue;
-      const record = item as Record<string, unknown>;
-      if (!isIsoDate(record.fxDate)) continue;
-      const tempMin = Number(record.tempMin);
-      const tempMax = Number(record.tempMax);
-      if (!Number.isFinite(tempMin) || !Number.isFinite(tempMax)) continue;
-      const precipMm = round1(numberOr(record.precip as string | number | undefined, 0));
-      const textDay = normalizeWeatherCondition(
-        typeof record.textDay === "string" ? record.textDay : "",
-        precipMm,
-      );
-      const textNight = normalizeWeatherCondition(
-        typeof record.textNight === "string" ? record.textNight : "",
-        precipMm,
-      );
-      days.push({
-        date: record.fxDate,
-        source: "qweather",
-        tempMin,
-        tempMax,
-        textDay,
-        textNight,
-        precipMm,
-        windScale:
-          typeof record.windScaleDay === "string" ? record.windScaleDay.trim() : "",
-      });
-    }
-    if (days.length === 0) {
-      return { days: [], auth, skipped: false, error: "和风未返回可用日期" };
-    }
-    return { days, auth, skipped: false };
-  } catch (error) {
-    return { days: [], auth, skipped: false, error: errorMessage(error) };
-  }
+  const [forecastRes, warningRes] = await Promise.all([
+    (async () => {
+      try {
+        const { ok, status, text } = await fetchTextWithTimeout(
+          fetcher,
+          url,
+          { method: "GET", headers },
+          timeoutMs,
+        );
+        if (!ok) {
+          return { days: [] as WeatherDay[], error: `HTTP ${status}` };
+        }
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (typeof parsed.code === "string" && parsed.code !== "200") {
+          return { days: [] as WeatherDay[], error: `和风返回 code ${parsed.code}` };
+        }
+        const daily = Array.isArray(parsed.daily) ? parsed.daily : [];
+        const days: WeatherDay[] = [];
+        for (const item of daily) {
+          if (typeof item !== "object" || item === null) continue;
+          const record = item as Record<string, unknown>;
+          if (!isIsoDate(record.fxDate)) continue;
+          const tempMin = Number(record.tempMin);
+          const tempMax = Number(record.tempMax);
+          if (!Number.isFinite(tempMin) || !Number.isFinite(tempMax)) continue;
+          const precipMm = round1(numberOr(record.precip as string | number | undefined, 0));
+          const textDay = normalizeWeatherCondition(
+            typeof record.textDay === "string" ? record.textDay : "",
+            precipMm,
+          );
+          const textNight = normalizeWeatherCondition(
+            typeof record.textNight === "string" ? record.textNight : "",
+            precipMm,
+          );
+          days.push({
+            date: record.fxDate,
+            source: "qweather",
+            tempMin,
+            tempMax,
+            textDay,
+            textNight,
+            precipMm,
+            windScale:
+              typeof record.windScaleDay === "string" ? record.windScaleDay.trim() : "",
+          });
+        }
+        if (days.length === 0) {
+          return { days: [] as WeatherDay[], error: "和风未返回可用日期" };
+        }
+        return { days };
+      } catch (error) {
+        return { days: [] as WeatherDay[], error: errorMessage(error) };
+      }
+    })(),
+    fetchQWeatherWarnings(env, fetcher, host, location, headers, timeoutMs),
+  ]);
+
+  return {
+    days: forecastRes.days,
+    alerts: warningRes.alerts,
+    warningOk: warningRes.warningOk,
+    warningError: warningRes.warningError,
+    auth,
+    skipped: false,
+    ...(forecastRes.error ? { error: forecastRes.error } : {}),
+  };
 }
 
 async function fetchOpenMeteo(
@@ -555,17 +755,95 @@ function findWeatherDay(
   );
 }
 
+function tempRangeText(day: WeatherDay): string {
+  const min = Math.round(day.tempMin);
+  const max = Math.round(day.tempMax);
+  return `${min}~${max}℃`;
+}
+
+function diurnalSpread(day: WeatherDay): number {
+  return Math.max(0, Math.round(day.tempMax - day.tempMin));
+}
+
+function dayConditionDetail(day: WeatherDay): string {
+  const textDay = normalizeWeatherCondition(day.textDay, day.precipMm);
+  const textNight = normalizeWeatherCondition(day.textNight, day.precipMm);
+  if (textDay && textNight && textDay !== textNight) {
+    return `白天${textDay}、夜间${textNight}`;
+  }
+  return textDay || textNight || "多云";
+}
+
+function formatAlertBrief(alert: WeatherAlert): string {
+  const levelTag = alert.level ? `[${alert.level}] ` : "";
+  const detail = alert.description ?? alert.instruction;
+  return `${levelTag}${alert.title}${detail ? `（${detail}）` : ""}`;
+}
+
+export async function readWeatherAlerts(
+  env: Env,
+  expectedDate?: string,
+): Promise<WeatherAlert[]> {
+  let raw: unknown;
+  try {
+    raw = await env.FLOWER_KV.get(KEY_WEATHER_ALERTS);
+  } catch {
+    return [];
+  }
+  if (typeof raw !== "string" || raw.trim() === "") return [];
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (expectedDate && parsed.date !== expectedDate) return [];
+    const list = Array.isArray(parsed.alerts) ? parsed.alerts : [];
+    const out: WeatherAlert[] = [];
+    for (const item of list) {
+      if (typeof item !== "object" || item === null) continue;
+      const record = item as Record<string, unknown>;
+      if (typeof record.title !== "string" || record.title.trim() === "") continue;
+      out.push({
+        title: record.title.trim(),
+        ...(typeof record.typeName === "string" ? { typeName: record.typeName } : {}),
+        ...(typeof record.level === "string" ? { level: record.level } : {}),
+        ...(typeof record.severity === "string" ? { severity: record.severity } : {}),
+        ...(typeof record.description === "string" ? { description: record.description } : {}),
+        ...(typeof record.instruction === "string" ? { instruction: record.instruction } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function writeWeatherAlerts(
+  env: Env,
+  date: string,
+  fetchedAt: string,
+  alerts: readonly WeatherAlert[],
+): Promise<void> {
+  try {
+    await env.FLOWER_KV.put(
+      KEY_WEATHER_ALERTS,
+      JSON.stringify({ date, fetchedAt, alerts: alerts.slice(0, 5) }),
+    );
+  } catch {
+    // Best-effort archival.
+  }
+}
+
 /**
- * Builds a concise natural-language weather summary:
- * - previous two days from local archive first, Open-Meteo past_days fallback;
- * - today's feel from primary source (QWeather preferred);
- * - tomorrow / next three days trend.
+ * Builds a day-level natural-language weather summary:
+ * - active weather warnings/alerts (if any);
+ * - previous two days with temperature ranges from local archive / Open-Meteo;
+ * - today's condition, temperature range, diurnal spread, day-over-day diff, wind/precip;
+ * - tomorrow / next three days forecast with temperature ranges and trend advice.
  */
 export function buildWeatherSummary(
   date: string,
   qweatherDays: readonly WeatherDay[],
   openMeteoDays: readonly WeatherDay[],
   history: readonly WeatherHistoryRecord[],
+  alerts: readonly WeatherAlert[] = [],
 ): string {
   const historyByDate = new Map<string, WeatherDay>();
   for (const record of history) historyByDate.set(record.date, record);
@@ -581,18 +859,26 @@ export function buildWeatherSummary(
 
   const sections: string[] = [];
 
+  if (alerts.length > 0) {
+    sections.push(
+      `气象预警：${alerts.slice(0, 3).map(formatAlertBrief).join("；")}`,
+    );
+  }
+
   const dayBeforeYesterday = lookupPast(shiftDate(date, -2));
   const yesterday = lookupPast(shiftDate(date, -1));
   const reviewParts: string[] = [];
   if (dayBeforeYesterday) {
-    reviewParts.push(`前天${conditionOf(dayBeforeYesterday)}${tempFeel(dayBeforeYesterday)}`);
+    reviewParts.push(
+      `前天${dayConditionDetail(dayBeforeYesterday)} ${tempRangeText(dayBeforeYesterday)}（${tempFeel(dayBeforeYesterday)}）`,
+    );
   }
   if (yesterday) {
     const trend = dayBeforeYesterday
       ? tempTrend(yesterday, dayBeforeYesterday)
       : "";
     reviewParts.push(
-      `昨天${conditionOf(yesterday)}${trend || tempFeel(yesterday)}`,
+      `昨天${dayConditionDetail(yesterday)} ${tempRangeText(yesterday)}（${trend || tempFeel(yesterday)}）`,
     );
   }
   if (reviewParts.length > 0) {
@@ -602,9 +888,29 @@ export function buildWeatherSummary(
   const today = lookupToday(date);
   if (today) {
     const wind = maxWindLevel(today.windScale);
-    const windPhrase = wind >= 5 ? "风力较大" : wind >= 3 ? "有微风" : "";
-    const pieces = [`今日：${conditionOf(today)}`, `气温${tempFeel(today)}`];
-    if (windPhrase) pieces.push(windPhrase);
+    const spread = diurnalSpread(today);
+    const pieces = [
+      `今日：${dayConditionDetail(today)}`,
+      `气温 ${tempRangeText(today)}（${tempFeel(today)}）`,
+      `昼夜温差 ${spread}℃${spread >= 10 ? "（温差较大）" : ""}`,
+    ];
+    if (yesterday) {
+      const avgDiff = Math.round(averageTemp(today) - averageTemp(yesterday));
+      if (avgDiff >= 1) pieces.push(`较昨日升温 ${avgDiff}℃`);
+      else if (avgDiff <= -1) pieces.push(`较昨日降温 ${Math.abs(avgDiff)}℃`);
+      else pieces.push("与昨日气温相近");
+    }
+    if (today.windScale) {
+      const windText = /级$/.test(today.windScale)
+        ? today.windScale
+        : `${today.windScale}级`;
+      pieces.push(
+        wind >= 5 ? `风力 ${windText}（风力较大）` : `风力 ${windText}`,
+      );
+    }
+    if (hasSignificantPrecip(today)) {
+      pieces.push(`降水量约 ${today.precipMm}mm`);
+    }
     sections.push(pieces.join("，"));
   }
 
@@ -623,21 +929,28 @@ export function buildWeatherSummary(
     if (!day) continue;
     const prev = previousForTrend;
     previousForTrend = day;
-    if (!prev) continue;
     const changes: string[] = [];
-    const trend = tempTrend(day, prev);
+    const trend = prev ? tempTrend(day, prev) : "";
     if (trend) changes.push(trend);
     const condition = conditionOf(day);
-    const prevCondition = conditionOf(prev);
-    if (condition !== prevCondition) {
+    const prevCondition = prev ? conditionOf(prev) : "";
+    if (prev && condition !== prevCondition) {
       if (hasSignificantPrecip(day)) changes.push(`可能转${condition}`);
       else changes.push(`转${condition}`);
     } else if (hasSignificantPrecip(day) && /[雨雪雹]/.test(condition)) {
       changes.push(condition);
     }
-    if (changes.length === 0) continue;
-    // Emphasize tomorrow; later days only when there is a real change.
-    trendParts.push(`${label}${changes.join("、")}`);
+    if (label === "明天") {
+      const spread = diurnalSpread(day);
+      const detail = [`温差 ${spread}℃`, ...changes];
+      trendParts.push(
+        `明天${dayConditionDetail(day)} ${tempRangeText(day)}（${detail.join("，")}）`,
+      );
+    } else if (changes.length > 0) {
+      trendParts.push(
+        `${label}${dayConditionDetail(day)} ${tempRangeText(day)}（${changes.join("、")}）`,
+      );
+    }
     if (trend === "明显降温" || trend === "降温") advice = "适合提醒添衣";
     if (hasSignificantPrecip(day)) {
       advice = "适合提醒添衣或带伞";
@@ -647,10 +960,10 @@ export function buildWeatherSummary(
   }
   if (trendParts.length > 0) {
     sections.push(
-      `趋势提醒：${trendParts.join("；")}${advice ? `，${advice}` : ""}`,
+      `未来几日：${trendParts.join("；")}${advice ? `，${advice}` : ""}`,
     );
   } else if (tomorrow) {
-    sections.push("趋势提醒：未来几天天气变化不大");
+    sections.push("未来几日：天气变化不大");
   }
 
   if (sections.length === 0) return "";
@@ -678,6 +991,8 @@ export async function fetchWeatherContext(
 
   const qweatherOk = qweatherResult.days.length > 0;
   const openMeteoOk = openMeteoResult.days.length > 0;
+  const warningOk = Boolean(qweatherResult.warningOk);
+  const alerts = qweatherResult.alerts ?? [];
   const sources: WeatherContext["sources"] = {
     qweather: {
       ok: qweatherOk,
@@ -705,12 +1020,16 @@ export async function fetchWeatherContext(
     });
     archiveDate = date;
   }
+  if (warningOk) {
+    await writeWeatherAlerts(env, date, fetchedAt, alerts);
+  }
 
   const summary = buildWeatherSummary(
     date,
     qweatherResult.days,
     openMeteoResult.days,
     history,
+    alerts,
   );
   const promptText = summary
     ? `天气参考（仅供语境氛围参考，不对外公开）：\n${summary}\n${WEATHER_PROMPT_GUIDANCE}`
@@ -718,14 +1037,19 @@ export async function fetchWeatherContext(
   const historyDates = history.map((record) => record.date);
   return {
     date,
-    ok: qweatherOk || openMeteoOk || history.length > 0,
+    ok: qweatherOk || openMeteoOk || history.length > 0 || alerts.length > 0,
     summary,
     promptText,
     qweatherOk,
     openMeteoOk,
+    warningOk,
+    alerts,
     qweatherAuth: qweatherResult.auth,
     ...(qweatherResult.error && !qweatherOk
       ? { qweatherError: qweatherResult.error }
+      : {}),
+    ...(qweatherResult.warningError && !warningOk
+      ? { warningError: qweatherResult.warningError }
       : {}),
     ...(openMeteoResult.error && !openMeteoOk
       ? { openMeteoError: openMeteoResult.error }
@@ -750,6 +1074,8 @@ export function emptyWeatherContext(nowMs: number = Date.now()): WeatherContext 
     promptText: "",
     qweatherOk: false,
     openMeteoOk: false,
+    warningOk: false,
+    alerts: [],
     qweatherAuth: "none",
     sources: {
       qweather: { ok: false, skipped: true, auth: "none" },
@@ -771,8 +1097,12 @@ export function weatherAdminView(context: WeatherContext): Record<string, unknow
     promptText: context.promptText,
     qweatherOk: context.qweatherOk,
     openMeteoOk: context.openMeteoOk,
+    warningOk: context.warningOk,
+    alertCount: context.alerts.length,
+    alerts: context.alerts,
     qweatherAuth: context.qweatherAuth,
     qweatherError: context.qweatherError ?? null,
+    warningError: context.warningError ?? null,
     openMeteoError: context.openMeteoError ?? null,
     sources: context.sources,
     archiveDate: context.archiveDate,

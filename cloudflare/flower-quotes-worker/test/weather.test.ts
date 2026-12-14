@@ -246,29 +246,46 @@ test("QWeather API key mode sends X-QW-Api-Key and is skipped when unconfigured"
   assert.equal(onlyOpenMeteo.summary.length > 0, true);
 });
 
-test("dual-source summary combines history fallback, today feel and trend without raw numbers", async () => {
+test("dual-source summary combines history fallback, temperature ranges, diurnal spread, alerts and trend", async () => {
   const env = weatherEnv();
   const fetcher: typeof fetch = async (input) => {
     const url = String(input);
     if (url.includes("/v7/weather/7d")) return jsonResponse(qweatherJson(QWEATHER_DAYS));
+    if (url.includes("/weatheralert/v1/current")) {
+      return jsonResponse({
+        metadata: { zeroResult: false },
+        alerts: [
+          {
+            headline: "海淀区气象台发布大风蓝色预警",
+            eventType: { name: "大风", code: "11B06" },
+            color: { code: "blue" },
+            description: "预计明天白天有偏北风4级左右，阵风7级。",
+          },
+        ],
+      });
+    }
     if (url.includes("open-meteo.com")) return jsonResponse(openMeteoJson());
     return weatherDownResponse();
   };
   const context = await fetchWeatherContext(env, { fetcher, nowMs: NOW_MS, timeoutMs: 1_000 });
   assert.equal(context.qweatherOk, true);
   assert.equal(context.openMeteoOk, true);
+  assert.equal(context.warningOk, true);
+  assert.equal(context.alerts.length, 1);
   assert.equal(context.historyLatestDate, "2026-12-14");
   assert.equal(context.archiveDate, "2026-12-14");
-  assert.equal(/[0-9]/.test(context.summary), false, `summary must not include raw numbers: ${context.summary}`);
+  assert.match(context.summary, /气象预警：\[蓝色\] 海淀区气象台发布大风蓝色预警/);
   assert.match(context.summary, /近两日回顾/);
-  assert.match(context.summary, /前天晴/);
-  assert.match(context.summary, /今天|今日/);
-  assert.match(context.summary, /明天明显降温/);
-  assert.match(context.summary, /小雪/);
+  assert.match(context.summary, /前天晴间多云 -7~2℃/);
+  assert.match(context.summary, /今日：晴/);
+  assert.match(context.summary, /-3~4℃/);
+  assert.match(context.summary, /昼夜温差 7℃/);
+  assert.match(context.summary, /明天小雪 -9~-2℃/);
+  assert.match(context.summary, /明显降温/);
   assert.match(context.summary, /添衣或带伞/);
-  assert.match(context.promptText, /严禁把具体温度数字写死进台词/);
+  assert.match(context.promptText, /不要像天气预报那样生硬报数/);
   assert.match(context.promptText, /也不要每句都强行提天气/);
-  assert.match(context.promptText, /仅借用冷暖体感、温差变化和明显雨雪趋势/);
+  assert.match(context.promptText, /温度区间、昼夜温差、升降温、明显雨雪和气象预警/);
 
   const rawHistory = JSON.parse(env.FLOWER_KV.raw(KEY_WEATHER_HISTORY) ?? "{}");
   assert.equal(typeof rawHistory, "object");
@@ -280,6 +297,53 @@ test("dual-source summary combines history fallback, today feel and trend withou
   assert.equal(today.fetchedAt, new Date(NOW_MS).toISOString());
   assert.ok(today.windScale);
   assert.ok(Number.isFinite(today.precipMm));
+});
+
+test("QWeather v7 warning/now fallback works and warning failure never blocks forecast", async () => {
+  const env = weatherEnv();
+  const v7Context = await fetchWeatherContext(env, {
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.includes("/v7/weather/7d")) return jsonResponse(qweatherJson(QWEATHER_DAYS));
+      if (url.includes("/weatheralert/v1/current")) return jsonResponse({}, 404);
+      if (url.includes("/v7/warning/now")) {
+        return jsonResponse({
+          code: "200",
+          warning: [
+            {
+              title: "北京市发布寒潮蓝色预警",
+              typeName: "寒潮",
+              level: "蓝色",
+              text: "48小时最低气温将下降8℃以上。",
+            },
+          ],
+        });
+      }
+      return jsonResponse(openMeteoJson());
+    },
+    nowMs: NOW_MS,
+    timeoutMs: 1_000,
+  });
+  assert.equal(v7Context.warningOk, true);
+  assert.equal(v7Context.alerts[0]?.title, "北京市发布寒潮蓝色预警");
+  assert.match(v7Context.summary, /\[蓝色\] 北京市发布寒潮蓝色预警/);
+
+  const noPermContext = await fetchWeatherContext(env, {
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.includes("/v7/weather/7d")) return jsonResponse(qweatherJson(QWEATHER_DAYS));
+      if (url.includes("/weatheralert/v1/current") || url.includes("/v7/warning/now")) {
+        return jsonResponse({ error: "forbidden" }, 403);
+      }
+      return jsonResponse(openMeteoJson());
+    },
+    nowMs: NOW_MS,
+    timeoutMs: 1_000,
+  });
+  assert.equal(noPermContext.qweatherOk, true);
+  assert.equal(noPermContext.warningOk, false);
+  assert.match(noPermContext.warningError ?? "", /403/);
+  assert.match(noPermContext.summary, /今日：晴/);
 });
 
 test("single-source failures soft-degrade and both failing never throws", async () => {
@@ -359,7 +423,7 @@ test("precipitation below 1mm is never classified as rain or snow", async () => 
   const history = JSON.parse(env.FLOWER_KV.raw(KEY_WEATHER_HISTORY) ?? "{}");
   assert.equal(history["2026-12-14"].textDay, "多云");
   assert.equal(history["2026-12-14"].textNight, "多云");
-  const beforeTrend = context.summary.split("趋势提醒")[0];
+  const beforeTrend = context.summary.split("未来几日")[0];
   assert.equal(/[雨雪]/.test(beforeTrend), false, `summary should not call <1mm rain/snow: ${context.summary}`);
   assert.equal(context.summary.includes("小雨"), false);
   assert.equal(context.summary.includes("小雪"), false);
@@ -440,8 +504,8 @@ test("buildWeatherSummary works standalone with history and no live sources", ()
       },
     ],
   );
-  assert.match(summary, /前天晴偏冷/);
-  assert.match(summary, /昨天多云/);
+  assert.match(summary, /前天晴 -2~6℃（偏冷）/);
+  assert.match(summary, /昨天多云 -1~5℃/);
 });
 
 test("admin context exposes dual-source status and history date; public v2 stays weather-free", async () => {
@@ -476,7 +540,7 @@ test("admin context exposes dual-source status and history date; public v2 stays
     assert.ok(contextBody.weather.historyLatestDate);
     assert.match(contextBody.weather.summary, new RegExp(summaryMarker));
     assert.match(contextBody.promptText, /天气参考/);
-    assert.match(contextBody.promptText, /严禁把具体温度数字写死进台词/);
+    assert.match(contextBody.promptText, /不要像天气预报那样生硬报数/);
 
     let sentPrompt = "";
     const generate = await worker.fetch(
@@ -516,7 +580,7 @@ test("admin context exposes dual-source status and history date; public v2 stays
     assert.equal(generate2.status, 200);
     assert.match(sentPrompt, /天气参考/);
     assert.match(sentPrompt, /近两日回顾/);
-    assert.match(sentPrompt, /严禁把具体温度数字写死进台词/);
+    assert.match(sentPrompt, /不要像天气预报那样生硬报数/);
 
     const publicRes = await worker.fetch(request("/v1/flower-quotes.json"), env, {
       waitUntil() {},

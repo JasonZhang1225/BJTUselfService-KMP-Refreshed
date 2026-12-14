@@ -56,7 +56,7 @@ test("quotesPerBucket defaults to 20 and uses the dynamic validation floor", () 
   );
   assert.equal(defaults.perBucket, 20);
   assert.equal(defaults.maxTokens >= 8_192, true);
-  assert.equal(defaults.timeoutMs, 90_000);
+  assert.equal(defaults.timeoutMs, 600_000);
   assert.equal(readConfig(makeEnv({ QUOTES_PER_BUCKET: undefined })).perBucket, 20);
   assert.equal(minQuotesPerBucket(8), 5);
   assert.equal(minQuotesPerBucket(12), 8);

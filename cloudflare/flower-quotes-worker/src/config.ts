@@ -31,12 +31,14 @@ export function minQuotesPerBucket(perBucket: number): number {
 
 export const MIN_LLM_MAX_TOKENS = 256;
 export const MAX_LLM_MAX_TOKENS = 65_536;
-/** Enough for 10 buckets × 20 quotes plus reasoning; never below 6144. */
-export const DEFAULT_LLM_MAX_TOKENS = 16_384;
+/** Enough for 10 buckets × 20 quotes plus high/xhigh reasoning (~16k+ tokens). */
+export const DEFAULT_LLM_MAX_TOKENS = 65_536;
 
 export const MIN_LLM_TIMEOUT_MS = 3_000;
-export const MAX_LLM_TIMEOUT_MS = 180_000;
-export const DEFAULT_LLM_TIMEOUT_MS = 90_000;
+export const MAX_LLM_TIMEOUT_MS = 600_000;
+/** Allow up to 10 minutes for buffered relays (ChunChun relay flushes on completion). */
+export const DEFAULT_LLM_TIMEOUT_MS = 600_000;
+export const GENERATION_TOTAL_BUDGET_MS = 10 * 60 * 1000;
 
 export const MAX_PROMPT_SYSTEM_CHARS = 12_000;
 export const MAX_PROMPT_USER_CHARS = 20_000;
@@ -46,7 +48,7 @@ export const MAX_PROMPT_JSON_BYTES = 64 * 1024;
 
 export const GEMINI_OFFICIAL_ORIGIN = "https://generativelanguage.googleapis.com";
 export const GEMINI_RELAY_ORIGIN = "https://gemini.540832606.xyz";
-export const GEMINI_RELAY_BASE_URL = `${GEMINI_RELAY_ORIGIN}/v1beta/openai`;
+export const GEMINI_RELAY_BASE_URL = `${GEMINI_RELAY_ORIGIN}/v1beta`;
 
 export const PROVIDER_PRESETS: Readonly<Record<"deepseek" | "gemini", ProviderPreset>> = {
   deepseek: {
@@ -57,6 +59,7 @@ export const PROVIDER_PRESETS: Readonly<Record<"deepseek" | "gemini", ProviderPr
     defaultModel: "deepseek-flash",
     defaultThinkingEnabled: true,
     defaultReasoningEffort: "max",
+    defaultIncludeThoughts: false,
     supportedEfforts: ["none", "low", "high", "max"],
     supportsIncludeThoughts: false,
   },
@@ -65,9 +68,10 @@ export const PROVIDER_PRESETS: Readonly<Record<"deepseek" | "gemini", ProviderPr
     label: "Gemini",
     baseUrl: GEMINI_RELAY_BASE_URL,
     origin: GEMINI_RELAY_ORIGIN,
-    defaultModel: "gemini-2.5-flash",
+    defaultModel: "gemini-4-neon",
     defaultThinkingEnabled: true,
     defaultReasoningEffort: "high",
+    defaultIncludeThoughts: true,
     supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh"],
     supportsIncludeThoughts: true,
   },

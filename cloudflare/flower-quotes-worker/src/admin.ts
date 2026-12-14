@@ -59,7 +59,14 @@ import {
   writeStoredProviderKey,
 } from "./store.ts";
 import { BUCKET_NAMES } from "./types.ts";
-import { fetchWeatherContext, weatherAdminView } from "./weather.ts";
+import {
+  WEATHER_PROMPT_GUIDANCE,
+  buildWeatherSummary,
+  fetchWeatherContext,
+  readWeatherAlerts,
+  readWeatherHistory,
+  weatherAdminView,
+} from "./weather.ts";
 import type {
   CorpusEntry,
   Env,
@@ -218,6 +225,26 @@ async function handleState(env: Env): Promise<Response> {
   const activeKeyStatus = keyStatuses.statuses[effectiveProvider];
   const today = beijingDate();
   const calendar = buildCalendarContext(today, prompt?.campusPhase ?? "");
+  const weatherHistoryResult = await tryRead(() => readWeatherHistory(env), env);
+  const weatherAlertsResult = await tryRead(() => readWeatherAlerts(env, today), env);
+  const cachedAlerts = weatherAlertsResult.value ?? [];
+  const cachedWeatherSummary =
+    (weatherHistoryResult.value && weatherHistoryResult.value.length > 0) ||
+    cachedAlerts.length > 0
+      ? buildWeatherSummary(
+          today,
+          [],
+          [],
+          weatherHistoryResult.value ?? [],
+          cachedAlerts,
+        )
+      : "";
+  const cachedWeatherPrompt = cachedWeatherSummary
+    ? `天气参考（仅供语境氛围参考，不对外公开）：\n${cachedWeatherSummary}\n${WEATHER_PROMPT_GUIDANCE}`
+    : "";
+  const contextPromptText = [calendar.promptText, cachedWeatherPrompt]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
 
   return jsonResponse({
     ok: true,
@@ -243,7 +270,7 @@ async function handleState(env: Env): Promise<Response> {
       date: today,
       contextLabel: calendar.contextLabel,
       activeBuckets: activeBucketsForDate(today),
-      promptText: calendar.promptText,
+      promptText: contextPromptText,
     },
     corpus: corpusResult.value
       ? {
@@ -325,14 +352,7 @@ async function handlePutQuotes(
   return jsonResponse({ ok: true, latest });
 }
 
-async function handleGenerate(
-  request: Request,
-  env: Env,
-): Promise<Response> {
-  const body = await readJsonObject(request, {
-    allowEmpty: true,
-    maxBytes: MAX_ADMIN_JSON_BYTES,
-  });
+function parseGenerateBody(body: Record<string, unknown>) {
   const publish = parseOptionalBoolean(body.publish, "publish") ?? false;
   const scope = parseScope(body.scope);
   const date =
@@ -351,17 +371,11 @@ async function handleGenerate(
     0,
     Number.MAX_SAFE_INTEGER,
   );
+  return { publish, scope, date, perBucket, expectedUpdatedAt };
+}
 
-  const outcome = await runGeneration(env, {
-    trigger: "admin",
-    publish,
-    scope,
-    date,
-    perBucket,
-    expectedUpdatedAt,
-  });
-
-  return jsonResponse({
+function formatGenerateOutcome(outcome: Awaited<ReturnType<typeof runGeneration>>) {
+  return {
     ok: true,
     draft: outcome.draft,
     published: outcome.published ?? null,
@@ -375,6 +389,118 @@ async function handleGenerate(
     corpusUsed: outcome.corpusUsed,
     activeBuckets: outcome.activeBuckets,
     weatherSummary: outcome.weatherSummary ?? null,
+  };
+}
+
+async function handleGenerate(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, {
+    allowEmpty: true,
+    maxBytes: MAX_ADMIN_JSON_BYTES,
+  });
+  const params = parseGenerateBody(body);
+
+  const outcome = await runGeneration(env, {
+    trigger: "admin",
+    ...params,
+  });
+
+  return jsonResponse(formatGenerateOutcome(outcome));
+}
+
+async function handleGenerateStream(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, {
+    allowEmpty: true,
+    maxBytes: MAX_ADMIN_JSON_BYTES,
+  });
+  const params = parseGenerateBody(body);
+
+  const encoder = new TextEncoder();
+  let closed = false;
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const enqueueRaw = (text: string) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          closed = true;
+        }
+      };
+      const sendEvent = (event: string, data: unknown) => {
+        enqueueRaw(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      // Keep Cloudflare's ~100s edge proxy idle timeout reset during long thinking.
+      heartbeatTimer = setInterval(() => {
+        enqueueRaw(": ping\n\n");
+      }, 15_000);
+
+      try {
+        const outcome = await runGeneration(env, {
+          trigger: "admin",
+          ...params,
+          onStatus: (statusEvent) => {
+            sendEvent("status", statusEvent);
+          },
+          onReasoningDelta: (delta, attempt) => {
+            sendEvent("reasoning", { attempt, delta });
+          },
+          onContentDelta: (delta, attempt) => {
+            sendEvent("content", { attempt, delta });
+          },
+        });
+        sendEvent("done", formatGenerateOutcome(outcome));
+      } catch (error) {
+        const status = error instanceof HttpError ? error.status : 500;
+        const code = error instanceof HttpError ? error.code : "internal_error";
+        const details = error instanceof HttpError ? error.details : undefined;
+        sendEvent("error", {
+          ok: false,
+          status,
+          error: code,
+          message: safeMessage(error, env),
+          ...(details !== undefined ? { details } : {}),
+        });
+      } finally {
+        if (heartbeatTimer !== undefined) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = undefined;
+        }
+        if (!closed) {
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            // Ignore already-closed stream.
+          }
+        }
+      }
+    },
+    cancel() {
+      closed = true;
+      if (heartbeatTimer !== undefined) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = undefined;
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Accel-Buffering": "no",
+    },
   });
 }
 
@@ -606,9 +732,13 @@ async function handlePutPrompt(
   }
   const includeThoughts =
     body.includeThoughts === undefined
-      ? provider === "gemini"
-        ? current.config.includeThoughts
-        : false
+      ? providerChanged
+        ? provider === "gemini"
+          ? PROVIDER_PRESETS.gemini.defaultIncludeThoughts
+          : false
+        : provider === "gemini"
+          ? current.config.includeThoughts
+          : false
       : validateIncludeThoughts(body.includeThoughts);
   const maxTokens =
     body.maxTokens === undefined
@@ -796,6 +926,10 @@ export async function handleAdminApi(
   if (path === "/admin/api/generate" || path === "/admin/api/regenerate") {
     if (method !== "POST") return methodNotAllowed("POST");
     return handleGenerate(request, env);
+  }
+  if (path === "/admin/api/generate-stream" || path === "/admin/api/regenerate-stream") {
+    if (method !== "POST") return methodNotAllowed("POST");
+    return handleGenerateStream(request, env);
   }
   if (path === "/admin/api/corpus") {
     if (method === "GET") return handleGetCorpus(env);

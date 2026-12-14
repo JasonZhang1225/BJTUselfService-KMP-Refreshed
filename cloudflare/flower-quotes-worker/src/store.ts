@@ -677,6 +677,15 @@ export async function resolveProviderApiKey(
   return { apiKey: undefined, source: "none", allSecrets };
 }
 
+function maskKeyPrefix(secret: string | undefined): string | undefined {
+  if (!secret) return undefined;
+  const trimmed = secret.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.length <= 4) return "••••";
+  if (trimmed.length < 8) return `${trimmed.slice(0, 2)}••••`;
+  return `${trimmed.slice(0, 4)}••••`;
+}
+
 export async function listProviderKeyStatuses(
   env: Env,
   config: RuntimeConfig,
@@ -694,19 +703,31 @@ export async function listProviderKeyStatuses(
         : provider === "gemini"
           ? PROVIDER_PRESETS.gemini.baseUrl
           : customBaseUrl || config.defaultEnvBaseUrl;
-    const hasKvKey = Boolean(stored.keys[provider]);
-    const hasProviderSecret = Boolean(envSecretForProvider(config, provider));
+    const kvKey = stored.keys[provider];
+    const providerSecret = envSecretForProvider(config, provider);
+    const hasKvKey = Boolean(kvKey);
+    const hasProviderSecret = Boolean(providerSecret);
     const hasDefaultSecret = defaultSecretAllowedFor(config, provider, baseUrl);
     let source: ProviderKeySource = "none";
-    if (hasKvKey) source = "kv";
-    else if (hasProviderSecret) source = "secret";
-    else if (hasDefaultSecret) source = "default_secret";
+    let activeSecret: string | undefined;
+    if (hasKvKey) {
+      source = "kv";
+      activeSecret = kvKey;
+    } else if (hasProviderSecret) {
+      source = "secret";
+      activeSecret = providerSecret;
+    } else if (hasDefaultSecret) {
+      source = "default_secret";
+      activeSecret = config.apiKey;
+    }
+    const keyPrefix = maskKeyPrefix(activeSecret);
     statuses[provider] = {
       provider,
       configured: source !== "none",
       source,
       hasKvKey,
       hasEnvSecret: hasProviderSecret || hasDefaultSecret,
+      ...(keyPrefix ? { keyPrefix } : {}),
     };
   }
   return { statuses, warning: stored.warning };

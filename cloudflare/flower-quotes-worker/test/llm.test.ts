@@ -230,6 +230,7 @@ test("Gemini includeThoughts uses extra_body.google.thinking_config without reas
   assert.equal(calls, 2);
   assert.equal(result.reasoningContent, "先检查每个分桶的要求");
   assert.equal((firstBody as Record<string, unknown> | null)?.reasoning_effort, undefined);
+  assert.equal((firstBody as Record<string, unknown> | null)?.google, undefined);
   assert.deepEqual((firstBody as Record<string, unknown> | null)?.extra_body, {
     google: {
       thinking_config: {
@@ -255,6 +256,7 @@ test("Gemini includeThoughts uses extra_body.google.thinking_config without reas
   await callChatCompletion(config3, [{ role: "user", content: "JSON" }], async (_input, init) => {
     const body = JSON.parse(String(init?.body));
     assert.equal(body.reasoning_effort, undefined);
+    assert.equal(body.google, undefined);
     assert.deepEqual(body.extra_body, {
       google: {
         thinking_config: {
@@ -457,4 +459,276 @@ test("generateQuoteBuckets stops after two invalid responses", async () => {
       error instanceof LlmError && error.code === "llm_invalid_output",
   );
   assert.equal(calls, 2);
+});
+
+function sseStreamResponse(chunks: string[], delayEachMs = 0): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const chunk of chunks) {
+        if (delayEachMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayEachMs));
+        }
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  });
+}
+
+test("Gemini SSE streams chunk-split <thought> tags, answer deltas, usage and thought_signature", async () => {
+  const config = readConfig(makeEnv({
+    LLM_BASE_URL: "https://gemini.540832606.xyz/v1beta/openai",
+    LLM_MODEL: "gemini-4-neon",
+    LLM_REASONING_EFFORT: "high",
+    LLM_INCLUDE_THOUGHTS: "true",
+    GEMINI_PROXY_KEY: "krg_test-PROXY-SECRET-8888",
+  }));
+  const reasoningDeltas: string[] = [];
+  const contentDeltas: string[] = [];
+  let calls = 0;
+  let secondBody: Record<string, unknown> | null = null;
+  const fullJson = JSON.stringify({ buckets: makeBuckets(5) });
+  const splitAt = Math.floor(fullJson.length / 2);
+
+  const fetcher: typeof fetch = async (_input, init) => {
+    calls += 1;
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.stream, true);
+    assert.deepEqual(body.stream_options, { include_usage: true });
+    if (calls === 1) {
+      return sseStreamResponse([
+        'data: {"choices":[{"delta":{"content":"<thou"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"ght>先构思校园与天"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"气</tho"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"ught>{\\"buckets\\":{\\"URGENT_DDL\\":[]}}","extra_content":{"google":{"thought_signature":"sig-stream-1"}}},"finish_reason":"stop"}]}\n\n',
+        'data: {"usage":{"prompt_tokens":100,"completion_tokens":200,"completion_tokens_details":{"reasoning_tokens":120},"total_tokens":300}}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    }
+    secondBody = body;
+    return sseStreamResponse([
+      'data: {"choices":[{"delta":{"content":"<thought>补充剩余分桶</thought>"}}]}\n\n',
+      `data: {"choices":[{"delta":{"content":${JSON.stringify(fullJson.slice(0, splitAt))}}}]}\n\n`,
+      `data: {"choices":[{"delta":{"content":${JSON.stringify(fullJson.slice(splitAt))}},"finish_reason":"stop"}],"usage":{"prompt_tokens":150,"completion_tokens":400,"completion_tokens_details":{"reasoning_tokens":80},"total_tokens":550}}\n\n`,
+      "data: [DONE]\n\n",
+    ]);
+  };
+
+  const result = await generateQuoteBuckets(
+    config,
+    getDefaultPromptConfig({
+      provider: "gemini",
+      baseUrl: "https://gemini.540832606.xyz/v1beta/openai",
+      model: "gemini-4-neon",
+      reasoningEffort: "high",
+      includeThoughts: true,
+    }),
+    "2026-12-14",
+    5,
+    fetcher,
+    Date.now() + 30_000,
+    undefined,
+    [],
+    {
+      stream: true,
+      onReasoningDelta: (delta) => reasoningDeltas.push(delta),
+      onContentDelta: (delta) => contentDeltas.push(delta),
+    },
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.attempts, 2);
+  assert.equal(reasoningDeltas.join(""), "先构思校园与天气补充剩余分桶");
+  assert.equal(contentDeltas.join("").includes("<thought>"), false);
+  assert.equal(result.usage?.reasoningTokens, 200);
+  const messages = (secondBody as { messages: Array<Record<string, unknown>> } | null)?.messages ?? [];
+  const assistantTurn = messages.find((m) => m.role === "assistant");
+  assert.deepEqual(assistantTurn?.extra_content, {
+    google: { thought_signature: "sig-stream-1" },
+  });
+});
+
+test("SSE enforces first-token timeout while allowing streaming beyond timeoutMs", async () => {
+  const config = readConfig(makeEnv({
+    LLM_BASE_URL: "https://api.deepseek.com/v1",
+    LLM_MODEL: "deepseek-flash",
+    LLM_TIMEOUT_MS: "3000",
+  }));
+  // Use 1100ms (>= 1000ms floor) for deterministic first-token vs streaming duration checks.
+  const shortConfig = { ...config, timeoutMs: 1_100 };
+
+  // 1) First token arrives within 100ms; subsequent chunks span > 1300ms total (> 1100ms timeoutMs) -> succeeds!
+  const encoder = new TextEncoder();
+  const payloadStr = JSON.stringify({ buckets: makeBuckets(5) });
+  const streamingFetcher: typeof fetch = async (_input, init) => {
+    const signal = init?.signal;
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (chunk: string) => {
+          if (signal?.aborted) return;
+          controller.enqueue(encoder.encode(chunk));
+        };
+        await new Promise((r) => setTimeout(r, 100));
+        send('data: {"choices":[{"delta":{"reasoning_content":"思考1"}}]}\n\n');
+        await new Promise((r) => setTimeout(r, 600));
+        send('data: {"choices":[{"delta":{"reasoning_content":"思考2"}}]}\n\n');
+        await new Promise((r) => setTimeout(r, 600));
+        send(`data: {"choices":[{"delta":{"content":${JSON.stringify(payloadStr)}},"finish_reason":"stop"}]}\n\n`);
+        send("data: [DONE]\n\n");
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+
+  const ok = await callChatCompletion(
+    shortConfig,
+    [{ role: "user", content: "JSON" }],
+    streamingFetcher,
+    1_100,
+    [],
+    { stream: true, hardTimeoutMs: 5_000 },
+  );
+  assert.equal(ok.reasoningContent, "思考1思考2");
+
+  // 2) Headers arrive immediately, but NO first token arrives within 1100ms -> llm_timeout!
+  const stalledFirstTokenFetcher: typeof fetch = async (_input, init) => {
+    const signal = init?.signal;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // Send an SSE comment heartbeat only — no real token! Must still trigger first-token timeout.
+        controller.enqueue(encoder.encode(": keepalive\n\n"));
+        signal?.addEventListener("abort", () => {
+          try { controller.error(new DOMException("Aborted", "AbortError")); } catch {}
+        });
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+
+  await assert.rejects(
+    callChatCompletion(
+      shortConfig,
+      [{ role: "user", content: "JSON" }],
+      stalledFirstTokenFetcher,
+      1_100,
+      [],
+      { stream: true, hardTimeoutMs: 5_000 },
+    ),
+    (error: unknown) => error instanceof LlmError && error.code === "llm_timeout",
+  );
+});
+
+test("generateQuoteBuckets retries llm_timeout when retryOnTimeout is enabled (cron)", async () => {
+  const config = readConfig(makeEnv());
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {
+    calls += 1;
+    if (calls < 3) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    return llmResponse(makeBuckets(5));
+  };
+
+  const result = await generateQuoteBuckets(
+    config,
+    getDefaultPromptConfig(),
+    "2026-12-14",
+    5,
+    fetcher,
+    Date.now() + 30_000,
+    undefined,
+    [],
+    { stream: true, retryOnTimeout: true, maxTimeoutRetries: 2, retryDelayMs: 0 },
+  );
+  assert.equal(calls, 3);
+  assert.equal(result.attempts, 3);
+  assert.equal(result.buckets.URGENT_DDL.length, 5);
+});
+
+test("Gemini native v1beta URL uses streamGenerateContent SSE, x-goog-api-key, thought parts and thoughtSignature", async () => {
+  const config = readConfig(makeEnv({
+    LLM_PROVIDER: "gemini",
+    LLM_BASE_URL: "https://gemini.540832606.xyz/v1beta",
+    LLM_MODEL: "gemini-4-neon",
+    LLM_REASONING_EFFORT: "high",
+    LLM_INCLUDE_THOUGHTS: "true",
+    API_KEY: "AIza-native-test-SECRET-1234",
+    GEMINI_API_KEY: "AIza-native-test-SECRET-1234",
+    GEMINI_PROXY_KEY: "krg_test-PROXY-SECRET-8888",
+  }));
+  const reasoningDeltas: string[] = [];
+  const contentDeltas: string[] = [];
+  const fullJson = JSON.stringify({ buckets: makeBuckets(5) });
+  let calls = 0;
+  let seenSecondBody: Record<string, unknown> | null = null;
+
+  const fetcher: typeof fetch = async (input, init) => {
+    calls += 1;
+    const url = String(input);
+    assert.equal(
+      url,
+      "https://gemini.540832606.xyz/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse",
+    );
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-goog-api-key"), "AIza-native-test-SECRET-1234");
+    assert.equal(headers.get("x-proxy-key"), "krg_test-PROXY-SECRET-8888");
+    assert.equal(headers.get("authorization"), null);
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.generationConfig.responseMimeType, "application/json");
+    assert.deepEqual(body.generationConfig.thinkingConfig, {
+      includeThoughts: true,
+      thinkingLevel: "HIGH",
+    });
+
+    if (calls === 1) {
+      return sseStreamResponse([
+        'data: {"candidates":[{"content":{"parts":[{"text":"原生思考第一段","thought":true}]}}]}\n\n',
+        'data: {"candidates":[{"content":{"parts":[{"text":"{\\"buckets\\":{\\"URGENT_DDL\\":[]}}","thoughtSignature":"native-sig-1"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":50,"thoughtsTokenCount":40,"totalTokenCount":190}}\n\n',
+      ]);
+    }
+    seenSecondBody = body;
+    return sseStreamResponse([
+      'data: {"candidates":[{"content":{"parts":[{"text":"原生修复思考","thought":true}]}}]}\n\n',
+      `data: {"candidates":[{"content":{"parts":[{"text":${JSON.stringify(fullJson)}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":200,"thoughtsTokenCount":60,"totalTokenCount":380}}\n\n`,
+    ]);
+  };
+
+  const result = await generateQuoteBuckets(
+    config,
+    getDefaultPromptConfig({
+      provider: "gemini",
+      baseUrl: "https://gemini.540832606.xyz/v1beta",
+      model: "gemini-4-neon",
+      reasoningEffort: "high",
+      includeThoughts: true,
+    }),
+    "2026-12-15",
+    5,
+    fetcher,
+    Date.now() + 30_000,
+    undefined,
+    [],
+    {
+      stream: true,
+      onReasoningDelta: (delta) => reasoningDeltas.push(delta),
+      onContentDelta: (delta) => contentDeltas.push(delta),
+    },
+  );
+  assert.equal(calls, 2);
+  assert.equal(reasoningDeltas.join(""), "原生思考第一段原生修复思考");
+  assert.equal(result.usage?.reasoningTokens, 100);
+  const contents = (seenSecondBody as { contents?: Array<{ role: string; parts: Array<Record<string, unknown>> }> } | null)?.contents ?? [];
+  const modelTurn = contents.find((c) => c.role === "model");
+  assert.equal(modelTurn?.parts[0]?.thoughtSignature, "native-sig-1");
 });

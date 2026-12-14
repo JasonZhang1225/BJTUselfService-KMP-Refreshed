@@ -144,6 +144,11 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
 .corpusItem { border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: grid; gap: 10px; }
 .corpusItem summary { cursor: pointer; font-weight: 650; }
 .corpusItem .meta { color: var(--muted); font-size: 12px; }
+.maskedInput { -webkit-text-security: disc; }
+.keyRow { display: flex; gap: 8px; align-items: center; }
+.keyRow input { flex: 1 1 auto; min-width: 0; }
+.keyRow button { flex: 0 0 auto; white-space: nowrap; }
+.streamPre { max-height: 360px; }
 .footer { max-width: 1220px; margin: 0 auto; padding: 0 24px 48px; color: var(--muted); font-size: 12px; }
 .footer code { color: var(--ink); }
 @media (max-width: 820px) {
@@ -222,11 +227,11 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       <div class="two">
         <div>
           <label class="field" for="baseUrl">服务商 Base URL</label>
-          <input id="baseUrl" spellcheck="false" placeholder="https://api.deepseek.com/v1">
+          <input id="baseUrl" type="text" name="provider_endpoint_entry" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore="true" data-op-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" readonly placeholder="https://api.deepseek.com/v1">
         </div>
         <div>
           <label class="field" for="model">模型 ID</label>
-          <input id="model" spellcheck="false" placeholder="deepseek-flash">
+          <input id="model" type="text" name="provider_model_entry" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore="true" data-op-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" readonly placeholder="deepseek-flash">
         </div>
       </div>
       <div class="corpusItem">
@@ -234,8 +239,9 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
           <h3>当前供应商 API Key</h3>
           <span id="providerKeyBadge" class="badge">检测中</span>
         </div>
-        <div class="row">
-          <input id="providerApiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入新 API Key（仅写入，不回显；支持按供应商分别保存）">
+        <div class="keyRow">
+          <input id="providerApiKey" class="maskedInput" type="text" name="provider_credential_entry" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore="true" data-op-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" readonly placeholder="输入新 API Key（仅写入，不回显；支持按供应商分别保存）">
+          <button id="toggleProviderKeyMask" type="button">显示</button>
         </div>
         <div class="actions">
           <button id="saveProviderKey" type="button">保存当前供应商 API Key</button>
@@ -256,11 +262,11 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
         <div class="stack">
           <div>
             <label class="field" for="maxTokens">输出上限 max_tokens（含思考 token，留空或 0 跟随默认）</label>
-            <input id="maxTokens" type="number" min="256" max="65536" step="256" placeholder="默认 16384">
+            <input id="maxTokens" type="number" min="256" max="65536" step="256" placeholder="默认 65536">
           </div>
           <div>
-            <label class="field" for="timeoutMs">单次请求超时 ms（留空或 0 跟随默认）</label>
-            <input id="timeoutMs" type="number" min="3000" max="180000" step="1000" placeholder="默认 90000">
+            <label class="field" for="timeoutMs">首包 / 分片超时 ms（中继整包缓冲时建议留空跟随默认 10 分钟）</label>
+            <input id="timeoutMs" type="number" min="3000" max="600000" step="1000" placeholder="默认 600000">
           </div>
         </div>
       </div>
@@ -345,10 +351,10 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     </div>
     <p id="generateStatus" class="status"></p>
     <details id="reasoningBox" class="corpusItem hidden">
-      <summary>本次模型思考内容（仅预览，不对外下发）</summary>
-      <pre id="reasoningResult"></pre>
+      <summary>本次模型思考内容（实时流式预览，不对外下发）</summary>
+      <pre id="reasoningResult" class="streamPre"></pre>
     </details>
-    <pre id="generateResult" class="hidden"></pre>
+    <pre id="generateResult" class="streamPre hidden"></pre>
   </section>
 
   <section id="manualPanel" class="card hidden">
@@ -386,22 +392,26 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       defaultModel: "deepseek-flash",
       defaultThinkingEnabled: true,
       defaultReasoningEffort: "max",
+      defaultIncludeThoughts: false,
       supportedEfforts: ["none", "low", "high", "max"],
       supportsIncludeThoughts: false
     },
     gemini: {
       id: "gemini",
       label: "Gemini",
-      baseUrl: "https://gemini.540832606.xyz/v1beta/openai",
-      defaultModel: "gemini-2.5-flash",
+      baseUrl: "https://gemini.540832606.xyz/v1beta",
+      defaultModel: "gemini-4-neon",
       defaultThinkingEnabled: true,
       defaultReasoningEffort: "high",
+      defaultIncludeThoughts: true,
       supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh"],
       supportsIncludeThoughts: true
     }
   };
   var providerKeyStatuses = {};
-  var envDefaults = { maxTokens: 16384, timeoutMs: 90000 };
+  var envDefaults = { maxTokens: 65536, timeoutMs: 600000 };
+  var stateTodayDate = "";
+  var liveTodayContextText = "";
   var effortLabels = {
     "": "模型默认",
     "none": "none（关闭思考）",
@@ -543,7 +553,8 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     }
     syncPublishDraftButton();
     if (state.context) {
-      setText("contextInfo", state.context.contextLabel + "\\n" + state.context.promptText);
+      stateTodayDate = state.context.date || "";
+      setText("contextInfo", liveTodayContextText || (state.context.contextLabel + "\\n\\n" + state.context.promptText));
     }
     if (state.lastRun) {
       var runParts = [
@@ -606,9 +617,10 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       if (delBtn) delBtn.disabled = true;
       return;
     }
-    if (info.source === "kv") badge.textContent = "已配置（后台加密保存）";
-    else if (info.source === "secret") badge.textContent = "已配置（专属 Worker Secret）";
-    else if (info.source === "default_secret") badge.textContent = "已配置（默认 API_KEY Secret）";
+    var prefixText = info.keyPrefix ? " · " + info.keyPrefix : "";
+    if (info.source === "kv") badge.textContent = "已配置（后台加密保存" + prefixText + "）";
+    else if (info.source === "secret") badge.textContent = "已配置（专属 Worker Secret" + prefixText + "）";
+    else if (info.source === "default_secret") badge.textContent = "已配置（默认 API_KEY Secret" + prefixText + "）";
     else badge.textContent = "未配置（请填写并保存）";
     if (delBtn) delBtn.disabled = busy || !info.hasKvKey;
   }
@@ -616,13 +628,17 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     currentProvider = providerId;
     updateProviderButtons(providerId);
     var preset = providerPresets[providerId];
+    if (preset) {
+      byId("model").placeholder = preset.defaultModel;
+    }
     if (resetFields && preset) {
       byId("baseUrl").value = preset.baseUrl;
       byId("model").value = preset.defaultModel;
       byId("thinkingEnabled").checked = Boolean(preset.defaultThinkingEnabled);
-      byId("includeThoughts").checked = false;
+      byId("includeThoughts").checked = Boolean(preset.defaultIncludeThoughts);
       updateEffortOptions(providerId, preset.defaultReasoningEffort);
     } else if (resetFields && providerId === "custom") {
+      byId("model").placeholder = "model-id";
       byId("thinkingEnabled").checked = false;
       byId("includeThoughts").checked = false;
       updateEffortOptions(providerId, "");
@@ -650,6 +666,8 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     }
     currentProvider = prompt.provider || "deepseek";
     updateProviderButtons(currentProvider);
+    var activePreset = providerPresets[currentProvider];
+    byId("model").placeholder = activePreset ? activePreset.defaultModel : "model-id";
     byId("baseUrl").value = prompt.baseUrl || "";
     byId("model").value = prompt.model || "";
     byId("thinkingEnabled").checked = prompt.thinkingEnabled !== false;
@@ -693,11 +711,19 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     var context = await api(query);
     var previewText = context.contextLabel + "\\n\\n" + context.promptText;
     if (context.weather) {
+      var warnLabel = context.weather.warningOk
+        ? ("预警 " + (context.weather.alertCount || 0) + " 条")
+        : (context.weather.warningError ? ("预警 异常（" + context.weather.warningError + "）") : "预警 未启用");
       previewText += "\\n\\n双信源：和风 " + (context.weather.qweatherOk ? "已命中" : "未命中") +
         " · Open-Meteo " + (context.weather.openMeteoOk ? "已命中" : "未命中") +
+        " · " + warnLabel +
         "；最近归档：" + (context.weather.historyLatestDate || "暂无");
     }
     setText("contextPreview", previewText);
+    if (!date || !stateTodayDate || date === stateTodayDate) {
+      liveTodayContextText = previewText;
+      setText("contextInfo", previewText);
+    }
   }
   async function loadLatest() {
     var response = await optionalApi("/admin/api/quotes");
@@ -1005,13 +1031,118 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       setDisabled(false);
     }
   }
+  async function streamApi(path, body, handlers) {
+    if (!token) throw new Error("请先输入管理口令");
+    var headers = new Headers();
+    headers.set("Authorization", "Bearer " + token);
+    headers.set("Content-Type", "application/json");
+    headers.set("Accept", "text/event-stream");
+    var response = await fetch(path, {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify(body)
+    });
+    var contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (!response.ok || contentType.indexOf("text/event-stream") < 0 || !response.body) {
+      var rawText = await response.text();
+      var errData = null;
+      try { errData = rawText ? JSON.parse(rawText) : null; } catch (e) { errData = null; }
+      if (!response.ok) {
+        var failure = new Error(errData && errData.message ? errData.message : "HTTP " + response.status);
+        failure.status = response.status;
+        failure.data = errData;
+        throw failure;
+      }
+      if (errData) return errData;
+      throw new Error("流式响应格式异常");
+    }
+
+    var reader = response.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = "";
+    var currentEvent = "message";
+    var dataLines = [];
+    var donePayload = null;
+
+    function dispatchEvent() {
+      if (dataLines.length === 0) {
+        currentEvent = "message";
+        return;
+      }
+      var raw = dataLines.join("\\n");
+      dataLines = [];
+      var evName = currentEvent;
+      currentEvent = "message";
+      var parsed = null;
+      try { parsed = JSON.parse(raw); } catch (e) { return; }
+      if (evName === "status") {
+        handlers.onStatus && handlers.onStatus(parsed);
+      } else if (evName === "reasoning") {
+        handlers.onReasoning && handlers.onReasoning(parsed);
+      } else if (evName === "content") {
+        handlers.onContent && handlers.onContent(parsed);
+      } else if (evName === "done") {
+        donePayload = parsed;
+      } else if (evName === "error") {
+        var streamErr = new Error(parsed && parsed.message ? parsed.message : "生成失败");
+        streamErr.status = parsed && parsed.status ? parsed.status : 500;
+        streamErr.data = parsed;
+        throw streamErr;
+      }
+    }
+
+    function processLine(line) {
+      if (line === "") {
+        dispatchEvent();
+        return;
+      }
+      if (line.charAt(0) === ":") return;
+      if (line.indexOf("event:") === 0) {
+        currentEvent = line.slice(6).trim() || "message";
+      } else if (line.indexOf("data:") === 0) {
+        var val = line.slice(5);
+        if (val.charAt(0) === " ") val = val.slice(1);
+        dataLines.push(val);
+      }
+    }
+
+    try {
+      while (true) {
+        var step = await reader.read();
+        if (step.done) break;
+        if (step.value && step.value.byteLength > 0) {
+          buffer += decoder.decode(step.value, { stream: true });
+          var lines = buffer.split(/\\r?\\n/);
+          buffer = lines.pop() || "";
+          for (var i = 0; i < lines.length; i += 1) {
+            processLine(lines[i]);
+          }
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.length > 0) processLine(buffer);
+      dispatchEvent();
+    } finally {
+      try { await reader.cancel(); } catch (e) {}
+    }
+
+    if (!donePayload) {
+      throw new Error("流式连接在完成前意外中断，请检查网络后重试");
+    }
+    return donePayload;
+  }
+
   async function generate() {
     if (busy) return;
     busy = true;
     setDisabled(true);
-    setStatus("generateStatus", "生成中…（思考模式下最长等待约 2 分钟，请勿关闭页面）", "warn");
+    setStatus("generateStatus", "流式生成中（思考最长支持 10 分钟，含心跳保活，请勿关闭页面）…", "warn");
+    setText("reasoningResult", "");
+    setText("generateResult", "");
+    byId("reasoningBox").open = false;
     show("generateResult", false);
     show("reasoningBox", false);
+    var lastAttemptSeen = 1;
     try {
       var publishNow = byId("publishNow").checked;
       var body = {
@@ -1023,9 +1154,45 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       if (publishNow) {
         body.expectedUpdatedAt = latestPayload ? latestPayload.updatedAt : 0;
       }
-      var response = await api("/admin/api/regenerate", {
-        method: "POST",
-        body: body
+      var response = await streamApi("/admin/api/regenerate-stream", body, {
+        onStatus: function (ev) {
+          if (ev && ev.message) {
+            setStatus("generateStatus", ev.message, "warn");
+          }
+          if (ev && ev.attempt && ev.attempt > lastAttemptSeen) {
+            lastAttemptSeen = ev.attempt;
+            var rEl = byId("reasoningResult");
+            if (rEl && rEl.textContent) {
+              rEl.textContent += "\\n\\n--- 第 " + ev.attempt + " 轮思考 ---\\n\\n";
+            }
+            var gEl = byId("generateResult");
+            if (gEl && gEl.textContent) {
+              gEl.textContent += "\\n\\n--- 第 " + ev.attempt + " 轮输出 ---\\n\\n";
+            }
+          }
+        },
+        onReasoning: function (ev) {
+          if (!ev || !ev.delta) return;
+          var rBox = byId("reasoningBox");
+          var rEl = byId("reasoningResult");
+          if (rBox) {
+            show("reasoningBox", true);
+            rBox.open = true;
+          }
+          if (rEl) {
+            rEl.textContent += ev.delta;
+            rEl.scrollTop = rEl.scrollHeight;
+          }
+        },
+        onContent: function (ev) {
+          if (!ev || !ev.delta) return;
+          var gEl = byId("generateResult");
+          show("generateResult", true);
+          if (gEl) {
+            gEl.textContent += ev.delta;
+            gEl.scrollTop = gEl.scrollHeight;
+          }
+        }
       });
       if (response.reasoningContent) {
         setText("reasoningResult", response.reasoningContent);
@@ -1191,6 +1358,34 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   byId("thinkingEnabled").addEventListener("change", function () {
     byId("reasoningEffort").disabled = !byId("thinkingEnabled").checked;
   });
+  ["baseUrl", "model", "providerApiKey"].forEach(function (id) {
+    var inputEl = byId(id);
+    if (!inputEl) return;
+    function unlock() {
+      if (inputEl.hasAttribute("readonly")) {
+        inputEl.removeAttribute("readonly");
+      }
+    }
+    inputEl.addEventListener("pointerdown", unlock);
+    inputEl.addEventListener("focus", unlock);
+    inputEl.addEventListener("keydown", unlock);
+    if (id === "providerApiKey") {
+      inputEl.addEventListener("blur", function () {
+        if (!inputEl.value) {
+          inputEl.setAttribute("readonly", "readonly");
+        }
+      });
+    }
+  });
+  var toggleMaskBtn = byId("toggleProviderKeyMask");
+  if (toggleMaskBtn) {
+    toggleMaskBtn.addEventListener("click", function () {
+      var keyEl = byId("providerApiKey");
+      if (!keyEl) return;
+      var masked = keyEl.classList.toggle("maskedInput");
+      toggleMaskBtn.textContent = masked ? "显示" : "隐藏";
+    });
+  }
   byId("saveProviderKey").addEventListener("click", saveProviderKey);
   byId("deleteProviderKey").addEventListener("click", deleteProviderKey);
   byId("savePrompt").addEventListener("click", savePrompt);

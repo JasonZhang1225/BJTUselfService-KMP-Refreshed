@@ -1316,6 +1316,7 @@ test("provider presets, encrypted per-provider API keys, and cross-provider key 
     );
     assert.equal(seenAuth, `Bearer ${geminiSecret}`);
     assert.equal((seenBody as Record<string, unknown> | null)?.max_tokens, 24576);
+    assert.equal((seenBody as Record<string, unknown> | null)?.google, undefined);
     assert.deepEqual((seenBody as Record<string, unknown> | null)?.extra_body, {
       google: {
         thinking_config: {
@@ -1344,4 +1345,169 @@ test("provider presets, encrypted per-provider API keys, and cross-provider key 
   }>(delKey);
   assert.equal(delBody.providerKeys.gemini.configured, false);
   assert.equal(delBody.providerKeys.deepseek.configured, true);
+});
+
+test("admin state includes cached weather summary in context.promptText without network calls", async () => {
+  const env = makeEnv();
+  const { beijingDate } = await import("../src/quotes.ts");
+  const { KEY_WEATHER_HISTORY } = await import("../src/weather.ts");
+  const today = beijingDate();
+  await env.FLOWER_KV.put(
+    KEY_WEATHER_HISTORY,
+    JSON.stringify({
+      [today]: {
+        date: today,
+        source: "qweather",
+        tempMin: -9,
+        tempMax: 0,
+        textDay: "晴",
+        textNight: "晴",
+        precipMm: 0,
+        windScale: "1-3",
+        fetchedAt: new Date().toISOString(),
+      },
+    }),
+  );
+
+  const res = await fetchWorker(
+    request("/admin/api/state", { headers: authHeaders(env) }),
+    env,
+  );
+  assert.equal(res.status, 200);
+  const body = await readJson<{
+    context: { date: string; promptText: string };
+  }>(res);
+  assert.equal(body.context.date, today);
+  assert.match(body.context.promptText, /天气参考/);
+  assert.match(body.context.promptText, /今日：晴/);
+});
+
+test("Gemini defaults to gemini-4-neon, exposes 4-char keyPrefix, and admin page disables autofill", async () => {
+  const env = makeEnv({
+    DEEPSEEK_API_KEY: "sk-deepseek-env-SECRET-1111",
+    LLM_TIMEOUT_MS: undefined,
+  });
+  const geminiSecret = "AIzaSyTestKey1234567890";
+  const putRes = await fetchWorker(
+    jsonRequest(
+      "/admin/api/provider-key",
+      "PUT",
+      { provider: "gemini", apiKey: geminiSecret },
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(putRes.status, 200);
+  const putBody = await readJson<{
+    providerKeys: Record<string, { configured: boolean; keyPrefix?: string }>;
+  }>(putRes);
+  assert.equal(putBody.providerKeys.gemini.keyPrefix, "AIza••••");
+  assert.equal(putBody.providerKeys.deepseek.keyPrefix, "sk-d••••");
+
+  const promptRes = await fetchWorker(
+    request("/admin/api/prompt", { headers: authHeaders(env) }),
+    env,
+  );
+  assert.equal(promptRes.status, 200);
+  const promptBody = await readJson<{
+    presets: Array<{ id: string; defaultModel: string; defaultIncludeThoughts: boolean }>;
+    envDefaults: { timeoutMs: number };
+    providerKeys: Record<string, { keyPrefix?: string }>;
+  }>(promptRes);
+  const geminiPreset = promptBody.presets.find((item) => item.id === "gemini");
+  assert.equal(geminiPreset?.defaultModel, "gemini-4-neon");
+  assert.equal(geminiPreset?.defaultIncludeThoughts, true);
+  assert.equal(promptBody.envDefaults.timeoutMs, 600_000);
+  assert.equal(promptBody.providerKeys.gemini.keyPrefix, "AIza••••");
+
+  const htmlRes = await fetchWorker(request("/admin"), env);
+  assert.equal(htmlRes.status, 200);
+  const html = await htmlRes.text();
+  assert.match(html, /id="providerApiKey"[^>]*type="text"/);
+  assert.match(html, /id="providerApiKey"[^>]*data-1p-ignore="true"/);
+  assert.match(html, /id="model"[^>]*data-1p-ignore="true"/);
+  assert.match(html, /id="providerApiKey"[^>]*readonly/);
+  assert.match(html, /gemini-4-neon/);
+});
+
+test("admin regenerate-stream emits SSE status, reasoning, content and done events", async () => {
+  const env = makeEnv({ QUOTES_PER_BUCKET: "5" });
+  const originalFetch = globalThis.fetch;
+  const encoder = new TextEncoder();
+  const payloadStr = JSON.stringify({ buckets: makeBuckets(5) });
+  globalThis.fetch = async (input) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"choices":[{"delta":{"reasoning_content":"流式思考中"}}]}\n\n',
+          ),
+        );
+        controller.enqueue(
+          encoder.encode(
+            `data: {"choices":[{"delta":{"content":${JSON.stringify(payloadStr)}},"finish_reason":"stop"}]}\n\n`,
+          ),
+        );
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  };
+
+  try {
+    const res = await fetchWorker(
+      jsonRequest(
+        "/admin/api/regenerate-stream",
+        "POST",
+        { date: "2026-12-14", publish: false, perBucket: 5 },
+        authHeaders(env),
+      ),
+      env,
+    );
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
+    const bodyText = await res.text();
+    assert.match(bodyText, /event: status/);
+    assert.match(bodyText, /event: reasoning/);
+    assert.match(bodyText, /流式思考中/);
+    assert.match(bodyText, /event: content/);
+    assert.match(bodyText, /event: done/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("cron automated generation retries after llm_timeout and succeeds", async () => {
+  const env = makeEnv({ QUOTES_PER_BUCKET: "5" });
+  const originalFetch = globalThis.fetch;
+  let llmCalls = 0;
+  globalThis.fetch = async (input) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
+    llmCalls += 1;
+    if (llmCalls === 1) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    return llmResponse(makeBuckets(5));
+  };
+
+  try {
+    const { runGeneration } = await import("../src/generation.ts");
+    const outcome = await runGeneration(env, {
+      trigger: "cron",
+      publish: true,
+      date: "2026-12-14",
+      perBucket: 5,
+      retryDelayMs: 0,
+    });
+    assert.equal(llmCalls, 2);
+    assert.equal(outcome.run.ok, true);
+    assert.ok(outcome.published);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

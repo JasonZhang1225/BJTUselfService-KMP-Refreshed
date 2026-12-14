@@ -1,4 +1,5 @@
 import {
+  GENERATION_TOTAL_BUDGET_MS,
   MAX_PER_BUCKET,
   MIN_PER_BUCKET,
   PROVIDER_PRESETS,
@@ -167,13 +168,18 @@ export async function runGeneration(
     const resolved = await effectiveRuntimeConfig(env, promptResult.config);
     config = resolved.config;
     allSecrets = resolved.allSecrets;
-    const totalBudgetMs =
-      options.trigger === "cron"
-        ? 10 * 60 * 1000
-        : Math.max(120_000, config.timeoutMs + 15_000);
+    const totalBudgetMs = Math.max(
+      GENERATION_TOTAL_BUDGET_MS,
+      config.timeoutMs + 30_000,
+    );
     const deadlineAt = startedAt + totalBudgetMs;
     const date = options.date ?? beijingDate();
     assertDateString(date);
+    options.onStatus?.({
+      phase: "preparing",
+      attempt: 0,
+      message: "正在准备校历、天气与参考语料…",
+    });
 
     const perBucket =
       options.perBucket ??
@@ -230,6 +236,14 @@ export async function runGeneration(
         corpusUsed: corpus.usedNames,
       },
       allSecrets,
+      {
+        stream: true,
+        retryOnTimeout: options.trigger === "cron",
+        retryDelayMs: options.retryDelayMs,
+        onStatus: options.onStatus,
+        onReasoningDelta: options.onReasoningDelta,
+        onContentDelta: options.onContentDelta,
+      },
     );
 
     const merged = {} as QuoteBuckets;

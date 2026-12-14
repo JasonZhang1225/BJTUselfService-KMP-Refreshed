@@ -137,6 +137,7 @@ export interface ProviderPreset {
   defaultModel: string;
   defaultThinkingEnabled: boolean;
   defaultReasoningEffort: ReasoningEffort;
+  defaultIncludeThoughts: boolean;
   supportedEfforts: readonly ReasoningEffort[];
   supportsIncludeThoughts: boolean;
 }
@@ -149,6 +150,7 @@ export interface ProviderKeyStatus {
   source: ProviderKeySource;
   hasKvKey: boolean;
   hasEnvSecret: boolean;
+  keyPrefix?: string;
 }
 
 export interface PromptConfig {
@@ -312,6 +314,11 @@ export interface GenerationOptions {
   fetcher?: typeof fetch;
   /** Dedicated fetcher for weather sources (defaults to global fetch). */
   weatherFetcher?: typeof fetch;
+  /** Delay between automated timeout retries (defaults to 1500ms). */
+  retryDelayMs?: number;
+  onStatus?: (event: { phase: string; attempt: number; message: string }) => void;
+  onReasoningDelta?: (delta: string, attempt: number) => void;
+  onContentDelta?: (delta: string, attempt: number) => void;
 }
 
 export interface GenerationOutcome {
