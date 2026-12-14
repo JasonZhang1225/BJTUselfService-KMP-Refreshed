@@ -45,9 +45,31 @@ class FlowerQuotesTest {
 
     @Test
     fun sourceLabelsAreUserFriendlyAndNeverLeakRawUnknownValues() {
+        assertEquals("官方每日更新", flowerQuoteSourceLabel("ai_generated"))
+        assertEquals("官方每日更新", flowerQuoteSourceLabel("mixed_override"))
+        assertEquals("官方精选下发", flowerQuoteSourceLabel("manual_override"))
         assertEquals("官方默认词库", flowerQuoteSourceLabel("worker_fallback"))
-        assertEquals("官方在线语料库（其他来源）", flowerQuoteSourceLabel("internal_debug_v9"))
-        assertEquals("官方在线语料库", flowerQuoteSourceLabel(""))
+        assertEquals("官方语料库", flowerQuoteSourceLabel("internal_debug_v9"))
+        assertEquals("官方语料库", flowerQuoteSourceLabel(""))
+    }
+
+    @Test
+    fun previewReplacesTemplatePlaceholdersWithNaturalSampleNumbers() {
+        assertEquals(
+            "还有 3 项，上完 3 节就收工",
+            renderFlowerQuotePreview("还有 {ddlCount} 项，上完 {count} 节就收工"),
+        )
+        assertEquals("周末愉快", renderFlowerQuotePreview("周末愉快"))
+    }
+
+    @Test
+    fun formatsShortTimestampsAndClockForInfoCard() {
+        val zone = kotlinx.datetime.TimeZone.of("Asia/Shanghai")
+        val epoch = kotlin.time.Instant.parse("2026-12-13T16:06:00Z").toEpochMilliseconds()
+        assertEquals("12-14 00:06", formatFlowerTimestampShort(epoch, zone))
+        assertEquals("00:06", formatFlowerClock(epoch, zone))
+        assertEquals("尚未同步", formatFlowerTimestampShort(0L, zone))
+        assertEquals("", formatFlowerClock(0L, zone))
     }
 
     @Test
@@ -99,7 +121,7 @@ class FlowerQuotesTest {
                   "source": "manual_override",
                   "contextLabel": "农历冬月初四 · 冬季 · 周六",
                   "activeBuckets": ["URGENT_DDL"],
-                  "corpusUsed": ["朋友的酒"],
+                  "model": "gemini-4-neon",
                   "buckets": {"URGENT_DDL": ["还有 {ddlCount} 项"]}
                 }
                 """.trimIndent(),
@@ -107,8 +129,8 @@ class FlowerQuotesTest {
         )
         assertEquals(2, v2.version)
         assertEquals("2026-12-12-1765518720000", v2.effectiveRevision())
-        assertEquals("官方在线语料库（手动下发）", flowerQuoteSourceLabel(v2.source))
-        assertEquals(listOf("朋友的酒"), v2.corpusUsed)
+        assertEquals("官方精选下发", flowerQuoteSourceLabel(v2.source))
+        assertEquals("gemini-4-neon", v2.model)
 
         val v1 = assertNotNull(
             parseFlowerQuotePayload(
@@ -116,7 +138,7 @@ class FlowerQuotesTest {
             ),
         )
         assertEquals("2026-12-12-123", v1.effectiveRevision())
-        assertEquals("官方在线语料库", flowerQuoteSourceLabel(v1.source))
+        assertEquals("官方语料库", flowerQuoteSourceLabel(v1.source))
     }
 
     @Test

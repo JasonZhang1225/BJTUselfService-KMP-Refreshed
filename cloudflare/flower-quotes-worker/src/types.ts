@@ -41,7 +41,14 @@ export interface FlowerQuotes {
   source: QuoteSource;
   contextLabel: string;
   activeBuckets: BucketName[];
+  /**
+   * Names of corpus entries used for this generation. Kept in KV and the
+   * authenticated admin API, but stripped from the public v2 response so the
+   * reference corpus never leaks to clients or packet captures.
+   */
   corpusUsed: string[];
+  /** Model that actually produced this payload; omitted for manual overrides. */
+  model?: string;
   buckets: QuoteBuckets;
 }
 

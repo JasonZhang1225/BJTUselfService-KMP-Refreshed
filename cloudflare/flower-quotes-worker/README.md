@@ -2,7 +2,7 @@
 
 面向「交大自由行」客户端的**全员共享每日小花台词池**。公开接口只读 KV；模型调用只发生在定时任务或持有管理口令的后台操作中。本目录是独立服务，不修改 App、`multiplatform/remote-site-template` 或仓库其他代码。
 
-当前协议为 **v2**：公开 JSON 携带 `revision`、`source`、`contextLabel`、`activeBuckets` 与 `corpusUsed`；服务端按北京时间自动计算农历、节气、节日和校历时点，并按星期分流生成、未生成分桶继承上一版。仍可读取旧的 v1 KV 行，读到时会在内存中升级为 v2 对外下发。
+当前协议为 **v2**：公开 JSON 携带 `revision`、`source`、`contextLabel`、`activeBuckets` 与可选的 `model`。参考语料 `corpusUsed` 只保留在 KV 与后台管理接口中，公开接口不再下发，客户端与抓包都看不到语料来源。服务端按北京时间自动计算农历、节气、节日和校历时点，并按星期分流生成、未生成分桶继承上一版。仍可读取旧的 v1 KV 行，读到时会在内存中升级为 v2 对外下发。
 
 ## 1. 安全设计
 
@@ -64,6 +64,7 @@ cloudflare/flower-quotes-worker/
   "contextLabel": "农历冬月初四 · 冬季 · 周六 · 第13教学周",
   "activeBuckets": ["URGENT_DDL", "LATE_NIGHT", "FREE_WEEKEND", "FINISHED_TODAY", "FINISHED_HEAVY_DAY"],
   "corpusUsed": ["朋友的酒", "周深精选"],
+  "model": "gemini-4-neon",
   "buckets": {
     "URGENT_DDL": [],
     "LATE_NIGHT": [],
@@ -75,6 +76,8 @@ cloudflare/flower-quotes-worker/
   }
 }
 ```
+
+上面是 `quotes:latest` / 后台管理接口中的完整记录。公开接口 `/v1/flower-quotes.json` 会去掉 `corpusUsed`，并保留 `model`（纯手动下发或旧记录没有模型名时省略）；`/api/v1/quotes/latest` 仍返回不变的 v1 投影。
 
 `source` 枚举：`ai_generated`（本次全部新生成）、`mixed_override`（部分分桶继承上一版）、`manual_override`（后台手动下发/回滚）、`worker_fallback`（旧 v1 数据或服务端兜底）。
 
@@ -285,7 +288,7 @@ GET https://<worker-domain>/v1/flower-quotes.json
 
 客户端使用 `FlowerQuotes.kt` 的 `FLOWER_QUOTES_REMOTE_URLS`（有序列表）。**必须填入已绑定到 Worker 的自定义域名**，不要默认使用大陆网络不可直连的 `*.workers.dev`；可配置主地址 + 备用地址，单地址约 6 秒超时，失败自动降级到下一个地址。自行部署时同时替换 `wrangler.toml` 中的 KV ID。
 
-1. 成功：按 `buckets` 渲染；保存完整 v2 元数据（`revision`、`source`、`contextLabel`、`corpusUsed`、`updatedAt`、`fetchedAt`）与响应头 `ETag`，下次请求带 `If-None-Match: <ETag>`。
+1. 成功：按 `buckets` 渲染；保存 v2 元数据（`revision`、`source`、`contextLabel`、`model`、`updatedAt`、`fetchedAt`）与响应头 `ETag`，下次请求带 `If-None-Match: <ETag>`。公开接口不再返回 `corpusUsed`。
 2. `304`：沿用本地内容，只刷新本机 `fetchedAt`。
 3. `200` 且 `revision` / `updatedAt` 变化：清洗后落盘并热更新首页当前词库，无需重启 App。
 4. 冷启动或回到首页时，距上次检查超过 15 分钟或跨天才静默检查；配置页「立即拉取最新语料」不受冷却限制。

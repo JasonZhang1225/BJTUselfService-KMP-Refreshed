@@ -228,6 +228,7 @@ export async function runGeneration(
       contextLabel: calendar.contextLabel,
       activeBuckets: toGenerate,
       corpusUsed: corpus.usedNames,
+      model: generated.model,
     };
 
     const draftPayload = buildFlowerQuotes(merged, date, Date.now(), metadata);

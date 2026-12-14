@@ -121,6 +121,7 @@ function summarize(payload: FlowerQuotes) {
     contextLabel: payload.contextLabel,
     activeBuckets: payload.activeBuckets,
     corpusUsed: payload.corpusUsed,
+    model: payload.model ?? null,
     counts: countsFor(payload.buckets),
     totalQuotes: totalQuotes(payload.buckets),
   };

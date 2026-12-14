@@ -47,7 +47,7 @@ internal data class FlowerQuotePayload(
     val source: String = "",
     val contextLabel: String = "",
     val activeBuckets: List<String> = emptyList(),
-    val corpusUsed: List<String> = emptyList(),
+    val model: String = "",
     val buckets: Map<String, List<String>> = emptyMap(),
 )
 
@@ -55,14 +55,13 @@ internal data class FlowerQuotePayload(
 internal fun FlowerQuotePayload.effectiveRevision(): String =
     revision.ifBlank { "$date-$updatedAt" }
 
-/** 服务端来源枚举的诚实中文说明。 */
+/** 服务端来源枚举的中文说明；不向用户暴露分桶、继承等实现细节。 */
 internal fun flowerQuoteSourceLabel(source: String): String = when (source) {
-    "ai_generated" -> "官方在线语料库（AI 每日生成）"
-    "mixed_override" -> "官方在线语料库（AI 生成 + 旧桶继承）"
-    "manual_override" -> "官方在线语料库（手动下发）"
+    "ai_generated", "mixed_override" -> "官方每日更新"
+    "manual_override" -> "官方精选下发"
     "worker_fallback" -> "官方默认词库"
-    "" -> "官方在线语料库"
-    else -> "官方在线语料库（其他来源）"
+    "" -> "官方语料库"
+    else -> "官方语料库"
 }
 
 /** OpenAI 兼容服务商预置；自定义允许用户填任意兼容地址。 */
@@ -94,12 +93,12 @@ internal val FLOWER_AI_SYSTEM_PROMPT: String = """
 {"version":1,"date":"YYYY-MM-DD","updatedAt":0,"buckets":{"URGENT_DDL":["..."],"LATE_NIGHT":["..."],"FRIDAY_FINISHED":["..."],"FINISHED_HEAVY_DAY":["..."],"FINISHED_TODAY":["..."],"FREE_WEEKDAY":["..."],"FREE_WEEKEND":["..."]}}
 
 要求：
-1. 七个分桶键必须全部出现，顺序不限；每个桶生成 8–10 条中文短句。
+1. 七个场景键必须全部出现，顺序不限；每个场景生成 8–10 条中文短句。
 2. 单句严格控制在 18 个汉字以内，宁短勿长；不要多余引号、序号、项目符号或换行。
 3. 面向中国大学生日常：轻松、有画面感，可以吐槽，但不要鸡汤说教、不要低俗、不要政治或敏感内容。
 4. URGENT_DDL 表示 48 小时内有多项作业待完成，仅允许用 {ddlCount} 指代数量，例如“还有 {ddlCount} 项，先别急着睡”。
 5. FRIDAY_FINISHED、FINISHED_HEAVY_DAY、FINISHED_TODAY 仅允许用 {count} 指代今日课程节数，例如“熬完 {count} 节，先奖励自己一口饭”。
-6. 其它桶（LATE_NIGHT、FREE_WEEKDAY、FREE_WEEKEND）禁止使用任何占位符或花括号。
+6. 其它场景（LATE_NIGHT、FREE_WEEKDAY、FREE_WEEKEND）禁止使用任何占位符或花括号。
 7. 每句必须是独立、可直接展示的完整短句；不要重复同一句。
 """.trim()
 
@@ -409,7 +408,30 @@ internal fun homeIdleText(
 internal fun formatFlowerUpdatedAt(epochMillis: Long, zone: kotlinx.datetime.TimeZone): String {
     if (epochMillis <= 0L) return "尚未生成"
     val dateTime = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(zone)
-    fun Int.twoDigits(): String = toString().padStart(2, '0')
     return "${dateTime.year}-${(dateTime.month.ordinal + 1).twoDigits()}-${dateTime.day.twoDigits()} " +
         "${dateTime.hour.twoDigits()}:${dateTime.minute.twoDigits()}"
 }
+
+/** 信息卡短时间：本地 `MM-dd HH:mm`；0 表示尚未同步。 */
+internal fun formatFlowerTimestampShort(epochMillis: Long, zone: kotlinx.datetime.TimeZone): String {
+    if (epochMillis <= 0L) return "尚未同步"
+    val dateTime = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(zone)
+    return "${(dateTime.month.ordinal + 1).twoDigits()}-${dateTime.day.twoDigits()} " +
+        "${dateTime.hour.twoDigits()}:${dateTime.minute.twoDigits()}"
+}
+
+/** 只显示本地时刻 `HH:mm`，用于「上次检查」这类低调脚注。 */
+internal fun formatFlowerClock(epochMillis: Long, zone: kotlinx.datetime.TimeZone): String {
+    if (epochMillis <= 0L) return ""
+    val dateTime = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(zone)
+    return "${dateTime.hour.twoDigits()}:${dateTime.minute.twoDigits()}"
+}
+
+/** 预览时把模板占位符换成自然示例数字，绝不把 `{ddlCount}` / `{count}` 裸露给用户。 */
+internal fun renderFlowerQuotePreview(text: String): String = text
+    .replace("{ddlCount}", FLOWER_PREVIEW_SAMPLE_COUNT)
+    .replace("{count}", FLOWER_PREVIEW_SAMPLE_COUNT)
+
+private const val FLOWER_PREVIEW_SAMPLE_COUNT = "3"
+
+private fun Int.twoDigits(): String = toString().padStart(2, '0')

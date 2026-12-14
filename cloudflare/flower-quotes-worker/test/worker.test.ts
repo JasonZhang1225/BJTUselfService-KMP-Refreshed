@@ -81,6 +81,7 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
     makeBuckets(1),
     "2026-12-11",
     1_766_000_000_000,
+    { corpusUsed: ["朋友的酒"], model: "gemini-4-neon" },
   );
   await env.FLOWER_KV.put(KEY_LATEST, JSON.stringify(payload));
 
@@ -105,6 +106,7 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 
     const body = await readJson<FlowerQuotes>(response);
+    // Public v2 exposes the generating model but never the reference corpus.
     assert.deepEqual(Object.keys(body), [
       "version",
       "date",
@@ -113,9 +115,10 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
       "source",
       "contextLabel",
       "activeBuckets",
-      "corpusUsed",
+      "model",
       "buckets",
     ]);
+    assert.equal("corpusUsed" in body, false);
     assert.equal(body.version, 2);
     assert.equal(body.date, "2026-12-11");
     assert.equal(body.updatedAt, 1_766_000_000_000);
@@ -123,7 +126,7 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
     assert.equal(body.source, "ai_generated");
     assert.equal(body.contextLabel.length > 0, true);
     assert.equal(body.activeBuckets.length, 7);
-    assert.deepEqual(body.corpusUsed, []);
+    assert.equal(body.model, "gemini-4-neon");
     assert.deepEqual(Object.keys(body.buckets), [
       "URGENT_DDL",
       "LATE_NIGHT",
@@ -134,9 +137,30 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
       "FREE_WEEKEND",
     ]);
     const serialized = JSON.stringify(body);
+    assert.equal(serialized.includes("corpusUsed"), false);
+    assert.equal(serialized.includes("朋友的酒"), false);
     assert.equal(serialized.includes("sk-test-SECRET-123456"), false);
     assert.equal(serialized.includes("admin-test-SECRET-7890"), false);
     assert.equal(calls, 0);
+
+    // The authenticated admin API keeps the full record, including corpusUsed.
+    const adminQuotes = await fetchWorker(
+      request("/admin/api/quotes", { headers: authHeaders(env) }),
+      env,
+    );
+    assert.equal(adminQuotes.status, 200);
+    const adminBody = await readJson<{ latest: FlowerQuotes }>(adminQuotes);
+    assert.deepEqual(adminBody.latest.corpusUsed, ["朋友的酒"]);
+    assert.equal(adminBody.latest.model, "gemini-4-neon");
+    const adminState = await fetchWorker(
+      request("/admin/api/state", { headers: authHeaders(env) }),
+      env,
+    );
+    const adminStateBody = await readJson<{
+      latest: { corpusUsed: string[]; model: string | null };
+    }>(adminState);
+    assert.deepEqual(adminStateBody.latest.corpusUsed, ["朋友的酒"]);
+    assert.equal(adminStateBody.latest.model, "gemini-4-neon");
 
     const etag = response.headers.get("etag") as string;
     const cached = await fetchWorker(
@@ -292,6 +316,7 @@ test("manual publish writes v2 and stores a rollback copy", async () => {
   const firstBody = await readJson<{ latest: FlowerQuotes }>(first);
   assert.equal(firstBody.latest.version, 2);
   assert.equal(firstBody.latest.source, "manual_override");
+  assert.equal("model" in firstBody.latest, false);
   assert.ok(firstBody.latest.updatedAt > 0);
   assert.equal(env.FLOWER_KV.raw(KEY_PREVIOUS), undefined);
 
@@ -384,6 +409,7 @@ test("admin generation publishes and stores a draft without leaking the key", as
     assert.equal(body.ok, true);
     assert.equal(body.published.version, 2);
     assert.equal(body.published.source, "ai_generated");
+    assert.equal(body.published.model, "test-model");
     // First-ever generation has no previous buckets to inherit, so all 7 are generated.
     assert.equal(body.published.activeBuckets.length, 7);
     assert.equal(body.run.ok, true);
@@ -392,6 +418,8 @@ test("admin generation publishes and stores a draft without leaking the key", as
     assert.ok(env.FLOWER_KV.raw(KEY_LATEST));
     assert.ok(env.FLOWER_KV.raw(KEY_DRAFT));
     assert.ok(env.FLOWER_KV.raw(KEY_LAST_RUN));
+    const draft = JSON.parse(env.FLOWER_KV.raw(KEY_DRAFT) ?? "{}");
+    assert.equal(draft.model, "test-model");
     const stored = Array.from(env.FLOWER_KV.store.values()).join("\n");
     assert.equal(stored.includes("sk-test-SECRET-123456"), false);
     assert.equal(stored.includes("admin-test-SECRET-7890"), false);
@@ -410,6 +438,8 @@ test("admin generation publishes and stores a draft without leaking the key", as
     );
     assert.equal(publicBody.version, 2);
     assert.equal(publicBody.buckets.URGENT_DDL.length, 5);
+    assert.equal(publicBody.model, "test-model");
+    assert.equal("corpusUsed" in publicBody, false);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -456,6 +486,7 @@ test("generation preview can be published separately", async () => {
     const publishedBody = await readJson<{ latest: FlowerQuotes }>(published);
     assert.equal(publishedBody.latest.version, 2);
     assert.equal(publishedBody.latest.date, "2026-12-11");
+    assert.equal(publishedBody.latest.model, "test-model");
     assert.ok(env.FLOWER_KV.raw(KEY_LATEST));
   } finally {
     globalThis.fetch = originalFetch;
@@ -618,6 +649,7 @@ test("weekday regeneration inherits buckets that were not regenerated", async ()
       corpusUsed: string[];
     }>(response);
     assert.equal(body.published.source, "mixed_override");
+    assert.equal(body.published.model, "test-model");
     assert.deepEqual(body.activeBuckets, [
       "URGENT_DDL",
       "LATE_NIGHT",

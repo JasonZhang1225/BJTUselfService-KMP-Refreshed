@@ -38,7 +38,7 @@ class FlowerQuoteRepositorySyncTest {
           "source": "$source",
           "contextLabel": "农历冬月初四 · 冬季 · 周六",
           "activeBuckets": ["FREE_WEEKEND"],
-          "corpusUsed": ["朋友的酒"],
+          "model": "gemini-4-neon",
           "buckets": {"FREE_WEEKEND": ["$line"]}
         }
     """.trimIndent()
@@ -113,6 +113,7 @@ class FlowerQuoteRepositorySyncTest {
             val first = test.repository.pullLatestRemote()
             assertIs<FlowerRemotePullResult.Updated>(first, first.toString())
             assertEquals("第一版", test.repository.state.value.remote[HomeIdleBucket.FREE_WEEKEND]?.single())
+            assertEquals("gemini-4-neon", test.repository.state.value.remoteModel)
             val afterUpdate = test.repository.state.value.revision
             val firstFetchedAt = test.repository.state.value.remoteFetchedAt
 

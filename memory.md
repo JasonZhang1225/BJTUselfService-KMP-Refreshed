@@ -1,6 +1,8 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-12）
+> ## 顶部摘要（2026-12-14）
+>
+> - 12 月 14 日小花台词清爽化重构（未提交、未部署）：公开 v2 隐藏 `corpusUsed` 并新增 `model`，配置页顶部、官方信息卡、服务商/场景胶囊与台词预览重整；Worker `npm run typecheck` 与 `npm test` 61/61、客户端小花定向测试及 Android/桌面/Windows 编译通过，截图在 `.artifacts/flower-quotes-ui/`。详见「进行中」。
 >
 > - `feat/2.0.4-dev` 已整合桌面窗口材质、手动作业日期时间选择与弹窗按钮修复、应用页网格卡片统一高度、首页 48 小时卡宽度动画跟随以及小花语料 v2 协议升级（`FLOWER_QUOTES_REMOTE_URLS` 已恢复当前 Worker v2 地址，客户端预置台词已更新为斧正后 63 句，Worker 已支持 DeepSeek/Gemini 预设与思考配置并部署至 `f96b139f-e2db-47b9-aad8-84b57d23e5c2`）。本轮四端测试包使用 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml) 手动构建，不发布 Release。验收项见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
 >
@@ -38,6 +40,8 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **小花台词清爽化重构（未提交、未部署）**：公开 v2 隐藏 `corpusUsed`、新增可选 `model`；KV 与 `/admin/api/*` 继续保留 `corpusUsed`，`/api/v1/quotes/latest` 的 v1 投影不变。客户端接入 `model` 并移除语料来源字段；配置页顶部去掉外层卡片与重复「生效中」，官方信息卡收敛为 5 行、居中文字按钮与底部上次检查；自定义 AI 的服务商 4 胶囊固定单行，全页胶囊改用主题主色容器选中态；预览改为单行横滑场景条、统一来源句数并替换 `{ddlCount}`/`{count}`。验证：Worker `npm run typecheck` 与 `npm test` 61/61；`FlowerQuotesTest`、`FlowerQuoteRepositorySyncTest`、`FlowerQuotesSettingsRenderTest` 通过；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过。截图在 `.artifacts/flower-quotes-ui/`（`config-light.png`、`config-dark.png` 为官方页，`config-ai-light.png`、`config-ai-dark.png` 为自定义 AI 页）。未验证：iOS/macOS 原生构建与真机、真实远端 model 下发；未 commit/push/deploy。
 
 - **应用页网格卡片统一高度与单行缩字（已合入 `feat/2.0.4-dev`）**：`MoreWorkspace` 全部入口卡固定 104.dp，标题 17.sp 起按 0.25.sp 步进缩至 12.sp、仅下限仍溢出才省略；Compose Multiplatform 1.12.0-beta03 桌面端 `TextAutoSize.StepBased` 不报告省略号溢出（渲染探针验证），改用 `BoxWithConstraints` + `rememberTextMeasurer()` 在布局前同步实测，零闪烁。验证：`:shared:desktopTest` 定向 `MoreWorkspaceGridRenderTest`/`AgentPluginsRenderTest`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过；1000/840/640/375dp 浅深色渲染图在 `.artifacts/more-grid-ui/`。iOS/macOS 原生构建与实机未验证。
 

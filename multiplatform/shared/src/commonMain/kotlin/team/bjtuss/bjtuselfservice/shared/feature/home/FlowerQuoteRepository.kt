@@ -31,8 +31,6 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -60,7 +58,7 @@ internal data class FlowerQuoteState(
     val remoteRevision: String = "",
     val remoteSource: String = "",
     val remoteContextLabel: String = "",
-    val remoteCorpusUsed: List<String> = emptyList(),
+    val remoteModel: String = "",
     val remoteFetchedAt: Long = 0L,
     val generating: Boolean = false,
     val revision: Int = 0,
@@ -371,6 +369,7 @@ internal class FlowerQuoteRepository(
                     revision = "$date-$updatedAt",
                     source = "ai_generated",
                     activeBuckets = buckets.keys.map { it.name },
+                    model = model,
                     buckets = buckets.mapKeys { it.key.name }.mapValues { it.value },
                 )
                 runCatching {
@@ -483,7 +482,7 @@ internal class FlowerQuoteRepository(
                 cache.deleteSetting(KEY_REMOTE_REVISION)
                 cache.deleteSetting(KEY_REMOTE_SOURCE)
                 cache.deleteSetting(KEY_REMOTE_CONTEXT)
-                cache.deleteSetting(KEY_REMOTE_CORPUS)
+                cache.deleteSetting(KEY_REMOTE_MODEL)
                 cache.deleteSetting(KEY_REMOTE_FETCHED_AT)
                 cache.deleteSetting(KEY_REMOTE_ETAG)
                 cache.deleteSetting(KEY_REMOTE_ATTEMPT)
@@ -496,7 +495,7 @@ internal class FlowerQuoteRepository(
                     remoteRevision = "",
                     remoteSource = "",
                     remoteContextLabel = "",
-                    remoteCorpusUsed = emptyList(),
+                    remoteModel = "",
                     remoteFetchedAt = 0L,
                 )
             }
@@ -611,7 +610,7 @@ internal class FlowerQuoteRepository(
                     cache.putSetting(KEY_REMOTE_REVISION, revision)
                     cache.putSetting(KEY_REMOTE_SOURCE, payload.source)
                     cache.putSetting(KEY_REMOTE_CONTEXT, payload.contextLabel)
-                    cache.putSetting(KEY_REMOTE_CORPUS, encodeStringList(payload.corpusUsed))
+                    cache.putSetting(KEY_REMOTE_MODEL, payload.model)
                     cache.putSetting(KEY_REMOTE_FETCHED_AT, now.toString())
                     val etag = fetched.second?.takeIf(String::isNotBlank)
                     if (etag != null) {
@@ -630,7 +629,7 @@ internal class FlowerQuoteRepository(
                         remoteRevision = revision,
                         remoteSource = payload.source,
                         remoteContextLabel = payload.contextLabel,
-                        remoteCorpusUsed = payload.corpusUsed,
+                        remoteModel = payload.model,
                         remoteFetchedAt = now,
                     )
                 }
@@ -680,8 +679,8 @@ internal class FlowerQuoteRepository(
             remoteSource = cache.setting(KEY_REMOTE_SOURCE) ?: remotePayload?.source.orEmpty(),
             remoteContextLabel = cache.setting(KEY_REMOTE_CONTEXT)
                 ?: remotePayload?.contextLabel.orEmpty(),
-            remoteCorpusUsed = decodeStringList(cache.setting(KEY_REMOTE_CORPUS))
-                .ifEmpty { remotePayload?.corpusUsed.orEmpty() },
+            remoteModel = cache.setting(KEY_REMOTE_MODEL)
+                ?: remotePayload?.model.orEmpty(),
             remoteFetchedAt = cache.setting(KEY_REMOTE_FETCHED_AT)?.toLongOrNull() ?: 0L,
             revision = if (custom.isNotEmpty() || remote.isNotEmpty()) 1 else 0,
         )
@@ -706,16 +705,6 @@ internal class FlowerQuoteRepository(
         in 500..599 -> "AI 服务暂时不可用（HTTP $status）。"
         else -> "请求失败（HTTP $status）。"
     }
-}
-
-private fun encodeStringList(values: List<String>): String =
-    Json.encodeToString(ListSerializer(String.serializer()), values.distinct())
-
-private fun decodeStringList(raw: String?): List<String> {
-    if (raw.isNullOrBlank()) return emptyList()
-    return runCatching {
-        Json.decodeFromString(ListSerializer(String.serializer()), raw)
-    }.getOrDefault(emptyList())
 }
 
 internal fun buildFlowerAiSystemPrompt(date: String): String =
@@ -769,7 +758,7 @@ private const val KEY_REMOTE_UPDATED_AT = "flower.quotes.remote.updatedAt"
 private const val KEY_REMOTE_REVISION = "flower.quotes.remote.revision"
 private const val KEY_REMOTE_SOURCE = "flower.quotes.remote.source"
 private const val KEY_REMOTE_CONTEXT = "flower.quotes.remote.contextLabel"
-private const val KEY_REMOTE_CORPUS = "flower.quotes.remote.corpusUsed"
+private const val KEY_REMOTE_MODEL = "flower.quotes.remote.model"
 private const val KEY_REMOTE_FETCHED_AT = "flower.quotes.remote.fetchedAt"
 private const val KEY_REMOTE_ETAG = "flower.quotes.remote.etag"
 /** v1 的「同一天只拉一次」标记；v2 已改用 fetchedAt + 15 分钟冷却，仅清理旧值。 */

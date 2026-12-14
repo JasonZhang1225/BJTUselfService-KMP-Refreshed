@@ -185,6 +185,7 @@ interface PublishOptions {
   contextLabel?: string;
   activeBuckets?: FlowerQuotes["activeBuckets"];
   corpusUsed?: string[];
+  model?: string;
 }
 
 interface PublishRecord {
@@ -254,6 +255,7 @@ export async function publishQuotes(
     contextLabel: options.contextLabel,
     activeBuckets: options.activeBuckets,
     corpusUsed: options.corpusUsed,
+    model: options.model,
   });
 
   if (current?.payload && !current.corrupt) {
@@ -293,6 +295,7 @@ export async function publishDraft(
     contextLabel: draft.contextLabel,
     activeBuckets: draft.activeBuckets,
     corpusUsed: draft.corpusUsed,
+    model: draft.model,
   });
 }
 
@@ -345,6 +348,7 @@ export async function rollbackQuotes(
     source: "manual_override",
     activeBuckets: previous.activeBuckets,
     corpusUsed: previous.corpusUsed,
+    model: previous.model,
   });
 }
 

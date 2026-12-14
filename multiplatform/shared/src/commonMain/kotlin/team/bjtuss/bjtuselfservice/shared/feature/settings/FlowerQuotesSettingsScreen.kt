@@ -1,21 +1,28 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,17 +39,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
@@ -58,8 +73,11 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.FlowerRemotePullResult
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeIdleBucket
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeIdleQuotePools
 import team.bjtuss.bjtuselfservice.shared.feature.home.flowerQuoteSourceLabel
+import team.bjtuss.bjtuselfservice.shared.feature.home.formatFlowerClock
+import team.bjtuss.bjtuselfservice.shared.feature.home.formatFlowerTimestampShort
 import team.bjtuss.bjtuselfservice.shared.feature.home.formatFlowerUpdatedAt
 import team.bjtuss.bjtuselfservice.shared.feature.home.openAiBaseUrlOrigin
+import team.bjtuss.bjtuselfservice.shared.feature.home.renderFlowerQuotePreview
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
@@ -68,25 +86,28 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 
 /**
  * 小花台词配置：顶部在「官方语料库」与「自定义 AI 生成」之间分段切换。
  *
  * API Key 只写入各平台系统安全存储；本页的状态与错误信息都不包含 Key 本身。
+ * 公开语料不包含参考来源，客户端只展示今日语境、生成模型与同步时间。
  */
 @Composable
 internal fun FlowerQuotesSettingsScreen(
     model: SettingsScreenModel,
     quotes: FlowerQuoteRepository,
     modifier: Modifier = Modifier,
+    initialTab: Int = 0,
 ) {
     val state by model.state.collectAsState()
     val quoteState by quotes.state.collectAsState()
     val preferences = state.preferences
     val scope = rememberCoroutineScope()
 
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(initialTab.coerceIn(0, 1)) }
     var provider by remember(preferences.flowerAiProvider) {
         mutableStateOf(FlowerAiProvider.fromSetting(preferences.flowerAiProvider))
     }
@@ -213,13 +234,14 @@ internal fun FlowerQuotesSettingsScreen(
         .ifBlank { FlowerAiProvider.fromSetting(preferences.flowerAiProvider).defaultBaseUrl }
     val activeCustom = preferences.flowerQuotesEnabled && preferences.flowerAiEnabled &&
         quoteState.hasApiKeyFor(savedBaseUrlForActive) && quoteState.custom.isNotEmpty()
-    val activeOfficial = preferences.flowerQuotesEnabled && !activeCustom && quoteState.remote.isNotEmpty()
     val activeSourceLabel = when {
         !preferences.flowerQuotesEnabled -> "小花台词已关闭"
-        activeCustom -> "自定义 AI 专属词库"
+        activeCustom -> "自定义 AI"
         quoteState.remote.isNotEmpty() -> flowerQuoteSourceLabel(quoteState.remoteSource)
         else -> "App 内置词库"
     }
+    val activeSourceHighlighted = preferences.flowerQuotesEnabled &&
+        (activeCustom || quoteState.remote.isNotEmpty())
 
     if (confirmReset) {
         AppleAlert(
@@ -292,40 +314,21 @@ internal fun FlowerQuotesSettingsScreen(
             .padding(top = 16.dp + LocalTopBarClearance.current, bottom = 16.dp + LocalBottomBarClearance.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        FlowerSection("语料来源") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             AppleSegmentedControl(
                 options = listOf("官方语料库", "自定义 AI 生成"),
                 selectedIndex = tab,
                 onSelect = { tab = it },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("首页当前生效", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        activeSourceLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (activeCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (activeCustom || activeOfficial) {
-                    SourceBadge("生效中")
-                }
-            }
-            Text(
-                "浏览另一侧配置不会切换当前生效来源；只有开启自定义 AI 并生成成功，或在左栏切回官方语料库时才会改变。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            ActiveSourceLine(activeSourceLabel, highlighted = activeSourceHighlighted)
         }
 
         if (tab == 0) {
             OfficialPanel(
-                active = activeOfficial,
                 activeCustom = activeCustom,
                 hasRemoteUrls = quotes.hasRemoteUrls,
                 state = quoteState,
@@ -361,7 +364,6 @@ internal fun FlowerQuotesSettingsScreen(
             CustomPanel(
                 preferences = preferences,
                 quoteState = quoteState,
-                active = activeCustom,
                 selectedBucket = selectedCustomBucket,
                 onSelectBucket = { selectedCustomBucket = it },
                 onToggleEnabled = { enabled ->
@@ -372,16 +374,7 @@ internal fun FlowerQuotesSettingsScreen(
                 },
                 generating = generating,
                 config = {
-                    Text("服务商", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FlowerAiProvider.entries.forEach { option ->
-                            FilterChip(
-                                selected = provider == option,
-                                onClick = { applyProvider(option) },
-                                label = { Text(option.label) },
-                            )
-                        }
-                    }
+                    FlowerProviderPicker(selected = provider, onSelect = ::applyProvider)
                     OutlinedTextField(
                         value = baseUrl,
                         onValueChange = { nextUrl ->
@@ -448,7 +441,7 @@ internal fun FlowerQuotesSettingsScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         OutlinedTextField(
                             value = modelId,
@@ -497,12 +490,16 @@ internal fun FlowerQuotesSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 filtered.take(60).forEach { id ->
-                                    FilterChip(
+                                    FlowerChoicePill(
+                                        label = id,
                                         selected = modelId == id,
                                         onClick = { modelId = id },
-                                        label = { Text(id) },
+                                        modifier = Modifier.widthIn(max = 240.dp),
                                     )
                                 }
                             }
@@ -528,7 +525,7 @@ internal fun FlowerQuotesSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "补充偏好会拼在内置预设提示词之后；预设中的 7 桶 JSON 结构、每桶 8–10 条和 18 字以内等硬约束不会被覆盖。",
+                        "补充偏好会接在内置提示词之后；7 个场景各 8–10 条、单句 18 字以内等要求不会被覆盖。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -564,14 +561,35 @@ internal fun FlowerQuotesSettingsScreen(
                 onDismissMessage = { customMessage = null },
             )
         }
+    }
+}
 
-        Spacer(Modifier.height(4.dp))
+/** 分段控件正下方的唯一状态行：小圆点 + 当前首页真正生效的来源。 */
+@Composable
+private fun ActiveSourceLine(text: String, highlighted: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .background(
+                    if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    CircleShape,
+                ),
+        )
+        Text(
+            "当前首页生效：$text",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
 @Composable
 private fun OfficialPanel(
-    active: Boolean,
     activeCustom: Boolean,
     hasRemoteUrls: Boolean,
     state: FlowerQuoteState,
@@ -587,47 +605,35 @@ private fun OfficialPanel(
     onBackToOfficial: () -> Unit,
 ) {
     val zone = TimeZone.currentSystemDefault()
-    FlowerSection("官方语料库", badge = if (active) "生效中" else null) {
+    FlowerSection("官方语料库") {
         if (activeCustom) {
             OutlinedButton(
                 onClick = onBackToOfficial,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("切回官方语料库") }
         }
-        InfoRow(
-            "当前生效来源",
-            when {
-                activeCustom -> "自定义 AI 专属词库"
-                state.remote.isNotEmpty() -> flowerQuoteSourceLabel(state.remoteSource)
-                else -> "App 内置词库"
-            },
-        )
-        InfoRow("今日语境", state.remoteContextLabel.ifBlank { "尚未获取" })
-        InfoRow(
-            "参考语料",
-            state.remoteCorpusUsed.takeIf { it.isNotEmpty() }?.joinToString("、") ?: "尚未获取",
-        )
-        InfoRow("远端发布时间", formatFlowerUpdatedAt(state.remoteUpdatedAt, zone))
-        InfoRow(
-            "本机上次检查",
-            if (state.remoteFetchedAt <= 0L) "尚未检查" else formatFlowerUpdatedAt(state.remoteFetchedAt, zone),
-        )
-        InfoRow("官方总句数", if (state.remote.isEmpty()) "远端 0 句 · 使用 App 内置" else "远端 ${state.remote.values.sumOf { it.size }} 句")
-        if (!hasRemoteUrls) {
-            Text(
-                "官方语料服务暂未开放，当前使用 App 内置词库",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        state.remoteContextLabel.takeIf { it.isNotBlank() }?.let { context ->
+            InfoRow("今日语境", context)
         }
+        state.remoteModel.takeIf { it.isNotBlank() }?.let { modelName ->
+            InfoRow("生成模型", modelName)
+        }
+        InfoRow("发布时间", formatFlowerTimestampShort(state.remoteUpdatedAt, zone))
+        InfoRow("拉取时间", formatFlowerTimestampShort(state.remoteFetchedAt, zone))
+        InfoRow("台词数量", "${state.remote.values.sumOf { it.size }} 句")
         Button(
             onClick = onPull,
             enabled = !pulling && hasRemoteUrls,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (pulling) "正在拉取最新语料…" else "立即拉取最新语料") }
-        TextButton(onClick = onClearCache, enabled = !pulling && state.remote.isNotEmpty()) {
+        TextButton(
+            onClick = onClearCache,
+            enabled = !pulling && state.remote.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Text(
                 "清除缓存（恢复 App 内置）",
+                textAlign = TextAlign.Center,
                 color = if (!pulling && state.remote.isNotEmpty()) {
                     MaterialTheme.colorScheme.error
                 } else {
@@ -636,29 +642,40 @@ private fun OfficialPanel(
             )
         }
         MessageSurface(message, messageError, onDismissMessage)
+        if (state.remoteFetchedAt > 0L) {
+            Text(
+                "上次检查 ${formatFlowerClock(state.remoteFetchedAt, zone)}",
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (!hasRemoteUrls) {
+            Text(
+                "官方语料服务暂不可用，当前使用 App 内置词库",
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 
-    FlowerSection("分桶语料预览") {
-        BucketChips(
-            selected = selectedBucket,
-            onSelect = onSelectBucket,
-            buckets = HomeIdleBucket.entries.associateWith { bucket ->
-                val remote = state.remote[bucket].orEmpty()
-                BucketSummary(
-                    count = remote.size.takeIf { remote.isNotEmpty() }
-                        ?: builtinPools[bucket].orEmpty().size,
-                    source = if (remote.isNotEmpty()) "官方" else "App 内置",
-                )
-            },
+    val remoteLines = state.remote[selectedBucket].orEmpty()
+    val lines = remoteLines.ifEmpty { builtinPools[selectedBucket].orEmpty() }
+    val sourceLabel = if (remoteLines.isNotEmpty()) {
+        flowerQuoteSourceLabel(state.remoteSource)
+    } else {
+        "App 内置"
+    }
+    FlowerSection("台词预览") {
+        FlowerQuotePreview(
+            selectedBucket = selectedBucket,
+            onSelectBucket = onSelectBucket,
+            lines = lines,
+            meta = "共 ${lines.size} 句 · $sourceLabel",
+            emptyText = "这个场景暂时没有可用台词。",
         )
-        val remote = state.remote[selectedBucket].orEmpty()
-        val lines = remote.ifEmpty { builtinPools[selectedBucket].orEmpty() }
-        Text(
-            "当前展示：${if (remote.isNotEmpty()) "官方在线语料" else "App 内置"}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        BucketLines(lines)
     }
 }
 
@@ -666,7 +683,6 @@ private fun OfficialPanel(
 private fun CustomPanel(
     preferences: AppPreferences,
     quoteState: FlowerQuoteState,
-    active: Boolean,
     selectedBucket: HomeIdleBucket,
     onSelectBucket: (HomeIdleBucket) -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
@@ -678,11 +694,11 @@ private fun CustomPanel(
     messageError: Boolean,
     onDismissMessage: () -> Unit,
 ) {
-    FlowerSection("自定义 AI 生成", badge = if (active) "生效中" else null) {
+    FlowerSection("自定义 AI 生成") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("启用自定义 AI 词库", style = MaterialTheme.typography.titleSmall)
@@ -724,9 +740,9 @@ private fun CustomPanel(
         config()
     }
 
-    FlowerSection("生成与预览") {
+    FlowerSection("生成与台词预览") {
         Text(
-            "生成只在每天首次进入且缓存过期，或你主动点击下方按钮时批量调用一次；不会在首页每次打开或点小花时调用 API。",
+            "每天首次进入或点按下方按钮时生成一次；首页打开与点小花不会调用 API。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -745,76 +761,160 @@ private fun CustomPanel(
         ) { Text("清空专属缓存") }
         MessageSurface(message, messageError, onDismissMessage)
 
-        BucketChips(
-            selected = selectedBucket,
-            onSelect = onSelectBucket,
-            buckets = HomeIdleBucket.entries.associateWith { bucket ->
-                val customLines = quoteState.custom[bucket].orEmpty()
-                val remoteLines = quoteState.remote[bucket].orEmpty()
-                when {
-                    customLines.isNotEmpty() -> BucketSummary(count = customLines.size, source = "专属")
-                    remoteLines.isNotEmpty() -> BucketSummary(count = 0, source = "官方")
-                    else -> BucketSummary(count = 0, source = "App 内置")
-                }
-            },
+        val lines = quoteState.custom[selectedBucket].orEmpty()
+        FlowerQuotePreview(
+            selectedBucket = selectedBucket,
+            onSelectBucket = onSelectBucket,
+            lines = lines,
+            meta = if (lines.isEmpty()) "尚未生成" else "共 ${lines.size} 句 · 自定义 AI",
+            emptyText = "尚未生成，开启并生成后会显示在这里。",
         )
-        Text(
-            "更新时间：${formatFlowerUpdatedAt(quoteState.customUpdatedAt, TimeZone.currentSystemDefault())}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        BucketLines(quoteState.custom[selectedBucket].orEmpty())
     }
 }
 
-internal fun shouldClearPendingApiKey(previousBaseUrl: String, nextBaseUrl: String): Boolean =
-    openAiBaseUrlOrigin(previousBaseUrl) != openAiBaseUrlOrigin(nextBaseUrl)
-
-private data class BucketSummary(val count: Int, val source: String)
-
+/**
+ * 两栏共用的台词预览：单行横滑场景胶囊 + 一句来源/句数元信息 + 渲染后的台词列表。
+ * 占位符一律替换为示例数字，不把模板变量裸露给用户。
+ */
 @Composable
-private fun BucketChips(
-    selected: HomeIdleBucket,
-    onSelect: (HomeIdleBucket) -> Unit,
-    buckets: Map<HomeIdleBucket, BucketSummary>,
+private fun FlowerQuotePreview(
+    selectedBucket: HomeIdleBucket,
+    onSelectBucket: (HomeIdleBucket) -> Unit,
+    lines: List<String>,
+    meta: String,
+    emptyText: String,
 ) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HomeIdleBucket.entries.forEach { bucket ->
-            val summary = buckets[bucket]
-            FilterChip(
-                selected = selected == bucket,
-                onClick = { onSelect(bucket) },
-                label = {
-                    Text("${bucketShortLabel(bucket)} ${summary?.count ?: 0} · ${summary?.source ?: "—"}")
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(HomeIdleBucket.entries, key = { it.name }) { bucket ->
+            FlowerChoicePill(
+                label = flowerBucketChipLabel(bucket),
+                selected = selectedBucket == bucket,
+                onClick = { onSelectBucket(bucket) },
+                horizontalPadding = 14.dp,
+            )
+        }
+    }
+    Text(
+        meta,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (lines.isEmpty()) {
+            Text(
+                emptyText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            lines.forEach { line ->
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(
+                        "·",
+                        modifier = Modifier.padding(end = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        renderFlowerQuotePreview(line),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 统一胶囊：选中态使用主题主色容器 + 反色文字，未选中使用中性控件底。
+ * 服务商、场景与模型列表都复用这一套，避免默认 FilterChip 的暗土黄色。
+ */
+@Composable
+private fun FlowerChoicePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = false,
+    autoShrink: Boolean = false,
+    horizontalPadding: Dp = 12.dp,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(percent = 50)
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 34.dp)
+            .semantics {
+                role = Role.RadioButton
+                this.selected = selected
+            },
+        shape = shape,
+        color = if (selected) colors.primaryContainer else colors.controlSurface,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        border = if (selected) BorderStroke(1.dp, colors.primary.copy(alpha = 0.28f)) else null,
+    ) {
+        Box(
+            modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .padding(horizontal = horizontalPadding, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                autoSize = if (autoShrink) {
+                    TextAutoSize.StepBased(minFontSize = 9.5.sp, maxFontSize = 12.sp, stepSize = 0.5.sp)
+                } else {
+                    null
                 },
             )
         }
     }
 }
 
+/** 4 个服务商固定一行均分，避免「自定义」单独掉到第二行。 */
 @Composable
-private fun BucketLines(lines: List<String>) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (lines.isEmpty()) {
-            Text(
-                "这个分桶暂时没有可用台词。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun FlowerProviderPicker(
+    selected: FlowerAiProvider,
+    onSelect: (FlowerAiProvider) -> Unit,
+) {
+    Text("服务商", style = MaterialTheme.typography.titleSmall)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        FlowerAiProvider.entries.forEach { option ->
+            FlowerChoicePill(
+                label = option.label,
+                selected = selected == option,
+                onClick = { onSelect(option) },
+                modifier = Modifier.weight(1f),
+                fillWidth = true,
+                autoShrink = true,
+                horizontalPadding = 1.dp,
             )
-        } else {
-            lines.forEach { line ->
-                Text("· $line", style = MaterialTheme.typography.bodyMedium)
-            }
         }
     }
 }
+
+internal fun shouldClearPendingApiKey(previousBaseUrl: String, nextBaseUrl: String): Boolean =
+    openAiBaseUrlOrigin(previousBaseUrl) != openAiBaseUrlOrigin(nextBaseUrl)
 
 @Composable
 private fun InfoRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = androidx.compose.ui.Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             label,
@@ -823,24 +923,9 @@ private fun InfoRow(label: String, value: String) {
         )
         Text(
             value,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(start = 12.dp),
-        )
-    }
-}
-
-@Composable
-private fun SourceBadge(text: String) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.primaryContainer,
-    ) {
-        Text(
-            text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            textAlign = TextAlign.End,
         )
     }
 }
@@ -859,6 +944,7 @@ private fun MessageSurface(
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 message,
@@ -874,7 +960,6 @@ private fun MessageSurface(
 @Composable
 private fun FlowerSection(
     title: String,
-    badge: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -886,26 +971,19 @@ private fun FlowerSection(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                badge?.let { SourceBadge(it) }
-            }
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             content()
         }
     }
 }
 
-private fun bucketShortLabel(bucket: HomeIdleBucket): String = when (bucket) {
-    HomeIdleBucket.URGENT_DDL -> "紧急 DDL"
+private fun flowerBucketChipLabel(bucket: HomeIdleBucket): String = when (bucket) {
+    HomeIdleBucket.URGENT_DDL -> "DDL 提醒"
     HomeIdleBucket.LATE_NIGHT -> "深夜"
-    HomeIdleBucket.FRIDAY_FINISHED -> "周五放学"
-    HomeIdleBucket.FINISHED_HEAVY_DAY -> "满课结束"
-    HomeIdleBucket.FINISHED_TODAY -> "今日结束"
-    HomeIdleBucket.FREE_WEEKDAY -> "工作日空闲"
+    HomeIdleBucket.FRIDAY_FINISHED -> "周五"
+    HomeIdleBucket.FINISHED_HEAVY_DAY -> "满课"
+    HomeIdleBucket.FINISHED_TODAY -> "下课"
+    HomeIdleBucket.FREE_WEEKDAY -> "无课"
     HomeIdleBucket.FREE_WEEKEND -> "周末"
 }
 

@@ -19,6 +19,7 @@ export const MAX_RAW_QUOTE_LENGTH = 40;
 const PLACEHOLDER_SAMPLE_VALUE = "99";
 const MAX_CONTEXT_LABEL_LENGTH = 200;
 const MAX_CORPUS_USED = MAX_CORPUS_ENTRIES;
+const MAX_MODEL_NAME_LENGTH = 120;
 export const MIN_QUOTES_PER_BUCKET = 1;
 export const MAX_QUOTES_PER_BUCKET = 30;
 export const MAX_VALIDATION_ERRORS = 30;
@@ -123,6 +124,27 @@ export function projectToV1(payload: FlowerQuotes): FlowerQuotesV1 {
   };
 }
 
+/**
+ * Public v2 representation: identical to the stored payload except that the
+ * reference corpus list is intentionally omitted. Clients only need the
+ * generated lines, labels and the model that produced them.
+ */
+export function projectToPublicV2(
+  payload: FlowerQuotes,
+): Omit<FlowerQuotes, "corpusUsed"> {
+  return {
+    version: SCHEMA_VERSION,
+    date: payload.date,
+    updatedAt: payload.updatedAt,
+    revision: payload.revision,
+    source: payload.source,
+    contextLabel: payload.contextLabel,
+    activeBuckets: payload.activeBuckets,
+    ...(payload.model ? { model: payload.model } : {}),
+    buckets: payload.buckets,
+  };
+}
+
 export interface BucketValidationOptions {
   minPerBucket?: number;
   maxPerBucket?: number;
@@ -140,6 +162,7 @@ export interface QuoteMetadata {
   contextLabel?: string;
   activeBuckets?: BucketName[];
   corpusUsed?: string[];
+  model?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -417,6 +440,7 @@ export function buildFlowerQuotes(
   }
   const contextLabel =
     metadata.contextLabel ?? buildCalendarContext(date).contextLabel;
+  const model = normalizeModelName(metadata.model);
   return {
     version: SCHEMA_VERSION,
     date,
@@ -426,8 +450,18 @@ export function buildFlowerQuotes(
     contextLabel,
     activeBuckets: metadata.activeBuckets ?? [...BUCKET_NAMES],
     corpusUsed: metadata.corpusUsed ?? [],
+    ...(model ? { model } : {}),
     buckets,
   };
+}
+
+function normalizeModelName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_MODEL_NAME_LENGTH) {
+    return undefined;
+  }
+  return trimmed;
 }
 
 function normalizeActiveBuckets(value: unknown, issues: ValidationIssue[]): BucketName[] {
@@ -541,6 +575,8 @@ export function validateFlowerQuotes(
 
   const date = root.date as string;
   const updatedAt = root.updatedAt as number;
+  const model =
+    root.version === SCHEMA_VERSION ? normalizeModelName(root.model) : undefined;
   return {
     version: SCHEMA_VERSION,
     date,
@@ -565,6 +601,7 @@ export function validateFlowerQuotes(
       root.version === SCHEMA_VERSION
         ? normalizeCorpusUsed(root.corpusUsed, [])
         : [],
+    ...(model ? { model } : {}),
     buckets: buckets as QuoteBuckets,
   };
 }
@@ -673,6 +710,8 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
 
   const date = root.date as string;
   const updatedAt = root.updatedAt as number;
+  const model =
+    root.version === SCHEMA_VERSION ? normalizeModelName(root.model) : undefined;
   return {
     version: SCHEMA_VERSION,
     date,
@@ -699,6 +738,7 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
       root.version === SCHEMA_VERSION
         ? normalizeCorpusUsed(root.corpusUsed, [])
         : [],
+    ...(model ? { model } : {}),
     buckets: sanitizedBuckets,
   };
 }

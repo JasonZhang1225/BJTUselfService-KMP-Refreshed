@@ -12,7 +12,7 @@ import {
   notFound,
   textResponse,
 } from "./http.ts";
-import { beijingDate, projectToV1 } from "./quotes.ts";
+import { beijingDate, projectToPublicV2, projectToV1 } from "./quotes.ts";
 import {
   etagFor,
   etagMatches,
@@ -87,7 +87,8 @@ async function handlePublicLatest(
     throw error;
   }
 
-  const representation = format === "v1" ? projectToV1(payload) : payload;
+  const representation =
+    format === "v1" ? projectToV1(payload) : projectToPublicV2(payload);
   const body = JSON.stringify(representation);
   // Independent strong ETags per contract representation so v1 and v2
   // conditional requests never cross-contaminate.
