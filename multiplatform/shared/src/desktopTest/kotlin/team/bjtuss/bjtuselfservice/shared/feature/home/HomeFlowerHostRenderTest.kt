@@ -7,8 +7,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,8 +20,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import java.awt.image.BufferedImage
 import java.io.File
+import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,6 +48,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeStatus
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
+import team.bjtuss.bjtuselfservice.shared.feature.common.LocalFocusRingVisible
 import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 import kotlin.time.Duration.Companion.hours
 
@@ -334,6 +342,160 @@ class HomeFlowerHostRenderTest {
                 "点击台词不得触发课程详情/灵动岛回调",
             )
             assertTrue("课程详情" in scene.contentDescriptions(), "前景花瓣章仍在原槽位")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun quoteRowHasNoGrayPressBoxAndNeverShowsFocusRing() = SwingUtilities.invokeAndWait {
+        val pool = listOf("先去喝口水，等会儿再去教室。", "把今天的笔记先整理一下。")
+        val deck = HomeIdleQuoteDeck(
+            random = Random(1),
+            pools = { mapOf(HomeIdleBucket.UPCOMING_LATER to pool) },
+        )
+        val sched = schedule(courses = listOf(course(slot = 4)))
+        val now = LocalDateTime(2026, 12, 9, 8, 20)
+        val session = HomeNowSession(
+            course = course(slot = 4),
+            timeRange = "18:00–19:50",
+            startMinutes = 18 * 60,
+            endMinutes = 19 * 60 + 50,
+            ongoing = false,
+            isLab = false,
+        )
+        var primaryArgb = 0
+        lateinit var focusManager: FocusManager
+        val scene = ImageComposeScene(
+            width = 420,
+            height = 420,
+            density = Density(1f),
+            coroutineContext = Dispatchers.Unconfined,
+        ) {
+            PlatformAppTheme(useDarkTheme = true, dynamicColorEnabled = false, paletteId = "bjtublue") {
+                primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+                focusManager = LocalFocusManager.current
+                CompositionLocalProvider(
+                    LocalHomeSchedule provides sched,
+                    LocalFocusRingVisible provides true,
+                ) {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.pageCanvas) {
+                        Box(Modifier.fillMaxSize()) {
+                            HomeNowSection(
+                                sessions = listOf(session),
+                                now = now,
+                                idleDeck = deck,
+                                quotesEnabled = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun ImageComposeScene.readPng(frame: Long): BufferedImage = render(frame).use { img ->
+            checkNotNull(img.encodeToData(EncodedImageFormat.PNG)).use { ImageIO.read(it.bytes.inputStream()) }
+        }
+
+        fun closeColor(a: Int, b: Int, tolerance: Int = 8): Boolean =
+            abs(((a ushr 16) and 0xFF) - ((b ushr 16) and 0xFF)) <= tolerance &&
+                abs(((a ushr 8) and 0xFF) - ((b ushr 8) and 0xFF)) <= tolerance &&
+                abs((a and 0xFF) - (b and 0xFF)) <= tolerance
+
+        try {
+            var frame = settle(scene)
+            val initialQuote = scene.texts().first { it in pool }
+            val row = scene.quoteRows().single()
+            val rowBounds = row.boundsInRoot
+            val idleImg = scene.readPng(frame)
+            output.mkdirs()
+            ImageIO.write(idleImg, "png", File(output, "home-quote-row-idle-dark.png"))
+
+            // 台词行内部左上角留白（vertical padding 8dp 内）与台词行上方卡片空白处（分割线之上）对比：
+            // 无论悬停还是按压，台词行自身都不能画出矩形底块。
+            val probeTopY = (rowBounds.top + 2f).toInt().coerceIn(0, idleImg.height - 1)
+            val probeLeftX = (rowBounds.left + 2f).toInt().coerceIn(0, idleImg.width - 1)
+            val probeAboveDividerY = (rowBounds.top - 6f).toInt().coerceIn(0, idleImg.height - 1)
+
+            // 1. 悬停：台词行不得画出灰色矩形底块（行内空白底色须与行外卡片底色一致）
+            scene.sendPointerEvent(PointerEventType.Move, rowBounds.center)
+            frame += 180_000_000L
+            repeat(6) {
+                scene.render(frame).close()
+                frame += 16_000_000L
+            }
+            val hoverImg = scene.readPng(frame)
+            ImageIO.write(hoverImg, "png", File(output, "home-quote-row-hover-dark.png"))
+            assertEquals(
+                hoverImg.getRGB(probeLeftX, probeAboveDividerY),
+                hoverImg.getRGB(probeLeftX, probeTopY),
+                "悬停台词行时不应出现灰色矩形底色",
+            )
+
+            // 2. 按下瞬间：台词行不得画出灰色按压矩形底块或蓝框，仅文字区域透明度变化
+            scene.sendPointerEvent(PointerEventType.Press, rowBounds.center)
+            repeat(6) {
+                scene.render(frame).close()
+                frame += 16_000_000L
+            }
+            val pressedImg = scene.readPng(frame)
+            ImageIO.write(pressedImg, "png", File(output, "home-quote-row-pressed-dark.png"))
+            assertEquals(
+                pressedImg.getRGB(probeLeftX, probeAboveDividerY),
+                pressedImg.getRGB(probeLeftX, probeTopY),
+                "按下台词行时不应出现灰色矩形底块",
+            )
+            // 确认按下时文字区域本身确实发生视觉反馈（透明度从 1f 降到 0.58f）
+            val textBounds = assertNotNull(scene.textNode(initialQuote)).boundsInRoot
+            var changedTextPixels = 0
+            for (y in textBounds.top.toInt().coerceAtLeast(0)..textBounds.bottom.toInt().coerceAtMost(pressedImg.height - 1)) {
+                for (x in textBounds.left.toInt().coerceAtLeast(0)..textBounds.right.toInt().coerceAtMost(pressedImg.width - 1)) {
+                    if (!closeColor(hoverImg.getRGB(x, y), pressedImg.getRGB(x, y), tolerance = 3)) {
+                        changedTextPixels++
+                    }
+                }
+            }
+            assertTrue(changedTextPixels > 20, "按下台词行时文字本身应有平滑降透明按压反馈，实际变化像素=$changedTextPixels")
+            var primaryHitsDuringPress = 0
+            for (y in rowBounds.top.toInt().coerceAtLeast(0)..rowBounds.bottom.toInt().coerceAtMost(pressedImg.height - 1)) {
+                for (x in rowBounds.left.toInt().coerceAtLeast(0)..rowBounds.right.toInt().coerceAtMost(pressedImg.width - 1)) {
+                    if (closeColor(pressedImg.getRGB(x, y), primaryArgb)) primaryHitsDuringPress++
+                }
+            }
+            assertEquals(0, primaryHitsDuringPress, "按下台词行时不得出现蓝色焦点框")
+
+            // 3. 松手完成点击 + 模拟 Tab 焦点遍历：台词行不得持有焦点且不得出现蓝框，且点击仍正常切句
+            scene.sendPointerEvent(PointerEventType.Release, rowBounds.center)
+            repeat(20) {
+                scene.render(frame).close()
+                frame += 16_000_000L
+            }
+            val nextQuote = scene.texts().single { it in pool }
+            assertNotEquals(initialQuote, nextQuote, "点击台词行应切换到下一句")
+            assertFalse(
+                scene.quoteRows().single().config.getOrNull(SemanticsProperties.Focused) == true,
+                "鼠标点击台词行后不得获取焦点",
+            )
+            repeat(5) {
+                focusManager.moveFocus(FocusDirection.Next)
+                repeat(3) {
+                    scene.render(frame).close()
+                    frame += 16_000_000L
+                }
+                val afterTab = scene.quoteRows().single()
+                assertFalse(
+                    afterTab.config.getOrNull(SemanticsProperties.Focused) == true,
+                    "Tab 焦点导航不应停留在台词行上",
+                )
+            }
+            val afterTabImg = scene.readPng(frame)
+            ImageIO.write(afterTabImg, "png", File(output, "home-quote-row-after-click-tab-dark.png"))
+            var primaryHitsAfterTab = 0
+            for (y in rowBounds.top.toInt().coerceAtLeast(0)..rowBounds.bottom.toInt().coerceAtMost(afterTabImg.height - 1)) {
+                for (x in rowBounds.left.toInt().coerceAtLeast(0)..rowBounds.right.toInt().coerceAtMost(afterTabImg.width - 1)) {
+                    if (closeColor(afterTabImg.getRGB(x, y), primaryArgb)) primaryHitsAfterTab++
+                }
+            }
+            assertEquals(0, primaryHitsAfterTab, "点击及 Tab 切换后台词行区域绝不能出现蓝色焦点框")
         } finally {
             scene.close()
         }

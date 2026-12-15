@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseOutBack
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -9,6 +10,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,7 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -54,6 +57,8 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -79,14 +84,13 @@ import team.bjtuss.bjtuselfservice.shared.domain.home.formatCountdownDuration
 import team.bjtuss.bjtuselfservice.shared.domain.home.countdownMinutes
 import team.bjtuss.bjtuselfservice.shared.domain.time.displaySchoolClockText
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseDetailContent
-import team.bjtuss.bjtuselfservice.shared.feature.common.expressivePress
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
-import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressivePressSize
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory
 import team.bjtuss.bjtuselfservice.shared.presentation.course.courseColorCategory
 import team.bjtuss.bjtuselfservice.shared.presentation.course.courseCategoryColors
@@ -337,7 +341,8 @@ private fun HomeSessionCard(
 }
 
 /**
- * 课程卡底部单行台词：无实心背景、13.sp 常规字重柔和次高亮色，自适应缩字下限 11.sp。
+ * 课程卡底部单行台词：无底块、无边框、无焦点框；13.sp 常规字重柔和次高亮色，自适应缩字下限 11.sp。
+ * 悬停呈现手型光标并微提亮文字；按下仅对文字本身做平滑降透明与极轻缩放；
  * 点击整行切到当前分桶下一句，只切句并触发双花瓣加速旋转，不冒泡到课程详情/灵动岛。
  */
 @Composable
@@ -347,15 +352,41 @@ private fun CourseCardQuoteRow(
     onTap: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val motion = rememberContentMotion()
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(10.dp)
+    val pressed by interaction.collectIsPressedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+
+    val textAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.58f else 1f,
+        animationSpec = when {
+            motion.reduced -> snap()
+            pressed -> tween(60)
+            else -> motion.scheme.fastEffectsSpec()
+        },
+        label = "quote press alpha",
+    )
+    val textScale by animateFloatAsState(
+        targetValue = if (!motion.reduced && pressed) 0.99f else 1f,
+        animationSpec = if (motion.reduced) snap() else motion.scheme.fastSpatialSpec(),
+        label = "quote press scale",
+    )
+    val baseColor = colors.onSurfaceVariant.copy(alpha = 0.88f)
+    val hoverColor = lerp(baseColor, colors.onSurface, 0.6f)
+    val textColor by animateColorAsState(
+        targetValue = if (hovered && !pressed) hoverColor else baseColor,
+        animationSpec = if (motion.reduced) snap() else motion.scheme.fastEffectsSpec(),
+        label = "quote hover color",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
             .heightIn(min = 44.dp)
-            .clip(shape)
             .semantics { contentDescription = "小花台词" }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .focusProperties { canFocus = false }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -363,25 +394,33 @@ private fun CourseCardQuoteRow(
                 onClickLabel = "换一句台词",
                 onClick = onTap,
             )
-            .expressivePress(interaction, shape, ExpressivePressSize.ROW, ink = colors.onSurfaceVariant)
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        HomeIdleAnimatedQuote(
-            template = quoteTemplate,
-            courseCount = scene.courseCount,
-            ddlCount = scene.ddlCount,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
+        Box(
+            modifier = Modifier.graphicsLayer {
+                alpha = textAlpha
+                scaleX = textScale
+                scaleY = textScale
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            },
+        ) {
+            HomeIdleAnimatedQuote(
+                template = quoteTemplate,
+                courseCount = scene.courseCount,
+                ddlCount = scene.ddlCount,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
+                color = textColor,
                 fontWeight = FontWeight.Normal,
-            ),
-            color = colors.onSurfaceVariant.copy(alpha = 0.88f),
-            fontWeight = FontWeight.Normal,
-            maxFontSize = 13.sp,
-            minFontSize = 11.sp,
-            lineHeight = 20.sp,
-        )
+                maxFontSize = 13.sp,
+                minFontSize = 11.sp,
+                lineHeight = 20.sp,
+            )
+        }
     }
 }
 
