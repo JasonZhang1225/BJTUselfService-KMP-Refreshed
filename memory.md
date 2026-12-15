@@ -2,21 +2,30 @@
 
 > ## 顶部摘要（2026-12-15）
 >
+> - 当前 `feat/2.0.4-dev`，**2.0.4-Expressive / Build 49**。三个 t3 工作树的提交均已合入开发分支，工作树与本地临时分支已删除。本轮在开发分支通过 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml?query=branch%3Afeat%2F2.0.4-dev) 手动打四端包，未合入 main，最新正式版仍为 `v2.0.3-KMP`。
+>
+> - 2.0.4-Expressive 的桌面与 Windows 编译、Android Debug 打包、72 项定向测试、Site 源码与分发包各 134 项通过。前次全量的 3 项 UI 失败已定向复验通过，其余 6 项未重跑。GPT-6 Luna 使用 App 提示词（仅替换模板来源）已在原站部署版本 12。
+>
 > - 12 月 15 日已将 `t3/refactor-flower-quotes-ui-api`、`t3/a3deb14f` 与 Worker 流式思考/超时放开/Gemini 原生协议/天级气象温差与预警/防自动填充改动全部整合至 `feat/2.0.4-dev`（清理对应 3 个工作树与临时分支）。线上 Worker `flower-quotes-worker.zjgworkpsn.workers.dev` 已部署至版本 `6f6bbdb1-4a11-45ae-a298-282a84f9c863`（cron `5 16 * * *`）：Gemini 默认模型切至 `gemini-4-neon`（中继 `https://gemini.540832606.xyz/v1beta` 原生 SSE `:streamGenerateContent?alt=sse` + `x-goog-api-key` + `thoughtSignature`），单次生成放开至 10 分钟思考预算与 `65536` tokens（首包等待与 `15s` `: ping` SSE 保活），后台 Key 暴露前 4 位 `keyPrefix` 且禁止浏览器/1Password 自动填充，今日语境卡片读取缓存天气与预警并在 Prompt 注入天级气温区间/温差与预警上下文（和风预警接口受项目 `2NTGH4J3KA` 权限限制返回 HTTP 403，已软降级）。线下验证 Worker `89/89`、`multiplatform/` 三端编译与小花/课程/宿主定向 `desktopTest` 通过；线上 `POST /admin/api/regenerate-stream` 实测 `98.3s` 发布 `2026-12-15` 全 10 桶 `176` 句台词。
 >
 > - 客户端小花 10 桶（`UPCOMING_SOON`/`UPCOMING_LATER`）、首页 6 档唯一宿主仲裁、课程卡 0.5.dp 分割线 + 单行自适应台词 + 花瓣同步冲量、宽屏双课程卡等高并排与配置页 10 场景胶囊均已合入 `feat/2.0.4-dev`（详见「进行中」），触发 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml) 手动四端打包（不建 Release）。验收项见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。
 >
-> - 开发分支 `feat/2.0.4-dev`，版本 **2.0.4-Alpha / Build 49**。最新正式版为 `v2.0.3-KMP`，2.0.4 尚未发布。本轮整合发生在开发分支，仍待合入 `main`。
 > - `feat/2.0.4-dev` 纳入 macOS 四个一级页右侧空白修复，四端包由开发分支的 `KMP package` 手动构建，仍待合入 `main`。
 > - 审计修复分支 `feat/remote-site-template-refresh` 已合入 `feat/2.0.4-dev`，基线 `22166d82`，版本 **2.0.4-Alpha / 模板 2.0.4**。九项审计修复与回归验证已获用户确认；私人 Site 已于 2026-12-10 原地升级（Site 版本 11，源码 `56f7fb21`，最终树等价 `668e086f`），仍待随开发分支合入 `main`。
 > - 12 月 10 日 `t3/macos-topbar-align-zoom`（macOS 宽屏顶栏贴合与双击缩放）与 `t3/unify-home-morphing-flower-quotes`（首页空闲态小花与趣味文案）已合入 `feat/2.0.4-dev`。合入后本地三端编译、Android Debug 打包通过，桌面测试仅余既有 7 项 Windows 环境/矮窗失败；[KMP package #48502742191](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/48502742191) 四端打包全部成功。三个合入分支的工作树、本地分支与远端分支引用已删除。
 > - 12 月 9 日开发线合入桌面与移动端回放（`af2253fd`，包含桌面回放分支）、课表周次胶囊自适应（`95fdb38c`）、矮屏登录与首页课程卡（`5b7a5099`）。
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
-> - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-KMP.md) 与应用内离线更新日志同步。
-> - 私人 Site 当前版本 11，正式插件仍为 `2.0.5-Alpha`。Plugin Creator 拒绝降级到 `2.0.4-Alpha`，新版 SKILL 尚未同步。
+> - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-Expressive.md) 与应用内离线更新日志同步。
+> - 私人 Site 版本 12，发布版本 2.0.4-Expressive，模板 2.0.4，D1 0007。原私人插件 2.0.6，Skill 与本地一致。
 
 ## 本轮验证
+
+- 12 月 15 日 GPT-6 Luna 原地升级后独立复核：Sites 原 project_id、URL 与插件绑定不变，健康接口经本站授权 HTTP 200，get_status 经插件调用成功，插件可见工具与源码 18 项逐名一致。直连 /mcp tools/list 401，未独立核对线上索引或升级前后数据逐条一致性。已在本地 SETUP.md、UPGRADE.md 补充两种授权方式并加测试，源码和新解包各 npm test 134/134、npm run build 成功。仅文档与测试变更未重新部署。
+
+- 12 月 15 日 Expressive：在 multiplatform 下执行 `./gradlew --offline --no-configuration-cache --continue :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest` 加 15 个 --tests 过滤项（版本、离线日志、配对提示、外观与偏好、回顶、提醒、小花与提交声明），72/72 通过。aapt 确认 arm64-v8a 2.0.4-Expressive / 49。日志和报告在 .artifacts/release-2.0.4/expressive-final.log、expressive-tests。Site 源码与解包副本均通过 npm test 133/133 和 npm run build，scripts/package-template.mjs 通过（本机使用 Git for Windows 的 GNU tar）。离线日志 --check 通过。未验证 Apple 原生构建和真机。
+
+- 12 月 15 日 `c6daf337` 加本地版本与文档改动，先更新发布说明和离线日志，再在 multiplatform 执行 `./gradlew --offline --no-configuration-cache --continue :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest`。编译与 APK 通过，aapt 确认 arm64-v8a 2.0.4-KMP / 49。全量 2090 通过、1 跳过、9 失败，按方法名与 .artifacts/204-full-report 对照，7 项相同。另两项均在首页提醒收起后仍找到第 4 条。最终文案重新生成后同命令加 9 类定向过滤，45/46 通过，HomeDueSoonCardUiTest 复跑通过，HomeDiscountRemindersUiTest.kt:190 仍失败。报告与日志在 .artifacts/release-2.0.4/（full-c6daf337、merged-build.log、targeted.log）。Site 模板 npm test 133/133、离线日志脚本 --check 通过。未验证 Apple 原生构建、真机与真实学校服务。
 
 - 12 月 15 日课程卡底部台词行无框按压与去焦点框修复（工作树分支 `t3/fix-course-card-quote-interaction`，已合入开发分支）：`multiplatform/` 运行 `.\gradlew.bat --offline --no-configuration-cache :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest --tests "*HomeFlowerHostRenderTest*" --tests "*HomeNowCardCompactWidthTest*" --tests "*PetalSpinPulseTest*" --tests "*HomeLiveActivityPaperRenderTest*" --tests "*CourseRingRenderTest*" --tests "*FocusRingPointerInteractionTest*" --tests "*HomeIdleQuotesRenderTest*"` 构建成功（80 tasks: 19 executed, 61 up-to-date），7 个测试类 35/35 全通过。离屏渲染核验 `multiplatform/.artifacts/flower-quotes-ui/home-quote-row-idle-dark.png`、`home-quote-row-hover-dark.png`、`home-quote-row-pressed-dark.png`、`home-quote-row-after-click-tab-dark.png` 与宽屏双卡 `home-class-horizontal-wide-dark.png` 确认无灰色矩形底块、无蓝色焦点框，按压仅文字平滑降透明度。iOS/macOS 原生编译与真机交互未在 Windows 本机验证。
 
@@ -46,6 +55,9 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- 2.0.4-Expressive 发版准备：按 v2.0.3-KMP 到开发分支的净变化重写发布说明，图书馆归入修复。采用用户版发布说明，系统数值版本 2.0.4、Build 49 不变。未打标签或发版。App 与模板提示词逐字核对，固定对应标签，未发版前用本地模板包。插件独立递增版本。
+- 回顶测试复用正式窗口分类和底栏净空，保持 48.dp 及点按回顶断言。640×360、1.6 倍字体离屏截图确认按钮完整，见 .artifacts/release-2.0.4/scroll-images。首页提醒退出实测 593–610ms，改为限时等待第 4 项语义节点移除。原有开关默认值未改动，增加首次主题选择回归覆盖。
 
 - **课程卡底部台词行极简无框按压与去焦点框（`t3/fix-course-card-quote-interaction`，已合入开发分支，2026-12-15）**：`HomeNowCard.kt` 的 `CourseCardQuoteRow` 移除 `expressivePress` 与 `clip(shape)`，显式使用 `indication = null` 并前置 `focusProperties { canFocus = false }` 禁止鼠标点击、窗口切换或 Tab 导航获得焦点与绘制蓝色焦点框；桌面悬停挂 `PointerIcon.Hand` 并将文字颜色从 `onSurfaceVariant(0.88f)` 平滑提亮（`lerp(..., onSurface, 0.6f)`），按下瞬间通过 `collectIsPressedAsState()` 仅让台词文字本身在 `graphicsLayer`（左对齐原点 `TransformOrigin(0f, 0.5f)`）平滑降低透明度 `1f → 0.58f` 与轻微缩放 `0.99f`（`LocalReduceMotion` 下无缩放），保留 `44.dp` 最小点击热区、切句、双花瓣加速旋转与 `TextHandleMove` 触感反馈。`HomeFlowerHostRenderTest` 新增 `quoteRowHasNoGrayPressBoxAndNeverShowsFocusRing` 覆盖悬停/按压无灰底、点击及 Tab 遍历无焦点与零蓝框、文字按压反馈与切句。
 

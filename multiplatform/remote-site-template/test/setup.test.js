@@ -54,38 +54,37 @@ for (const [status, code] of [[401, 'sign_in_required'], [403, 'unauthorized'], 
   });
 }
 
-test('安装/升级提示词强制 Step 0 分流，并保留原地升级红线', () => {
-  const setup = readFileSync(new URL('../SETUP.md', import.meta.url), 'utf8');
-  const prompt = readFileSync(new URL('../PROMPT.md', import.meta.url), 'utf8');
-  const upgrade = readFileSync(new URL('../UPGRADE.md', import.meta.url), 'utf8');
-  for (const text of ['Step 0', '分支 A', '分支 B', '原地升级', '全新安装', 'schema_migration',
-    '模板自带 `.openai/hosting.json` 不含 `project_id`', 'Site 绑定源分支当前远端 HEAD',
-    '普通用户从正式 Release 模板包部署', '开发者从仓库分支升级', '只有用户明确授权提交/推送后才能运行']) {
-    assert.ok(setup.includes(text), `SETUP.md 缺少 ${text}`);
+const guide = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+const prompt = guide('PROMPT.md');
+const setup = guide('SETUP.md');
+const upgrade = guide('UPGRADE.md');
+
+test('安装提示词固定发布来源，无法确定原站时不得新建', () => {
+  for (const text of [prompt, setup]) {
+    assert.ok(text.includes('/tree/v2.0.4-Expressive/multiplatform/remote-site-template'));
+    assert.doesNotMatch(text, /tree\/main|优先最近活跃/);
+    for (const term of ['多个候选', '停止', 'owner-private', 'project_id', '已配对设备无需重配']) {
+      assert.ok(text.includes(term), term);
+    }
   }
-  for (const text of ['Step 0', '原地升级', '全新安装', '禁止重置', 'schema_migration',
-    'project_id', 'plugin/plugin.json', 'App 绑定', 'templateVersion="2.0.4"',
-    'commit_sha', '未提交或未推送']) {
-    assert.ok(prompt.includes(text), `PROMPT.md 缺少 ${text}`);
-  }
-  for (const text of ['releaseVersion="2.0.4-Alpha"', 'templateVersion="2.0.4"',
-    'Sites 保存/发布版本时会校验', '本地开发插件清单', '严禁把它整文件覆盖']) {
-    assert.ok(upgrade.includes(text), `UPGRADE.md 缺少 ${text}`);
-  }
-  assert.equal(prompt.includes('releaseVersion` 与 `get_status` 的 `version.templateVersion` 为'), false);
+  for (const term of ['原地升级', '禁止重置', 'schema_migration', '0007', 'plugin_id', 'App 绑定',
+    'plugin/plugin.json', '不降级', '不要替我生成', '学校数据只读']) assert.ok(prompt.includes(term), term);
+  for (const term of ['原地升级', '全新安装', 'OWNER_PRIVATE_BOOTSTRAP', 'SITE_DEVICE_ACCESS',
+    'commit_sha', 'Site 绑定源分支当前远端 HEAD', '插件版本独立', '不另建插件']) assert.ok(setup.includes(term), term);
 });
 
-test('SETUP.md 增量更新覆盖清单包含 fixtures/ 等完整模板文件且采用宽松匹配规则', () => {
-  const setup = readFileSync(new URL('../SETUP.md', import.meta.url), 'utf8');
-  assert.equal(setup.includes('- 用户未指定旧 Site 则新建'), false);
-  assert.ok(setup.includes('名字相同或相近'));
-  assert.ok(setup.includes('模板结构相似'));
-  assert.ok(setup.includes('兼容已发布客户端旧提示词的冲突说明'));
-  const upgradeSection = setup.slice(setup.indexOf('### 已有 Site 的增量更新'));
-  for (const entry of [
+test('升级保留实例身份、迁移历史和原插件，禁止双跑迁移', () => {
+  for (const term of ['原站', 'schema_migration', '0006_manual_assignment_completion.sql',
+    '0007_user_sync_state.sql', '不要同时执行', '不可改写', '保留原插件', '严禁把它整文件覆盖',
     'src/', 'fixtures/', 'migrations/', 'drizzle/', 'plugin/', 'scripts/', 'test/',
-    'package.json', 'README.md', 'SETUP.md', 'UPGRADE.md', 'PROMPT.md', 'agent-query-contract.md', '.gitignore', '.env.example',
-  ]) {
-    assert.ok(upgradeSection.includes(entry), `SETUP.md 增量更新清单缺少 ${entry}`);
+    'package.json', 'README.md', 'SETUP.md', 'UPGRADE.md', 'PROMPT.md', 'agent-query-contract.md',
+    '.gitignore', '.env.example']) assert.ok(upgrade.includes(term), term);
+  for (const text of [setup, upgrade, prompt]) {
+    assert.doesNotMatch(text, /插件版本.{0,8}2\.0\.4-Expressive/);
   }
+});
+
+test('私人站点区分站点授权、插件调用和工具列表验证', () => {
+  for (const term of ['OAI-Sites-Authorization', '不跟随重定向', '已连接的原插件', 'get_status',
+    'tools/list', 'MCP_TOOLS', '401', '待连接']) assert.ok(setup.includes(term), term);
 });

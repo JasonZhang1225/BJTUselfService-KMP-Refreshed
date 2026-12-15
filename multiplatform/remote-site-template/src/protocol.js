@@ -10,7 +10,7 @@ export const MANUAL_ASSIGNMENT_SCHEMA_VERSION = 2;
 /** 轻量用户态资源（作业忽略/完成覆盖、回放续播）的 schema；与快照、手动作业各自独立。 */
 export const USER_STATE_SCHEMA_VERSION = 1;
 /** npm/plugin package release, kept aligned with the App's current development line. */
-export const RELEASE_VERSION = "2.0.4-Alpha";
+export const RELEASE_VERSION = "2.0.4-Expressive";
 /** Monotonic Site-template fingerprint; distinguishes this template from earlier 2.0.4 builds. */
 export const TEMPLATE_VERSION = "2.0.4";
 

@@ -92,7 +92,10 @@ class HomeDueSoonCardUiTest {
                 }
 
                 clickText(scene, "收起")
-                pump(scene, 30)
+                val start = System.nanoTime()
+                while (itemTitles.last() in texts(scene).map(TextNode::text) && System.nanoTime() - start < 2_000_000_000L) {
+                    pump(scene, 1)
+                }
                 val collapsedAgain = texts(scene)
                 assertTrue(itemTitles.last() !in collapsedAgain.map(TextNode::text))
                 assertTrue(collapsedAgain.any { it.text == "展开其余 1 项" })

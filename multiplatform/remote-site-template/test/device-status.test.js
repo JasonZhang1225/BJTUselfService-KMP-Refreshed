@@ -25,7 +25,7 @@ test('设备独立在线状态与快照，不把手机静默当作离线，也�
 });
 
 test('发布版本与模板指纹分别对齐；网页提供每台设备独立撤销', () => {
-  assert.equal(RELEASE_VERSION, '2.0.4-Alpha');
+  assert.equal(RELEASE_VERSION, '2.0.4-Expressive');
   assert.equal(TEMPLATE_VERSION, '2.0.4');
   for (const name of ['../package.json','../plugin/plugin.json']) {
     assert.equal(JSON.parse(readFileSync(new URL(name, import.meta.url))).version, RELEASE_VERSION);

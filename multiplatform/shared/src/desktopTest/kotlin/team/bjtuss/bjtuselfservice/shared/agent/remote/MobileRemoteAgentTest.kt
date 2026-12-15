@@ -74,15 +74,20 @@ class MobileRemoteAgentTest {
 
     @Test fun setupPromptUsesCurrentTemplateRelease() {
         assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 $REMOTE_TEMPLATE_RELEASE"))
-        assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 2.0.4-Alpha"))
+        assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 2.0.4-Expressive"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("templateVersion=\"2.0.4\""))
         assertTrue(REMOTE_SETUP_PROMPT.contains("18 个工具"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("/api/v1/health"))
         assertFalse(Regex("(?<!api/v1)/health").containsMatchIn(REMOTE_SETUP_PROMPT))
         assertFalse(REMOTE_SETUP_PROMPT.contains("2.0.5-Alpha"))
         assertFalse(REMOTE_SETUP_PROMPT.contains("2.0.4.1"))
-        assertTrue(REMOTE_SETUP_PROMPT.contains("0006_manual_assignment_completion.sql"))
-        assertTrue(REMOTE_SETUP_PROMPT.contains("0007_user_sync_state.sql"))
+        assertTrue(REMOTE_SETUP_PROMPT.contains("schema_migration"))
+        assertTrue(REMOTE_SETUP_PROMPT.contains("0007"))
+        assertTrue(REMOTE_TEMPLATE_URL.endsWith("/tree/v$REMOTE_TEMPLATE_RELEASE/multiplatform/remote-site-template"))
+        val template = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { it.resolve("remote-site-template/PROMPT.md") }
+            .first { it.isFile }
+        assertEquals(template.readLines().joinToString("\n"), REMOTE_SETUP_PROMPT)
         assertFalse(REMOTE_SETUP_PROMPT.contains("0.5.0"))
     }
 

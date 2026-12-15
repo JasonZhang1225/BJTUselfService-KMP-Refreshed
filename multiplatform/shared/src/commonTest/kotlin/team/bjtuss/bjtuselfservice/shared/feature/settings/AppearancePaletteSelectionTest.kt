@@ -11,6 +11,17 @@ import kotlin.test.assertTrue
 
 /** 外观卡片：色卡与「壁纸取色」是同一组单选项，不能出现互相矛盾的开关。 */
 class AppearancePaletteSelectionTest {
+    @Test fun freshInstallUsesSupportedAppearanceDefaults() {
+        val defaults = AppPreferences()
+        assertTrue(defaults.liquidGlassEnabled)
+        assertTrue(defaults.windowMaterialEnabled)
+        assertTrue(defaults.dynamicColor)
+        assertNull(defaults.paletteId)
+        assertNull(selectedPaletteId(defaults.paletteId, defaults.dynamicColor, wallpaperColorAvailable = true))
+        assertEquals(MonetPalettes.BRAND_ID,
+            selectedPaletteId(defaults.paletteId, defaults.dynamicColor, wallpaperColorAvailable = false))
+    }
+
     @Test fun noPaletteWithWallpaperColorMarksTheWallpaperOption() {
         assertNull(selectedPaletteId(paletteId = null, dynamicColorEnabled = true, wallpaperColorAvailable = true))
     }

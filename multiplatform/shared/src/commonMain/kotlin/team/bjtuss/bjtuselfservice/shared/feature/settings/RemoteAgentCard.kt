@@ -47,7 +47,6 @@ import team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteIntervals
 import team.bjtuss.bjtuselfservice.shared.agent.remote.RemotePhase
 import team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteScope
 import team.bjtuss.bjtuselfservice.shared.agent.remote.REMOTE_SETUP_PROMPT
-import team.bjtuss.bjtuselfservice.shared.agent.remote.REMOTE_TEMPLATE_RELEASE
 
 /** 只有提供了远程控制器的宿主才显示“远程查询”设置。 */
 val LocalRemoteAgentController = staticCompositionLocalOf<RemoteAgentController?> { null }
@@ -195,15 +194,15 @@ private fun SetupSteps(paired: Boolean, copied: Boolean, mobile: Boolean = false
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("设置方法", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            SetupStep(1, if (mobile) "已经在电脑上搭好 Site：登录 Site 为这台设备生成配对信息（Site 建议与当前 App 一致，使用模板 $REMOTE_TEMPLATE_RELEASE）。" +
-                "还没有 Site：复制搭建提示词发给 ChatGPT（Work 模式），由它搭建只有你能访问的私人 Site 和插件。"
-            else "复制搭建提示词，发给 ChatGPT（Work 模式）。它会用 Sites 为你搭建只有你能访问的私人 Site 和插件。") {
+            SetupStep(1, if (paired) "升级时，把提示词和原 Site 链接发给 ChatGPT（Work 模式），说明要在原站升级。"
+            else if (mobile) "已有 Site 可直接配对。需要新装或升级时，把提示词发给 ChatGPT（Work 模式），注明“新装”或附上原站链接。"
+            else "把提示词发给 ChatGPT（Work 模式）。首次搭建请注明“新装”，升级请附原 Site 链接。已有 Site 可直接配对。") {
                 FilledTonalButton(onClick = onCopy) { Text(if (copied) "已复制" else "复制提示词") }
             }
-            SetupStep(2, "打开助手提供的 Site 链接并登录，点击“生成配对信息”，把完整配对长码粘贴到下方，无需填写地址。过期可在 Site 重新生成，无需回到对话取码。")
-            SetupStep(3, "选择允许上云的数据，确认同意后点击“配对并开启”。")
+            SetupStep(2, "仅新设备需要配对。打开 Site 并登录，点击“生成配对信息”，把完整配对长码粘贴到下方，无需填写地址。过期可在 Site 重新生成，无需回到对话取码。")
+            SetupStep(3, "首次配对时，选择允许上云的数据，确认同意后点击“配对并开启”。")
             if (paired) {
-                Text("本机已配对。更新 Site 模板或换新 Site 时，可再次复制提示词。",
+                Text("本机已配对，原站升级后无需重新配对。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

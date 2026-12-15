@@ -1,4 +1,4 @@
-# 交大自由行远程模板（Site 端，发布版本 2.0.4-Alpha，模板指纹 2.0.4，协议 v1，快照 schema 2，数据集 schema 3）
+# 交大自由行远程模板（Site 端，发布版本 2.0.4-Expressive，模板指纹 2.0.4，协议 v1，快照 schema 2，数据集 schema 3）
 
 本目录是 Agent Remote 计划 PR 3 的服务端最小实现：每位用户部署一份**只属于自己**的私人 Site，
 Windows 上的交大自由行主动连接它，上报快照、领取即时任务。Site 不登录学校、不保存学校凭据。
@@ -26,7 +26,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 一个 Site 可同时绑定电脑（desktop）和手机/平板（mobile）。电脑定时上传快照并轮询执行即时任务；手机只在 App 里每次刷新后上传快照，不领取任务。
 查询时按**具体数据来源**（课程平台 / 物理在线 / CITEL、courses / physicsLab / physicsDemo 等）分别取同步时间最新的设备并合并，而不是让某台设备用整包范围覆盖另一台；App 里已关闭的作业来源不参与合并。`remote.dataFrom` 仍标出该范围中最新来源所在设备，`snapshot.sourceOrigins` 给出逐来源设备。MCP 即时任务要求有近期轮询的电脑，否则返回 `device_not_polling`；没有绑定电脑时返回 `no_device`。手动上传快照不产生轮询记录。
 手动作业增删改、学校作业忽略切换与回放位置通过轻量用户态同步，不上传学校快照；App 在改动后约 2–3 秒防抖上传，进入作业/回放页或回到前台时带有 30–45 秒冷却地拉取。回放位置只在暂停、离开播放器或播放中每 60 秒同步一次。
-从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0007`），按序补跑尚未执行的迁移文件（`migrations/` 与 `drizzle/` 对应）；0007 新增轻量用户态表（作业忽略/完成、回放续播），已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
+从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0007`），由 Sites 按序应用缺失的 Drizzle 迁移，不要再手动执行 `migrations/`；0007 新增轻量用户态表（作业忽略/完成、回放续播），已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
 
 ## 身份分层
 
@@ -43,7 +43,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 | 方法与路径 | 调用方 | 说明 |
 | --- | --- | --- |
-| `GET /api/v1/health` | 任意 | 协议、模板指纹 `templateVersion`（本版本为 `2.0.4`）和发布版本 `releaseVersion`（本版本为 `2.0.4-Alpha`） |
+| `GET /api/v1/health` | 任意 | 协议、模板指纹 `templateVersion`（本版本为 `2.0.4`）和发布版本 `releaseVersion`（本版本为 `2.0.4-Expressive`） |
 | `POST /api/v1/owner/pairings` | 拥有者 | 生成 8 位一次性配对码，10 分钟有效 |
 | `POST /api/v1/owner/connection` | 拥有者 | 用户登录后自行生成完整配对信息，含本站服务访问授权；搭建助手不调用 |
 | `POST /api/v1/device/pair` | 电脑/手机 | 用配对码换设备令牌并验证 Site 专用的学校账号 SHA-256 摘要；`deviceKind` 为 `desktop`（默认）或 `mobile`。0.4.0 起可同时绑定多台设备（上限 5），只撤销同名同类型的旧绑定；10 分钟内失败 10 次锁定 |
@@ -171,9 +171,9 @@ node scripts/package-template.mjs <绝对输出路径.tar.gz>
 
 ## 私人部署
 
-完整、可复用搭建步骤见模板内 [SETUP.md](SETUP.md)，升级文件清单见 [UPGRADE.md](UPGRADE.md)，可复制的短提示词见 [PROMPT.md](PROMPT.md)，查询约定见 [agent-query-contract.md](agent-query-contract.md)。搭建助手先做 Step 0 环境判定（原地升级 / 全新安装），再完成私人部署、拥有者初始化配置、设备连接机密和 canonical 插件 Skill；最后统一交付 Site 与插件入口。用户随后登录 Site 自行生成配对信息，不在搭建对话中取码。
+完整、可复用搭建步骤见模板内 [SETUP.md](SETUP.md)，升级文件清单见 [UPGRADE.md](UPGRADE.md)，可复制的短提示词见 [PROMPT.md](PROMPT.md)，查询约定见 [agent-query-contract.md](agent-query-contract.md)。搭建助手先核实原站（原地升级 / 全新安装），再完成私人部署、拥有者初始化配置、设备连接机密和 canonical 插件 Skill；最后统一交付 Site 与插件入口。用户随后登录 Site 自行生成配对信息，不在搭建对话中取码。
 
-> App 内“复制提示词”仍随 App 版本发布；本模板已把提示词收敛到 `PROMPT.md` 并压缩 `SETUP.md`。`2.0.4-Alpha` 是当前发布版本，不能单独用于判断模板是否升级；应检查 `/api/v1/health.templateVersion` 是否为 `2.0.4`。本版本提供 18 个 MCP 工具，不要因旧提示词中的工具数而重建 Site。
+> App 内“复制提示词”仍随 App 版本发布；本模板已把提示词收敛到 `PROMPT.md` 并压缩 `SETUP.md`。`2.0.4-Expressive` 是当前发布版本，不能单独用于判断模板是否升级；应检查 `GET /api/v1/health` 返回的 `templateVersion` 是否为 `2.0.4`，并核对迁移 0007。本版本提供 18 个 MCP 工具，不要因旧提示词中的工具数而重建 Site。
 
 自 1.8.6-Beta2 起（含 1.8.6-KMP、2.0.0-KMP 和 2.0.1-KMP），“生成配对信息”会通过拥有者专属 API 返回绑定本站、十分钟有效的配对信息。新版 App 从中取得一次性码和本站服务访问授权，存入系统安全存储。普通八位码保留为旧接口兼容；全新设备请使用完整配对信息，不需要助手访问本机安全存储。
 

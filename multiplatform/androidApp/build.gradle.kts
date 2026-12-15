@@ -16,7 +16,7 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = 49
-        versionName = "2.0.4-Alpha"
+        versionName = "2.0.4-Expressive"
     }
 
     buildFeatures {

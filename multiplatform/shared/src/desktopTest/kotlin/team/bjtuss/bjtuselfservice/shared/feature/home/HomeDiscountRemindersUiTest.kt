@@ -186,7 +186,11 @@ class HomeDiscountRemindersUiTest {
             assertTrue(fixture.texts().any { it.text == "收起" })
             fixture.capture("expanded-375-light")
             fixture.clickText("收起")
-            fixture.pump(20)
+            // AnimatedVisibility 在退出动画结束后才移除语义节点。
+            val start = System.nanoTime()
+            while (fixture.texts().any { it.text == "截止示例4" } && System.nanoTime() - start < 2_000_000_000L) {
+                fixture.pump(1)
+            }
             assertTrue(fixture.texts().none { it.text == "截止示例4" })
             assertEquals(0, fixture.opened, "展开/收起不得误触查看作业")
         } finally { fixture.close() }
