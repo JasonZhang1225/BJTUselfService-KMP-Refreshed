@@ -419,6 +419,40 @@ class SettingsScreenModelTest {
     }
 
     @Test
+    fun failedSilentAutoCheckCanRetryOnceLaterAndStopsAfterSuccess(): Unit = runBlocking {
+        var calls = 0
+        val nextTag = newerReleaseTag(1)
+        val model = model(checkLatestRelease = {
+            calls++
+            if (calls == 1) {
+                AppUpdateChecker.Result.Unavailable
+            } else {
+                AppUpdateChecker.Result.Success(
+                    AppUpdateChecker.Release(tagName = nextTag, htmlUrl = "https://example.com/release"),
+                )
+            }
+        })
+
+        // 首次静默检查失败（如设备彻底断网）不弹窗，也不永久锁死本轮自动检查。
+        model.checkForUpdate(silentOnMiss = true)
+        assertEquals(1, calls)
+        assertIs<UpdateCheckState.Idle>(model.state.value.updateCheck)
+
+        // 网络恢复后再次触发静默检查可成功弹出更新。
+        model.checkForUpdate(silentOnMiss = true)
+        assertEquals(2, calls)
+        val done = assertIs<UpdateCheckState.Done>(model.state.value.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
+
+        // 一旦本轮静默检查已成功拿到结果，后续重复触发不再重复请求。
+        model.dismissUpdateCheck()
+        model.checkForUpdate(silentOnMiss = true)
+        assertEquals(2, calls)
+        assertIs<UpdateCheckState.Idle>(model.state.value.updateCheck)
+    }
+
+    @Test
     fun bottomNavigationSelectionIsLimitedAndDoesNotDisableUnpinnedPhysics() {
         val model = model(initialPreferences = AppPreferences(aggregateAssignments = false))
         model.setBottomNavigationItem("MAILBOX", true)

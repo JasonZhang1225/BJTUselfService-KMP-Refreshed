@@ -86,6 +86,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.settings.GuideSite
 import team.bjtuss.bjtuselfservice.shared.feature.settings.configuredGuideSites
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import team.bjtuss.bjtuselfservice.shared.feature.settings.UpdateCheckState
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.files.FileGatewayFailure
 import team.bjtuss.bjtuselfservice.shared.files.StreamingDestinationResult
@@ -1144,6 +1146,22 @@ class AppRuntimeTest {
         account.graph.stopAndJoin()
     } }
 
+    private fun isPublicUpdateUrl(url: String): Boolean =
+        url.startsWith("https://api.github.com/repos/${AppUpdateChecker.REPO}/releases") ||
+            url.startsWith("https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases")
+
+    private fun newerUpdateTag(): String {
+        val major = AppUpdateChecker.CURRENT_VERSION.substringBefore('.').toInt()
+        return "v${major + 1}.0.0-KMP"
+    }
+
+    private fun githubReleaseResponse(tag: String): SchoolHttpResponse = SchoolHttpResponse(
+        statusCode = 200,
+        finalUrl = "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases",
+        body = """[{"tag_name":"$tag","html_url":"https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag","draft":false,"prerelease":false,"assets":[]}]"""
+            .encodeToByteArray(),
+    )
+
     @Test
     fun offlineEntrySkipsStartupNetworkAndReconnectingOnlineStartsCatchUpRefresh() = withFixture { runBlocking {
         val account = bind("fixture-a", entryLoggingIn = true)
@@ -1151,15 +1169,112 @@ class AppRuntimeTest {
         withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
 
         // 模拟自动登录失败后的离线入场：先写 EntryMode，再放开 entryLoggingIn。
+        // 离线入场不应访问任何学校接口（允许独立于学校会话的公开更新检查）。
         session.entryMode = EntryMode.OFFLINE
         session.entryLoggingIn = false
         delay(500)
-        assertEquals(0, networkCalls)
+        assertTrue(requestedUrls.none { !isPublicUpdateUrl(it) }, "Expected no school requests in offline mode, got: $requestedUrls")
 
-        // 恢复在线（手动/前台恢复里 probe 成功后）应触发一轮补齐刷新。
+        // 恢复在线（手动/前台恢复里 probe 成功后）应触发一轮学校补齐刷新。
         session.entryMode = EntryMode.ONLINE
-        withTimeout(5000) { while (networkCalls == 0) delay(10) }
-        assertTrue(networkCalls > 0)
+        withTimeout(5000) { while (requestedUrls.none { !isPublicUpdateUrl(it) }) delay(10) }
+        assertTrue(requestedUrls.any { !isPublicUpdateUrl(it) })
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun offlineEntryAutomaticallyChecksPublicUpdateWithoutTouchingSchoolEndpoints() = withFixture { runBlocking {
+        val nextTag = newerUpdateTag()
+        requestHandler = { request ->
+            if (isPublicUpdateUrl(request.url)) githubReleaseResponse(nextTag)
+            else error("School endpoint must not be called in offline mode: ${request.url}")
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        session.entryMode = EntryMode.OFFLINE
+        session.entryLoggingIn = false
+
+        val state = withTimeout(5000) {
+            session.settingsModel.state.first { it.updateCheck is UpdateCheckState.Done }
+        }
+        val done = assertIs<UpdateCheckState.Done>(state.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
+        assertTrue(requestedUrls.any(::isPublicUpdateUrl))
+        assertTrue(requestedUrls.none { !isPublicUpdateUrl(it) })
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun loginRequiredOfflineEntryAutomaticallyChecksPublicUpdate() = withFixture { runBlocking {
+        val nextTag = newerUpdateTag()
+        requestHandler = { request ->
+            if (isPublicUpdateUrl(request.url)) githubReleaseResponse(nextTag)
+            else error("School endpoint must not be called in LOGIN_REQUIRED mode: ${request.url}")
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 模拟密码/验证码失败后用户点击「先看离线数据」留在首页。
+        session.entryMode = EntryMode.LOGIN_REQUIRED
+        session.entryLoggingIn = false
+
+        val state = withTimeout(5000) {
+            session.settingsModel.state.first { it.updateCheck is UpdateCheckState.Done }
+        }
+        val done = assertIs<UpdateCheckState.Done>(state.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
+        assertTrue(requestedUrls.none { !isPublicUpdateUrl(it) })
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun failedOfflineUpdateCheckRetriesAutomaticallyWhenReconnectingOnline() = withFixture { runBlocking {
+        val nextTag = newerUpdateTag()
+        var allowPublicUpdate = false
+        requestHandler = { request ->
+            if (isPublicUpdateUrl(request.url)) {
+                if (allowPublicUpdate) githubReleaseResponse(nextTag)
+                else SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+            } else {
+                SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+            }
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 启动时设备彻底断网：离线入场后的首次静默检查失败，静默回到 Idle。
+        session.entryMode = EntryMode.OFFLINE
+        session.entryLoggingIn = false
+        withTimeout(5000) {
+            while (requestedUrls.none(::isPublicUpdateUrl) ||
+                session.settingsModel.state.value.updateCheck != UpdateCheckState.Idle
+            ) {
+                delay(10)
+            }
+        }
+        assertIs<UpdateCheckState.Idle>(session.settingsModel.state.value.updateCheck)
+
+        // 网络恢复并切回在线后，自动补查一次并弹出新版本。
+        allowPublicUpdate = true
+        session.entryMode = EntryMode.ONLINE
+        val state = withTimeout(5000) {
+            session.settingsModel.state.first { it.updateCheck is UpdateCheckState.Done }
+        }
+        val done = assertIs<UpdateCheckState.Done>(state.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
 
         runtime.endAccount(account)
         account.graph.stopAndJoin()
@@ -1586,10 +1701,12 @@ class AppRuntimeTest {
         private val workRoot = Files.createTempDirectory("account-runtime-fixture-")
         var transportCloses = 0
         var networkCalls = 0
+        val requestedUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
         var requestHandler: (suspend (SchoolHttpRequest) -> SchoolHttpResponse)? = null
         private val transport = object : SchoolHttpTransport {
             override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
                 networkCalls++
+                requestedUrls += request.url
                 requestHandler?.let { return it(request) }
                 error("Runtime lifecycle fixtures must not access the network")
             }

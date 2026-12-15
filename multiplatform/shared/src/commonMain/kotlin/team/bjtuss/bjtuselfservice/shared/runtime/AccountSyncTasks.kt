@@ -116,15 +116,22 @@ internal class AccountSyncTasks(
         }
         observe {
             session.appForegroundGeneration.collect { generation ->
-                if (homeCacheReady.value && entryAutoRetryAllowed && session.claimAppForegroundRefresh(generation)) {
-                    refresher.refreshGlobal(false)
+                if (homeCacheReady.value && !entryLoggingIn && session.claimAppForegroundRefresh(generation)) {
+                    // 若启动时因彻底断网导致静默查更新失败，回到前台时允许补查一次（成功后本轮不再重复）。
+                    launch { settingsModel.checkForUpdate(silentOnMiss = true) }
+                    if (entryAutoRetryAllowed) {
+                        refresher.refreshGlobal(false)
+                    }
                 }
             }
         }
         observe {
             session.appIdleClickGeneration.collect { generation ->
-                if (homeCacheReady.value && entryAutoRetryAllowed && session.claimAppIdleClickRefresh(generation)) {
-                    refresher.refreshGlobal(true)
+                if (homeCacheReady.value && !entryLoggingIn && session.claimAppIdleClickRefresh(generation)) {
+                    launch { settingsModel.checkForUpdate(silentOnMiss = true) }
+                    if (entryAutoRetryAllowed) {
+                        refresher.refreshGlobal(true)
+                    }
                 }
             }
         }
@@ -245,6 +252,8 @@ internal class AccountSyncTasks(
                 if (reconnected && homeCacheReady.value && !session.entryLoggingIn) {
                     // 离线期间跳过了可选的校园网来源初始化；先补齐本地缓存，再跑一轮全局刷新。
                     restoreHomeCache()
+                    // 若离线入场时因设备断网未能完成自动更新检查，恢复在线后补查一次。
+                    launch { settingsModel.checkForUpdate(silentOnMiss = true) }
                     refresher.refreshGlobal(false)
                 }
             }
@@ -355,8 +364,10 @@ internal class AccountSyncTasks(
         }
 
 
+        // 更新检查访问公开仓库（GitHub/Gitee），独立于学校会话：
+        // 即使因学校系统故障进入离线模式或待登录态，也应静默检查更新，确保老用户无需退出登录即可收到修复版。
         observeAfterHomeCache(login) {
-            if (!entryOnline) return@observeAfterHomeCache
+            if (entryLoggingIn) return@observeAfterHomeCache
             settingsModel.checkForUpdate(silentOnMiss = true)
         }
     }

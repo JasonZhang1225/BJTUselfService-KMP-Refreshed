@@ -4,6 +4,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -82,6 +83,7 @@ class SettingsScreenModel(
         autoSyncGrades = true, autoSyncHomework = true, autoSyncSchedule = true, autoSyncExams = true,
     )))
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
+    @Volatile
     private var automaticUpdateChecked = initialAutomaticUpdateChecked
     private var postponedUntilMillis = initialPreferences.updatePostponedUntilMillis
     private val storageScope = if (storageMaintenance == null) null else
@@ -361,19 +363,22 @@ class SettingsScreenModel(
         } catch (_: Exception) {
             AppUpdateChecker.Result.Unavailable
         }
-        mutableState.value = mutableState.value.copy(
-            updateCheck = when (result) {
-                is AppUpdateChecker.Result.Success -> {
-                    val hasUpdate = AppUpdateChecker.isNewer(result.release)
-                    if ((!silentOnMiss || nowMillis() >= postponedUntilMillis) && (hasUpdate || !silentOnMiss)) {
-                        UpdateCheckState.Done(release = result.release, hasUpdate = hasUpdate)
-                    } else {
-                        UpdateCheckState.Idle
-                    }
+        val nextUpdateCheck = when (result) {
+            is AppUpdateChecker.Result.Success -> {
+                val hasUpdate = AppUpdateChecker.isNewer(result.release)
+                if ((!silentOnMiss || nowMillis() >= postponedUntilMillis) && (hasUpdate || !silentOnMiss)) {
+                    UpdateCheckState.Done(release = result.release, hasUpdate = hasUpdate)
+                } else {
+                    UpdateCheckState.Idle
                 }
-                else -> if (silentOnMiss) UpdateCheckState.Idle else UpdateCheckState.Failed
-            },
-        )
+            }
+            else -> {
+                // 静默自动检查因无网/超时失败时不永久锁死，允许恢复在线或回到前台后补查一次。
+                if (silentOnMiss) automaticUpdateChecked = false
+                if (silentOnMiss) UpdateCheckState.Idle else UpdateCheckState.Failed
+            }
+        }
+        mutableState.value = mutableState.value.copy(updateCheck = nextUpdateCheck)
     }
 
     fun postponeUpdate() {
