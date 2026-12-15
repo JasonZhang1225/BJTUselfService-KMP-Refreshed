@@ -2,6 +2,8 @@
 
 > ## 顶部摘要（2026-12-16）
 >
+> - `feat/2.0.4-dev` 已合入离线/待登录模式自动检查公开更新修复（`c10ff1ba`，保留 2.0.4-Expressive / Build 49，未收尾发版）。`docs/releases/v2.0.4-Expressive.md` 原样保留草稿占位 `xxxxxx` 同步至远端，待下一项调研完成后再收尾并同步离线更新日志。
+>
 > - `feat/2.0.4-dev` 新增四站独立账号登录引导，保留 2.0.4-Expressive / Build 49。仅在 MIS 在线登录后提示，原设置入口保留。
 >
 > - Android 应用内更新已接入 `feat/2.0.4-dev`，保留 2.0.4-Expressive / Build 49。后台保活、通知点击和系统安装仍待 Android 设备验证。
@@ -59,6 +61,8 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- 离线/待登录自动检查更新：解除 `AccountSyncTasks` 自动更新检查对 `entryOnline` 的拦截（改为仅等待 `!entryLoggingIn`），使学校故障进入 `EntryMode.OFFLINE` 或点「先看离线数据」进入 `EntryMode.LOGIN_REQUIRED` 时仍自动访问公开仓库（GitHub/Gitee）弹出更新（Android 端可直接走应用内下载与安装，且不与仅限 `ONLINE` 的四站账号引导冲突）；`SettingsScreenModel` 在静默检查遇断网/超时失败时不永久锁死 `automaticUpdateChecked`，允许后续恢复在线或回到前台/空闲点击时补查一次，成功后本轮不再重复。验证：合入 `349cbcb1`、`0f0c9628` 后，Windows / JDK 21 下 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 及 10 个测试类 147/147 通过（含离线/待登录自动更新、断网恢复补查、四站引导、CITEL、物理实验与更新源测试）；未验证 Apple 原生构建与真机。
 
 - 四站引导验证：Windows / JDK 21 下定向 `:shared:desktopTest` 165 项通过（含引导、四站模型、会话、设置、更新日志），`:androidApp:assembleDebug`、`:windowsApp:compileKotlinWindows`、`:desktopApp:compileKotlin` 通过。桌面 Compose 渲染覆盖窄屏 1.5 倍字号、横屏、手机和桌面宽窗，未在 Apple 平台构建或运行。
 - 四站独立账号登录引导：物理在线 → 物理实验 → 演示实验 → CITEL，只提示未配置且未关闭提醒的站点。跳过及跳过全部仅影响本轮，勾选「不再显示」再点「跳过」按 MIS 账号和站点记录。物理在线复用原验证码流程，物理实验和 CITEL 在引导内先验证再保存，首次启用复用查询结果。离线及待重新登录状态不显示引导。真实校园网登录、验证码交接、手机软键盘与 iOS 原生弹层仍待设备验收。
