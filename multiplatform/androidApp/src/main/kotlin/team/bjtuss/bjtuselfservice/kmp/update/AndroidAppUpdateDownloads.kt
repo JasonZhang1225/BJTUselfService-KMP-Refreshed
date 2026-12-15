@@ -16,8 +16,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.kmp.BuildConfig
+import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadUi
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadPrompt
-import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadUi
 import team.bjtuss.bjtuselfservice.shared.update.AndroidApkDownloader
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
@@ -49,7 +49,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     ): AndroidUpdateDownloadPrompt? = active.collectAsState().value ?: release?.let {
         val downloaded = ready?.takeIf { downloaded -> downloaded.tag == it.tagName }
         if (downloaded != null) completedPrompt(downloaded, it) else {
-            AndroidUpdateDownloadPrompt(it, AndroidUpdateDownloadUi.Available { start(it, onDownloadStarted) })
+            AndroidUpdateDownloadPrompt(it, AppUpdateDownloadUi.Available { start(it, onDownloadStarted) })
         }
     }
 
@@ -74,7 +74,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         if (waiting != null || transfer?.isCompleted == false) return
         waiting = release
         active.value = AndroidUpdateDownloadPrompt(
-            release, AndroidUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
+            release, AppUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
         )
         try {
             application.startForegroundService(Intent(application, AndroidUpdateDownloadService::class.java))
@@ -99,7 +99,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         try {
             val result = downloader.download(release) { source, fraction, switchedSource ->
                 active.value = AndroidUpdateDownloadPrompt(
-                    release, AndroidUpdateDownloadUi.Downloading(source, fraction, switchedSource, ::cancel),
+                    release, AppUpdateDownloadUi.Downloading(source, fraction, switchedSource, ::cancel),
                 )
                 notifyProgress(source, fraction)
             }
@@ -165,7 +165,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
 
     private fun failed(release: AppUpdateChecker.Release, message: String) {
         active.value = AndroidUpdateDownloadPrompt(
-            release, AndroidUpdateDownloadUi.Failed(message, { start(release) }, { active.value = null }),
+            release, AppUpdateDownloadUi.Failed(message, { start(release) }, { active.value = null }),
         )
     }
 
@@ -175,7 +175,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         detail: String = "安装包已下载",
     ): AndroidUpdateDownloadPrompt = AndroidUpdateDownloadPrompt(
         release,
-        AndroidUpdateDownloadUi.Complete(downloaded.source, { openInstaller(downloaded.tag) }, detail) {
+        AppUpdateDownloadUi.Complete(downloaded.source, { openInstaller(downloaded.tag) }, detail) {
             consumeAutomaticInstall()
             active.value = null
         },
@@ -184,7 +184,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     private fun readyFor(tag: String): ReadyApk? = ready?.takeIf { it.tag == tag }?.let {
         if (it.file.isFile) it else {
             ready = null
-            if (active.value?.ui is AndroidUpdateDownloadUi.Complete) active.value = null
+            if (active.value?.ui is AppUpdateDownloadUi.Complete) active.value = null
             consumeAutomaticInstall()
             null
         }

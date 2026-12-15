@@ -13,7 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadUi
+import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadUi
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateResultDialog
 import team.bjtuss.bjtuselfservice.shared.feature.settings.UpdateCheckState
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
@@ -45,9 +45,9 @@ class AppUpdatePreviewActivity : ComponentActivity() {
                         check = UpdateCheckState.Done(release, hasUpdate = true),
                         onDismiss = ::finish,
                         androidDownload = if (downloading) {
-                            AndroidUpdateDownloadUi.Downloading(UpdateSource.GITHUB, 0.48f) { downloading = false }
+                            AppUpdateDownloadUi.Downloading(UpdateSource.GITHUB, 0.48f) { downloading = false }
                         } else {
-                            AndroidUpdateDownloadUi.Available { downloading = true }
+                            AppUpdateDownloadUi.Available { downloading = true }
                         },
                     )
                 }

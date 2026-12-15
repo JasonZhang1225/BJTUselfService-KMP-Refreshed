@@ -52,6 +52,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
 import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
+import team.bjtuss.bjtuselfservice.windows.update.WindowsAppUpdateDownloads
+import team.bjtuss.bjtuselfservice.windows.update.WindowsUpdateHost
 
 
 /** 进程级持有，防止锁对象被回收；进程退出时系统释放。 */
@@ -124,6 +126,19 @@ fun main(args: Array<String>) {
             val trayTooltip = if (remoteConfig.runnable) "交大自由行 KMP（远程查询运行中）" else "交大自由行 KMP"
             val trayIconImage = remember { appTrayImage() }
             val tray = remember { mutableStateOf<WindowsTray?>(null) }
+            // 安装更新前先关托盘并优雅退出；退出后由 finally 释放 AppRefreshHost 文件锁并关闭存储。
+            val appUpdates = remember {
+                WindowsAppUpdateDownloads(
+                    onBeforeExit = {
+                        tray.value?.close()
+                        tray.value = null
+                        exitApplication()
+                    },
+                )
+            }
+            DisposableEffect(appUpdates) {
+                onDispose { appUpdates.close() }
+            }
             DisposableEffect(showTray, trayIconImage) {
                 if (showTray && trayIconImage != null) {
                     tray.value = runCatching {
@@ -219,19 +234,21 @@ fun main(args: Array<String>) {
                     LocalRemoteAgentController provides remoteController,
                     LocalAppStartupHost provides startupHost,
                 ) {
-                App(
-                    appRuntime = appRuntime,
-                    accountSecurityStore = accountSecurityStore,
-                    cacheStoreHandle = cacheStoreHandle,
-                    fileGateway = fileGateway,
-                    playbackRecovery = playbackRecovery,
-                    directoryGateway = fileGateway,
-                    appCommandBus = appCommandBus,
-                    captchaRecognizer = captchaRecognizer,
-                    onAuthenticatedSessionChanged = {
-                            authenticatedSession.value = it
-                        },
-                )
+                WindowsUpdateHost(appUpdates) {
+                    App(
+                        appRuntime = appRuntime,
+                        accountSecurityStore = accountSecurityStore,
+                        cacheStoreHandle = cacheStoreHandle,
+                        fileGateway = fileGateway,
+                        playbackRecovery = playbackRecovery,
+                        directoryGateway = fileGateway,
+                        appCommandBus = appCommandBus,
+                        captchaRecognizer = captchaRecognizer,
+                        onAuthenticatedSessionChanged = {
+                                authenticatedSession.value = it
+                            },
+                    )
+                }
                 }
             }
         }

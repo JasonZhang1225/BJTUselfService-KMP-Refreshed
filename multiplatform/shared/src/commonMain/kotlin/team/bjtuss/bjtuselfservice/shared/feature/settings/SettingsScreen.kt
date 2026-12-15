@@ -694,34 +694,41 @@ fun SettingsWorkspace(
 private fun formatPublishedAt(iso: String): String =
     if (iso.length >= 10 && iso[4] == '-' && iso[7] == '-') iso.substring(0, 10) else iso
 
-sealed interface AndroidUpdateDownloadUi {
-    data class Available(val onStart: () -> Unit) : AndroidUpdateDownloadUi
+sealed interface AppUpdateDownloadUi {
+    data class Available(val onStart: () -> Unit) : AppUpdateDownloadUi
 
     data class Downloading(
         val source: UpdateSource,
         val fraction: Float?,
         val switchedSource: Boolean = false,
         val onCancel: () -> Unit,
-    ) : AndroidUpdateDownloadUi
+    ) : AppUpdateDownloadUi
 
-    data class Failed(val detail: String, val onRetry: () -> Unit, val onClose: () -> Unit) : AndroidUpdateDownloadUi
+    data class Failed(val detail: String, val onRetry: () -> Unit, val onClose: () -> Unit) : AppUpdateDownloadUi
 
     data class Complete(
         val source: UpdateSource,
         val onInstall: (() -> Unit)? = null,
         val detail: String = "安装包已下载",
         val onClose: () -> Unit,
-    ) : AndroidUpdateDownloadUi
+    ) : AppUpdateDownloadUi
 }
 
-data class AndroidUpdateDownloadPrompt(val release: AppUpdateChecker.Release, val ui: AndroidUpdateDownloadUi)
+data class AppUpdateDownloadPrompt(val release: AppUpdateChecker.Release, val ui: AppUpdateDownloadUi)
 
-fun interface AndroidUpdateDownloadHost {
+fun interface AppUpdateDownloadHost {
     @Composable
-    fun promptFor(release: AppUpdateChecker.Release?): AndroidUpdateDownloadPrompt?
+    fun promptFor(release: AppUpdateChecker.Release?): AppUpdateDownloadPrompt?
 }
 
-val LocalAndroidUpdateDownloadHost = staticCompositionLocalOf<AndroidUpdateDownloadHost?> { null }
+val LocalAppUpdateDownloadHost = staticCompositionLocalOf<AppUpdateDownloadHost?> { null }
+
+// 旧名称保留为类型别名；Kotlin 类型别名不能展开嵌套类型，使用 AndroidUpdateDownloadUi.Available
+// 等嵌套构造函数的旧调用点需改用 AppUpdateDownloadUi.*，仅作类型标注的调用点无需改动。
+typealias AndroidUpdateDownloadUi = AppUpdateDownloadUi
+typealias AndroidUpdateDownloadPrompt = AppUpdateDownloadPrompt
+typealias AndroidUpdateDownloadHost = AppUpdateDownloadHost
+val LocalAndroidUpdateDownloadHost = LocalAppUpdateDownloadHost
 
 /**
  * 更新检测结果弹窗。应用壳（AuthenticatedAppShell）在 SettingsWorkspace 外层渲染它，
@@ -733,22 +740,22 @@ fun AppUpdateResultDialog(
     check: UpdateCheckState,
     onDismiss: () -> Unit,
     onPostpone: () -> Unit = onDismiss,
-    androidDownload: AndroidUpdateDownloadUi? = null,
+    androidDownload: AppUpdateDownloadUi? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val releaseNotesScrollState = rememberScrollState()
     val releaseToOffer = (check as? UpdateCheckState.Done)?.takeIf { it.hasUpdate }?.release
-    val prompt = LocalAndroidUpdateDownloadHost.current?.promptFor(releaseToOffer)
+    val prompt = LocalAppUpdateDownloadHost.current?.promptFor(releaseToOffer)
     val download = androidDownload ?: prompt?.ui
     when (val shown = prompt?.let { UpdateCheckState.Done(it.release, hasUpdate = true) } ?: check) {
         is UpdateCheckState.Done -> {
             if (shown.hasUpdate) {
                 val platform = currentPlatform()
                 val installerUrl = AppUpdateChecker.installerDownloadUrl(shown.release, platform)
-                val failed = download as? AndroidUpdateDownloadUi.Failed
-                val complete = download as? AndroidUpdateDownloadUi.Complete
-                val startDownload = failed?.onRetry ?: (download as? AndroidUpdateDownloadUi.Available)?.onStart
-                val downloading = download as? AndroidUpdateDownloadUi.Downloading
+                val failed = download as? AppUpdateDownloadUi.Failed
+                val complete = download as? AppUpdateDownloadUi.Complete
+                val startDownload = failed?.onRetry ?: (download as? AppUpdateDownloadUi.Available)?.onStart
+                val downloading = download as? AppUpdateDownloadUi.Downloading
                 AppleSheetOrAlert(
                     onDismissRequest = downloading?.onCancel ?: {
                         failed?.onClose?.invoke()
@@ -784,7 +791,7 @@ fun AppUpdateResultDialog(
                     scrollableBody = true,
                 ) {
                     if (downloading != null) {
-                        AndroidUpdateDownloadProgress(shown.release.tagName, downloading)
+                        AppUpdateDownloadProgress(shown.release.tagName, downloading)
                     } else if (complete != null) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
@@ -859,7 +866,7 @@ fun AppUpdateResultDialog(
 }
 
 @Composable
-private fun AndroidUpdateDownloadProgress(tagName: String, download: AndroidUpdateDownloadUi.Downloading) {
+private fun AppUpdateDownloadProgress(tagName: String, download: AppUpdateDownloadUi.Downloading) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
