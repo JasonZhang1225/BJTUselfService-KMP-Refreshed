@@ -2,6 +2,8 @@
 
 > ## 顶部摘要（2026-12-15）
 >
+> - Android 应用内更新已接入 `feat/2.0.4-dev`，保留 2.0.4-Expressive / Build 49。后台保活、通知点击和系统安装仍待 Android 设备验证。
+>
 > - 当前 `feat/2.0.4-dev`，**2.0.4-Expressive / Build 49**。三个 t3 工作树的提交均已合入开发分支，工作树与本地临时分支已删除。本轮在开发分支通过 [KMP package](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/workflows/kmp-package.yml?query=branch%3Afeat%2F2.0.4-dev) 手动打四端包，未合入 main，最新正式版仍为 `v2.0.3-KMP`。
 >
 > - 2.0.4-Expressive 的桌面与 Windows 编译、Android Debug 打包、72 项定向测试、Site 源码与分发包各 134 项通过。前次全量的 3 项 UI 失败已定向复验通过，其余 6 项未重跑。GPT-6 Luna 使用 App 提示词（仅替换模板来源）已在原站部署版本 12。
@@ -55,6 +57,9 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- Android 应用内更新：在原有操作之外提供「开始更新」。优先从发现更新的来源下载，失败、超时或中断后仅切换到另一站的同版本 APK，手选检查源也允许切换。弹窗显示进度，允许取消或重试。前台服务支持退到后台后继续下载，前台完成时打开系统安装界面，后台完成后可点通知或回到 App 继续安装。
+- 更新验证：JDK 21 下 `:androidApp:assembleDebug`（arm64-v8a、x86_64）、`:windowsApp:compileKotlinWindows`、`:desktopApp:compileKotlin` 和 50 项定向 `:shared:desktopTest` 通过，两个调试包均通过 APK v2 签名验证。使用本地临时测试脚本注入首选源超时，双向换源下载真实 `v2.0.3-KMP` APK，SHA-256 一致。尚未在 Android 设备验证后台保活、通知和系统安装。
 
 - 2.0.4-Expressive 发版准备：按 v2.0.3-KMP 到开发分支的净变化重写发布说明，图书馆归入修复。采用用户版发布说明，系统数值版本 2.0.4、Build 49 不变。未打标签或发版。App 与模板提示词逐字核对，固定对应标签，未发版前用本地模板包。插件独立递增版本。
 - 回顶测试复用正式窗口分类和底栏净空，保持 48.dp 及点按回顶断言。640×360、1.6 倍字体离屏截图确认按钮完整，见 .artifacts/release-2.0.4/scroll-images。首页提醒退出实测 593–610ms，改为限时等待第 4 项语义节点移除。原有开关默认值未改动，增加首次主题选择回归覆盖。

@@ -65,7 +65,12 @@ object AppUpdateChecker {
     }
 
     @Serializable
-    data class ReleaseAsset(val name: String, @SerialName("browser_download_url") val downloadUrl: String)
+    data class ReleaseAsset(
+        val name: String,
+        @SerialName("browser_download_url") val downloadUrl: String,
+        val size: Long? = null,
+        val digest: String? = null,
+    )
 
     @Serializable
     private data class GiteeRelease(
@@ -108,24 +113,10 @@ object AppUpdateChecker {
                     latest?.let { Result.Success(it) } ?: Result.Unavailable
                 } else {
                     val latest = json.decodeFromString<List<GiteeRelease>>(response.bodyText())
-                        .filter { mirror ->
-                            mirror.body?.contains(MIRROR_READY) == true &&
-                                mirror.tagName.matches(Regex("v[0-9]+\\.[0-9]+\\.[0-9]+[A-Za-z0-9._-]*")) &&
-                                listOf(".apk", ".ipa", ".dmg", ".msi").all { ext ->
-                                    mirror.assets.any { asset ->
-                                        asset.name.matches(Regex("[A-Za-z0-9._-]+")) && asset.name.endsWith(ext) &&
-                                            asset.downloadUrl == "https://gitee.com/$GITEE_REPO/releases/download/${mirror.tagName}/${asset.name}"
-                                    }
-                                }
-                        }
+                        .filter { it.isComplete() }
                         // Gitee can reorder releases when an old mirror is retried: compare versions.
                         .maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
-                    latest?.let {
-                        Result.Success(Release(it.tagName, it.name, it.body?.replace(MIRROR_READY, "")?.replace(MIRROR_TEST, "")?.trim(),
-                            "https://gitee.com/$GITEE_REPO/releases/tag/${it.tagName}", it.createdAt,
-                            it.prerelease, source = UpdateSource.GITEE,
-                            disposableTest = it.prerelease && it.body?.contains(MIRROR_TEST) == true, assets = it.assets))
-                    } ?: Result.Unavailable
+                    latest?.let { Result.Success(it.toRelease()) } ?: Result.Unavailable
                 }
             } ?: Result.Unavailable
         } catch (cancelled: CancellationException) {
@@ -135,8 +126,36 @@ object AppUpdateChecker {
         }
     }
 
+    private fun GiteeRelease.isComplete(): Boolean =
+        body?.contains(MIRROR_READY) == true &&
+            tagName.matches(Regex("v[0-9]+\\.[0-9]+\\.[0-9]+[A-Za-z0-9._-]*")) &&
+            listOf(".apk", ".ipa", ".dmg", ".msi").all { extension ->
+                assets.any { asset ->
+                    asset.name.matches(Regex("[A-Za-z0-9._-]+")) && asset.name.endsWith(extension) &&
+                        asset.downloadUrl == "https://gitee.com/$GITEE_REPO/releases/download/$tagName/${asset.name}"
+                }
+            }
+
+    private fun GiteeRelease.toRelease(): Release = Release(
+        tagName, name, body?.replace(MIRROR_READY, "")?.replace(MIRROR_TEST, "")?.trim(),
+        "https://gitee.com/$GITEE_REPO/releases/tag/$tagName", createdAt, prerelease,
+        source = UpdateSource.GITEE,
+        disposableTest = prerelease && body?.contains(MIRROR_TEST) == true,
+        assets = assets,
+    )
+
+    internal fun decodeTaggedRelease(source: UpdateSource, tag: String, body: String): Release? = when (source) {
+        UpdateSource.GITHUB -> json.decodeFromString<Release>(body).takeIf { it.tagName == tag && !it.draft }
+        UpdateSource.GITEE -> json.decodeFromString<GiteeRelease>(body)
+            .takeIf { it.tagName == tag && it.isComplete() }?.toRelease()
+        UpdateSource.AUTO -> null
+    }
+
     /** Stable installer URLs only; never persist an expiring CDN URL or open an arbitrary asset host. */
-    fun installerDownloadUrl(release: Release, platform: PlatformInfo): String? {
+    fun installerDownloadUrl(release: Release, platform: PlatformInfo): String? =
+        installerDownloadAsset(release, platform)?.downloadUrl
+
+    internal fun installerDownloadAsset(release: Release, platform: PlatformInfo, assetName: String? = null): ReleaseAsset? {
         val extension = when {
             platform.isWindows -> ".msi"
             platform.family == PlatformFamily.Android -> ".apk"
@@ -150,9 +169,10 @@ object AppUpdateChecker {
             UpdateSource.AUTO -> return null
         }
         return release.assets.firstOrNull { asset ->
-            asset.name.endsWith(extension) && asset.name.matches(Regex("[A-Za-z0-9._-]+")) &&
+            (assetName == null || asset.name == assetName) && asset.name.endsWith(extension) &&
+                asset.name.matches(Regex("[A-Za-z0-9._-]+")) &&
                 asset.downloadUrl == "$base/releases/download/${release.tagName}/${asset.name}"
-        }?.downloadUrl
+        }
     }
 
     /** 是否有更新：远端 tag 规范比较后严格高于 [CURRENT_VERSION]。 */

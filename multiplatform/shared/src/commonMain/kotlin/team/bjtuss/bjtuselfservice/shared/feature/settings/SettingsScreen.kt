@@ -54,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
@@ -692,35 +694,115 @@ fun SettingsWorkspace(
 private fun formatPublishedAt(iso: String): String =
     if (iso.length >= 10 && iso[4] == '-' && iso[7] == '-') iso.substring(0, 10) else iso
 
+sealed interface AndroidUpdateDownloadUi {
+    data class Available(val onStart: () -> Unit) : AndroidUpdateDownloadUi
+
+    data class Downloading(
+        val source: UpdateSource,
+        val fraction: Float?,
+        val switchedSource: Boolean = false,
+        val onCancel: () -> Unit,
+    ) : AndroidUpdateDownloadUi
+
+    data class Failed(val detail: String, val onRetry: () -> Unit, val onClose: () -> Unit) : AndroidUpdateDownloadUi
+
+    data class Complete(
+        val source: UpdateSource,
+        val onInstall: (() -> Unit)? = null,
+        val detail: String = "安装包已下载",
+        val onClose: () -> Unit,
+    ) : AndroidUpdateDownloadUi
+}
+
+data class AndroidUpdateDownloadPrompt(val release: AppUpdateChecker.Release, val ui: AndroidUpdateDownloadUi)
+
+fun interface AndroidUpdateDownloadHost {
+    @Composable
+    fun promptFor(release: AppUpdateChecker.Release?): AndroidUpdateDownloadPrompt?
+}
+
+val LocalAndroidUpdateDownloadHost = staticCompositionLocalOf<AndroidUpdateDownloadHost?> { null }
+
 /**
  * 更新检测结果弹窗。应用壳（AuthenticatedAppShell）在 SettingsWorkspace 外层渲染它，
  * 因此自动/手动检查出的新版本提示不依赖用户停留在设置页。
  * 新版本 → 下载当前平台安装包直链；历史发行版没有附件时回到发布页；已最新/失败 → 轻量提示；Idle/Checking 不渲染。
  */
 @Composable
-fun AppUpdateResultDialog(check: UpdateCheckState, onDismiss: () -> Unit, onPostpone: () -> Unit = onDismiss) {
+fun AppUpdateResultDialog(
+    check: UpdateCheckState,
+    onDismiss: () -> Unit,
+    onPostpone: () -> Unit = onDismiss,
+    androidDownload: AndroidUpdateDownloadUi? = null,
+) {
     val uriHandler = LocalUriHandler.current
     val releaseNotesScrollState = rememberScrollState()
-    when (check) {
+    val releaseToOffer = (check as? UpdateCheckState.Done)?.takeIf { it.hasUpdate }?.release
+    val prompt = LocalAndroidUpdateDownloadHost.current?.promptFor(releaseToOffer)
+    val download = androidDownload ?: prompt?.ui
+    when (val shown = prompt?.let { UpdateCheckState.Done(it.release, hasUpdate = true) } ?: check) {
         is UpdateCheckState.Done -> {
-            if (check.hasUpdate) {
-                val installerUrl = AppUpdateChecker.installerDownloadUrl(check.release, currentPlatform())
+            if (shown.hasUpdate) {
+                val platform = currentPlatform()
+                val installerUrl = AppUpdateChecker.installerDownloadUrl(shown.release, platform)
+                val failed = download as? AndroidUpdateDownloadUi.Failed
+                val complete = download as? AndroidUpdateDownloadUi.Complete
+                val startDownload = failed?.onRetry ?: (download as? AndroidUpdateDownloadUi.Available)?.onStart
+                val downloading = download as? AndroidUpdateDownloadUi.Downloading
                 AppleSheetOrAlert(
-                    onDismissRequest = onPostpone,
-                    title = "发现新版本",
-                    confirmLabel = if (installerUrl != null) "下载安装包" else "前往发布页",
-                    onConfirm = {
-                        onDismiss()
-                        uriHandler.openUri(installerUrl ?: check.release.htmlUrl)
+                    onDismissRequest = downloading?.onCancel ?: {
+                        failed?.onClose?.invoke()
+                        if (complete == null) onPostpone() else {
+                            complete.onClose()
+                            onDismiss()
+                        }
                     },
-                    dismissLabel = "暂不更新",
+                    title = when {
+                        downloading != null -> "正在下载更新"
+                        complete != null -> "下载完成"
+                        else -> "发现新版本"
+                    },
+                    confirmLabel = when {
+                        downloading != null -> null
+                        complete != null -> complete.onInstall?.let { "安装更新" }
+                        installerUrl != null -> "下载安装包"
+                        else -> "前往发布页"
+                    },
+                    onConfirm = complete?.onInstall ?: {
+                        failed?.onClose?.invoke()
+                        onDismiss()
+                        uriHandler.openUri(installerUrl ?: shown.release.htmlUrl)
+                    },
+                    dismissLabel = when {
+                        downloading != null -> "取消下载"
+                        complete != null -> "关闭"
+                        else -> "暂不更新"
+                    },
+                    showDismissButton = downloading == null && complete == null,
+                    dismissible = downloading == null,
                     needsFullHeight = true,
                     scrollableBody = true,
                 ) {
+                    if (downloading != null) {
+                        AndroidUpdateDownloadProgress(shown.release.tagName, downloading)
+                    } else if (complete != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(shown.release.tagName, style = MaterialTheme.typography.titleMedium)
+                            Text("下载来源：${complete.source.label}", style = MaterialTheme.typography.bodyMedium)
+                            Text(complete.detail, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } else {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (currentPlatform().family == PlatformFamily.IOS) Modifier.weight(1f) else Modifier.heightIn(max = 560.dp))
+                                .then(when {
+                                    platform.family == PlatformFamily.IOS -> Modifier.weight(1f)
+                                    startDownload != null -> Modifier.weight(1f, fill = false).heightIn(max = 560.dp)
+                                    else -> Modifier.heightIn(max = 560.dp)
+                                })
                                 .verticalScroll(releaseNotesScrollState)
                                 .desktopTouchScroll(releaseNotesScrollState)
                                 .padding(horizontal = 20.dp, vertical = 16.dp)
@@ -728,23 +810,37 @@ fun AppUpdateResultDialog(check: UpdateCheckState, onDismiss: () -> Unit, onPost
                                 .padding(bottom = LocalBottomBarClearance.current),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(check.release.tagName, style = MaterialTheme.typography.titleMedium)
-                            Text("下载来源：${check.release.source.label}", style = MaterialTheme.typography.bodyMedium)
-                            check.release.publishedAt?.let { publishedAt ->
+                            Text(shown.release.tagName, style = MaterialTheme.typography.titleMedium)
+                            Text("下载来源：${shown.release.source.label}", style = MaterialTheme.typography.bodyMedium)
+                            shown.release.publishedAt?.let { publishedAt ->
                                 Text(
                                     "发布时间：${formatPublishedAt(publishedAt)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
-                            check.release.body?.takeIf { it.isNotBlank() }?.let { body ->
+                            shown.release.body?.takeIf { it.isNotBlank() }?.let { body ->
                                 ReleaseNotesBody(body)
                             }
                         }
+                        if (failed != null) {
+                            Text(
+                                failed.detail,
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (startDownload != null) {
+                            Button(
+                                onClick = startDownload,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            ) { Text(if (failed == null) "开始更新" else "重试") }
+                        }
+                    }
                 }
             } else {
                 AppleAlert(
                     title = "已是最新版本",
-                    message = "当前 v${AppUpdateChecker.CURRENT_VERSION} 无需更新。${check.release.source.label} 当前可用版本为 ${check.release.tagName}。",
+                    message = "当前 v${AppUpdateChecker.CURRENT_VERSION} 无需更新。${shown.release.source.label} 当前可用版本为 ${shown.release.tagName}。",
                     actions = listOf(AppleAlertAction("好", onClick = onDismiss)),
                     onDismissRequest = onDismiss,
                 )
@@ -759,6 +855,31 @@ fun AppUpdateResultDialog(check: UpdateCheckState, onDismiss: () -> Unit, onPost
             )
         }
         UpdateCheckState.Idle, UpdateCheckState.Checking -> Unit
+    }
+}
+
+@Composable
+private fun AndroidUpdateDownloadProgress(tagName: String, download: AndroidUpdateDownloadUi.Downloading) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(tagName, style = MaterialTheme.typography.titleMedium)
+        Text("下载来源：${download.source.label}", style = MaterialTheme.typography.bodyMedium)
+        if (download.switchedSource) {
+            Text("原下载源不可用，已切换下载源。", style = MaterialTheme.typography.bodyMedium)
+        }
+        val fraction = download.fraction
+        if (fraction == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "${(fraction * 100).roundToInt()}%",
+                modifier = Modifier.align(Alignment.End),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 
