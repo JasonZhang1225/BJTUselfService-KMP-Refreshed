@@ -7,6 +7,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
@@ -19,7 +20,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import team.bjtuss.bjtuselfservice.desktop.update.MacosAppUpdateDownloads
+import team.bjtuss.bjtuselfservice.desktop.update.desktopMacosAppUpdater
 import team.bjtuss.bjtuselfservice.shared.agent.remote.*
+import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAndroidUpdateDownloadHost
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController
 import java.awt.Dimension
 import java.awt.Desktop
@@ -123,6 +127,30 @@ fun main(args: Array<String>) {
 
     try {
         application {
+            val updateScope = rememberCoroutineScope()
+            val updateDownloads = remember(updateScope) {
+                val supportDirectory = File(
+                    System.getProperty("user.home"),
+                    "Library/Application Support/BJTUselfServiceKMP",
+                )
+                MacosAppUpdateDownloads(
+                    updater = desktopMacosAppUpdater(),
+                    updateDirectory = File(supportDirectory, "updates"),
+                    scope = updateScope,
+                    onExitRequested = {
+                        // 换包脚本要等本进程退出后才替换 .app：先停远程代理与后台 IPC 并释放运行锁，
+                        // 再走正常退出流程让 Main 的 finally 收尾。
+                        remoteController.close()
+                        remoteScope.cancel()
+                        appRunningLock?.let { lock -> runCatching { lock.close() } }
+                        appRunningLock = null
+                        exitApplication()
+                    },
+                )
+            }
+            LaunchedEffect(updateDownloads) {
+                updateDownloads.settleUpdateDownloads()
+            }
             val state = rememberWindowState(width = 1080.dp, height = 720.dp)
             val appCommandBus = remember { AppCommandBus() }
             val lifecycle = remember { DesktopWindowLifecycle() }
@@ -276,6 +304,7 @@ fun main(args: Array<String>) {
                         LocalDesktopWindowChromeState provides desktopChrome,
                         LocalAppStartupHost provides startupHost,
                         LocalRemoteAgentController provides remoteController,
+                        LocalAndroidUpdateDownloadHost provides updateDownloads,
                     ) {
                     App(
                         appRuntime = appRuntime,
