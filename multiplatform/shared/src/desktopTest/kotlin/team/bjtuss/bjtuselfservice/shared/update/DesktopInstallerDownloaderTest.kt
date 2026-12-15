@@ -434,4 +434,49 @@ class DesktopInstallerDownloaderTest {
             }
         }
     }
+
+    @Test
+    fun tagOnlyRetryLooksUpPrimarySourceFirst() = runBlocking {
+        withTempDirectory { root ->
+            val payload = "retry-from-failure-marker".encodeToByteArray()
+            val digest = "sha256:${sha256(payload)}"
+            val requests = mutableListOf<String>()
+            val engine = MockEngine { request ->
+                val url = request.url.toString()
+                requests += url
+                when (url) {
+                    "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/$tag" -> respond(
+                        githubReleaseJson(ext = "msi", size = payload.size.toLong(), digest = digest),
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    "${githubBase()}/releases/download/$tag/app.msi" ->
+                        respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
+                    else -> error("Unexpected request $url")
+                }
+            }
+            val tagOnlyRelease = AppUpdateChecker.Release(
+                tagName = tag,
+                htmlUrl = "${githubBase()}/releases/tag/$tag",
+                source = UpdateSource.GITHUB,
+                assets = emptyList(),
+            )
+            val downloader = DesktopInstallerDownloader(testClient(engine), root, windows) { true }
+            try {
+                val result = downloader.download(tagOnlyRelease) { _, _, _ -> }
+                val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
+                assertEquals(UpdateSource.GITHUB, complete.source)
+                assertContentEquals(payload, complete.installer.readBytes())
+                assertEquals(
+                    listOf(
+                        "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/$tag",
+                        "${githubBase()}/releases/download/$tag/app.msi",
+                    ),
+                    requests,
+                )
+            } finally {
+                downloader.close()
+            }
+        }
+    }
 }

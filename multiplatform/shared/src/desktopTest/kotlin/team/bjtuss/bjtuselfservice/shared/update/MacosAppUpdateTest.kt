@@ -10,6 +10,8 @@ import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -434,6 +436,11 @@ class MacosAppUpdateTest {
         return """{"tag_name":"$tag","html_url":"${githubBase()}/releases/tag/$tag","draft":false,"assets":[{"name":"${asset.name}","browser_download_url":"${asset.downloadUrl}","size":$size,"digest":$digest}]}"""
     }
 
+    private val macOsPlatform = PlatformInfo(PlatformFamily.MacOS, "macOS", isWindows = false)
+
+    private fun macDownloader(client: HttpClient, directory: File): DesktopInstallerDownloader =
+        DesktopInstallerDownloader(client, directory, macOsPlatform) { it.isFile && it.length() > 0L }
+
     private fun mockClient(engine: MockEngine): HttpClient = HttpClient(engine) {
         followRedirects = false
         expectSuccess = false
@@ -450,14 +457,14 @@ class MacosAppUpdateTest {
             respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.length.toString()))
         })
         val progress = mutableListOf<Triple<UpdateSource, Float?, Boolean>>()
-        val result = MacosDmgDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(asset))) { source, fraction, switched ->
+        val result = macDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(asset))) { source, fraction, switched ->
             progress += Triple(source, fraction, switched)
         }
 
-        val complete = assertIs<MacosDmgDownloader.Result.Complete>(result)
+        val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
         assertEquals(UpdateSource.GITHUB, complete.source)
-        assertEquals(File(directory, "$tag.dmg"), complete.dmg)
-        assertEquals(payload, complete.dmg.readText())
+        assertEquals(File(directory, "ready/$tag.dmg"), complete.installer)
+        assertEquals(payload, complete.installer.readText())
         assertFalse(File(directory, "partial.dmg").exists())
         assertEquals(listOf(asset.downloadUrl), requests)
         assertEquals(Triple(UpdateSource.GITHUB, null, false), progress.first())
@@ -488,13 +495,13 @@ class MacosAppUpdateTest {
             }
         })
         val progress = mutableListOf<Triple<UpdateSource, Float?, Boolean>>()
-        val result = MacosDmgDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(original))) { source, fraction, switched ->
+        val result = macDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(original))) { source, fraction, switched ->
             progress += Triple(source, fraction, switched)
         }
 
-        val complete = assertIs<MacosDmgDownloader.Result.Complete>(result)
+        val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
         assertEquals(UpdateSource.GITEE, complete.source)
-        assertEquals(payload, complete.dmg.readText())
+        assertEquals(payload, complete.installer.readText())
         assertEquals(listOf(original.downloadUrl, giteeApi, giteeAsset.downloadUrl), requests)
         assertTrue(progress.first() == Triple(UpdateSource.GITHUB, null, false))
         assertTrue(progress.any { it.first == UpdateSource.GITEE && it.second == null && it.third })
@@ -528,13 +535,13 @@ class MacosAppUpdateTest {
             }
         })
         val progress = mutableListOf<Triple<UpdateSource, Float?, Boolean>>()
-        val result = MacosDmgDownloader(client, directory).download(release(UpdateSource.GITEE, listOf(original))) { source, fraction, switched ->
+        val result = macDownloader(client, directory).download(release(UpdateSource.GITEE, listOf(original))) { source, fraction, switched ->
             progress += Triple(source, fraction, switched)
         }
 
-        val complete = assertIs<MacosDmgDownloader.Result.Complete>(result)
+        val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
         assertEquals(UpdateSource.GITHUB, complete.source)
-        assertEquals(payload, complete.dmg.readText())
+        assertEquals(payload, complete.installer.readText())
         assertTrue(progress.any { it.first == UpdateSource.GITHUB && it.third })
     }
 
@@ -559,9 +566,9 @@ class MacosAppUpdateTest {
                     else -> error("unexpected request: ${request.url}")
                 }
             })
-            val result = MacosDmgDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(asset))) { _, _, _ -> }
-            assertIs<MacosDmgDownloader.Result.Failed>(result)
-            assertFalse(File(directory, "$tag.dmg").exists())
+            val result = macDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(asset))) { _, _, _ -> }
+            assertIs<DesktopInstallerDownloader.Result.Failed>(result)
+            assertFalse(File(directory, "ready/$tag.dmg").exists())
             assertFalse(File(directory, "partial.dmg").exists())
         }
     }
@@ -593,13 +600,13 @@ class MacosAppUpdateTest {
             }
         })
         val progress = mutableListOf<Triple<UpdateSource, Float?, Boolean>>()
-        val result = MacosDmgDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(original))) { source, fraction, switched ->
+        val result = macDownloader(client, directory).download(release(UpdateSource.GITHUB, listOf(original))) { source, fraction, switched ->
             progress += Triple(source, fraction, switched)
         }
 
-        val complete = assertIs<MacosDmgDownloader.Result.Complete>(result)
+        val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
         assertEquals(UpdateSource.GITEE, complete.source)
-        assertEquals(payload, complete.dmg.readText())
+        assertEquals(payload, complete.installer.readText())
         assertTrue(requests.none { it.startsWith("http://") })
         assertTrue(progress.any { it.third && it.first == UpdateSource.GITEE })
     }

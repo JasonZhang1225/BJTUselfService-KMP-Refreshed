@@ -23,7 +23,7 @@ import kotlinx.coroutines.cancel
 import team.bjtuss.bjtuselfservice.desktop.update.MacosAppUpdateDownloads
 import team.bjtuss.bjtuselfservice.desktop.update.desktopMacosAppUpdater
 import team.bjtuss.bjtuselfservice.shared.agent.remote.*
-import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAndroidUpdateDownloadHost
+import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAppUpdateDownloadHost
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController
 import java.awt.Dimension
 import java.awt.Desktop
@@ -147,6 +147,9 @@ fun main(args: Array<String>) {
                         exitApplication()
                     },
                 )
+            }
+            DisposableEffect(updateDownloads) {
+                onDispose { updateDownloads.close() }
             }
             LaunchedEffect(updateDownloads) {
                 updateDownloads.settleUpdateDownloads()
@@ -304,7 +307,7 @@ fun main(args: Array<String>) {
                         LocalDesktopWindowChromeState provides desktopChrome,
                         LocalAppStartupHost provides startupHost,
                         LocalRemoteAgentController provides remoteController,
-                        LocalAndroidUpdateDownloadHost provides updateDownloads,
+                        LocalAppUpdateDownloadHost provides updateDownloads,
                     ) {
                     App(
                         appRuntime = appRuntime,

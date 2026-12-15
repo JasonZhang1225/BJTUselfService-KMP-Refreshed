@@ -87,7 +87,7 @@ class DesktopInstallerDownloader internal constructor(
             return@withContext Result.Failed("无法写入应用缓存，请检查可用空间后重试。")
         }
 
-        val original = AppUpdateChecker.installerDownloadAsset(release, platform)
+        var referenceAsset = AppUpdateChecker.installerDownloadAsset(release, platform)
         val partial = File(directory, "partial$extension")
         val packageDirectory = File(directory, "ready")
         val destination = File(packageDirectory, "${release.tagName}$extension")
@@ -97,18 +97,19 @@ class DesktopInstallerDownloader internal constructor(
             val switchedSource = source != first
             onProgress(source, null, switchedSource)
             try {
-                val asset = if (!switchedSource) original else {
+                val asset = if (!switchedSource && referenceAsset != null) referenceAsset else {
                     findRelease(source, release.tagName)?.let {
-                        AppUpdateChecker.installerDownloadAsset(it, platform, original?.name)
+                        AppUpdateChecker.installerDownloadAsset(it, platform, referenceAsset?.name)
                             ?: AppUpdateChecker.installerDownloadAsset(it, platform)
                     }
                 }
+                if (!switchedSource && referenceAsset == null) referenceAsset = asset
                 if (asset == null) {
                     mirrorMissing = switchedSource
                     continue
                 }
 
-                fetchInstaller(asset, original, partial) { onProgress(source, it, switchedSource) }
+                fetchInstaller(asset, referenceAsset, partial) { onProgress(source, it, switchedSource) }
                 if (!acceptsInstaller(partial)) throw IOException("Installer could not be verified")
                 currentCoroutineContext().ensureActive()
                 Files.createDirectories(packageDirectory.toPath())

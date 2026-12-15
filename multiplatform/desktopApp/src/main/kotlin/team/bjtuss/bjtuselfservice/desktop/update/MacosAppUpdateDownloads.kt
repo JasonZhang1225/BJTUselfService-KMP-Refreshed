@@ -15,18 +15,21 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadHost
-import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadPrompt
-import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadUi
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadHost
+import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadPrompt
+import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadUi
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+import team.bjtuss.bjtuselfservice.shared.update.DesktopInstallerDownloader
 import team.bjtuss.bjtuselfservice.shared.update.MACOS_INSTALL_FAILURE_MARKER
 import team.bjtuss.bjtuselfservice.shared.update.MacosAppUpdate
-import team.bjtuss.bjtuselfservice.shared.update.MacosDmgDownloader
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 import team.bjtuss.bjtuselfservice.shared.update.appBundleOf
 import team.bjtuss.bjtuselfservice.shared.update.clearUpdateDirectory
 import team.bjtuss.bjtuselfservice.shared.update.takeMacosInstallFailure
 
+private val MACOS_UPDATE_PLATFORM = PlatformInfo(PlatformFamily.MacOS, "macOS", isWindows = false)
 private val RELEASE_TAG_PATTERN = Regex("[A-Za-z0-9._-]+")
 
 /**
@@ -35,7 +38,7 @@ private val RELEASE_TAG_PATTERN = Regex("[A-Za-z0-9._-]+")
  */
 fun desktopMacosAppUpdater(
     executablePath: String? = System.getProperty("jpackage.app-path"),
-    isMacOS: Boolean = !System.getProperty("os.name").orEmpty().lowercase().contains("win"),
+    isMacOS: Boolean = System.getProperty("os.name").orEmpty().lowercase().contains("mac"),
 ): MacosAppUpdate? {
     if (!isMacOS) return null
     val bundle = appBundleOf(executablePath ?: return null) ?: return null
@@ -52,12 +55,23 @@ class MacosAppUpdateDownloads(
     private val updateDirectory: File,
     private val scope: CoroutineScope,
     private val onExitRequested: () -> Unit,
-    private val downloaderFactory: (File) -> MacosDmgDownloader = { MacosDmgDownloader(it) },
-) : AndroidUpdateDownloadHost {
-    private val active = MutableStateFlow<AndroidUpdateDownloadPrompt?>(null)
+    private val downloaderFactory: (File) -> DesktopInstallerDownloader = { directory ->
+        DesktopInstallerDownloader(
+            directory = directory,
+            platform = MACOS_UPDATE_PLATFORM,
+            acceptsInstaller = { it.isFile && it.length() > 0L },
+        )
+    },
+) : AppUpdateDownloadHost {
+    private val active = MutableStateFlow<AppUpdateDownloadPrompt?>(null)
     private var transfer: Job? = null
     private var installing = false
     private var ready: ReadyUpdate? = null
+
+    fun close() {
+        transfer?.cancel()
+        transfer = null
+    }
 
     private data class ReadyUpdate(
         val release: AppUpdateChecker.Release,
@@ -68,7 +82,7 @@ class MacosAppUpdateDownloads(
     private val failureMarker: File get() = File(updateDirectory, MACOS_INSTALL_FAILURE_MARKER)
 
     @Composable
-    override fun promptFor(release: AppUpdateChecker.Release?): AndroidUpdateDownloadPrompt? {
+    override fun promptFor(release: AppUpdateChecker.Release?): AppUpdateDownloadPrompt? {
         val current by active.collectAsState()
         if (current != null) return current
         if (updater?.canReplace != true) return null
@@ -79,9 +93,9 @@ class MacosAppUpdateDownloads(
         return if (availableReady != null) {
             completedPrompt(availableReady)
         } else {
-            AndroidUpdateDownloadPrompt(
+            AppUpdateDownloadPrompt(
                 release,
-                AndroidUpdateDownloadUi.Available { start(release) },
+                AppUpdateDownloadUi.Available { start(release) },
             )
         }
     }
@@ -101,9 +115,9 @@ class MacosAppUpdateDownloads(
             if (failure.reason.isNotBlank()) append("：").append(failure.reason.trim())
             append("。可以重试，或前往发布页手动下载安装包。")
         }
-        active.value = AndroidUpdateDownloadPrompt(
+        active.value = AppUpdateDownloadPrompt(
             release,
-            AndroidUpdateDownloadUi.Failed(
+            AppUpdateDownloadUi.Failed(
                 detail = detail,
                 onRetry = { start(release) },
                 onClose = { active.value = null },
@@ -129,9 +143,9 @@ class MacosAppUpdateDownloads(
         if (transfer != null || installing) return
         val availableUpdater = updater?.takeIf { it.canReplace }
         if (availableUpdater == null) {
-            active.value = AndroidUpdateDownloadPrompt(
+            active.value = AppUpdateDownloadPrompt(
                 release,
-                AndroidUpdateDownloadUi.Failed(
+                AppUpdateDownloadUi.Failed(
                     detail = "当前运行环境无法应用内更新，请前往发布页下载安装包。",
                     onRetry = { active.value = null },
                     onClose = { active.value = null },
@@ -140,24 +154,26 @@ class MacosAppUpdateDownloads(
             return
         }
         ready = null
-        active.value = AndroidUpdateDownloadPrompt(
+        active.value = AppUpdateDownloadPrompt(
             release,
-            AndroidUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
+            AppUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
         )
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            var downloader: DesktopInstallerDownloader? = null
             try {
                 withContext(Dispatchers.IO) { clearUpdateDirectory(updateDirectory) }
-                val result = downloaderFactory(updateDirectory).download(release) { source, fraction, switched ->
-                    active.value = AndroidUpdateDownloadPrompt(
+                downloader = downloaderFactory(updateDirectory)
+                val result = downloader.download(release) { source, fraction, switched ->
+                    active.value = AppUpdateDownloadPrompt(
                         release,
-                        AndroidUpdateDownloadUi.Downloading(source, fraction, switched, ::cancel),
+                        AppUpdateDownloadUi.Downloading(source, fraction, switched, ::cancel),
                     )
                 }
                 when (result) {
-                    is MacosDmgDownloader.Result.Failed -> fail(release, result.message)
-                    is MacosDmgDownloader.Result.Complete -> {
+                    is DesktopInstallerDownloader.Result.Failed -> fail(release, result.message)
+                    is DesktopInstallerDownloader.Result.Complete -> {
                         val staged = withContext(Dispatchers.IO) {
-                            availableUpdater.stage(result.dmg, updateDirectory)
+                            availableUpdater.stage(result.installer, updateDirectory)
                         }
                         currentCoroutineContext().ensureActive()
                         val next = ReadyUpdate(release, result.source, staged)
@@ -173,6 +189,7 @@ class MacosAppUpdateDownloads(
                 withContext(Dispatchers.IO) { clearUpdateDirectory(updateDirectory) }
                 fail(release, error.message?.takeIf { it.isNotBlank() } ?: "更新包准备失败，请稍后重试。")
             } finally {
+                runCatching { downloader?.close() }
                 if (transfer === currentCoroutineContext()[Job]) transfer = null
             }
         }
@@ -188,15 +205,15 @@ class MacosAppUpdateDownloads(
     }
 
     private fun fail(release: AppUpdateChecker.Release, message: String) {
-        active.value = AndroidUpdateDownloadPrompt(
+        active.value = AppUpdateDownloadPrompt(
             release,
-            AndroidUpdateDownloadUi.Failed(message, { start(release) }, { active.value = null }),
+            AppUpdateDownloadUi.Failed(message, { start(release) }, { active.value = null }),
         )
     }
 
-    private fun completedPrompt(readyUpdate: ReadyUpdate): AndroidUpdateDownloadPrompt = AndroidUpdateDownloadPrompt(
+    private fun completedPrompt(readyUpdate: ReadyUpdate): AppUpdateDownloadPrompt = AppUpdateDownloadPrompt(
         readyUpdate.release,
-        AndroidUpdateDownloadUi.Complete(
+        AppUpdateDownloadUi.Complete(
             source = readyUpdate.source,
             onInstall = { install(readyUpdate) },
             detail = "更新包已下载并校验完成，点击「安装更新」后应用会退出并自动重启。",
@@ -225,9 +242,9 @@ class MacosAppUpdateDownloads(
                 throw cancelled
             } catch (error: Exception) {
                 installing = false
-                active.value = AndroidUpdateDownloadPrompt(
+                active.value = AppUpdateDownloadPrompt(
                     readyUpdate.release,
-                    AndroidUpdateDownloadUi.Failed(
+                    AppUpdateDownloadUi.Failed(
                         detail = error.message?.takeIf { it.isNotBlank() }
                             ?: "无法安装更新，请前往发布页下载安装包。",
                         onRetry = { install(readyUpdate) },
