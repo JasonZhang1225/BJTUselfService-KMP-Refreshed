@@ -1,6 +1,12 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.unit.dp
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contrastRatio
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pendingBadgeColors
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -173,6 +179,39 @@ class HomeWeekAgendaLayoutTest {
         assertEquals(1, entries.size)
         assertEquals(HomeDayEntryKind.EMPTY, entries.single().kind)
         assertTrue(entries.single().key == "home-day-empty@$today")
+    }
+
+    @Test fun pendingBadgeTextCapsAtNinetyNinePlus() {
+        assertEquals("1", formatAgendaPendingCount(1))
+        assertEquals("3", formatAgendaPendingCount(3))
+        assertEquals("99", formatAgendaPendingCount(99))
+        assertEquals("99+", formatAgendaPendingCount(100))
+        assertEquals("99+", formatAgendaPendingCount(240))
+    }
+
+    @Test fun pendingBadgeKeepsHighContrastWhiteTextAcrossLightAndDarkCellSurfaces() {
+        val light = lightColorScheme()
+        val dark = darkColorScheme()
+        val surfaces = listOf(
+            light.contentCard,
+            light.secondaryContainer,
+            light.primaryContainer,
+            dark.contentCard,
+            dark.secondaryContainer,
+            dark.primaryContainer,
+        )
+        for (bg in surfaces) {
+            val mark = SemanticRole.DEADLINE.toneOn(bg).mark
+            val badge = pendingBadgeColors(bg, mark)
+            val textContrast = contrastRatio(badge.content, badge.fill)
+            assertTrue(
+                textContrast >= 4.5,
+                "待完成数字胶囊白字对比度不足 ($textContrast) on bg=$bg fill=${badge.fill}",
+            )
+            if (contrastRatio(badge.fill, bg) < 3.0) {
+                assertNotNull(badge.border, "低背景对比度时应附带提亮描边：bg=$bg")
+            }
+        }
     }
 
     private fun weekDays(monday: LocalDate, events: Int): List<HomeAgendaDay> =

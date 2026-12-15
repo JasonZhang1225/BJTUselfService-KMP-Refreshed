@@ -22,9 +22,11 @@ import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetShapeFamily
+import team.bjtuss.bjtuselfservice.shared.feature.theme.PendingBadgeColors
 import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.heroCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pendingBadgeColors
 import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberSemanticTone
 import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 import team.bjtuss.bjtuselfservice.shared.domain.time.chineseLabel
@@ -61,6 +63,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,11 +117,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -1185,7 +1190,11 @@ private fun rememberHomeWeekProjection(
 /** 周历图例：一次画在卡片里，不跟着 Pager 每页复制。 */
 @Composable
 private fun HomeAgendaLegend() {
-    val legend = monetSemanticColors(MaterialTheme.colorScheme.contentCard)
+    val cardColor = MaterialTheme.colorScheme.contentCard
+    val legend = monetSemanticColors(cardColor)
+    val pendingBadge = remember(cardColor, legend.deadline.mark) {
+        pendingBadgeColors(cardColor, legend.deadline.mark)
+    }
     FlowRow(
         modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
@@ -1194,13 +1203,13 @@ private fun HomeAgendaLegend() {
         val colors = listOf(
             "课程" to legend.course.mark,
             "开始" to legend.starting.mark,
-            "待完成" to legend.deadline.mark,
+            "待完成" to pendingBadge.fill,
             "已完成" to legend.submitted.mark,
         )
         colors.forEach { (label, color) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (label) {
-                    "待完成" -> Box(Modifier.size(width = 10.dp, height = 4.dp).background(color, ExpressiveCorners.capsule))
+                    "待完成" -> Box(Modifier.size(width = 12.dp, height = 6.dp).background(color, ExpressiveCorners.capsule))
                     "已完成" -> AgendaCheck(color)
                     else -> Canvas(Modifier.size(5.dp)) { drawCircle(color) }
                 }
@@ -1921,7 +1930,11 @@ internal fun AgendaDayCell(
         else -> colors.onSurface
     }
     // 语义色按实际绘制背景求解：未选中格画在 contentCard 上。
-    val semanticColors = monetSemanticColors(if (filled) cellColor else colors.contentCard)
+    val surfaceBackground = if (filled) cellColor else colors.contentCard
+    val semanticColors = monetSemanticColors(surfaceBackground)
+    val pendingBadge = remember(surfaceBackground, semanticColors.deadline.mark) {
+        pendingBadgeColors(surfaceBackground, semanticColors.deadline.mark)
+    }
     val interaction = remember { MutableInteractionSource() }
     // 圆角固定：选中只换柔色底与文字色。上一版按「选中 / 按压 / 常态」动画切圆角，
     // 点一下就能看到边角缩一下再弹回来，像在抖。
@@ -1942,11 +1955,10 @@ internal fun AgendaDayCell(
             Text(if (isToday) "今" else weekdayShortName(day.date), style = MaterialTheme.typography.labelSmall, color = ink)
             Text(day.date.day.toString(), style = MaterialTheme.typography.titleSmall, color = ink, fontWeight = FontWeight.Bold)
             AgendaDayMarks(
-                pending = marks.pendingHomework > 0,
+                pendingCount = marks.pendingHomework,
                 completed = marks.submittedHomework > 0,
-                pendingColor = semanticColors.deadline.mark,
+                pendingBadge = pendingBadge,
                 checkColor = semanticColors.submitted.mark,
-                roomy = cellWidth == null || cellWidth >= 40.dp,
             )
             Row(Modifier.height(5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (marks.courses > 0) AgendaDot(semanticColors.course.mark)
@@ -1958,14 +1970,17 @@ internal fun AgendaDayCell(
     }
 }
 
-/** 日期格底部一组标记的横向排布（红条 + 绿勾），单位 px。 */
+internal fun formatAgendaPendingCount(pendingCount: Int): String =
+    if (pendingCount > 99) "99+" else pendingCount.toString()
+
+/** 日期格底部一组标记的横向排布（红数字胶囊 + 绿勾），单位 px。 */
 internal data class AgendaMarksPlacement(val capsuleX: Int, val checkX: Int)
 
 /**
- * 红条与绿勾的居中规则：
- * - 两者都在（有截止、已完成）：先按「红条 + 2.dp + 绿勾」的整体宽度居中，绿勾接在红条右侧；
- * - **只有绿勾**（已完成、无待完成）：绿勾自己居中，绝不能把 70% 红条的宽度算进整体宽度，
- *   否则绿勾会被硬推到日期格最右边（真机上就是这样漂在圆点上方的）。
+ * 红色数字胶囊与绿勾的居中规则：
+ * - 两者都在（有截止、已完成）：按「胶囊 + 间距 + 绿勾」整体宽度居中，绿勾接在胶囊右侧；
+ * - **只有绿勾**（已完成、无待完成）：绿勾自己居中；
+ * - **只有红数字胶囊**：胶囊自己居中。
  */
 internal fun agendaMarksPlacement(width: Int, capsuleWidth: Int?, checkWidth: Int, gap: Int): AgendaMarksPlacement {
     val capsule = capsuleWidth ?: 0
@@ -1983,53 +1998,92 @@ internal fun agendaMarksPlacement(width: Int, capsuleWidth: Int?, checkWidth: In
 }
 
 /**
- * 日期格的截止红条与完成绿勾。
+ * 日期格的未完成截止数量微胶囊与完成绿勾。
  *
- * 一次轻量布局决定 70% 宽的红胶囊与绿勾位置，不再为每个日期格各建一个
- * `BoxWithConstraints` 子组合；空间不够时优先保留红条（截止优先），让出绿勾。
+ * 高度 14.dp，与绿勾（10.dp）同行垂直居中；窄屏列宽受限且极少数同时含 3 字符 + 绿勾时
+ * 先收紧间距至 2.dp，仍超宽才让出绿勾，确保数字胶囊不折行、不溢出列宽。
  */
 @Composable
 private fun AgendaDayMarks(
-    pending: Boolean,
+    pendingCount: Int,
     completed: Boolean,
-    pendingColor: Color,
+    pendingBadge: PendingBadgeColors,
     checkColor: Color,
-    roomy: Boolean,
 ) {
-    val showCheck = completed && (!pending || roomy)
-    if (!pending && !showCheck) {
-        Spacer(Modifier.fillMaxWidth().height(12.dp))
+    val hasPending = pendingCount > 0
+    if (!hasPending && !completed) {
+        Spacer(Modifier.fillMaxWidth().height(14.dp))
         return
     }
     Layout(
-        modifier = Modifier.fillMaxWidth().height(12.dp),
+        modifier = Modifier.fillMaxWidth().height(14.dp),
         content = {
-            if (pending) {
-                Box(Modifier.height(4.dp).background(pendingColor, ExpressiveCorners.capsule))
-            }
-            if (showCheck) AgendaCheck(checkColor)
+            if (hasPending) AgendaPendingBadge(pendingCount, pendingBadge)
+            if (completed) AgendaCheck(checkColor)
         },
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         var index = 0
-        val capsule = if (pending) measurables[index++] else null
-        val check = if (showCheck) measurables[index] else null
-        val gap = 2.dp.roundToPx()
-        val capsuleWidth = (width * 0.7f).roundToInt()
-        val capsulePlaceable = capsule?.measure(
-            androidx.compose.ui.unit.Constraints.fixed(capsuleWidth, 4.dp.roundToPx()),
+        val badgeMeasurable = if (hasPending) measurables[index++] else null
+        val checkMeasurable = if (completed) measurables[index] else null
+        val preferredGap = 3.dp.roundToPx()
+        val tightGap = 2.dp.roundToPx()
+        val badgePlaceable = badgeMeasurable?.measure(
+            androidx.compose.ui.unit.Constraints(maxWidth = width, maxHeight = constraints.maxHeight),
         )
-        val checkPlaceable = check?.measure(androidx.compose.ui.unit.Constraints())
+        val measuredCheck = checkMeasurable?.measure(androidx.compose.ui.unit.Constraints())
+        val (checkPlaceable, gap) = when {
+            measuredCheck == null -> null to preferredGap
+            badgePlaceable == null -> measuredCheck to preferredGap
+            badgePlaceable.width + preferredGap + measuredCheck.width <= width -> measuredCheck to preferredGap
+            badgePlaceable.width + tightGap + measuredCheck.width <= width -> measuredCheck to tightGap
+            else -> null to preferredGap
+        }
         val placement = agendaMarksPlacement(
             width = width,
-            capsuleWidth = capsulePlaceable?.let { capsuleWidth },
+            capsuleWidth = badgePlaceable?.width,
             checkWidth = checkPlaceable?.width ?: 0,
             gap = gap,
         )
         layout(width, constraints.maxHeight) {
-            capsulePlaceable?.placeRelative(placement.capsuleX, (constraints.maxHeight - capsulePlaceable.height) / 2)
+            badgePlaceable?.placeRelative(placement.capsuleX, (constraints.maxHeight - badgePlaceable.height) / 2)
             checkPlaceable?.placeRelative(placement.checkX, (constraints.maxHeight - checkPlaceable.height) / 2)
         }
+    }
+}
+
+@Composable
+private fun AgendaPendingBadge(pendingCount: Int, colors: PendingBadgeColors) {
+    val text = formatAgendaPendingCount(pendingCount)
+    val horizontalPadding = if (text.length >= 3) 3.dp else 4.dp
+    val borderModifier = colors.border?.let { stroke ->
+        Modifier.border(0.5.dp, stroke, ExpressiveCorners.capsule)
+    } ?: Modifier
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 18.dp)
+            .height(14.dp)
+            .background(colors.fill, ExpressiveCorners.capsule)
+            .then(borderModifier)
+            .padding(horizontal = horizontalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = colors.content,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 9.5.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.Both,
+                ),
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

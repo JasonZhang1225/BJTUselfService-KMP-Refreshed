@@ -1,9 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutBack
-import androidx.compose.animation.core.EaseOutCubic
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -632,16 +629,26 @@ private fun backdropGeometry(style: HomeBackdropStyle): BackdropGeometry = when 
     HomeBackdropStyle.Diamond -> BackdropGeometry(0.95f, 0.12f) { height, _ -> height * 0.70f }
 }
 
-/** 换句时的背景角度冲量：90° 是三种花形的公共对称周期倍数，停稳后姿态与冲量前一致。 */
-private const val BACKDROP_SPIN_IMPULSE_DEGREES = 90f
-private const val BACKDROP_SPIN_IMPULSE_MILLIS = 650
+/**
+ * 点击台词时背景水印瞬时角速度脉冲参数：
+ * 增量 96°/s、指数衰减率 4.0/s → 单次总额外转角 = 96 / 4.0 = 24°，与前景同向顺时针轻推并约 850ms 回落。
+ */
+internal const val BACKDROP_IMPULSE_DEG_PER_SEC = 96f
+internal const val BACKDROP_IMPULSE_DECAY_PER_SEC = 4.0f
+internal const val BACKDROP_MAX_BOOST_DEG_PER_SEC = 192f
+
+internal val BackdropSpinSpec = PetalSpinSpec(
+    impulseDegPerSec = BACKDROP_IMPULSE_DEG_PER_SEC,
+    decayPerSec = BACKDROP_IMPULSE_DECAY_PER_SEC,
+    maxBoostDegPerSec = BACKDROP_MAX_BOOST_DEG_PER_SEC,
+)
 
 /**
  * 背景超大裁切花瓣：进行中 = 低透明度主题色 + 极慢旋转（样式间方向/转速/锚点错开）；
  * 待开始 = 同款主题色但淡一档，且旋转放慢到进行中的 1/2（用户 2026-12-08 要求：
  * 倒计时阶段也要有时间流动感，用更慢一档的转速与「正在上课」自然区分节奏）。
  * [angleOffset] 错开初始角，[tintAlpha] 让第 2 张起淡一档。
- * [spinSignal] 递增时叠加 ease-out 角度冲量，与前景花瓣同步加速一下后回落原节奏。
+ * [spinSignal] 递增时叠加同向顺时针角速度脉冲，与前景花瓣同步轻推一下后自然回落回日常慢转。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -655,44 +662,21 @@ private fun HomeNowBackdrop(
 ) {
     val colors = MaterialTheme.colorScheme
     val reduced = LocalReduceMotion.current
-    // 各样式取自身旋转对称周期作为步进角，任意一步停下都回到对称位；
-    // 四叶草反向慢转、菱形换转速，与第 1 张波浪拉开层次。
-    val stepDegrees = when (style) {
-        HomeBackdropStyle.Wave -> 30f
-        HomeBackdropStyle.Clover -> -90f
-        HomeBackdropStyle.Diamond -> 90f
+    // 各样式取自身基准角速度（Wave ≈ 9.09°/s、Clover = -15°/s、Diamond ≈ 12.86°/s），
+    // 四叶草反向慢转、菱形换转速，与第 1 张波浪拉开层次；待开始放慢到 1/2 转速。
+    val ongoingDegPerSec = when (style) {
+        HomeBackdropStyle.Wave -> 30f / 3.3f
+        HomeBackdropStyle.Clover -> -90f / 6f
+        HomeBackdropStyle.Diamond -> 90f / 7f
     }
-    val stepMillis = when (style) {
-        HomeBackdropStyle.Wave -> 3_300
-        HomeBackdropStyle.Clover -> 6_000
-        HomeBackdropStyle.Diamond -> 7_000
-    }
-    // 待开始（倒计时）用 2 倍步进时长 ≈ 一半转速；不是静止，但明显比课中舒缓。
-    val upcomingSlowdown = 2f
-    val angle = remember(angleOffset) { Animatable(angleOffset) }
-    LaunchedEffect(running, reduced) {
-        if (reduced) return@LaunchedEffect
-        val period = if (running) stepMillis else (stepMillis * upcomingSlowdown).toInt()
-        while (true) {
-            angle.animateTo(angle.value + stepDegrees, tween(period, easing = LinearEasing))
-        }
-    }
-    val spinBoost = remember { Animatable(0f) }
-    var seenSpinSignal by remember { mutableIntStateOf(spinSignal) }
-    LaunchedEffect(spinSignal, reduced) {
-        if (reduced) {
-            spinBoost.snapTo(0f)
-            seenSpinSignal = spinSignal
-            return@LaunchedEffect
-        }
-        if (spinSignal == seenSpinSignal) return@LaunchedEffect
-        seenSpinSignal = spinSignal
-        val direction = if (stepDegrees >= 0f) 1f else -1f
-        spinBoost.animateTo(
-            targetValue = spinBoost.value + direction * BACKDROP_SPIN_IMPULSE_DEGREES,
-            animationSpec = tween(BACKDROP_SPIN_IMPULSE_MILLIS, easing = EaseOutCubic),
-        )
-    }
+    val baseDegPerSec = if (running) ongoingDegPerSec else ongoingDegPerSec / 2f
+    val spinAngle = rememberPetalSpinAngle(
+        baseDegPerSec = baseDegPerSec,
+        spinSignal = spinSignal,
+        reduceMotion = reduced,
+        spec = BackdropSpinSpec,
+        initialAngle = angleOffset,
+    )
     // 状态切换脉冲：转一棒 + 12% 放大 + 色彩向主题色渐变，450ms easeOutBack。
     val pulse by animateFloatAsState(
         targetValue = if (running) 1f else 0f,
@@ -717,7 +701,7 @@ private fun HomeNowBackdrop(
             val cx = size.width - diameter * geometry.centerXRatio
             val cy = geometry.centerY(size.height, diameter)
             transformOrigin = TransformOrigin(cx / size.width, cy / size.height)
-            rotationZ = angle.value + spinBoost.value + pulse * 30f
+            rotationZ = spinAngle + pulse * 30f
         },
     ) {
         // 波浪贴右上出血；四叶草贴右下出血（上缘约在按钮中线，只托住按钮下半）；

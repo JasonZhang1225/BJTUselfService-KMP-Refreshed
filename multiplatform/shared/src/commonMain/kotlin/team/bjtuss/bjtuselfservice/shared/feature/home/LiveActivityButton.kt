@@ -4,8 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInCubic
 import androidx.compose.animation.core.EaseOutBack
-import androidx.compose.animation.core.EaseOutCubic
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -25,9 +23,13 @@ import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -37,9 +39,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -49,6 +51,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
+import kotlin.math.exp
+import kotlinx.coroutines.isActive
 import kotlinx.datetime.LocalDate
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
@@ -158,27 +162,150 @@ internal val LiveActivityPetalSize = 72.dp
 /** 花瓣的点击槽位：四周留出余量，点按区域 ≥48.dp。 */
 internal val LiveActivityPetalSlot = 84.dp
 
-/** 前景持续慢转一步的角度：cookie9 是 9 折对称，每步恰好 1/9 圈，任意一步停下都回到对称位。 */
-private const val PETAL_SPIN_STEP_DEGREES = 40f
+/** 前景持续慢转基准角速度：18°/s（20s/圈），慢而不晃眼。 */
+internal const val PETAL_BASE_SPIN_DEG_PER_SEC = 18f
 
-/** 前景一步的时长：9 步一圈 ≈ 20s/圈，慢而不晃眼。 */
-private const val PETAL_SPIN_STEP_MILLIS = 2_200
+/** 形变（Circle ↔ Cookie9Sided）自带 1 个花瓣节距转体（40°）。 */
+private const val PETAL_MORPH_TWIST_DEGREES = 40f
 
-/** 点台词换句时的前景角度冲量：3 步 = 120°，正好回到 9 折对称位，随后自然回落原节奏。 */
-private const val PETAL_SPIN_IMPULSE_DEGREES = PETAL_SPIN_STEP_DEGREES * 3f
+/**
+ * 点击台词时前景瞬时角速度脉冲参数：
+ * 增量 180°/s、指数衰减率 4.5/s → 单次额外转角 = 180 / 4.5 = 40°（1 个花瓣节距），约 800ms 柔和回落。
+ */
+internal const val PETAL_IMPULSE_DEG_PER_SEC = 180f
+internal const val PETAL_IMPULSE_DECAY_PER_SEC = 4.5f
+internal const val PETAL_MAX_BOOST_DEG_PER_SEC = 360f
 
-private const val PETAL_SPIN_IMPULSE_MILLIS = 650
+private const val BOOST_STOP_EPSILON_DEG_PER_SEC = 0.05f
+private const val MAX_FRAME_DT_SECONDS = 5f
+
+/** 角速度脉冲衰减参数：点击叠加瞬时角速度并按 `e^(-decayPerSec * t)` 平滑指数回落至 0。 */
+internal data class PetalSpinSpec(
+    val impulseDegPerSec: Float,
+    val decayPerSec: Float,
+    val maxBoostDegPerSec: Float,
+) {
+    /** 单次点击积分总额外转角：∫₀^∞ v₀·e^(-λt) dt = v₀ / λ。 */
+    val singleTapTotalDegrees: Float get() = impulseDegPerSec / decayPerSec
+}
+
+internal val ForegroundPetalSpinSpec = PetalSpinSpec(
+    impulseDegPerSec = PETAL_IMPULSE_DEG_PER_SEC,
+    decayPerSec = PETAL_IMPULSE_DECAY_PER_SEC,
+    maxBoostDegPerSec = PETAL_MAX_BOOST_DEG_PER_SEC,
+)
+
+/**
+ * 连续角速度脉冲积分器：
+ * 每一帧推进 `angle += (baseDegPerSec + boostDegPerSec) * dt`，其中额外角速度按指数平滑衰减回 0；
+ * 连续点击仅累加并封顶 `boostDegPerSec`，不打断当前帧，也不回弹。
+ */
+internal class PetalSpinStepper(
+    initialAngle: Float = 0f,
+    private val spec: PetalSpinSpec,
+) {
+    var angle: Float = normalizeSpinAngle(initialAngle)
+        private set
+
+    var boostDegPerSec: Float = 0f
+        private set
+
+    val isBoosting: Boolean
+        get() = boostDegPerSec > BOOST_STOP_EPSILON_DEG_PER_SEC
+
+    fun addImpulse(tapCount: Int = 1) {
+        if (tapCount <= 0) return
+        boostDegPerSec = (boostDegPerSec + tapCount * spec.impulseDegPerSec)
+            .coerceAtMost(spec.maxBoostDegPerSec)
+    }
+
+    fun clearBoost() {
+        boostDegPerSec = 0f
+    }
+
+    fun step(baseDegPerSec: Float, dtSeconds: Float): Float {
+        if (dtSeconds <= 0f) return 0f
+        val dt = dtSeconds.coerceAtMost(MAX_FRAME_DT_SECONDS)
+        val baseDelta = baseDegPerSec * dt
+        val boostDelta = if (boostDegPerSec > BOOST_STOP_EPSILON_DEG_PER_SEC) {
+            val decay = exp(-spec.decayPerSec * dt)
+            val area = boostDegPerSec * (1f - decay) / spec.decayPerSec
+            boostDegPerSec *= decay
+            if (boostDegPerSec <= BOOST_STOP_EPSILON_DEG_PER_SEC) {
+                boostDegPerSec = 0f
+            }
+            area
+        } else {
+            boostDegPerSec = 0f
+            0f
+        }
+        val delta = baseDelta + boostDelta
+        angle = normalizeSpinAngle(angle + delta)
+        return delta
+    }
+}
+
+private fun normalizeSpinAngle(degrees: Float): Float {
+    val wrapped = degrees % 360f
+    return if (wrapped < 0f) wrapped + 360f else wrapped
+}
+
+/**
+ * 帧驱动的旋转角状态：将基准慢转与点击脉冲衰减合进同一条 `withFrameNanos` 帧循环，
+ * 连续点击台词只递增脉冲角速度、不重建协程，尊重 [reduceMotion]。
+ */
+@Composable
+internal fun rememberPetalSpinAngle(
+    baseDegPerSec: Float,
+    spinSignal: Int,
+    reduceMotion: Boolean,
+    spec: PetalSpinSpec,
+    initialAngle: Float = 0f,
+    acceptImpulse: Boolean = true,
+): Float {
+    val stepper = remember(initialAngle, spec) { PetalSpinStepper(initialAngle, spec) }
+    val angleState = remember(stepper) { mutableFloatStateOf(stepper.angle) }
+    var seenSpinSignal by remember(stepper) { mutableIntStateOf(spinSignal) }
+    var boosting by remember(stepper) { mutableStateOf(false) }
+    val currentBaseDegPerSec by rememberUpdatedState(baseDegPerSec)
+
+    LaunchedEffect(spinSignal, reduceMotion, acceptImpulse, stepper) {
+        if (reduceMotion || !acceptImpulse) {
+            stepper.clearBoost()
+            boosting = false
+            seenSpinSignal = spinSignal
+            return@LaunchedEffect
+        }
+        val taps = spinSignal - seenSpinSignal
+        seenSpinSignal = spinSignal
+        if (taps > 0) {
+            stepper.addImpulse(taps)
+            boosting = stepper.isBoosting
+        }
+    }
+
+    val activeLoop = !reduceMotion && (baseDegPerSec != 0f || (acceptImpulse && boosting))
+    LaunchedEffect(activeLoop, stepper) {
+        if (!activeLoop) return@LaunchedEffect
+        var lastFrameNanos = withFrameNanos { it }
+        while (isActive && (currentBaseDegPerSec != 0f || stepper.isBoosting)) {
+            withFrameNanos { frameNanos ->
+                val dtSeconds = ((frameNanos - lastFrameNanos).coerceAtLeast(0L)) / 1_000_000_000f
+                lastFrameNanos = frameNanos
+                stepper.step(currentBaseDegPerSec, dtSeconds)
+                angleState.floatValue = stepper.angle
+                boosting = stepper.isBoosting
+            }
+        }
+    }
+
+    return angleState.floatValue
+}
 
 /**
  * 花瓣按钮本体（四端共用）：只画视觉——形状形变（圆 ↔ cookie9）、持续慢转、中心图标、
- * 内缩焦点描边与按压回弹。不带任何点击或语义——点击/菜单由各平台的原生实现负责。
- *
- * 与 FlClash `_StartToggle` 的对应关系：
- * - 形变 `Morph(circle → cookie9Sided)`，450ms，正向 easeOutBack、反向 easeInCubic，
- *   形变自带 40°（2π/9）转体，停在 9 折对称位；
- * - 图标 = 尺寸 × 0.36；按压填色里叠 10% 状态层；
- * - 差异：FlClash 按下是「膨胀」，本仓按用户规格按下收缩到 0.92、松手走
- *   Spring.DampingRatioMediumBouncy 弹回。
+ * 内缩焦点描边与按压回弹。旋转仅作用于底层形变图形的 `graphicsLayer`，中心图标保持水平正向；
+ * 不带任何点击或语义——点击/菜单由各平台的原生实现负责。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -191,7 +318,7 @@ internal fun LiveActivityPetal(
     petalSize: Dp = LiveActivityPetalSize,
     /** 装饰态环形进度（0..1，课前剩余或课中已过）；null 画时钟。 */
     progress: Float? = null,
-    /** 递增信号：叠加一段 ease-out 角度冲量，不打断持续慢转或进度环。 */
+    /** 递增信号：开启/装饰态叠加一段柔和顺时针角速度脉冲，待机正圆态保持静止。 */
     spinSignal: Int = 0,
 ) {
     val motion = LocalReduceMotion.current
@@ -215,7 +342,7 @@ internal fun LiveActivityPetal(
         label = "petal fill",
     )
     // `MaterialShapes` 的图形是 @Composable getter，引用必须在组合期取一次；
-    // Morph 一次构建、每次绘制只算插值路径。
+    // 开启/装饰态为 Cookie9Sided 异形花瓣，待机/静音态形变为正圆并保持安静停转。
     val circle = MaterialShapes.Circle
     val cookie9 = MaterialShapes.Cookie9Sided
     val morph = remember(circle, cookie9) { Morph(circle, cookie9) }
@@ -229,33 +356,18 @@ internal fun LiveActivityPetal(
         },
         label = "petal morph",
     )
-    val spinOn = !motion && (mode == PetalMode.Active || (mode == PetalMode.Decorative && ongoing))
-    val spinAngle = remember { Animatable(0f) }
-    LaunchedEffect(spinOn) {
-        if (!spinOn) return@LaunchedEffect
-        while (true) {
-            spinAngle.animateTo(
-                spinAngle.value + PETAL_SPIN_STEP_DEGREES,
-                tween(PETAL_SPIN_STEP_MILLIS, easing = LinearEasing),
-            )
-        }
+    val baseDegPerSec = if (mode == PetalMode.Active || (mode == PetalMode.Decorative && ongoing)) {
+        PETAL_BASE_SPIN_DEG_PER_SEC
+    } else {
+        0f
     }
-    // 换句冲量：叠加在持续慢转之上；尊重减少动态效果，连续点按从当前位置继续加速。
-    val spinBoost = remember { Animatable(0f) }
-    var seenSpinSignal by remember { mutableIntStateOf(spinSignal) }
-    LaunchedEffect(spinSignal, motion) {
-        if (motion) {
-            spinBoost.snapTo(0f)
-            seenSpinSignal = spinSignal
-            return@LaunchedEffect
-        }
-        if (spinSignal == seenSpinSignal) return@LaunchedEffect
-        seenSpinSignal = spinSignal
-        spinBoost.animateTo(
-            targetValue = spinBoost.value + PETAL_SPIN_IMPULSE_DEGREES,
-            animationSpec = tween(PETAL_SPIN_IMPULSE_MILLIS, easing = EaseOutCubic),
-        )
-    }
+    val spinAngle = rememberPetalSpinAngle(
+        baseDegPerSec = baseDegPerSec,
+        spinSignal = spinSignal,
+        reduceMotion = motion,
+        spec = ForegroundPetalSpinSpec,
+        acceptImpulse = petal,
+    )
     // 按压缩放：按下立即到 0.92，松手走 MediumBouncy 弹回（用户规格）；减少动效时不缩放。
     val pressScale = remember { Animatable(1f) }
     LaunchedEffect(pressed, motion) {
@@ -268,49 +380,48 @@ internal fun LiveActivityPetal(
             )
         }
     }
-    Canvas(modifier.size(petalSize)) {
-        val edge = size.minDimension
-        val grow = pressScale.value
-        // 形变路径按 0..1 取（easeOutBack 会短暂越过 1，路径插值必须夹住）；转体用原始值，
-        // 过冲的那 4° 会平滑落回对称位。
-        val path = morph.toPath(morphProgress.coerceIn(0f, 1f))
-        rotate(spinAngle.value + spinBoost.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
-            translate((size.width - edge) / 2f, (size.height - edge) / 2f) {
-                scale(edge * grow, edge * grow, pivot = Offset.Zero) {
-                    drawPath(path, tintedFill)
+    val shapePath = remember(morph, morphProgress) { morph.toPath(morphProgress.coerceIn(0f, 1f)) }
+    Box(modifier.size(petalSize)) {
+        // 异形背景层：仅此处通过 graphicsLayer { rotationZ = ... } 旋转，不重算路径、不触发重组。
+        Canvas(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { rotationZ = spinAngle + morphProgress * PETAL_MORPH_TWIST_DEGREES },
+        ) {
+            val edge = size.minDimension
+            val grow = pressScale.value
+            val scaledEdge = edge * grow
+            translate((size.width - scaledEdge) / 2f, (size.height - scaledEdge) / 2f) {
+                scale(scaledEdge, scaledEdge, pivot = Offset.Zero) {
+                    drawPath(shapePath, tintedFill)
                 }
             }
-        }
-        if (focused && focusRingVisible) {
-            // 焦点环的“巨型粗蓝弧”根因：花瓣路径是 0..1 的归一化轮廓，绘制时用
-            // `scale(边长)` 放大到实际像素，**描边宽度也一起被放大**。上一版把 `Stroke(2.dp)`
-            // 直接交给 `scale(66)` 的画布，实际线宽变成约 132px（2 × 66），从花瓣轮廓向内外各
-            // 溢出 66px，被卡片上下裁切成两条巨型蓝弧。
-            // 修法：描边宽度先除以缩放因子，换算回 0..1 路径坐标系；再用小 3.dp 的边长画环，
-            // 环就只会贴着花瓣本体、宽度恒为 2.dp，也不跟随按压缩放抖动。
-            // 颜色取与花瓣填色对比的一侧：课中/装饰态花瓣是 primary，环用 onPrimary；
-            // 待机态花瓣是 controlSurface，环用 primary。
-            val inset = 3.dp.toPx()
-            val ringEdge = (edge - inset * 2f).coerceAtLeast(1f)
-            val strokeWidthPx = 2.dp.toPx()
-            val ringColor = if (mode == PetalMode.Idle) scheme.primary else scheme.onPrimary
-            rotate(spinAngle.value + spinBoost.value + morphProgress * PETAL_SPIN_STEP_DEGREES, pivot = center) {
+            if (focused && focusRingVisible) {
+                // 描边宽度换算回 0..1 归一化路径坐标系；再用内缩 3.dp 边长画环，
+                // 保证环贴着花瓣本体、宽度恒为 2.dp，不跟随按压缩放抖动。
+                val inset = 3.dp.toPx()
+                val ringEdge = (edge - inset * 2f).coerceAtLeast(1f)
+                val strokeWidthPx = 2.dp.toPx()
+                val ringColor = if (mode == PetalMode.Idle) scheme.primary else scheme.onPrimary
                 translate((size.width - ringEdge) / 2f, (size.height - ringEdge) / 2f) {
                     scale(ringEdge, ringEdge, pivot = Offset.Zero) {
-                        drawPath(path, ringColor, style = Stroke(width = strokeWidthPx / ringEdge))
+                        drawPath(shapePath, ringColor, style = Stroke(width = strokeWidthPx / ringEdge))
                     }
                 }
             }
         }
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val iconEdge = edge * 0.36f * grow
-        when (mode) {
-            PetalMode.Active -> drawBellWaves(ink, Offset(cx, cy), iconEdge)
-            PetalMode.Idle -> drawBellOff(ink, Offset(cx, cy), iconEdge)
-            PetalMode.Decorative ->
-                if (progress != null) drawProgressRing(ink, Offset(cx, cy), iconEdge, progress)
-                else drawClockGlyph(ink, Offset(cx, cy), iconEdge)
+        // 中心图标层：不应用 rotationZ，保持水平正向。
+        Canvas(Modifier.matchParentSize()) {
+            val edge = size.minDimension
+            val iconEdge = edge * 0.36f * pressScale.value
+            val centerOffset = Offset(size.width / 2f, size.height / 2f)
+            when (mode) {
+                PetalMode.Active -> drawBellWaves(ink, centerOffset, iconEdge)
+                PetalMode.Idle -> drawBellOff(ink, centerOffset, iconEdge)
+                PetalMode.Decorative ->
+                    if (progress != null) drawProgressRing(ink, centerOffset, iconEdge, progress)
+                    else drawClockGlyph(ink, centerOffset, iconEdge)
+            }
         }
     }
 }

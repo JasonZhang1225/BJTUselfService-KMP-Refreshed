@@ -3,7 +3,11 @@ package team.bjtuss.bjtuselfservice.shared.feature.home
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -17,11 +21,18 @@ import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.datetime.LocalDateTime
+import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeNowSession
@@ -35,8 +46,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
  *    底部键值区「距离下课/上课 + 上课时间」，倒计时永远一行；
  * 2. 信息全部容器化——地点/教师/性质是独立胶囊，全卡任何文字里都不出现 `·` 分隔符，
  *    课名是全卡最大的文字（第一焦点）；
- * 3. 花瓣按钮三态填色：实时活动开启 = 主题 primary 花瓣、关闭 = 中性 controlSurface 圆形，
- *    不再填课程类别色（类别色收敛进「必修」胶囊）。
+ * 3. 花瓣按钮三态填色与轮廓：实时活动开启 = 主题 primary 花瓣（Cookie9Sided）、关闭 = 中性
+ *    controlSurface 正圆，不再填课程类别色（类别色收敛进「必修」胶囊）。
  */
 class HomeLiveActivityPaperRenderTest {
     private val date = kotlinx.datetime.LocalDate(2026, 12, 7)
@@ -374,10 +385,11 @@ class HomeLiveActivityPaperRenderTest {
                 primaryPixels > painted / 2,
                 "开启后花瓣应大面积填主题 primary，$primaryPixels/$painted",
             )
+            assertScallopedCookieContour(image, "Active")
         } finally {
             scene.close()
         }
-        // 待机态：圆形 + controlSurface，不允许出现 primary。
+        // 待机态：保持原本的圆形 + controlSurface，不允许出现 primary。
         val idle = ImageComposeScene(120, 120, density = Density(1f), coroutineContext = Dispatchers.Unconfined) {
             PlatformAppTheme(false, false) {
                 val scheme = MaterialTheme.colorScheme
@@ -417,9 +429,154 @@ class HomeLiveActivityPaperRenderTest {
                 "待机花瓣应大面积填 controlSurface，$controlPixels/$painted",
             )
             assertTrue(primaryPixels == 0, "待机时不应出现主题主色，却命中 $primaryPixels 个像素")
+            assertCircleContour(image, "Idle")
         } finally {
             idle.close()
         }
+    }
+
+    /**
+     * 开启态点击脉冲仅作用于底层异形花瓣，中心铃铛图标保持水平正向；
+     * 待机正圆态点击台词保持安静；LocalReduceMotion = true 时静止。
+     */
+    @Test fun spinImpulseRotatesOnlyPetalLayerAndRespectsReduceMotion() = SwingUtilities.invokeAndWait {
+        var spinSignal by mutableIntStateOf(0)
+        var reduceMotion by mutableIntStateOf(0)
+        var modeOrdinal by mutableIntStateOf(PetalMode.Active.ordinal)
+        var activeInkArgb = 0
+        val scene = ImageComposeScene(120, 120, density = Density(1f), coroutineContext = Dispatchers.Unconfined) {
+            PlatformAppTheme(false, false) {
+                val scheme = MaterialTheme.colorScheme
+                SideEffect { activeInkArgb = scheme.onPrimary.toArgb() }
+                CompositionLocalProvider(LocalReduceMotion provides (reduceMotion != 0)) {
+                    Box(Modifier.fillMaxSize()) {
+                        LiveActivityPetal(
+                            mode = PetalMode.entries[modeOrdinal],
+                            ongoing = false,
+                            pressed = false,
+                            focused = false,
+                            petalSize = 96.dp,
+                            spinSignal = spinSignal,
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            var timeNanos = 1_000_000_000L
+            // 等待 450ms morph 完成稳定后开始比对旋转。
+            repeat(35) {
+                scene.render(timeNanos).close()
+                timeNanos += 16_000_000L
+            }
+            val before = scene.readImage(timeNanos)
+            spinSignal++
+            repeat(12) {
+                timeNanos += 16_000_000L
+                scene.render(timeNanos).close()
+            }
+            val during = scene.readImage(timeNanos)
+            var outerChanged = 0
+            var centerIconChanged = 0
+            val cx = 48.0
+            val cy = 48.0
+            for (y in 0 until before.height) {
+                for (x in 0 until before.width) {
+                    val dist = hypot(x - cx, y - cy)
+                    val a = before.getRGB(x, y)
+                    val b = during.getRGB(x, y)
+                    if (dist >= 36.0 && a != b) outerChanged++
+                    if (dist <= 15.0 && (sameRgb(a, activeInkArgb) || sameRgb(b, activeInkArgb)) && a != b) {
+                        centerIconChanged++
+                    }
+                }
+            }
+            assertTrue(outerChanged > 80, "开启态脉冲期间外围花瓣轮廓应转动，差异像素=$outerChanged")
+            assertEquals(0, centerIconChanged, "中心铃铛图标不得跟随花瓣旋转，差异像素=$centerIconChanged")
+
+            // 待机正圆态：点击台词时前景保持安静不旋转。
+            modeOrdinal = PetalMode.Idle.ordinal
+            repeat(35) {
+                timeNanos += 16_000_000L
+                scene.render(timeNanos).close()
+            }
+            val idleBefore = scene.readImage(timeNanos)
+            spinSignal++
+            repeat(10) {
+                timeNanos += 16_000_000L
+                scene.render(timeNanos).close()
+            }
+            val idleAfter = scene.readImage(timeNanos)
+            var idleDiff = 0
+            for (y in 0 until idleBefore.height) {
+                for (x in 0 until idleBefore.width) {
+                    if (idleBefore.getRGB(x, y) != idleAfter.getRGB(x, y)) idleDiff++
+                }
+            }
+            assertEquals(0, idleDiff, "待机正圆态点击台词时前景应保持安静")
+
+            // 开启系统减少动态效果后，切回 Active 递增 spinSignal 也完全静止。
+            modeOrdinal = PetalMode.Active.ordinal
+            reduceMotion = 1
+            timeNanos += 16_000_000L
+            scene.render(timeNanos).close()
+            val reducedBefore = scene.readImage(timeNanos)
+            spinSignal++
+            repeat(10) {
+                timeNanos += 16_000_000L
+                scene.render(timeNanos).close()
+            }
+            val reducedAfter = scene.readImage(timeNanos)
+            var reducedDiff = 0
+            for (y in 0 until reducedBefore.height) {
+                for (x in 0 until reducedBefore.width) {
+                    if (reducedBefore.getRGB(x, y) != reducedAfter.getRGB(x, y)) reducedDiff++
+                }
+            }
+            assertEquals(0, reducedDiff, "LocalReduceMotion 下点击台词不应产生旋转变化")
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun radialModulation(image: BufferedImage): Triple<Double, Double, Double> {
+        val cx = 48.0
+        val cy = 48.0
+        val radii = (0 until 72).map { step ->
+            val theta = 2.0 * PI * step / 72.0
+            val dx = cos(theta)
+            val dy = sin(theta)
+            var maxR = 0.0
+            for (r in 20..56) {
+                val x = (cx + dx * r).roundToInt()
+                val y = (cy + dy * r).roundToInt()
+                if (x in 0 until image.width && y in 0 until image.height && alphaChannel(image.getRGB(x, y)) > 128) {
+                    maxR = r.toDouble()
+                }
+            }
+            maxR
+        }
+        val minR = radii.min()
+        val maxR = radii.max()
+        return Triple(minR, maxR, (maxR - minR) / maxR)
+    }
+
+    /** 采样 72 个方位角的最远不透明像素半径：Cookie9Sided 具有明显花瓣凹凸。 */
+    private fun assertScallopedCookieContour(image: BufferedImage, label: String) {
+        val (minR, maxR, modulation) = radialModulation(image)
+        assertTrue(
+            modulation >= 0.08,
+            "$label 态花瓣外轮廓应呈多瓣凹凸异形而非圆形：minR=$minR, maxR=$maxR, modulation=$modulation",
+        )
+    }
+
+    /** 待机态为正圆轮廓：各方位角外半径波动接近 0。 */
+    private fun assertCircleContour(image: BufferedImage, label: String) {
+        val (minR, maxR, modulation) = radialModulation(image)
+        assertTrue(
+            modulation <= 0.05,
+            "$label 态应保持正圆轮廓：minR=$minR, maxR=$maxR, modulation=$modulation",
+        )
     }
 
     /**

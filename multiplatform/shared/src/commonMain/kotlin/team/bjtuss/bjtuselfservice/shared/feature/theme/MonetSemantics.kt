@@ -196,3 +196,39 @@ internal fun monetSemanticColors(background: Color = MaterialTheme.colorScheme.s
 
 /** 一次性取整套配色表（不做 `remember`），供列表派生数据在 `LazyColumn` 外算好再透传。 */
 internal fun currentSemanticColors(background: Color): MonetSemanticColors = semanticColorsOn(background)
+
+@Immutable
+internal data class PendingBadgeColors(
+    val fill: Color,
+    val content: Color,
+    val border: Color?,
+)
+
+/**
+ * 周历「待完成数量」红色微胶囊配色：
+ * - 浅色表面直接沿用 [deadlineMark]（与白字对比度 ≥ 4.5:1）；
+ * - 深色表面 [deadlineMark] 会升到高明度浅粉红以保证细条可见，直接写白字会发灰发糊；
+ *   此时改取同色相高饱和红色（保证白字对比度 ≥ 4.5:1），并在深色容器底上补 0.5.dp 提亮描边，
+ *   确保普通深灰底、今日底与选中态底均清晰可辨。
+ */
+internal fun pendingBadgeColors(background: Color, deadlineMark: Color): PendingBadgeColors {
+    val fill = if (contrastRatio(Color.White, deadlineMark) >= 4.5) {
+        deadlineMark
+    } else {
+        darkRedBadgeFill
+    }
+    val border = if (contrastRatio(fill, background) < 3.0) {
+        Color.White.copy(alpha = 0.24f)
+    } else {
+        null
+    }
+    return PendingBadgeColors(fill = fill, content = Color.White, border = border)
+}
+
+private val darkRedBadgeFill: Color by lazy {
+    for (tone in 50 downTo 20) {
+        val candidate = Color(argbFromHct(25.0, 72.0, tone.toDouble()))
+        if (contrastRatio(Color.White, candidate) >= 4.5) return@lazy candidate
+    }
+    Color(0xFFC62828)
+}
