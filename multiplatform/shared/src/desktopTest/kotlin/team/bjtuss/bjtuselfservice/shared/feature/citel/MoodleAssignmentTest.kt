@@ -73,6 +73,13 @@ class MoodleAssignmentTest {
         assertFalse("confirmsubmit" in fixture.actions)
         assertTrue(fixture.client.finalize(7, statement).submitted)
     }
+    @Test fun finalizationAcceptsCleanedDecoratedStatementDisplayedToUser() = runBlocking {
+        val fixture = Fixture(finalRequired = true, statement = "＝＝＝＝<br>| 1 条款一。 |<br>| 2 条款二。 |<br>＝＝＝＝")
+        fixture.client.saveFiles(7, listOf(file))
+        val statement = fixture.client.finalizationStatement(7)
+        assertEquals("1 条款一。\n\n2 条款二。", statement)
+        assertTrue(fixture.client.finalize(7, statement).submitted)
+    }
     @Test fun readStatusNeverTreatsDraftFilesAsSubmitted() {
         val status = parseMoodleAssignmentStatus("""<main id="region-main"><table class="submissionstatustable"><tr><th>作业状态</th><td>草稿（未提交）</td></tr><tr><td><a href="/pluginfile.php/file">old.pdf</a></td></tr></table><form><input name="action" value="submit"></form></main>""")
         assertFalse(status.submitted)

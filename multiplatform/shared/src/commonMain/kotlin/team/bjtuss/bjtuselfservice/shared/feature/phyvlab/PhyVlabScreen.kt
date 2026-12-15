@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.feature.phyvlab
 
 import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailHeroCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
@@ -45,7 +46,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ModalBottomSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheetOrAlert
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalSheetMeasuresContent
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
+import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
 import androidx.compose.runtime.Composable
@@ -65,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -761,12 +765,43 @@ internal fun PhyVlabFinalizationDialog(title: String, fileNames: List<String>, s
                 Text("我已核对全部文件，确认提交后不能再修改")
             }
             statement?.let {
-                Text(it)
+                SubmissionStatementCard(it)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Checkbox(statementAccepted, { statementAccepted = it }, enabled = !isSubmitting)
                     Text("我已阅读并同意上述声明")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SubmissionStatementCard(statement: String) {
+    val scrollState = rememberScrollState()
+    // iOS 测高 sheet 由外层统一滚动，卡片内不能再套纵向滚动（测量时会崩溃）；
+    // 其余端把声明限制在可内部滚动的卡片里，避免长声明把下方勾选项和按钮挤出屏幕。
+    val scrollableInsideCard = !LocalSheetMeasuresContent.current
+    val colors = MaterialTheme.colorScheme
+    // 浅色用柔和浅灰（nestedSurface），深色用比弹窗底更深的 contentCard，两种主题都能看清卡片层级。
+    val cardColor = if (colors.isDarkSurface) colors.contentCard else colors.nestedSurface
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = cardColor,
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (scrollableInsideCard) Modifier.heightIn(max = 200.dp) else Modifier)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = statement,
+                modifier = if (scrollableInsideCard) Modifier.sheetBodyScroll(scrollState) else Modifier,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Start,
+            )
         }
     }
 }
