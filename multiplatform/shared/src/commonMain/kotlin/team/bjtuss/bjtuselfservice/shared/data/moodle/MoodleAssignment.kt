@@ -144,7 +144,7 @@ class MoodleAssignmentClient(
         val doc = Ksoup.parse(read("${url(id)}&action=submit").bodyText())
         if (doc.selectFirst("input[name=action][value=confirmsubmit]") == null) throw MoodleAssignmentFailure("最终提交确认页面缺失。")
         val checkbox = doc.selectFirst("input[name=submissionstatement]") ?: return null
-        return checkbox.parent()?.text()?.takeIf { it.isNotBlank() }
+        return extractMoodleSubmissionStatement(checkbox.parent()).takeIf { it.isNotBlank() }
             ?: throw MoodleAssignmentFailure("平台提交声明缺失，请到网页核对。")
     }
 
@@ -156,7 +156,7 @@ class MoodleAssignmentClient(
         val fields = form.select("input[type=hidden][name]").associate { it.attr("name") to it.attr("value") }.toMutableMap()
         if (fields["id"] != id.toString() || fields["sesskey"].isNullOrBlank()) throw MoodleAssignmentFailure("最终提交上下文不匹配。")
         form.select("input[type=checkbox][name]").forEach {
-            if (it.attr("name") != "submissionstatement" || it.parent()?.text() != acceptedStatement) throw MoodleAssignmentFailure("请先阅读并同意平台提交声明。")
+            if (it.attr("name") != "submissionstatement" || extractMoodleSubmissionStatement(it.parent()) != acceptedStatement) throw MoodleAssignmentFailure("请先阅读并同意平台提交声明。")
             fields[it.attr("name")] = it.attr("value").ifBlank { "1" }
         }
         form.selectFirst("input[type=submit][name]:not([name=cancel])")?.let { fields[it.attr("name")] = it.attr("value") }
