@@ -148,6 +148,9 @@ internal fun AppRuntime.obtainAccountSession(
     refreshDispatcher: CoroutineDispatcher = Dispatchers.Main,
     playbackRecovery: PlaybackRecoveryAccess? = null,
     initialAutomaticUpdateChecked: Boolean = false,
+    flowerQuoteHttpClient: io.ktor.client.HttpClient? = null,
+    flowerQuoteRemoteUrls: List<String>? = null,
+    flowerQuoteNowMillis: (() -> Long)? = null,
 ): AccountSession = obtainAccount(profile.studentId) { id ->
     val bindings = AccountSessionBindings(credentials, onPreferencesChanged, onLogout, onPurgeLogout)
     val graphWork = AccountWork()
@@ -174,6 +177,9 @@ internal fun AppRuntime.obtainAccountSession(
         initialAutomaticUpdateChecked = initialAutomaticUpdateChecked,
         onSessionRecovered = { presentationRef?.entryMode = EntryMode.ONLINE },
         onSessionLoginRequired = { presentationRef?.entryMode = EntryMode.LOGIN_REQUIRED },
+        flowerQuoteClient = flowerQuoteHttpClient,
+        flowerQuoteRemoteUrls = flowerQuoteRemoteUrls,
+        flowerQuoteNowMillis = flowerQuoteNowMillis,
     )
     val holder = MobileSessionHolder()
     val mobileRemote = createMobileRemoteAgent(platform, graph.cacheStore, securityCoordinator, graph.refreshCoordinator, holder, graphWork)
@@ -247,6 +253,7 @@ internal fun AppRuntime.obtainAccountSession(
             it.manualAssignmentModel = ManualAssignmentModel(
                 graph.cacheStore, profile.studentId, graph.homeChangeFeed, graphWork.scope(Dispatchers.Default),
             )
+            it.hostRemoteAgent = this@obtainAccountSession.boundRemoteAgent()
         }
         presentationRef = presentation
         presentation.accountGuide = IndependentAccountGuide(graph.cacheStore, graph.accountScope)

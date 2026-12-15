@@ -740,7 +740,7 @@ private fun createFlowerQuoteHttpClient(): HttpClient = HttpClient {
 }
 
 /** 全 App 共享一个客户端；不随账号切换重复创建连接池。 */
-private val sharedFlowerQuoteHttpClient: HttpClient by lazy { createFlowerQuoteHttpClient() }
+internal val sharedFlowerQuoteHttpClient: HttpClient by lazy { createFlowerQuoteHttpClient() }
 
 private fun encodeFlowerAiVaultUser(origin: String): String =
     "$FLOWER_AI_KEY_USER|$origin"

@@ -96,7 +96,10 @@ class AppRuntime(
     fun bindRemoteAgent(controller: team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteAgentController) {
         remoteController = controller
         controller.cleanupCoordinator = cleanupCoordinator
+        currentAccount?.presentation?.hostRemoteAgent = controller
     }
+
+    internal fun boundRemoteAgent(): team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteAgentController? = remoteController
 
     internal suspend fun cleanup(account: AccountSession, operation: team.bjtuss.bjtuselfservice.shared.cleanup.CleanupOperation): team.bjtuss.bjtuselfservice.shared.cleanup.CleanupReport {
         val service = cleanupService(account, operation)

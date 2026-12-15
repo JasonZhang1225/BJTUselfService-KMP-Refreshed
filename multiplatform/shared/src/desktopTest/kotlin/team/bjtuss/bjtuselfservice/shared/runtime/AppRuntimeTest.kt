@@ -1150,6 +1150,17 @@ class AppRuntimeTest {
         url.startsWith("https://api.github.com/repos/${AppUpdateChecker.REPO}/releases") ||
             url.startsWith("https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases")
 
+    /** 四个独立校园账号来源不依赖 MIS 会话，允许在离线/待登录模式下自动刷新。 */
+    private fun isIndependentSchoolUrl(url: String): Boolean =
+        url.startsWith("https://citel.bjtu.edu.cn/mlsv3/") ||
+            url.startsWith("http://wlsy.bjtu.edu.cn/") ||
+            url.startsWith("http://59.64.5.228/") ||
+            url.startsWith("https://physpace.bjtu.edu.cn:8089/phydemo/") ||
+            url.startsWith("https://phyvlab.bjtu.edu.cn/")
+
+    private fun isMisDependentSchoolUrl(url: String): Boolean =
+        !isPublicUpdateUrl(url) && !isIndependentSchoolUrl(url)
+
     private fun newerUpdateTag(): String {
         val major = AppUpdateChecker.CURRENT_VERSION.substringBefore('.').toInt()
         return "v${major + 1}.0.0-KMP"
@@ -1169,16 +1180,16 @@ class AppRuntimeTest {
         withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
 
         // 模拟自动登录失败后的离线入场：先写 EntryMode，再放开 entryLoggingIn。
-        // 离线入场不应访问任何学校接口（允许独立于学校会话的公开更新检查）。
+        // 离线入场不应访问任何 MIS 依赖接口（允许公开更新检查与独立校园账号来源）。
         session.entryMode = EntryMode.OFFLINE
         session.entryLoggingIn = false
         delay(500)
-        assertTrue(requestedUrls.none { !isPublicUpdateUrl(it) }, "Expected no school requests in offline mode, got: $requestedUrls")
+        assertTrue(requestedUrls.none(::isMisDependentSchoolUrl), "Expected no MIS requests in offline mode, got: $requestedUrls")
 
         // 恢复在线（手动/前台恢复里 probe 成功后）应触发一轮学校补齐刷新。
         session.entryMode = EntryMode.ONLINE
-        withTimeout(5000) { while (requestedUrls.none { !isPublicUpdateUrl(it) }) delay(10) }
-        assertTrue(requestedUrls.any { !isPublicUpdateUrl(it) })
+        withTimeout(5000) { while (requestedUrls.none(::isMisDependentSchoolUrl)) delay(10) }
+        assertTrue(requestedUrls.any(::isMisDependentSchoolUrl))
 
         runtime.endAccount(account)
         account.graph.stopAndJoin()
@@ -1188,8 +1199,11 @@ class AppRuntimeTest {
     fun offlineEntryAutomaticallyChecksPublicUpdateWithoutTouchingSchoolEndpoints() = withFixture { runBlocking {
         val nextTag = newerUpdateTag()
         requestHandler = { request ->
-            if (isPublicUpdateUrl(request.url)) githubReleaseResponse(nextTag)
-            else error("School endpoint must not be called in offline mode: ${request.url}")
+            when {
+                isPublicUpdateUrl(request.url) -> githubReleaseResponse(nextTag)
+                isIndependentSchoolUrl(request.url) -> SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+                else -> error("MIS endpoint must not be called in offline mode: ${request.url}")
+            }
         }
         val account = bind("fixture-a", entryLoggingIn = true)
         val session = account.presentation
@@ -1205,7 +1219,7 @@ class AppRuntimeTest {
         assertTrue(done.hasUpdate)
         assertEquals(nextTag, done.release.tagName)
         assertTrue(requestedUrls.any(::isPublicUpdateUrl))
-        assertTrue(requestedUrls.none { !isPublicUpdateUrl(it) })
+        assertTrue(requestedUrls.none(::isMisDependentSchoolUrl))
 
         runtime.endAccount(account)
         account.graph.stopAndJoin()
@@ -1215,8 +1229,11 @@ class AppRuntimeTest {
     fun loginRequiredOfflineEntryAutomaticallyChecksPublicUpdate() = withFixture { runBlocking {
         val nextTag = newerUpdateTag()
         requestHandler = { request ->
-            if (isPublicUpdateUrl(request.url)) githubReleaseResponse(nextTag)
-            else error("School endpoint must not be called in LOGIN_REQUIRED mode: ${request.url}")
+            when {
+                isPublicUpdateUrl(request.url) -> githubReleaseResponse(nextTag)
+                isIndependentSchoolUrl(request.url) -> SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+                else -> error("MIS endpoint must not be called in LOGIN_REQUIRED mode: ${request.url}")
+            }
         }
         val account = bind("fixture-a", entryLoggingIn = true)
         val session = account.presentation
@@ -1232,7 +1249,7 @@ class AppRuntimeTest {
         val done = assertIs<UpdateCheckState.Done>(state.updateCheck)
         assertTrue(done.hasUpdate)
         assertEquals(nextTag, done.release.tagName)
-        assertTrue(requestedUrls.none { !isPublicUpdateUrl(it) })
+        assertTrue(requestedUrls.none(::isMisDependentSchoolUrl))
 
         runtime.endAccount(account)
         account.graph.stopAndJoin()
@@ -1780,6 +1797,7 @@ class AppRuntimeTest {
             systemCalendarGateway = UnavailableSystemCalendarGateway, onLogout = onLogout, onPurgeLogout = {},
             refreshDispatcher = Dispatchers.Unconfined,
             playbackRecovery = playbackRecovery,
+            flowerQuoteRemoteUrls = emptyList(),
         )
 
         @Composable

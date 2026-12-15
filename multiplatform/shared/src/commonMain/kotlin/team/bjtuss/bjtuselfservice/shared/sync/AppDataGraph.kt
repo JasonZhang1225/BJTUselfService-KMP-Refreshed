@@ -115,6 +115,10 @@ class AppDataGraph(
     private val onSessionRecovered: () -> Unit = {},
     /** 恢复时学校明确拒绝凭据/要求验证码，通知宿主转入待登录态。 */
     private val onSessionLoginRequired: () -> Unit = {},
+    /** 测试可注入小花词库客户端、地址与时钟；生产使用共享客户端、Worker 地址与系统时钟。 */
+    flowerQuoteClient: io.ktor.client.HttpClient? = null,
+    flowerQuoteRemoteUrls: List<String>? = null,
+    flowerQuoteNowMillis: (() -> Long)? = null,
 ) {
     private val appCacheStore = cacheStore
     internal val cleanupCache get() = appCacheStore
@@ -354,6 +358,9 @@ class AppDataGraph(
     internal val flowerQuoteRepository = FlowerQuoteRepository(
         cache = appCacheStore,
         apiKeyVault = securityCoordinator.flowerAiVault,
+        client = flowerQuoteClient ?: team.bjtuss.bjtuselfservice.shared.feature.home.sharedFlowerQuoteHttpClient,
+        remoteUrls = flowerQuoteRemoteUrls ?: team.bjtuss.bjtuselfservice.shared.feature.home.FLOWER_QUOTES_REMOTE_URLS,
+        nowMillis = flowerQuoteNowMillis ?: { kotlin.time.Clock.System.now().toEpochMilliseconds() },
     )
     val homeModel = HomeScreenModel(homeStatusRepository,
         accountWork = accountWork,

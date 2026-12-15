@@ -22,6 +22,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUiState
 import team.bjtuss.bjtuselfservice.shared.logging.AppLog
 import team.bjtuss.bjtuselfservice.shared.logging.SyncTiming
 
+private const val LIGHT_SYNC_MIN_INTERVAL_MILLIS = 30_000L
+
 /** Account-owned automatic work. UI hosts supply route data, never own these jobs. */
 internal class AccountSyncTasks(
     private val session: AuthenticatedSession,
@@ -39,7 +41,7 @@ internal class AccountSyncTasks(
     private val citelEnabled get() = settingsModel.state.value.preferences.isCitelEnabled
     private val phyVlabEnabled get() = settingsModel.state.value.preferences.isPhyVlabEnabled
     private val entryLoggingIn get() = login.value
-    /** 只有在线入场才允许启动首轮网络同步；离线/待登录只读缓存。 */
+    /** 只有在线入场才允许启动依赖 MIS 的同步；独立校园账号来源与公开检查另行按 `!entryLoggingIn` 启动。 */
     private val entryOnline get() = !entryLoggingIn && session.entryMode == EntryMode.ONLINE
     /** 离线态允许前台/恢复时静默重连；明确需要重新登录时不再自动提交密码。 */
     private val entryAutoRetryAllowed
@@ -119,6 +121,8 @@ internal class AccountSyncTasks(
                 if (homeCacheReady.value && !entryLoggingIn && session.claimAppForegroundRefresh(generation)) {
                     // 若启动时因彻底断网导致静默查更新失败，回到前台时允许补查一次（成功后本轮不再重复）。
                     launch { settingsModel.checkForUpdate(silentOnMiss = true) }
+                    session.homeModel.refreshQuotesIfDue()
+                    requestLightSync()
                     if (entryAutoRetryAllowed) {
                         refresher.refreshGlobal(false)
                     }
@@ -129,6 +133,8 @@ internal class AccountSyncTasks(
             session.appIdleClickGeneration.collect { generation ->
                 if (homeCacheReady.value && !entryLoggingIn && session.claimAppIdleClickRefresh(generation)) {
                     launch { settingsModel.checkForUpdate(silentOnMiss = true) }
+                    session.homeModel.refreshQuotesIfDue()
+                    requestLightSync()
                     if (entryAutoRetryAllowed) {
                         refresher.refreshGlobal(true)
                     }
@@ -252,6 +258,8 @@ internal class AccountSyncTasks(
                 if (reconnected && homeCacheReady.value && !session.entryLoggingIn) {
                     // 离线期间跳过了可选的校园网来源初始化；先补齐本地缓存，再跑一轮全局刷新。
                     restoreHomeCache()
+                    session.homeModel.refreshQuotesIfDue()
+                    requestLightSync()
                     // 若离线入场时因设备断网未能完成自动更新检查，恢复在线后补查一次。
                     launch { settingsModel.checkForUpdate(silentOnMiss = true) }
                     refresher.refreshGlobal(false)
@@ -259,7 +267,7 @@ internal class AccountSyncTasks(
             }
         }
 
-        // 登录未完成（静默自动登录中）或离线态不触发任何网络自动同步。
+        // 登录未完成（静默自动登录中）或离线/待登录态不触发依赖主 MIS 会话的自动同步。
         observeAfterHomeCache(login) {
             if (!entryOnline) return@observeAfterHomeCache
             SyncTiming.measure("startup.home-status") { session.homeModel.initialize() }
@@ -331,14 +339,14 @@ internal class AccountSyncTasks(
             val model = session.citelModel ?: return@observeAfterHomeCache
             model.setEnabled(citelEnabled)
             if (citelEnabled && !model.state.value.configured) settingsModel.setCitelEnabled(false)
-            if (citelEnabled && entryOnline) {
+            if (citelEnabled && !entryLoggingIn) {
                 SyncTiming.measure("startup.citel") { model.refreshForAppEntry(0) }
             }
         }
         observeAfterHomeCache(login) {
             val demo = session.physicsDemoModel ?: return@observeAfterHomeCache
             demo.initialize()
-            if (entryOnline) {
+            if (!entryLoggingIn) {
                 SyncTiming.measure("startup.physics-demo") { demo.refresh(onlyIfUnsynced = true) }
             }
         }
@@ -346,7 +354,7 @@ internal class AccountSyncTasks(
             val labModel = session.physicsLabModel ?: return@observeAfterHomeCache
             labModel.setEnabled(physicsLabEnabled)
             if (physicsLabEnabled && !labModel.state.value.configured) settingsModel.setPhysicsLabEnabled(false)
-            if (physicsLabEnabled && entryOnline) {
+            if (physicsLabEnabled && !entryLoggingIn) {
                 SyncTiming.measure("startup.physics-lab") { labModel.refreshForAppEntry() }
             }
         }
@@ -358,11 +366,19 @@ internal class AccountSyncTasks(
         }
 
         observeAfterHomeCache(login, phyVlab) {
-            if (!entryOnline || !phyVlabEnabled) return@observeAfterHomeCache
+            if (entryLoggingIn || !phyVlabEnabled) return@observeAfterHomeCache
             phyVlabModel?.initialize(refreshFromNetwork = false)
             SyncTiming.measure("startup.physical-online") { phyVlabModel?.refresh() }
         }
 
+
+        // 小花词库与 SitesGPT 轻量同步（手动作业/忽略/回放进度）独立于学校会话：
+        // 离线/待登录启动后照常静默刷新，不触发任何 MIS 全量刷新。
+        observeAfterHomeCache(login) {
+            if (entryLoggingIn) return@observeAfterHomeCache
+            session.homeModel.refreshQuotesIfDue()
+            requestLightSync()
+        }
 
         // 更新检查访问公开仓库（GitHub/Gitee），独立于学校会话：
         // 即使因学校系统故障进入离线模式或待登录态，也应静默检查更新，确保老用户无需退出登录即可收到修复版。
@@ -370,6 +386,15 @@ internal class AccountSyncTasks(
             if (entryLoggingIn) return@observeAfterHomeCache
             settingsModel.checkForUpdate(silentOnMiss = true)
         }
+    }
+
+    /** 只同步手动作业、忽略状态与回放进度；优先使用移动端会话控制器，桌面端回退到宿主绑定控制器。 */
+    private fun requestLightSync() {
+        session.notifyLightSync()
+        (session.remoteAgent ?: session.hostRemoteAgent)?.requestLightSync(
+            delayMillis = 0,
+            minIntervalMillis = LIGHT_SYNC_MIN_INTERVAL_MILLIS,
+        )
     }
 
     private fun observeAfterHomeCache(vararg inputs: Flow<*>, block: suspend CoroutineScope.() -> Unit) {

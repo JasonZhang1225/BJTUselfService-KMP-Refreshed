@@ -141,6 +141,8 @@ class AuthenticatedSession(
 
     internal var refreshService: team.bjtuss.bjtuselfservice.shared.runtime.AccountRefresher? = null
     internal var syncTasks: team.bjtuss.bjtuselfservice.shared.runtime.AccountSyncTasks? = null
+    /** 桌面/Windows 宿主通过 [AppRuntime.bindRemoteAgent] 绑定的常驻控制器；移动端使用构造注入的 [remoteAgent]。 */
+    internal var hostRemoteAgent: team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteAgentController? = null
     internal var activeSyncRoute: team.bjtuss.bjtuselfservice.shared.feature.shell.AppRoute =
         team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.HOME
         private set
@@ -177,9 +179,14 @@ class AuthenticatedSession(
     /** iOS／桌面后台满阈值的全局刷新事件；不是每次聚焦事件。 */
     val appForegroundGeneration: StateFlow<Long> = appForegroundGenerationState.asStateFlow()
 
+    /** 轻量用户态（手动作业、忽略与回放进度）同步信号；不触发学校全量刷新。 */
+    fun notifyLightSync() {
+        lightSyncGenerationState.update { it + 1L }
+    }
+
     /** 短暂切换窗口不访问网络；后台满 15 分钟后，回前台全局刷新一次。 */
     fun notifyAppBecameActive() {
-        lightSyncGenerationState.update { it + 1L }
+        notifyLightSync()
         if (foregroundRefreshPolicy.foreground()) appForegroundGenerationState.update { it + 1L }
     }
 
@@ -206,7 +213,7 @@ class AuthenticatedSession(
 
     /** Page navigation may recover expired school requests without triggering a full CITEL sync. */
     fun notifyPageBecameActive() {
-        lightSyncGenerationState.update { it + 1L }
+        notifyLightSync()
         appResumeGenerationState.update { it + 1L }
     }
 
