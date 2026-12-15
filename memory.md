@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-16）
 >
-> - `feat/2.0.4-dev` 已合入离线/待登录模式自动检查公开更新修复（`c10ff1ba`，保留 2.0.4-Expressive / Build 49，未收尾发版）。`docs/releases/v2.0.4-Expressive.md` 原样保留草稿占位 `xxxxxx` 同步至远端，待下一项调研完成后再收尾并同步离线更新日志。
+> - `feat/2.0.4-dev` 已合入离线/待登录模式独立板块同步解耦（四站独立校园源 + 小花 Worker + SitesGPT 轻量同步）及 Windows/macOS 应用内更新（共享 `DesktopInstallerDownloader`、Windows 保留 UAC 监控脚本、macOS 静默挂 DMG 原子换包重启），同步更新 `docs/releases/v2.0.4-Expressive.md` 与离线更新日志，保留 2.0.4-Expressive / Build 49。本轮触发 `KMP package` 四端打包并开 PR 到 `main`。
 >
 > - `feat/2.0.4-dev` 新增四站独立账号登录引导，保留 2.0.4-Expressive / Build 49。仅在 MIS 在线登录后提示，原设置入口保留。
 >
@@ -61,6 +61,8 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- 桌面端（Windows / macOS）应用内更新与离线独立同步解耦：泛化 `AppUpdateDownloadUi`/`LocalAppUpdateDownloadHost` 并新增共享 `DesktopInstallerDownloader`（GitHub ↔ Gitee 同版本换源、SHA-256 校验、HTTPS 防降级与 tag 重试查找）；Windows 保留 `perUserInstall = false` 与前台 UAC，经普通用户 PowerShell 监控脚本在退进程后提权执行 `msiexec /passive` 并以普通用户重启；macOS 参考 FlClash 静默挂载 DMG、`ditto` 暂存、`CFBundleIdentifier` 校验、清隔离、TCC 写入探测及 detached `/bin/sh` 原子换包重启；离线/待登录态解耦四站独立校园源、小花 Worker 与 SitesGPT 轻量同步，MIS 主业务仍受 `entryOnline` 门控。验证：Windows / JDK 21 下 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug`、`sync-bundled-changelog.py --check` 及 216 项定向/Windows 测试（214 通过、2 项硬件/真机测试跳过、0 失败）通过；未验证真实 MSI 覆写安装/UAC、macOS 真机换包与 Keychain 读取、Android 真机安装。
 
 - 离线/待登录自动检查更新：解除 `AccountSyncTasks` 自动更新检查对 `entryOnline` 的拦截（改为仅等待 `!entryLoggingIn`），使学校故障进入 `EntryMode.OFFLINE` 或点「先看离线数据」进入 `EntryMode.LOGIN_REQUIRED` 时仍自动访问公开仓库（GitHub/Gitee）弹出更新（Android 端可直接走应用内下载与安装，且不与仅限 `ONLINE` 的四站账号引导冲突）；`SettingsScreenModel` 在静默检查遇断网/超时失败时不永久锁死 `automaticUpdateChecked`，允许后续恢复在线或回到前台/空闲点击时补查一次，成功后本轮不再重复。验证：合入 `349cbcb1`、`0f0c9628` 后，Windows / JDK 21 下 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 及 10 个测试类 147/147 通过（含离线/待登录自动更新、断网恢复补查、四站引导、CITEL、物理实验与更新源测试）；未验证 Apple 原生构建与真机。
 
