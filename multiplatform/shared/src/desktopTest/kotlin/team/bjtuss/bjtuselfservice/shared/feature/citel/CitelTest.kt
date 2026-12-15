@@ -152,6 +152,34 @@ class CitelTest {
         } finally { cache.close() }
     }
 
+    @Test fun guideCanRetryWithoutPersistingRejectedCredentials() = runBlocking<Unit> {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver)
+        val cache = CacheStore(driver)
+        try {
+            val vault = MemoryVault()
+            var calls = 0
+            val model = CitelModel("guide", cache, vault, object : CitelDataSource {
+                override suspend fun fetch(credentials: Credentials): List<CitelTask> {
+                    if (++calls == 1) throw CitelFailure("登录失败")
+                    return emptyList()
+                }
+            })
+            val account = Credentials("fixture", "fixture")
+            assertFalse(model.configureFromGuide(account))
+            assertNull(vault.value)
+            assertFalse(model.state.value.configured)
+            assertTrue(model.configureFromGuide(account))
+            assertEquals(account, vault.value)
+            model.setEnabled(true)
+            model.refreshForAppEntry(0)
+            assertFalse(model.configureFromGuide(Credentials("other", "other")))
+            assertEquals(2, calls)
+            model.refreshForAppEntry(1)
+            assertEquals(3, calls)
+        } finally { cache.close() }
+    }
+
     @Test fun saveAndSyncReportsFailureAndKeepsFeatureSwitchOff() = runBlocking {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         CacheDatabaseSql.Schema.create(driver)

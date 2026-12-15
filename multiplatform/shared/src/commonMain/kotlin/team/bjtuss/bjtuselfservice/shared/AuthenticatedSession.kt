@@ -113,6 +113,7 @@ class AuthenticatedSession(
         internal set(value) { entryModeState.value = value }
     /** 宿主壳层请求回到登录页（离线态同步详情里的“前往登录页”）。 */
     internal var returnToLogin: (() -> Unit)? = null
+    internal var accountGuide: team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuide? = null
     internal val pageStateModel: team.bjtuss.bjtuselfservice.shared.feature.presentation.AccountPageStateModel? by lazy {
         accountWork?.let { createPageStateModel(it.scope(kotlinx.coroutines.Dispatchers.Default)) }
     }

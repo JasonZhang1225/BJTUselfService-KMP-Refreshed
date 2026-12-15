@@ -1,6 +1,8 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-15）
+> ## 顶部摘要（2026-12-16）
+>
+> - `feat/2.0.4-dev` 新增四站独立账号登录引导，保留 2.0.4-Expressive / Build 49。仅在 MIS 在线登录后提示，原设置入口保留。
 >
 > - Android 应用内更新已接入 `feat/2.0.4-dev`，保留 2.0.4-Expressive / Build 49。后台保活、通知点击和系统安装仍待 Android 设备验证。
 >
@@ -57,6 +59,9 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- 四站引导验证：Windows / JDK 21 下定向 `:shared:desktopTest` 165 项通过（含引导、四站模型、会话、设置、更新日志），`:androidApp:assembleDebug`、`:windowsApp:compileKotlinWindows`、`:desktopApp:compileKotlin` 通过。桌面 Compose 渲染覆盖窄屏 1.5 倍字号、横屏、手机和桌面宽窗，未在 Apple 平台构建或运行。
+- 四站独立账号登录引导：物理在线 → 物理实验 → 演示实验 → CITEL，只提示未配置且未关闭提醒的站点。跳过及跳过全部仅影响本轮，勾选「不再显示」再点「跳过」按 MIS 账号和站点记录。物理在线复用原验证码流程，物理实验和 CITEL 在引导内先验证再保存，首次启用复用查询结果。离线及待重新登录状态不显示引导。真实校园网登录、验证码交接、手机软键盘与 iOS 原生弹层仍待设备验收。
 
 - Android 应用内更新：在原有操作之外提供「开始更新」。优先从发现更新的来源下载，失败、超时或中断后仅切换到另一站的同版本 APK，手选检查源也允许切换。弹窗显示进度，允许取消或重试。前台服务支持退到后台后继续下载，前台完成时打开系统安装界面，后台完成后可点通知或回到 App 继续安装。
 - 更新验证：JDK 21 下 `:androidApp:assembleDebug`（arm64-v8a、x86_64）、`:windowsApp:compileKotlinWindows`、`:desktopApp:compileKotlin` 和 50 项定向 `:shared:desktopTest` 通过，两个调试包均通过 APK v2 签名验证。使用本地临时测试脚本注入首选源超时，双向换源下载真实 `v2.0.3-KMP` APK，SHA-256 一致。尚未在 Android 设备验证后台保活、通知和系统安装。

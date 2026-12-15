@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
@@ -13,6 +15,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.homeSyncDialogTitle
 import team.bjtuss.bjtuselfservice.shared.feature.home.rememberLiveActivityPermissionIntro
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabCaptchaSheet
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateResultDialog
+import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuideSheet
+import team.bjtuss.bjtuselfservice.shared.feature.settings.configuredGuideSites
 
 @Composable
 internal fun ShellOverlays(
@@ -44,7 +48,16 @@ internal fun ShellOverlays(
     var homeSyncDialogVisible by ui.view.homeSyncDialogVisible
     var partialSyncFailureDialogItems by ui.view.partialSyncFailureDialogItems
 
-    if (citelSyncDialogVisible) AppleAlert(
+    val showGuideOnThisHost = !entryLoggingIn &&
+        (forcedRouteId == null || forcedRouteId == AppSection.HOME.name)
+    // 离线和需要重新登录时不询问独立账号。在线后先完成引导，再显示通知权限和更新提示。
+    val guide = session.accountGuide?.takeIf { showGuideOnThisHost && data.entryMode == EntryMode.ONLINE }
+    if (guide != null) LaunchedEffect(guide) {
+        guide.initialize(session::configuredGuideSites)
+    }
+    val blockingGuideVisible = guide != null && (!guide.initialized || guide.current != null)
+
+    if (citelSyncDialogVisible && !blockingGuideVisible) AppleAlert(
         title = "CITEL 同步状态",
         message = citelState.message ?: if (citelState.fromCache) "本轮尚未同步，当前显示上次同步的缓存。" else "尚未同步 CITEL 作业。",
         actions = listOf(
@@ -59,20 +72,19 @@ internal fun ShellOverlays(
 
     // 检查结果弹窗放在整个壳内容之后渲染：发现新版本时无论当前在哪个页面都能看到
     // 「前往下载」，不依赖用户停留在设置页（设置页内按钮触发的结果也走同一弹窗）。
-    val showGuideOnThisHost = !entryLoggingIn &&
-        (forcedRouteId == null || forcedRouteId == AppSection.HOME.name)
-    // 1.8.6 启动版本说明弹窗已按用户要求移除；实时活动的通知权限说明（只有 Android 有）
-    // 排在更新提示前，一次只弹一个。
-    val liveActivityPermissionIntro = if (showGuideOnThisHost) {
+    val liveActivityPermissionIntro = if (showGuideOnThisHost && !blockingGuideVisible) {
         rememberLiveActivityPermissionIntro()
     } else {
         null
     }
     when {
+        guide != null && blockingGuideVisible -> guide.current?.let { site ->
+            key(guide, site) { IndependentAccountGuideSheet(session, guide, site) }
+        }
         liveActivityPermissionIntro != null -> LiveActivityPermissionIntroDialog(liveActivityPermissionIntro)
         else -> AppUpdateResultDialog(settingsState.updateCheck, settingsModel::dismissUpdateCheck, settingsModel::postponeUpdate)
     }
-    partialSyncFailureDialogItems?.let { items ->
+    partialSyncFailureDialogItems?.takeUnless { blockingGuideVisible }?.let { items ->
         PartialSyncFailureDialog(
             failedItems = items,
             onRetry = {
@@ -82,7 +94,7 @@ internal fun ShellOverlays(
             onDismiss = { partialSyncFailureDialogItems = null },
         )
     }
-    if (homeSyncDialogVisible) {
+    if (homeSyncDialogVisible && !blockingGuideVisible) {
         HomeSyncDetailsDialog(
             title = homeSyncDialogTitle(
                 isLoggingIn = entryLoggingIn,
@@ -108,7 +120,7 @@ internal fun ShellOverlays(
             },
         )
     }
-    phyVlabCaptchaAccount?.let { account ->
+    if (!blockingGuideVisible) phyVlabCaptchaAccount?.let { account ->
         PhyVlabCaptchaSheet(
             account = account,
             prepare = phyVlabModel::prepareManualLogin,
@@ -128,7 +140,7 @@ internal fun ShellOverlays(
             onDismiss = closePhyVlabCaptcha,
         )
     }
-    gradeState.pendingChangeNotice?.let { notice ->
+    gradeState.pendingChangeNotice?.takeUnless { blockingGuideVisible }?.let { notice ->
         GradeChangeNoticeDialog(
             changes = notice,
             onDismiss = gradeModel::dismissChangeNotice,

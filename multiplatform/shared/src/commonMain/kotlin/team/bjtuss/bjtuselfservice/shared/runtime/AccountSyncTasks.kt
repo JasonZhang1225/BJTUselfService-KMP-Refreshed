@@ -338,7 +338,7 @@ internal class AccountSyncTasks(
             labModel.setEnabled(physicsLabEnabled)
             if (physicsLabEnabled && !labModel.state.value.configured) settingsModel.setPhysicsLabEnabled(false)
             if (physicsLabEnabled && entryOnline) {
-                SyncTiming.measure("startup.physics-lab") { labModel.refresh() }
+                SyncTiming.measure("startup.physics-lab") { labModel.refreshForAppEntry() }
             }
         }
 

@@ -21,6 +21,7 @@ import team.bjtuss.bjtuselfservice.shared.data.library.SchoolLibraryRemoteDataSo
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregateAssignmentFilterStore
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryModel
+import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuide
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MobileSessionHolder
 import team.bjtuss.bjtuselfservice.shared.feature.shell.createMobileRemoteAgent
 import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
@@ -248,6 +249,7 @@ internal fun AppRuntime.obtainAccountSession(
             )
         }
         presentationRef = presentation
+        presentation.accountGuide = IndependentAccountGuide(graph.cacheStore, graph.accountScope)
         account = AccountSession(id, profile.studentId.trim(), graph, presentation, bindings, taskDispatcher) {
             holder.session = null
             mobileRemote?.close()

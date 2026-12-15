@@ -82,6 +82,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.SidebarExpandedWidth
 import team.bjtuss.bjtuselfservice.shared.feature.shell.ShellData
+import team.bjtuss.bjtuselfservice.shared.feature.settings.GuideSite
+import team.bjtuss.bjtuselfservice.shared.feature.settings.configuredGuideSites
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
@@ -101,6 +103,28 @@ import team.bjtuss.bjtuselfservice.shared.cleanup.*
 import team.bjtuss.bjtuselfservice.shared.agent.remote.*
 
 class AppRuntimeTest {
+    @Test
+    fun accountGuideFollowsSessionWithoutTriggeringNetworkOnRestore() = withFixture { runBlocking {
+        val first = bind("fixture-a").presentation
+        val guide = assertNotNull(first.accountGuide)
+        guide.initialize(first::configuredGuideSites)
+        assertEquals(GuideSite.ONLINE, guide.current)
+        assertTrue(guide.advance(GuideSite.ONLINE, neverShow = true))
+        guide.skipAll(GuideSite.LAB)
+        assertSame(guide, bind("fixture-a").presentation.accountGuide)
+        assertNull(guide.current)
+
+        val second = bind("fixture-b").presentation
+        val other = assertNotNull(second.accountGuide)
+        other.initialize(second::configuredGuideSites)
+        assertEquals(GuideSite.ONLINE, other.current)
+        val back = bind("fixture-a").presentation
+        val restored = assertNotNull(back.accountGuide)
+        restored.initialize(back::configuredGuideSites)
+        assertEquals(GuideSite.LAB, restored.current)
+        assertEquals(0, networkCalls)
+    } }
+
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
     fun removingAndRemountingLoginBindingKeepsTheRuntimeAccountAlive() = SwingUtilities.invokeAndWait {
