@@ -42,6 +42,20 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
  * 只断言分组顺序、明亮卡面与交互（开关、破坏性动作仍需确认），不依赖真实账号或网络。
  */
 class SettingsGroupLayoutTest {
+    @Test fun settingsIsFixedAndNeverOfferedAsAShortcut() = onUiThread {
+        withSettings(outputName = "navigation.png") { scene, model, _, _ ->
+            val start = scene.textNode("侧栏与底栏").boundsInRoot.top
+            val add = scene.textNode("可添加").boundsInRoot.top
+            val end = scene.textNode("更新与关于").boundsInRoot.top
+            val settings = scene.matchingText("设置").single { it.boundsInRoot.top in start..end }
+            assertTrue(settings.boundsInRoot.top < add)
+            assertTrue(scene.matchingText("固定").any { it.boundsInRoot.center.y in settings.boundsInRoot.top..settings.boundsInRoot.bottom })
+            assertTrue(scene.matchingText("更新日志").any { it.boundsInRoot.top in add..end })
+            model.setBottomNavigationItem("SETTINGS", true)
+            assertEquals(null, model.state.value.preferences.bottomNavigationItems)
+        }
+    }
+
     @Test fun appearanceStaysFirstAndGroupsFollowTheAgreedOrder() = onUiThread {
         withSettings { scene, _, _, cardArgb ->
             val labels = listOf("账号与登录", "课程体验", "导航与本机行为", "更新与关于", "本地数据与会话")

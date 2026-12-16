@@ -512,7 +512,6 @@ fun SettingsWorkspace(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("底栏显示", style = MaterialTheme.typography.titleSmall)
                         BottomNavigationSettings(state.preferences, model)
                     }
                 })

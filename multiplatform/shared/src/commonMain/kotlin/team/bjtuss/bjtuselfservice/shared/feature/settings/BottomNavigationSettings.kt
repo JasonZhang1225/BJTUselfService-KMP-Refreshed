@@ -29,7 +29,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.*
 @Composable
 internal fun BottomNavigationSettings(preferences: AppPreferences, model: SettingsScreenModel) {
     val candidates = bottomNavigationCandidates(preferences.isPhyVlabEnabled, preferences.isPhysicsLabEnabled, preferences.isCitelEnabled, preferences.aggregateAssignments)
-    val selected = bottomNavSections(preferences).filter { it in candidates }
+    val selected = navigationShortcuts(preferences)
     // Preview locally while dragging; save the final order on release.
     var order by remember(selected) { mutableStateOf(selected) }
     var dragged by remember(selected) { mutableStateOf<AppSection?>(null) }
@@ -40,7 +40,7 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
     val density = LocalDensity.current
     val finishDrag by rememberUpdatedState {
         if (order != selected) model.setBottomNavigationOrder(order.map { it.name })
-        order = bottomNavSections(model.state.value.preferences).filter { it in candidates }
+        order = navigationShortcuts(model.state.value.preferences)
         dragged = null
     }
     val cancelDrag by rememberUpdatedState {
@@ -60,14 +60,10 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
         }
     }
 
-    Text("当前底栏", style = MaterialTheme.typography.titleSmall)
-    Text("首页和应用固定在前，最多再选四项；长按功能排序，点减号移出。", style = MaterialTheme.typography.bodySmall)
-    listOf(AppSection.HOME, AppSection.MORE).forEach { section ->
-        BottomNavigationSettingRow(section) {
-            Text("固定", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp))
-        }
-    }
-    Box(Modifier.fillMaxWidth().height(stride * order.size)) {
+    Text("侧栏与底栏", style = MaterialTheme.typography.titleSmall)
+    Text("首页、应用和设置固定显示。最多自选四项，长按排序，点减号移出。", style = MaterialTheme.typography.bodySmall)
+    FixedNavigationRow(AppSection.HOME)
+    if (selected.isNotEmpty()) Box(Modifier.fillMaxWidth().height(stride * order.size)) {
         // Stable composition order keeps the gesture alive while rows change slots.
         selected.forEach { section ->
             key(section.name) {
@@ -93,7 +89,7 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
                             customActions = listOf(
                                 CustomAccessibilityAction("上移") { model.moveBottomNavigationItem(section.name, -1) },
                                 CustomAccessibilityAction("下移") { model.moveBottomNavigationItem(section.name, 1) },
-                                CustomAccessibilityAction("移出底栏") { model.setBottomNavigationItem(section.name, false); true },
+                                CustomAccessibilityAction("移出导航栏") { model.setBottomNavigationItem(section.name, false); true },
                             )
                         }
                         .pointerInput(section, stridePx) {
@@ -112,16 +108,17 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
                     IconButton(
                         enabled = dragged == null,
                         onClick = { model.setBottomNavigationItem(section.name, false) },
-                        modifier = Modifier.semantics { contentDescription = "移出底栏：${section.title}" },
+                        modifier = Modifier.semantics { contentDescription = "移出导航栏：${section.title}" },
                     ) { Text("−", style = MaterialTheme.typography.titleLarge) }
                 }
             }
         }
     }
 
+    fixedNavigationTail.forEach { FixedNavigationRow(it) }
     HorizontalDivider()
     Text("可添加", style = MaterialTheme.typography.titleSmall)
-    Text("点一下功能即可加入当前底栏，最多添加四项。", style = MaterialTheme.typography.bodySmall)
+    Text("点一下功能即可加入导航栏。", style = MaterialTheme.typography.bodySmall)
     if (selected.size >= 4) {
         Text(
             if (limitAttempted) "已达上限，请先移出一项再添加。" else "已达上限（4/4）。",
@@ -132,7 +129,7 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
     candidates.filter { it !in selected }.forEach { section ->
         BottomNavigationSettingRow(
             section,
-            modifier = Modifier.semantics { contentDescription = "添加到底栏：${section.title}" },
+            modifier = Modifier.semantics { contentDescription = "添加到导航栏：${section.title}" },
             enabled = dragged == null,
             onClick = {
                 if (selected.size >= 4) limitAttempted = true
@@ -148,7 +145,14 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
     }
     val state by model.state.collectAsState()
     if (state.saveFailed) {
-        Text("底栏设置保存失败，请重试。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Text("导航栏设置保存失败，请重试。", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun FixedNavigationRow(section: AppSection) {
+    BottomNavigationSettingRow(section) {
+        Text("固定", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp))
     }
 }
 

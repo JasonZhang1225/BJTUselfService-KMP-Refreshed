@@ -84,14 +84,13 @@ internal fun MoreWorkspace(
         if (AppSection.MAILBOX !in sections) addCampusAccountTiles()
         if (AppSection.PHYSICS_LAB !in sections) {
             onOpenPhysicsDemo?.let { open ->
-                val position = indexOfFirst { it.section == AppSection.CALENDAR || it.section == AppSection.SETTINGS }
+                val position = indexOfFirst { it.section == AppSection.CALENDAR || it.section == AppSection.CHANGELOG }
                     .takeIf { it >= 0 } ?: size
                 add(position, ApplicationTile("演示实验", section = AppSection.PHYSICS_LAB, onClick = open))
             }
         }
         onOpenAgentPlugins?.let { open ->
-            // 插件入口插到设置前面，更新日志紧随设置。
-            val position = indexOfFirst { it.section == AppSection.SETTINGS }.takeIf { it >= 0 } ?: size
+            val position = indexOfFirst { it.section == AppSection.CHANGELOG }.takeIf { it >= 0 } ?: size
             add(position, ApplicationTile(agentPluginTitle, specialIcon = SpecialTileIcon.AGENT, onClick = open))
         }
     }
@@ -169,7 +168,8 @@ private fun ApplicationTileCard(entry: ApplicationTile, modifier: Modifier) {
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            // 固定卡高下让放大的单行标题使用底部余量，避免 1.5 倍字号裁掉字底。
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.Start,
         ) {

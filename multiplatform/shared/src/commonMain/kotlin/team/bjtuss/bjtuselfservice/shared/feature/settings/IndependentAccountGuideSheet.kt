@@ -213,7 +213,7 @@ internal fun GuideDialog(
                 Checkbox(checked = form.neverShow, onCheckedChange = null, enabled = !form.busy)
                 Text("不再显示此网站的登录提示", style = MaterialTheme.typography.bodyMedium, letterSpacing = 0.sp)
             }
-            Text("之后可在「应用 → 设置」中配置。", Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+            Text("之后可在「设置」中配置。", Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = { submit(onSkipAll) }, enabled = !form.busy, modifier = Modifier.fillMaxWidth()) {
                 Text("跳过全部，稍后配置", textAlign = TextAlign.Center)

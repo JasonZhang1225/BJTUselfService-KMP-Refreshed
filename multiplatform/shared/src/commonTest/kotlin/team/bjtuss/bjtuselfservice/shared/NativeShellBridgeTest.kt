@@ -31,14 +31,14 @@ class NativeShellBridgeTest {
 
     @Test
     fun compactBottomBarEntriesAreNativeTabs() {
-        listOf("HOME", "SCHEDULE", "GRADES", "HOMEWORK", "MORE", "PHYVLAB").forEach {
+        listOf("HOME", "SCHEDULE", "GRADES", "HOMEWORK", "MORE", "SETTINGS", "PHYVLAB").forEach {
             assertTrue(isNativeTabRoute(it), "$it 应被识别为一级入口")
         }
     }
 
     @Test
     fun secondLevelAndUnknownRoutesAreNotNativeTabs() {
-        listOf("MAILBOX", "SETTINGS", "MAILBOX_DETAIL", "CLASSROOM_DETAIL", "UNKNOWN_ROUTE").forEach {
+        listOf("MAILBOX", "CHANGELOG", "MAILBOX_DETAIL", "CLASSROOM_DETAIL", "UNKNOWN_ROUTE").forEach {
             assertFalse(isNativeTabRoute(it), "$it 不是一级入口")
         }
     }

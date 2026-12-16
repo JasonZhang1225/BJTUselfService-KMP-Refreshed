@@ -396,13 +396,15 @@ internal fun CompactBottomNavigation(
     }.coerceAtLeast(0)
     val systemBottom = WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding()
     val bottomMargin = compactBottomBarBottomMargin(systemBottom)
+    // 四个快捷项加三个固定入口时，收窄外侧留白，给窄屏的标签和触区留出空间。
+    val sideMargin = if (sections.size == 7) DOCK_SHADOW_ROOM_DP.dp else CompactBottomBarHorizontalMargin
     Column(
         modifier = modifier
             .onSizeChanged { size -> onMeasuredHeight(with(density) { size.height.toDp() }) }
             .fillMaxWidth()
             .padding(
-                start = CompactBottomBarHorizontalMargin,
-                end = CompactBottomBarHorizontalMargin,
+                start = sideMargin,
+                end = sideMargin,
                 bottom = bottomMargin,
             ),
     ) {

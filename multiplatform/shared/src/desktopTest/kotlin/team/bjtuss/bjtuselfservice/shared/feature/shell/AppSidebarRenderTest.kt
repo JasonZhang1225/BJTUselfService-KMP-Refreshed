@@ -18,6 +18,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 
 /** Offscreen Compose only: no account store or network access. */
 class AppSidebarRenderTest {
@@ -25,13 +26,10 @@ class AppSidebarRenderTest {
     fun sidebarShowsTabIconsInLightDarkAndLargeText() {
         SwingUtilities.invokeAndWait {
             val profile = StudentProfile("测试用户", "student", "本科生", "测试学院")
-            val defaultTabs = listOf(AppSection.HOME, AppSection.SCHEDULE, AppSection.HOMEWORK, AppSection.MORE)
-            val longTabs = listOf(
-                AppSection.HOME,
-                AppSection.CLASSROOM_OCCUPANCY,
-                AppSection.PHYSICS_LAB,
-                AppSection.MORE,
-            )
+            val defaultTabs = bottomNavSections(AppPreferences())
+            val longTabs = bottomNavSections(AppPreferences(
+                bottomNavigationItems = listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "CLASSROOM_OCCUPANCY"),
+            ))
             listOf(
                 Triple("light", false, 1f) to defaultTabs,
                 Triple("dark", true, 1f) to defaultTabs,
@@ -49,7 +47,7 @@ class AppSidebarRenderTest {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                             AppSidebar(
                                 profile = profile,
-                                section = if (name == "light-large") AppSection.PHYSICS_LAB else AppSection.HOME,
+                                section = if (name == "dark") AppSection.SETTINGS else AppSection.MORE,
                                 showPhyVlab = false,
                                 sections = tabs,
                                 onSectionSelected = {},

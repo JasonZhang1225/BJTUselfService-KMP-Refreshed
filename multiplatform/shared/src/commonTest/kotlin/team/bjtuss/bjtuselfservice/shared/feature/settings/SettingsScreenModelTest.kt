@@ -475,6 +475,8 @@ class SettingsScreenModelTest {
         assertEquals(listOf("GRADES", "SCHEDULE", "HOMEWORK", "PHYVLAB"), stored.bottomNavigationItems)
         assertFalse(model.moveBottomNavigationItem("GRADES", -1))
         assertFalse(model.moveBottomNavigationItem("HOME", 1))
+        assertFalse(model.moveBottomNavigationItem("SETTINGS", -1))
+        assertFalse(model.moveBottomNavigationItem("PHYVLAB", 1))
         assertFalse(model.moveBottomNavigationItem("MAILBOX", 1))
         assertTrue(model.moveBottomNavigationItem("HOMEWORK", 1))
         assertEquals(listOf("GRADES", "SCHEDULE", "PHYVLAB", "HOMEWORK"), stored.bottomNavigationItems)

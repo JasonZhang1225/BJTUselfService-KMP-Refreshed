@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.navigationShortcuts
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageCategory
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenance
@@ -96,8 +97,7 @@ class SettingsScreenModel(
         val current = mutableState.value.preferences
         val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(current.isPhyVlabEnabled, current.isPhysicsLabEnabled, current.isCitelEnabled, current.aggregateAssignments)
         if (candidates.none { it.name == routeId }) return
-        val selected = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections(current)
-            .filter { it in candidates }.map { it.name }
+        val selected = navigationShortcuts(current).map { it.name }
         if (enabled && routeId !in selected && selected.size >= 4) return
         updatePreferences {
             copy(bottomNavigationItems = if (enabled) (selected + routeId).distinct() else selected - routeId)
@@ -106,9 +106,7 @@ class SettingsScreenModel(
 
     fun setBottomNavigationOrder(routeIds: List<String>): Boolean {
         val current = mutableState.value.preferences
-        val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(current.isPhyVlabEnabled, current.isPhysicsLabEnabled, current.isCitelEnabled, current.aggregateAssignments)
-        val selected = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections(current)
-            .filter { it in candidates }.map { it.name }
+        val selected = navigationShortcuts(current).map { it.name }
         // Reordering cannot add, remove, duplicate, or move the fixed entries.
         if (routeIds.size != selected.size || routeIds.toSet() != selected.toSet()) return false
         updatePreferences { copy(bottomNavigationItems = routeIds.toList()) }
@@ -118,8 +116,7 @@ class SettingsScreenModel(
     fun moveBottomNavigationItem(routeId: String, direction: Int): Boolean {
         if (direction != -1 && direction != 1) return false
         val current = mutableState.value.preferences
-        val selected = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections(current)
-            .filter { it.name != "HOME" && it.name != "MORE" }.map { it.name }.toMutableList()
+        val selected = navigationShortcuts(current).map { it.name }.toMutableList()
         val index = selected.indexOf(routeId)
         val target = index + direction
         if (index < 0 || target !in selected.indices) return false

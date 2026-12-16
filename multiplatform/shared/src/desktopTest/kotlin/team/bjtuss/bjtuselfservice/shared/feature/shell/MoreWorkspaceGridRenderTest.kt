@@ -1,21 +1,94 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
+import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 
 /** 应用目录网格：固定卡高与单行缩字在桌面常规/收窄窗口和 375dp 两列下的渲染证据。 */
 class MoreWorkspaceGridRenderTest {
+    @Test fun settingsOpensFromNavigationAndChangelogFromGrid() = SwingUtilities.invokeAndWait {
+        val preferences = AppPreferences(
+            physicsLabEnabled = true,
+            bottomNavigationItems = listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "CLASSROOM_OCCUPANCY"),
+        )
+        val tabs = bottomNavSections(preferences)
+        for (wide in listOf(true, false)) {
+            var opened: AppSection? = null
+            val scene = ImageComposeScene(
+                if (wide) 1230 else 375, if (wide) 560 else 1050, Density(1f),
+                coroutineContext = Dispatchers.Unconfined,
+            ) {
+                PlatformAppTheme(useDarkTheme = !wide, dynamicColorEnabled = false) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Row {
+                            if (wide) AppSidebar(
+                                profile = StudentProfile("测试用户", "student", "本科生", "测试学院"),
+                                section = AppSection.MORE, showPhyVlab = false, sections = tabs,
+                                onSectionSelected = { opened = it }, modifier = Modifier.fillMaxHeight(),
+                            )
+                            Box(Modifier.fillMaxSize()) {
+                                MoreWorkspace(preferences, { opened = it }, Modifier.fillMaxSize(),
+                                    showPhysicsLabTile = true, onOpenPhysicsDemo = {})
+                                if (!wide) CompactBottomNavigation(AppSection.MORE, tabs, { opened = it },
+                                    Modifier.align(Alignment.BottomCenter))
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                repeat(5) { scene.render().close() }
+                fun collect(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::collect)
+                val nodes = scene.semanticsOwners.flatMap { collect(it.unmergedRootSemanticsNode) }
+                fun label(title: String) = nodes.single {
+                    it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == title }
+                }.boundsInRoot
+                val changelog = label("更新日志")
+                assertEquals(label("成绩单下载").top, changelog.top)
+                assertTrue(changelog.left > label("成绩单下载").left)
+                val settings = if (wide) label("设置") else {
+                    val targets = nodes.filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
+                        .map { it.boundsInRoot }
+                    assertEquals(tabs.size, targets.size)
+                    assertTrue(targets.all { it.width >= 48f }, "375dp 下的七个导航触区：$targets")
+                    targets.maxBy { it.left }
+                }
+                val output = File("../../.artifacts/more-grid-ui/navigation-${if (wide) "wide" else "compact"}.png")
+                output.parentFile.mkdirs()
+                scene.render().use { image -> image.encodeToData(EncodedImageFormat.PNG)!!.use { output.writeBytes(it.bytes) } }
+                for ((bounds, target) in listOf(changelog to AppSection.CHANGELOG, settings to AppSection.SETTINGS)) {
+                    scene.sendPointerEvent(PointerEventType.Press, bounds.center)
+                    scene.sendPointerEvent(PointerEventType.Release, bounds.center)
+                    repeat(4) { scene.render().close() }
+                    assertEquals(target, opened)
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun renderGridAtDesktopAndMobileWidths() {
         SwingUtilities.invokeAndWait {
             val cases = listOf(
