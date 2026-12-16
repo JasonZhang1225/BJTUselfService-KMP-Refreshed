@@ -198,10 +198,10 @@ class HomeworkScreenModelTest {
         model.setSortOrder(HomeworkSortOrder.ASCENDING)
         assertEquals(listOf(1), model.state.value.visibleHomework.map(Homework::id))
 
-        // 刷新删掉了已选课程：选中被裁到空，列表回到全量，其它开关和排序不动。
+        // 刷新删掉了已选课程：选中被裁到空，列表回到全量，其它开关和排序不动（同截止时刻按课程名字典序：新课程 < 高等数学）。
         model.refresh()
         assertEquals(emptySet(), model.state.value.selectedCourses)
-        assertEquals(listOf(2, 3), model.state.value.visibleHomework.map(Homework::id))
+        assertEquals(listOf(3, 2), model.state.value.visibleHomework.map(Homework::id))
         assertTrue(model.state.value.hideExpired)
         assertEquals(HomeworkSortOrder.ASCENDING, model.state.value.sortOrder)
 

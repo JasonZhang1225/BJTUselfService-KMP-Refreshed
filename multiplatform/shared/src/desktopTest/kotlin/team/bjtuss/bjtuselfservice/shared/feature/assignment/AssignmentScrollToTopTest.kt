@@ -219,7 +219,7 @@ class AssignmentScrollToTopTest {
                 override fun save(keys: Set<AssignmentCompletionKey>) = Unit
             })
             val assignments = aggregateAssignments((1..40).map {
-                completionFixtureHomework().copy(upId = it, title = "尾项回归 $it")
+                completionFixtureHomework().copy(upId = it, title = "尾项回归 ${it.toString().padStart(2, '0')}")
             }, emptyList(), emptyList())
             var controller: NativeScrollController? = null
             val density = Density(1f, scale)
