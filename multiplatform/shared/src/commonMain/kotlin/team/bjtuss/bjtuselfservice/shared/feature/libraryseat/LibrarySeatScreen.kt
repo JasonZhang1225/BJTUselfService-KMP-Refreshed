@@ -339,34 +339,13 @@ private fun LibrarySeatMainContent(
         ),
         verticalArrangement = Arrangement.Top,
     ) {
-        if (state.showDayPicker || state.failure != null || state.actionNotice != null) {
-            item(key = "seat-day-picker") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (state.showDayPicker) {
-                        LibrarySeatDaySwitcher(
-                            selected = state.dayOption,
-                            today = today,
-                            tomorrowReleaseBadge = tomorrowReleaseBadge,
-                            tomorrowOpenNow = state.tomorrowOpenNow,
-                            onSelect = onSelectDay,
-                        )
-                    }
-                    state.actionNotice?.let { notice ->
-                        LibrarySeatActionNoticeBanner(
-                            notice = notice,
-                            onDismiss = onDismissNotice,
-                        )
-                    }
-                    if (state.failure != null && snapshot != null) {
-                        AppErrorBanner(
-                            message = state.failure.userMessage,
-                            onRetry = onRetry,
-                            onDismiss = onDismissFailure,
-                        )
-                    }
+        state.actionNotice?.let { notice ->
+            item(key = "seat-action-notice") {
+                Box(Modifier.padding(bottom = 10.dp)) {
+                    LibrarySeatActionNoticeBanner(
+                        notice = notice,
+                        onDismiss = onDismissNotice,
+                    )
                 }
             }
         }
@@ -381,6 +360,32 @@ private fun LibrarySeatMainContent(
                         actionInProgress = state.actionInProgress,
                         onRequestConfirm = onRequestReservationConfirm,
                     )
+                }
+            }
+        }
+
+        if (state.showDayPicker || (state.failure != null && snapshot != null)) {
+            item(key = "seat-day-picker") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (state.showDayPicker) {
+                        LibrarySeatDaySwitcher(
+                            selected = state.dayOption,
+                            today = today,
+                            tomorrowReleaseBadge = tomorrowReleaseBadge,
+                            tomorrowOpenNow = state.tomorrowOpenNow,
+                            onSelect = onSelectDay,
+                        )
+                    }
+                    if (state.failure != null && snapshot != null) {
+                        AppErrorBanner(
+                            message = state.failure.userMessage,
+                            onRetry = onRetry,
+                            onDismiss = onDismissFailure,
+                        )
+                    }
                 }
             }
         }
