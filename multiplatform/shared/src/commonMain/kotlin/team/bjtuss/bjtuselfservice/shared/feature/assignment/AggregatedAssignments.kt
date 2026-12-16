@@ -6,6 +6,7 @@ import kotlinx.datetime.toInstant
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
+import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.homework.*
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabActivity
@@ -100,9 +101,16 @@ fun filterAggregateAssignments(items: List<AggregatedAssignment>, filters: Aggre
     return sortAggregateAssignments(visible, filters.sortOrder)
 }
 
+private fun AggregatedAssignment.titleText(): String =
+    homework?.title ?: physical?.title ?: citel?.title ?: manual?.title.orEmpty()
+
 private fun sortAggregateAssignments(items: List<AggregatedAssignment>, sortOrder: Int): List<AggregatedAssignment> =
     when (sortOrder) {
-        1 -> items.sortedBy { it.dueTime ?: Long.MAX_VALUE }
+        1 -> items.sortedWith(
+            compareBy<AggregatedAssignment> { it.dueTime ?: Long.MAX_VALUE }
+                .thenBy { displayScheduleCourseName(it.courseName).trim() }
+                .thenBy { it.titleText().trim() },
+        )
         2 -> items.sortedByDescending { it.dueTime ?: Long.MIN_VALUE }
         else -> items
     }

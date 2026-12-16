@@ -43,6 +43,15 @@ class AssignmentFilterPersistenceTest {
         assertTrue(filterPhyVlabActivities(listOf(old.copy(completed = true)), filters, 100).isEmpty())
         val new = old.copy(id = 2, dueTimestamp = 250)
         assertEquals(listOf(new), filterPhyVlabActivities(listOf(old, new), filters, 200))
+        val tied = listOf(
+            PhyVlabActivity(10, 2, "大学物理演示实验", "近代与综合", "", "", dueTimestamp = 300),
+            PhyVlabActivity(11, 2, "大学物理演示实验", "光学", "", "", dueTimestamp = 300),
+            PhyVlabActivity(12, 1, "大学物理II", "Chap31", "", "", dueTimestamp = 300),
+        )
+        assertEquals(
+            listOf(12, 11, 10),
+            filterPhyVlabActivities(tied, AssignmentFilters(sortOrder = 1), 100).map { it.id },
+        )
     }
 
     @Test fun coursePlatformLegacyUntilDateLoadsAsBeijingEndOfDay() {

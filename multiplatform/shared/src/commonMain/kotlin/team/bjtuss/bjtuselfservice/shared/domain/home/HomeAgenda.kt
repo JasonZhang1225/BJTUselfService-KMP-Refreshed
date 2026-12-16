@@ -12,6 +12,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
+import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
@@ -72,7 +73,12 @@ fun buildHomeAgenda(
     nowInstant: Instant = now.toInstant(timeZone),
     manualAssignments: List<ManualAssignment> = emptyList(),
 ): HomeAgenda {
-    val activeManual = manualAssignments.filterNot { it.deleted }.sortedBy { it.dueEpoch }
+    val activeManual = manualAssignments.filterNot { it.deleted }
+        .sortedWith(
+            compareBy<ManualAssignment> { it.dueEpoch }
+                .thenBy { displayScheduleCourseName(it.courseName).trim() }
+                .thenBy { it.title.trim() },
+        )
     val manualByDate = activeManual.groupBy { deadlineDate(it.dueEpoch, SchoolTimeZone) }
     val homeworkStartsByDate = homework.groupBy { homeworkStartDate(it, timeZone) }
     val homeworkDueByDate = homework.groupBy { homeworkDueDate(it, timeZone) }
@@ -86,7 +92,12 @@ fun buildHomeAgenda(
             homeworkStarting = homeworkStartsByDate[date].orEmpty()
                 .sortedWith(compareBy(Homework::courseName, Homework::title)),
             homeworkDue = homeworkDueByDate[date].orEmpty()
-                .sortedBy(Homework::endTime),
+                .sortedWith(
+                    compareBy<Homework> { parseSchoolLocalDateTime(it.endTime) == null }
+                        .thenBy { parseSchoolLocalDateTime(it.endTime) }
+                        .thenBy { displayScheduleCourseName(it.courseName).trim() }
+                        .thenBy { it.title.trim() },
+                ),
             manualDue = manualByDate[date].orEmpty(),
             exams = examsByDate[date].orEmpty()
                 .sortedBy(ExamSchedule::examTimeAndPlace),
@@ -95,8 +106,12 @@ fun buildHomeAgenda(
         )
     }
     val dueSoon = homework.filter { isHomeworkDueSoon(it, now, timeZone, nowInstant) }
-        .sortedWith(compareBy<Homework> { parseSchoolLocalDateTime(it.endTime) == null }
-            .thenBy { parseSchoolLocalDateTime(it.endTime) })
+        .sortedWith(
+            compareBy<Homework> { parseSchoolLocalDateTime(it.endTime) == null }
+                .thenBy { parseSchoolLocalDateTime(it.endTime) }
+                .thenBy { displayScheduleCourseName(it.courseName).trim() }
+                .thenBy { it.title.trim() },
+        )
     val nowEpochSeconds = nowInstant.epochSeconds
     val dueSoonEvents = phyVlabEvents
         .filter { isPhyVlabDeadlineDueSoon(it, nowEpochSeconds) }

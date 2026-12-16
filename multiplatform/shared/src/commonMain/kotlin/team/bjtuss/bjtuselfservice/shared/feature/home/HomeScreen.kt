@@ -366,6 +366,7 @@ fun HomeWorkspace(
     val dayEntries = rememberHomeDayEntries(
         day = selectedDay,
         timeZone = timeZone,
+        assignments = reminderAssignments,
         onOpenHomeworkDetail = onOpenHomeworkDetail,
         onOpenExams = onOpenExams,
         onOpenPhyVlab = onOpenPhyVlab,
@@ -1470,6 +1471,15 @@ internal fun agendaEntryKey(kind: AgendaEventKind, date: LocalDate, id: String):
  * 把一天拆成可单独懒加载的 Lazy items：普通事件、当天实验、当天课表各成一组，
  * 组内仍按 [groupedCardPosition] 连接成一张分组卡。
  */
+private data class SortableAgendaEvent(
+    val item: AgendaEventItem,
+    val tier: Int,
+    val dueEpoch: Long?,
+    val courseName: String,
+    val title: String,
+    val originalIndex: Int,
+)
+
 internal fun homeDayEntries(
     day: HomeAgendaDay,
     timeZone: TimeZone,
@@ -1480,77 +1490,141 @@ internal fun homeDayEntries(
     openPhyVlab: (PhyVlabEvent) -> Unit,
     openManual: (ManualAssignment) -> Unit,
     openCourse: (HomeCourseOccurrence) -> Unit,
+    assignments: List<AggregatedAssignment> = emptyList(),
 ): List<HomeDayEntry> {
     val date = day.date
     if (day.eventCount == 0) {
         return listOf(HomeDayEntry(key = "home-day-empty@$date", kind = HomeDayEntryKind.EMPTY, gap = 12.dp))
     }
-    val events = buildList {
-        day.homeworkStarting.forEach { item ->
+    var seq = 0
+    val rawEvents = buildList {
+        day.exams.forEach { exam ->
+            val courseName = displayScheduleCourseName(exam.courseName).trim()
             add(
-                AgendaEventItem(
-                    AgendaEventKind.HOMEWORK_START,
-                    item.title,
-                    displayScheduleCourseName(item.courseName),
-                    id = "homework-start-${item.stableKey()}",
-                    open = { openHomework(item) },
+                SortableAgendaEvent(
+                    item = AgendaEventItem(
+                        AgendaEventKind.EXAM,
+                        courseName,
+                        team.bjtuss.bjtuselfservice.shared.domain.exam.displayExamTimeAndPlace(exam.examTimeAndPlace),
+                        id = "exam-${exam.id}",
+                        open = { openExams(exam) },
+                    ),
+                    tier = 0,
+                    dueEpoch = null,
+                    courseName = courseName,
+                    title = courseName,
+                    originalIndex = seq++,
+                ),
+            )
+        }
+        day.homeworkStarting.forEach { item ->
+            val courseName = displayScheduleCourseName(item.courseName).trim()
+            add(
+                SortableAgendaEvent(
+                    item = AgendaEventItem(
+                        AgendaEventKind.HOMEWORK_START,
+                        item.title,
+                        courseName,
+                        id = "homework-start-${item.stableKey()}",
+                        open = { openHomework(item) },
+                    ),
+                    tier = 2,
+                    dueEpoch = null,
+                    courseName = courseName,
+                    title = item.title.trim(),
+                    originalIndex = seq++,
                 ),
             )
         }
         day.homeworkDue.forEach { item ->
             val kind = AgendaEventKind.HOMEWORK_DEADLINE
+            val status = kind.status(completion.homework(item))
+            val courseName = displayScheduleCourseName(item.courseName).trim()
             add(
-                AgendaEventItem(
-                    kind,
-                    item.title,
-                    "${displayScheduleCourseName(item.courseName)} · ${formatSchoolDeadline(item.endTime)}",
-                    kind.status(completion.homework(item)),
-                    id = "homework-due-${item.stableKey()}",
-                    open = { openHomework(item) },
+                SortableAgendaEvent(
+                    item = AgendaEventItem(
+                        kind,
+                        item.title,
+                        "$courseName · ${formatSchoolDeadline(item.endTime)}",
+                        status,
+                        id = "homework-due-${item.stableKey()}",
+                        open = { openHomework(item) },
+                    ),
+                    tier = if (status == AgendaEventStatus.COMPLETED) 3 else 1,
+                    dueEpoch = parseSchoolLocalDateTime(item.endTime)?.schoolEpochSeconds(),
+                    courseName = courseName,
+                    title = item.title.trim(),
+                    originalIndex = seq++,
                 ),
             )
         }
         day.manualDue.forEach { item ->
             val kind = AgendaEventKind.MANUAL_DEADLINE
+            val status = kind.status(completion.manual(item))
+            val courseName = displayScheduleCourseName(item.courseName).trim()
             add(
-                AgendaEventItem(
-                    kind,
-                    item.title,
-                    listOf(
-                        item.courseName,
-                        team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch),
-                    ).filter(String::isNotBlank).joinToString(" · "),
-                    kind.status(completion.manual(item)),
-                    id = "manual-${item.id}",
-                    open = { openManual(item) },
-                ),
-            )
-        }
-        day.exams.forEach { exam ->
-            add(
-                AgendaEventItem(
-                    AgendaEventKind.EXAM,
-                    displayScheduleCourseName(exam.courseName),
-                    team.bjtuss.bjtuselfservice.shared.domain.exam.displayExamTimeAndPlace(exam.examTimeAndPlace),
-                    id = "exam-${exam.id}",
-                    open = { openExams(exam) },
+                SortableAgendaEvent(
+                    item = AgendaEventItem(
+                        kind,
+                        item.title,
+                        listOf(
+                            courseName,
+                            team.bjtuss.bjtuselfservice.shared.domain.homework.formatManualAssignmentDeadline(item.dueEpoch),
+                        ).filter(String::isNotBlank).joinToString(" · "),
+                        status,
+                        id = "manual-${item.id}",
+                        open = { openManual(item) },
+                    ),
+                    tier = if (status == AgendaEventStatus.COMPLETED) 3 else 1,
+                    dueEpoch = item.dueEpoch,
+                    courseName = courseName,
+                    title = item.title.trim(),
+                    originalIndex = seq++,
                 ),
             )
         }
         day.phyVlabEvents.forEach { event ->
             val kind = event.agendaEventKind()
+            val status = kind.status(completion.event(event))
+            val presentation = event.homeDueEventText(assignments)
+            val courseName = displayScheduleCourseName(presentation.courseName).trim()
+            val title = presentation.title.trim().ifBlank { event.title.trim() }
+            val dateText = formatPhyVlabAgendaDate(event, timeZone)
+            val detail = listOf(courseName, dateText).filter(String::isNotBlank).joinToString(" · ")
+            val tier = when (status) {
+                AgendaEventStatus.PENDING -> 1
+                AgendaEventStatus.ORDINARY -> 2
+                AgendaEventStatus.COMPLETED -> 3
+            }
             add(
-                AgendaEventItem(
-                    kind,
-                    event.title,
-                    formatPhyVlabAgendaDate(event, timeZone),
-                    kind.status(completion.event(event)),
-                    id = event.id,
-                    open = { openPhyVlab(event) },
+                SortableAgendaEvent(
+                    item = AgendaEventItem(
+                        kind,
+                        title,
+                        detail,
+                        status,
+                        id = event.id,
+                        open = { openPhyVlab(event) },
+                    ),
+                    tier = tier,
+                    dueEpoch = event.dayTimestamp,
+                    courseName = courseName,
+                    title = title,
+                    originalIndex = seq++,
                 ),
             )
         }
     }
+    // 首页截止项不分平台：未完成在上、已完成在下，各档内严格按截止时刻升序，同截止时刻按课程名 → 作业标题字典序。
+    val events = rawEvents
+        .sortedWith(
+            compareBy<SortableAgendaEvent> { it.tier }
+                .thenBy { if (it.tier == 1 || it.tier == 3) (it.dueEpoch ?: Long.MAX_VALUE) else 0L }
+                .thenBy { if (it.tier == 1 || it.tier == 3) it.courseName else "" }
+                .thenBy { if (it.tier == 1 || it.tier == 3) it.title else "" }
+                .thenBy { it.originalIndex },
+        )
+        .map(SortableAgendaEvent::item)
     // 按手机日期归日的课程保留原北京发生日期，以便显示该日正确的当地时钟。
     val labs = homePhysicsLabOccurrencesOnLocalDate(schedule, date, timeZone)
     val courses = homeCourseOccurrencesOnLocalDate(schedule, date, timeZone)
@@ -1717,6 +1791,7 @@ internal fun LazyListScope.homeAgendaItems(
 private fun rememberHomeDayEntries(
     day: HomeAgendaDay,
     timeZone: TimeZone,
+    assignments: List<AggregatedAssignment>,
     onOpenHomeworkDetail: (Homework) -> Unit,
     onOpenExams: (ExamSchedule) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
@@ -1731,7 +1806,7 @@ private fun rememberHomeDayEntries(
     val openPhyVlab by rememberUpdatedState(onOpenPhyVlab)
     val openManual by rememberUpdatedState(onOpenManual)
     val openCourse by rememberUpdatedState(onOpenCourse)
-    return remember(day, timeZone, schedule, completion) {
+    return remember(day, timeZone, schedule, completion, assignments) {
         homeDayEntries(
             day = day,
             timeZone = timeZone,
@@ -1742,6 +1817,7 @@ private fun rememberHomeDayEntries(
             openPhyVlab = { openPhyVlab(it) },
             openManual = { openManual(it) },
             openCourse = { openCourse(it) },
+            assignments = assignments,
         )
     }
 }
@@ -1854,7 +1930,11 @@ internal fun dueSoonSummaryItems(
             target = DueSoonTarget.EventItem(event),
         )
     }
-    return (homeworkItems + eventItems + manualItems).sortedBy(DueSoonSummaryItem::sortKey)
+    return (homeworkItems + eventItems + manualItems).sortedWith(
+        compareBy(DueSoonSummaryItem::sortKey)
+            .thenBy { displayScheduleCourseName(it.courseName).trim() }
+            .thenBy { it.title.trim() },
+    )
 }
 
 private data class HomeDueEventText(val courseName: String, val title: String)
@@ -1882,9 +1962,15 @@ private fun PhyVlabEvent.homeDueEventText(assignments: List<AggregatedAssignment
     } else {
         null
     }
+    val resolvedCourse = activity?.courseName ?: activitySplit?.get(0).orEmpty()
+    val resolvedTitle = activitySplit?.get(1)
+        ?: resolvedCourse.takeIf { it.isNotBlank() }?.let { course ->
+            title.removePrefix("$course · ").takeIf { it != title }
+        }
+        ?: title
     return HomeDueEventText(
-        courseName = activity?.courseName ?: activitySplit?.get(0).orEmpty(),
-        title = activitySplit?.get(1) ?: title,
+        courseName = resolvedCourse,
+        title = resolvedTitle,
     )
 }
 

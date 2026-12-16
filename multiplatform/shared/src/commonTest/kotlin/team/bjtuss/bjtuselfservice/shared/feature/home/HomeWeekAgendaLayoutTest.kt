@@ -18,10 +18,17 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgenda
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgendaDay
 import team.bjtuss.bjtuselfservice.shared.domain.home.buildHomeAgenda
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
+import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
+import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEventKind
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignment
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSource
+import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelTask
 
 /**
  * Wave D 第二批 · 首页周历舒适留白与事件懒化：
@@ -131,6 +138,106 @@ class HomeWeekAgendaLayoutTest {
         assertEquals(entries.map { it.key }, rebuilt.map { it.key })
         assertEquals(12.dp, entries.first().gap, "日期标题到首条事件留 12.dp")
         assertTrue(entries.drop(1).all { it.gap == 2.dp }, "组内只有 2.dp 连接缝隙")
+        assertEquals(GroupedCardPositionFixture.first, entries.first().position.toFixture())
+        assertEquals(GroupedCardPositionFixture.last, entries.last().position.toFixture())
+        assertTrue(entries.drop(1).dropLast(1).all { it.position.toFixture() == GroupedCardPositionFixture.middle })
+    }
+
+    @Test fun completedEventsSinkBelowPendingAndOrdinaryEventsKeepingRelativeOrder() {
+        fun hw(id: Int, course: String, title: String, endTime: String, submitted: Boolean) = Homework(
+            id = id, upId = id, idSnId = null, score = "", userId = 0, courseId = 1,
+            courseName = course, title = title, content = "",
+            createDate = "", endTime = endTime, openDate = "", status = 0,
+            submitCount = if (submitted) 1 else 0, allCount = 1,
+            subStatus = if (submitted) "已提交" else "未提交", scoreId = 0, homeworkType = 2,
+        )
+        fun manual(id: String, course: String, title: String, dueEpoch: Long, completed: Boolean) = ManualAssignment(
+            id = id, courseId = 2, courseName = course, title = title, project = "",
+            dueEpoch = dueEpoch, createdAt = 1_797_000_000L, updatedAt = 1_797_000_000L,
+            revision = "rev_0001", deleted = false, completed = completed,
+        )
+        // 2026-12-27 23:59 CST & 2026-12-28 00:00 CST (显示为 2026-12-27 24:00)
+        val at2359 = 1_798_387_140L
+        val at2400 = 1_798_387_200L
+        val citelTaskReport = CitelTask(
+            id = 11, courseId = 3, courseName = "数据结构", title = "第10章-排序-实验报告",
+            url = "https://citel.bjtu.edu.cn/11", programming = false, dueTime = at2359,
+        )
+        val citelTaskWritten = CitelTask(
+            id = 12, courseId = 3, courseName = "数据结构", title = "第10章-排序-书面作业",
+            url = "https://citel.bjtu.edu.cn/12", programming = false, dueTime = at2359,
+        )
+        val assignments = listOf(citelTaskReport, citelTaskWritten).map { task ->
+            AggregatedAssignment(
+                source = AssignmentSource.CITEL,
+                key = "citel:${task.courseId}:${task.id}",
+                courseId = task.courseId,
+                courseName = task.courseName,
+                dueTime = task.dueTime,
+                submitted = false,
+                citel = task,
+            )
+        }
+        val day = HomeAgendaDay(
+            date = LocalDate(2026, 12, 27),
+            homeworkStarting = listOf(hw(1, "面向对象程序设计（C++）", "开始作业", "2026-12-28 00:00", submitted = true)),
+            homeworkDue = listOf(
+                hw(2, "面向对象程序设计（C++）", "10-2 异常", "2026-12-28 00:00", submitted = false),
+                hw(3, "面向对象程序设计（C++）", "09-2 模板", "2026-12-28 00:00", submitted = false),
+                hw(4, "面向对象程序设计（C++）", "09-1 模板", "2026-12-28 00:00", submitted = false),
+                hw(5, "面向对象程序设计（C++）", "08-2 多态", "2026-12-28 00:00", submitted = true),
+                hw(6, "面向对象程序设计（C++）", "08-1 多态", "2026-12-28 00:00", submitted = true),
+            ),
+            exams = listOf(ExamSchedule(10, "期末", "线性代数", "2026/12/27 09:00-11:00 思源楼101", "", "")),
+            phyVlabEvents = listOf(
+                PhyVlabEvent("citel-due-11", "CITEL · 第10章-排序-实验报告 · 截止", "", at2359, citelTaskReport.url, PhyVlabEventKind.DEADLINE, submitted = false),
+                PhyVlabEvent("citel-due-12", "CITEL · 第10章-排序-书面作业 · 截止", "", at2359, citelTaskWritten.url, PhyVlabEventKind.DEADLINE, submitted = false),
+                PhyVlabEvent("activity-1-1-due", "大学物理演示实验_(2026秋) · 近代与综合", "", at2359, kind = PhyVlabEventKind.DEADLINE, submitted = true),
+                PhyVlabEvent("activity-1-2-due", "大学物理演示实验_(2026秋) · 光学", "", at2359, kind = PhyVlabEventKind.DEADLINE, submitted = true),
+            ),
+            manualDue = listOf(
+                manual("manual_done_01", "离散数学", "已完成手动", at2400, completed = true),
+                manual("manual_todo_02", "离散数学", "未完成手动", at2400, completed = false),
+            ),
+        )
+        val entries = homeDayEntries(
+            day = day,
+            timeZone = zone,
+            completion = HomeAgendaCompletion(),
+            schedule = HomeSchedulePresentation(),
+            openHomework = {}, openExams = {}, openPhyVlab = {}, openManual = {}, openCourse = {},
+            assignments = assignments,
+        )
+        // 考试置顶；未完成按截止时刻升序（23:59 在 24:00 前），同截止时刻不分平台按课程名 → 标题字典序；
+        // 开始事件位于未完成与已完成之间；已完成沉底且内部同样按截止时刻 → 课程名 → 标题排序。
+        assertEquals(
+            listOf(
+                "线性代数",
+                "第10章-排序-书面作业",
+                "第10章-排序-实验报告",
+                "未完成手动",
+                "09-1 模板",
+                "09-2 模板",
+                "10-2 异常",
+                "开始作业",
+                "光学",
+                "近代与综合",
+                "已完成手动",
+                "08-1 多态",
+                "08-2 多态",
+            ),
+            entries.map { it.event!!.title },
+        )
+        // CITEL 与物理在线条目标题去掉多余前缀/后缀，课程名统一放进 detail。
+        val citelEntry = entries.first { it.event!!.id == "citel-due-12" }.event!!
+        assertEquals("第10章-排序-书面作业", citelEntry.title)
+        assertTrue(citelEntry.detail.startsWith("数据结构 · "), "CITEL detail 应带课程名：${citelEntry.detail}")
+        val phyEntry = entries.first { it.event!!.id == "activity-1-2-due" }.event!!
+        assertEquals("光学", phyEntry.title)
+        assertTrue(phyEntry.detail.startsWith("大学物理演示实验_(2026秋) · "), "物理 detail 应带课程名：${phyEntry.detail}")
+
+        assertEquals(12.dp, entries.first().gap)
+        assertTrue(entries.drop(1).all { it.gap == 2.dp })
         assertEquals(GroupedCardPositionFixture.first, entries.first().position.toFixture())
         assertEquals(GroupedCardPositionFixture.last, entries.last().position.toFixture())
         assertTrue(entries.drop(1).dropLast(1).all { it.position.toFixture() == GroupedCardPositionFixture.middle })

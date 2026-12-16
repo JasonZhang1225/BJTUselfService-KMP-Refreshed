@@ -62,7 +62,7 @@ class HomeDueSoonSummaryTest {
         )
 
         assertEquals(
-            listOf("Chap-17", "08-3 综合实验", "Lab 3", "本周作业"),
+            listOf("Chap-17", "Lab 3", "08-3 综合实验", "本周作业"),
             items.map { it.title },
         )
         val byTitle = items.associateBy { it.title }
@@ -100,6 +100,37 @@ class HomeDueSoonSummaryTest {
         assertEquals("2027年01月02日 10:00 · 周六", items[0].dueText)
         assertEquals("其他", items[1].courseName)
         assertEquals("2027年01月03日 09:30 · 周日", items[1].dueText)
+    }
+
+    @Test
+    fun sameDeadlineSortsAcrossPlatformsByCourseNameThenTitleLexicographically() {
+        val midnight = epoch(2026, 12, 28, 0, 0)
+        val homeworks = listOf("10-2 异常", "10-1 异常", "09-3 模板", "09-2 模板", "09-1 模板").mapIndexed { i, t ->
+            homework(courseName = "面向对象程序设计（C++）", title = t, endTime = "2026-12-28 00:00").copy(id = i + 1, upId = i + 1)
+        }
+        val manualEarlierCourse = manual(courseName = "大学物理", title = "书面作业", dueEpoch = midnight)
+        val physicsEarlierCourse = PhyVlabEvent(
+            id = "activity-1-2-due",
+            title = "大学物理 · Chap31",
+            dateText = "",
+            dayTimestamp = midnight,
+        )
+        val earlierDeadline = PhyVlabEvent(
+            id = "citel-due-9",
+            title = "CITEL · 第10章-排序 · 截止",
+            dateText = "",
+            dayTimestamp = epoch(2026, 12, 27, 23, 59),
+        )
+        val items = dueSoonSummaryItems(
+            homework = homeworks,
+            events = listOf(physicsEarlierCourse, earlierDeadline),
+            currentYear = 2026,
+            manual = listOf(manualEarlierCourse),
+        )
+        assertEquals(
+            listOf("第10章-排序", "Chap31", "书面作业", "09-1 模板", "09-2 模板", "09-3 模板", "10-1 异常", "10-2 异常"),
+            items.map { it.title },
+        )
     }
 
     private fun epoch(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long =

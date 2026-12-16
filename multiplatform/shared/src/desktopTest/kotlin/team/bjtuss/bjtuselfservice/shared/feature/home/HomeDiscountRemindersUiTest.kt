@@ -91,8 +91,8 @@ class HomeDiscountRemindersUiTest {
                         it.node.boundsInRoot.center.y in bounds.top..bounds.bottom
                 }
             }
-            assertTrue(hasCompletedBadge(labels[0]), "已提交实验的折扣行应显示已完成")
-            assertFalse(hasCompletedBadge(labels[1]), "待提交实验的折扣行不显示已完成")
+            assertFalse(hasCompletedBadge(labels[0]), "待提交实验的折扣行应排在前面且不显示已完成")
+            assertTrue(hasCompletedBadge(labels[1]), "已提交实验的折扣行应排在后面并显示已完成")
             fixture.capture("day-list-completed-discount")
         } finally { fixture.close() }
     }
@@ -178,20 +178,30 @@ class HomeDiscountRemindersUiTest {
         }
         val fixture = Fixture(citelAgendaEvents(tasks), 375, 1f, false)
         try {
+            fun cardHasFourthItem(): Boolean {
+                val texts = fixture.texts()
+                val title = texts.single { it.text == "48 小时内截止" }
+                val action = fixture.buttons().single()
+                return texts.any {
+                    it.text == "截止示例4" &&
+                        it.node.boundsInRoot.top >= title.node.boundsInRoot.bottom &&
+                        it.node.boundsInRoot.bottom <= action.node.boundsInRoot.bottom
+                }
+            }
             fixture.pump()
-            assertTrue(fixture.texts().none { it.text == "截止示例4" })
+            assertFalse(cardHasFourthItem())
             fixture.clickText("展开其余 1 项")
             fixture.pump(20)
-            assertTrue(fixture.texts().any { it.text == "截止示例4" })
+            assertTrue(cardHasFourthItem())
             assertTrue(fixture.texts().any { it.text == "收起" })
             fixture.capture("expanded-375-light")
             fixture.clickText("收起")
             // AnimatedVisibility 在退出动画结束后才移除语义节点。
             val start = System.nanoTime()
-            while (fixture.texts().any { it.text == "截止示例4" } && System.nanoTime() - start < 2_000_000_000L) {
+            while (cardHasFourthItem() && System.nanoTime() - start < 2_000_000_000L) {
                 fixture.pump(1)
             }
-            assertTrue(fixture.texts().none { it.text == "截止示例4" })
+            assertFalse(cardHasFourthItem())
             assertEquals(0, fixture.opened, "展开/收起不得误触查看作业")
         } finally { fixture.close() }
     }

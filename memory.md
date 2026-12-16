@@ -64,6 +64,12 @@
 
 ## 进行中
 
+- **首页日程与作业排序优化 + Mac CI DMG 重试与日志（`feat/2.0.4-dev`，2026-12-16）**：
+  - 首页当日日程（`HomeScreen.kt` `homeDayEntries`）将未完成项排在已完成项之前（考试 → 未完成截止 → 开始事件 → 已完成截止），截止项不分平台严格按截止时间戳升序，同一截止时刻按「课程名 → 作业标题」字典序排列；同时对 CITEL 与物理在线条目复用 `homeDueEventText(assignments)` 去掉标题里的 `CITEL · ` / ` · 截止` 和课程名前缀，将课程名统一放到副行。
+  - 首页 48 小时提醒（`dueSoonSummaryItems` / `HomeAgenda.kt`）以及作业聚合、课程平台、CITEL、物理在线的「由近到远」排序统一增加严格同截止时刻下的「课程名 → 作业标题」字典序兜底，不增 UI 开关；同步在 `docs/releases/v2.0.4-Expressive.md`「优化」增补一句并刷新 `BundledChangelog.kt`。
+  - `.github/workflows/kmp-package.yml` 的 macOS DMG 步骤新增失败时打印 `jpackage` 日志、清理 `/Volumes` 残留挂载与最多 3 次自动重试，并补齐 `Print jpackage logs` 失败兜底步骤。
+  - 验证：Windows / JDK 21 下 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug`、`sync-bundled-changelog.py --check`、YAML 语法校验及 15 个定向测试类 114/114 通过；Apple 原生构建交由 `KMP package` CI 验证。
+
 - PR #114 修复：选课课表沿用全部教学周入口，禁用本学期周标记与回本周入口，排除选课课程和日期不符的实验/考试实时标记。补齐模板指南版本与迁移名、兼容反斜杠应用包路径、登录及词库测试等待实际异步结果、MSI 脚本显式写入等待次数。按用户要求不恢复旧 HTTP 提示。Windows 更新器 7 项、模板 npm test 134 项通过。Android assembleDebug 通过。Windows 全量 :shared:desktopTest 共 2142 项，7 失败、1 跳过（6 项脚本/链接/macOS 清理相关，1 项 destinationReaders 超时）；定向复跑 62 项全过，含上述超时、原 CI 4 项和课表 57 项。远端 macOS CI 结果以 PR 最新提交为准，未目视验证。
 
 - 桌面端（Windows / macOS）应用内更新与离线独立同步解耦：泛化 `AppUpdateDownloadUi`/`LocalAppUpdateDownloadHost` 并新增共享 `DesktopInstallerDownloader`（GitHub ↔ Gitee 同版本换源、SHA-256 校验、HTTPS 防降级与 tag 重试查找）；Windows 保留 `perUserInstall = false` 与前台 UAC，经普通用户 PowerShell 监控脚本在退进程后提权执行 `msiexec /passive` 并以普通用户重启；macOS 参考 FlClash 静默挂载 DMG、`ditto` 暂存、`CFBundleIdentifier` 校验、清隔离、TCC 写入探测及 detached `/bin/sh` 原子换包重启；离线/待登录态解耦四站独立校园源、小花 Worker 与 SitesGPT 轻量同步，MIS 主业务仍受 `entryOnline` 门控。验证：Windows / JDK 21 下 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug`、`sync-bundled-changelog.py --check` 及 216 项定向/Windows 测试（214 通过、2 项硬件/真机测试跳过、0 失败）通过；未验证真实 MSI 覆写安装/UAC、macOS 真机换包与 Keychain 读取、Android 真机安装。

@@ -121,7 +121,11 @@ internal fun filteredCitelTasks(tasks: List<CitelTask>, pendingOnly: Boolean, hi
     val filtered = tasks.filter { (!pendingOnly || !it.completed) &&
         deadlineInScope(it.dueTime, now, hideExpired, untilEpoch) && (courseId == null || it.courseId == courseId) }
     return when (sortOrder) {
-        1 -> filtered.sortedBy { it.dueTime ?: Long.MAX_VALUE }
+        1 -> filtered.sortedWith(
+            compareBy<CitelTask> { it.dueTime ?: Long.MAX_VALUE }
+                .thenBy { team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName(it.courseName).trim() }
+                .thenBy { it.title.trim() },
+        )
         2 -> filtered.sortedByDescending { it.dueTime ?: Long.MIN_VALUE }
         else -> filtered
     }

@@ -103,4 +103,25 @@ class AggregatedAssignmentsTest {
         assertEquals(2, merged.map { it.key }.distinct().size)
         assertEquals(listOf(AssignmentSource.PHYVLAB, AssignmentSource.CITEL), merged.map { it.source })
     }
+
+    @Test fun ascendingSortTieBreaksEqualDeadlineAcrossPlatformsByCourseNameThenTitle() {
+        val hw = listOf("10-2", "10-1", "09-2", "09-1").mapIndexed { index, title ->
+            team.bjtuss.bjtuselfservice.shared.domain.homework.Homework(
+                id = index + 1, upId = index + 1, idSnId = null, score = "", userId = 0, courseId = 1,
+                courseName = "面向对象程序设计（C++）", title = title, content = "", createDate = "",
+                endTime = "2026-12-28 00:00", openDate = "", status = 0, submitCount = 0, allCount = 1,
+                subStatus = "未提交", scoreId = 0, homeworkType = 2,
+            )
+        }
+        val midnight = 1_798_387_200L
+        val earlierByOneMinute = PhyVlabActivity(2, 9, "面向对象程序设计（C++）", "ZZ-9 提前1分钟", "测验", "", dueTimestamp = midnight - 60)
+        val physical = PhyVlabActivity(1, 2, "大学物理", "Chap31", "测验", "", dueTimestamp = midnight)
+        val citel = CitelTask(1, 3, "数据结构", "第10章", "", false, dueTime = midnight)
+        val merged = aggregateAssignments(hw, listOf(physical, earlierByOneMinute), listOf(citel))
+        val sorted = filterAggregateAssignments(merged, AggregateAssignmentFilters(sortOrder = 1), 0)
+        assertEquals(
+            listOf("ZZ-9 提前1分钟", "Chap31", "第10章", "09-1", "09-2", "10-1", "10-2"),
+            sorted.map { it.homework?.title ?: it.physical?.title ?: it.citel?.title },
+        )
+    }
 }

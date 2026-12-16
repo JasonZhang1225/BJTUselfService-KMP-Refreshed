@@ -399,7 +399,11 @@ internal fun filterPhyVlabActivities(activities: List<PhyVlabActivity>, filters:
         (!filters.hideSubmitted || !it.completed) &&
         deadlineInScope(it.dueTimestamp, now, filters.hideExpired, filters.untilEpoch) }
     return when (filters.sortOrder) {
-        1 -> visible.sortedBy { it.dueTimestamp ?: Long.MAX_VALUE }
+        1 -> visible.sortedWith(
+            compareBy<PhyVlabActivity> { it.dueTimestamp ?: Long.MAX_VALUE }
+                .thenBy { team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName(it.courseName).trim() }
+                .thenBy { it.title.trim() },
+        )
         2 -> visible.sortedByDescending { it.dueTimestamp ?: Long.MIN_VALUE }
         else -> visible
     }
