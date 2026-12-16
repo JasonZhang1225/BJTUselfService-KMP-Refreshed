@@ -2,6 +2,8 @@
 
 > ## 顶部摘要（2026-12-16）
 >
+> - 当前开发分支 `feat/2.0.5-dev`（基于 `main` e9bee6cd），包含 macOS 应用内更新换包后未自动拉起的修复；2.0.4 已合入 `main`，远端 `feat/2.0.4-dev` 与旧 `t3` 工作树已清理。
+>
 > - `feat/2.0.4-dev`（PR #114）合入 `t3/fix-ci-review-and-schedule` 修复。处理桌面测试、Windows 更新脚本和选课课表标记，版本不变。
 >
 > - `feat/2.0.4-dev` 已合入离线/待登录模式独立板块同步解耦（四站独立校园源 + 小花 Worker + SitesGPT 轻量同步）及 Windows/macOS 应用内更新（共享 `DesktopInstallerDownloader`、Windows 保留 UAC 监控脚本、macOS 静默挂 DMG 原子换包重启），同步更新 `docs/releases/v2.0.4-Expressive.md` 与离线更新日志，保留 2.0.4-Expressive / Build 49。本轮触发 `KMP package` 四端打包并开 PR 到 `main`。
@@ -63,6 +65,12 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **macOS 应用内更新换包后未自动拉起修复（`feat/2.0.5-dev`，2026-12-16）**：
+  - 现象与根因：2.0.4-Beta 更新到 `v2.0.4-Expressive` 时换包成功，但应用退出后没有重启。统一日志显示换包脚本在旧进程刚退出时调用 `/usr/bin/open`，LaunchServices 仍把旧实例登记为运行中（`LAUNCH: Asking CSUI to launch 0 items`），请求被转给正在消失的进程，0.25 秒后才收到 appDeath，因此没有新实例启动。
+  - 修复：`MACOS_SWAP_SCRIPT` 成功换包及退出后的失败回滚改用 `open -n` 强制新实例，并轮询 `pgrep -f` + `ps -o comm` 确认进程真的出现（最多 10 次、每次 1 秒）；仅“旧进程未退出”的超时路径保留普通 `open`，避免误开第二个实例。
+  - 验证：`:shared:desktopTest --tests '*MacosAppUpdateTest*'` 15/15 通过（JDK 25，BUILD SUCCESSFUL）；用源码提取的真实脚本对假 `.app` 做端到端复现，换包后新进程启动、版本文件更新、无失败标记。未验证真实 `/Applications` 换包与新 DMG 实测。
+  - Windows 对照：`WindowsMsiUpdater` 在 `msiexec` 成功后直接 `Start-Process $appExecutable` 拉起，不存在 LaunchServices 式“已有实例”合并；UAC 取消或 MSI 失败也会重启旧版，代码层面无同类问题，未在 Windows 实机复测。
 
 - **首页日程与作业排序优化 + Mac CI DMG 重试与日志（`feat/2.0.4-dev`，2026-12-16）**：
   - 首页当日日程（`HomeScreen.kt` `homeDayEntries`）将未完成项排在已完成项之前（考试 → 未完成截止 → 开始事件 → 已完成截止），截止项不分平台严格按截止时间戳升序，同一截止时刻按「课程名 → 作业标题」字典序排列；同时对 CITEL 与物理在线条目复用 `homeDueEventText(assignments)` 去掉标题里的 `CITEL · ` / ` · 截止` 和课程名前缀，将课程名统一放到副行。

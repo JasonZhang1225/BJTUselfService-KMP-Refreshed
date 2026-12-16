@@ -83,6 +83,8 @@ fun appBundleOf(executablePath: String): File? {
 /**
  * 脱离进程的换包脚本。参数：`$0=bjtuss-update $1=pid $2=app $3=staged $4=marker $5=tag $6=opener $7=ticks`。
  * 先等旧进程完全退出；在同一卷上把暂存的 `.app` 复制到同目录，再用两次 `mv` 原子替换，失败时回滚并写入标记。
+ * 换包完成后用 `open -n` 拉起新实例并轮询确认：旧进程刚退出时 LaunchServices 仍可能把它登记为
+ * 运行中，普通 `open` 会被转发给正在消失的实例而不启动新进程（表现为更新后应用不再出现）。
  *
  * 源码中的 `¥` 是 `$` 的占位符，避免 Kotlin 字符串模板与大量 shell 变量互相冲突。
  */
@@ -99,12 +101,34 @@ val MACOS_SWAP_SCRIPT: String = """
     }
     reopen() {
       rmdir "¥lock" 2>/dev/null
-      "¥opener" "¥app"
+      "¥opener" "¥app" >/dev/null 2>&1
+    }
+    # 旧进程刚退出时 LaunchServices 仍可能把它登记为运行中，普通 open 会被转给
+    # 正在消失的实例而不启动新进程（日志表现为 Asking CSUI to launch 0 items）。
+    # 换包成功后用 -n 强制新实例，并轮询确认进程真的出现，避免更新后停在“已退出”状态。
+    relaunch() {
+      rmdir "¥lock" 2>/dev/null
+      tries=0
+      while [ "¥tries" -lt 10 ]; do
+        "¥opener" -n "¥app" >/dev/null 2>&1
+        sleep 1
+        running_any && return 0
+        tries=¥((tries + 1))
+      done
+      return 1
     }
     running() {
       case ¥(ps -p "¥pid" -o comm= 2>/dev/null) in
       "¥app"/Contents/MacOS/*) return 0 ;;
       esac
+      return 1
+    }
+    running_any() {
+      for candidate in ¥(/usr/bin/pgrep -f "¥app/Contents/MacOS/" 2>/dev/null); do
+        case ¥(ps -p "¥candidate" -o comm= 2>/dev/null) in
+        "¥app"/Contents/MacOS/*) return 0 ;;
+        esac
+      done
       return 1
     }
     waited=0
@@ -123,13 +147,13 @@ val MACOS_SWAP_SCRIPT: String = """
     if ! error=¥(ditto "¥staged" "¥new" 2>&1); then
       fail "¥error"
       rm -rf "¥new"
-      reopen
+      relaunch
       exit 1
     fi
     if ! error=¥(mv "¥app" "¥old" 2>&1); then
       fail "¥error"
       rm -rf "¥new"
-      reopen
+      relaunch
       exit 1
     fi
     if ! error=¥(mv "¥new" "¥app" 2>&1); then
@@ -140,13 +164,13 @@ val MACOS_SWAP_SCRIPT: String = """
       fi
       fail "¥error"
       rm -rf "¥new"
-      reopen
+      relaunch
       exit 1
     fi
     rm -rf "¥old" 2>/dev/null
     rm -rf "¥staged" 2>/dev/null
     rm -f "¥marker" 2>/dev/null
-    reopen
+    relaunch
 """.trimIndent().replace('¥', '$')
 
 data class MacosInstallFailure(val tag: String, val reason: String)

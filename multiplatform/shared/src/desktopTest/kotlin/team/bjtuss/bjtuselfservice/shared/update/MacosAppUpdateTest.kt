@@ -343,7 +343,11 @@ class MacosAppUpdateTest {
         assertTrue(script.contains("rm -rf \"\$old\""))
         assertTrue(script.contains("rm -rf \"\$staged\""))
         assertTrue(script.contains("rm -f \"\$marker\""))
-        assertTrue(script.contains("\"\$opener\" \"\$app\""))
+        assertTrue(script.contains("\"\$opener\" \"\$app\" >/dev/null 2>&1"))
+        assertTrue(script.contains("\"\$opener\" -n \"\$app\""))
+        assertTrue(script.contains("running_any"))
+        assertTrue(script.contains("/usr/bin/pgrep -f \"\$app/Contents/MacOS/\""))
+        assertTrue(script.contains("relaunch"))
         assertFalse(script.contains("¥"))
     }
 
