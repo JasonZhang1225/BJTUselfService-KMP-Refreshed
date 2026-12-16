@@ -215,19 +215,23 @@ internal enum class AppSection(
     MORE("应用"),
 }
 
-/** 紧凑布局底部导航直接暴露的一级入口；其余入口收进“应用”页。 */
-internal fun bottomNavSections(showPhyVlab: Boolean): List<AppSection> = buildList {
-    add(AppSection.HOME)
+/** 宽屏侧栏和紧凑底栏共用顺序：首页、自选快捷项、应用、设置。 */
+internal val fixedNavigationTail = listOf(AppSection.MORE, AppSection.SETTINGS)
+internal val fixedNavigationSections = listOf(AppSection.HOME) + fixedNavigationTail
+
+private fun defaultNavigationShortcuts(showPhyVlab: Boolean): List<AppSection> = buildList {
     add(AppSection.SCHEDULE)
     add(AppSection.GRADES)
     add(AppSection.HOMEWORK)
     if (showPhyVlab) add(AppSection.PHYVLAB)
-    add(AppSection.MORE)
 }
+
+internal fun bottomNavSections(showPhyVlab: Boolean): List<AppSection> =
+    listOf(AppSection.HOME) + defaultNavigationShortcuts(showPhyVlab) + fixedNavigationTail
 
 internal fun bottomNavigationCandidates(showPhyVlab: Boolean, showPhysicsLab: Boolean = false, showCitel: Boolean = false, aggregate: Boolean = false): List<AppSection> =
     AppSection.entries.filter {
-        it !in setOf(AppSection.HOME, AppSection.MORE, AppSection.CLASSROOMS) &&
+        it !in fixedNavigationSections && it != AppSection.CLASSROOMS &&
             (showPhyVlab || it != AppSection.PHYVLAB) &&
             (showPhysicsLab || it != AppSection.PHYSICS_LAB) &&
             (showCitel || it != AppSection.CITEL) &&
@@ -237,21 +241,23 @@ internal fun bottomNavigationCandidates(showPhyVlab: Boolean, showPhysicsLab: Bo
             (!aggregate || it !in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL))
     }
 
-internal fun bottomNavSections(preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences): List<AppSection> {
+internal fun bottomNavSections(preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences): List<AppSection> =
+    listOf(AppSection.HOME) + navigationShortcuts(preferences) + fixedNavigationTail
+
+internal fun navigationShortcuts(preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences): List<AppSection> {
     val candidates = bottomNavigationCandidates(preferences.isPhyVlabEnabled, preferences.isPhysicsLabEnabled, preferences.isCitelEnabled, preferences.aggregateAssignments)
     fun mapped(id: String): String = when {
         preferences.aggregateAssignments && id in setOf("HOMEWORK", "PHYVLAB", "CITEL") -> "ASSIGNMENTS"
         !preferences.aggregateAssignments && id == "ASSIGNMENTS" -> "HOMEWORK"
         else -> id
     }
-    val selected = preferences.bottomNavigationItems?.mapNotNull { id -> candidates.firstOrNull { it.name == mapped(id) } }
-        ?.distinct()?.take(4)
-        ?: bottomNavSections(preferences.isPhyVlabEnabled).mapNotNull { entry -> candidates.firstOrNull { it.name == mapped(entry.name) } }.distinct()
-    return listOf(AppSection.HOME) + selected + AppSection.MORE
+    // 旧配置可能把「设置」当作快捷项。先过滤再限数，避免它占用自选名额。
+    val ids = preferences.bottomNavigationItems ?: defaultNavigationShortcuts(preferences.isPhyVlabEnabled).map { it.name }
+    return ids.mapNotNull { id -> candidates.firstOrNull { it.name == mapped(id) } }.distinct().take(4)
 }
 
 /**
- * 「应用」目录页展示的入口：所有可用功能（不含首页/应用自身）。
+ * 「应用」目录页展示所有可选功能，不重复首页、应用和设置三个固定入口。
  *
  * 即使某个入口已被用户加到底栏，也仍保留在应用目录里——底栏是快捷方式，
  * 不是"从目录里移走"。用户反馈过：把课程表/作业等加到底栏后，应用页里消失了。
@@ -422,8 +428,9 @@ internal fun shouldOpenNativeSectionRoute(
     useNativeSecondaryRoutes: Boolean,
     tabSections: List<AppSection> = nativeTabSections(),
 ): Boolean {
-    if (!useNativeSecondaryRoutes || targetRouteId == AppSection.MORE.name) return false
+    if (!useNativeSecondaryRoutes) return false
     val route = targetRouteId.toAppRoute() ?: return false
+    if (route in fixedNavigationSections) return false
     // 「更多」目录里的项由宿主压栈；真正位于原生 tab 的一级入口（包括开启后的物理在线）不压栈。
     return route !in tabSections
 }

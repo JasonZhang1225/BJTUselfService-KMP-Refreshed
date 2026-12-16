@@ -3,12 +3,13 @@ package team.bjtuss.bjtuselfservice.shared
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections
 
 class AuthenticatedSessionRouteTest {
     @Test
     fun everyApplicationEntryCanOpenAfterRemovingItFromTheBottomBar() {
-        val tabs = listOf(team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.HOME,
-            team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.MORE)
+        val tabs = bottomNavSections(AppPreferences(bottomNavigationItems = emptyList()))
         team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.entries.forEach { section ->
             if (team.bjtuss.bjtuselfservice.shared.feature.shell.shouldOpenNativeSectionRoute(section.name, true, tabs)) {
                 assertTrue(isNativeDetailRoute(section.name), "Rejected application entry: ${section.name}")
@@ -16,6 +17,8 @@ class AuthenticatedSessionRouteTest {
         }
         assertFalse(isNativeDetailRoute("HOME"))
         assertFalse(isNativeDetailRoute("MORE"))
+        assertFalse(isNativeDetailRoute("SETTINGS"))
+        assertTrue(isNativeDetailRoute("CHANGELOG"))
     }
     @Test
     fun mailboxRootAndDetailsArePlatformNativeRoutes() {
