@@ -712,7 +712,7 @@ private fun HomeServices(
     }
     val entries = buildList {
         add(HomeService("邮箱", mailCount?.let { "$it 封未读" }, onOpenMailbox))
-        if (libraryReminder != null) add(HomeService("图书馆", libraryText, onOpenLibrary))
+        if (libraryReminder != null) add(HomeService("图书借阅", libraryText, onOpenLibrary))
         add(HomeService("校园卡", null) { campusEntry = CampusAccountEntry.CAMPUS_CARD })
         add(HomeService("校园网", null) { campusEntry = CampusAccountEntry.NETWORK })
     }

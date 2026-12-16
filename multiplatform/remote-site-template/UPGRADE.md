@@ -1,11 +1,11 @@
 # 原地升级检查单
 
-仅在 [SETUP.md](SETUP.md) 已确认原站后执行。全新安装直接走 SETUP.md 的 B。目标发布版本 `2.0.4-Expressive`，模板版本 `2.0.4`。
+仅在 [SETUP.md](SETUP.md) 已确认原站后执行。全新安装直接走 SETUP.md 的 B。目标发布版本 `2.0.5-Alpha`，模板版本 `2.0.4`。
 
 ## 1. 只读检查
 
 - 从原站读取 `project_id`、绑定的源分支和插件身份。记录原有设备、快照与手动作业数量，不导出内容或令牌。保留整个 D1、原有设备配对、`OWNER_USER_ID`、`OWNER_PRIVATE_BOOTSTRAP`、`SITE_DEVICE_ACCESS` 及其他机密。禁止重置、清空或轮换。
-- 按 SETUP.md 第 3 节的站点授权方式查 `GET /api/v1/health`，并核对原站源码。目标是 `releaseVersion="2.0.4-Expressive"` 和 `templateVersion="2.0.4"`。模板版本相同也要检查发布版本和迁移。遇到更新版本或无法确定版本时停止，不降级。网络或认证失败不能当作旧版。
+- 按 SETUP.md 第 3 节的站点授权方式查 `GET /api/v1/health`，并核对原站源码。目标是 `releaseVersion="2.0.5-Alpha"` 和 `templateVersion="2.0.4"`。模板版本相同也要检查发布版本和迁移。遇到更新版本或无法确定版本时停止，不降级。网络或认证失败不能当作旧版。
 - 若发布版本、模板、源码和数据库均已符合目标，跳过站点改写和发布，直接按 SETUP.md 验证并检查插件。插件版本独立，不能据此判断站点是否需要升级。
 
 ## 2. 在原站源码副本更新

@@ -369,6 +369,155 @@ class LibrarySeatProtocolTest {
         assertEquals(LibrarySeatFailureKind.SESSION_EXPIRED, err.failure.kind)
     }
 
+    @Test
+    fun verifyComputeSubmitEncMatchesOfficialSubmitVerifyMd5() {
+        val enc = LibrarySeatVerify.computeSubmitEnc(
+            deptIdEnc = "c46c3509f846a4b9",
+            roomId = 12L,
+            day = "2026-12-16",
+            startTime = "18:00",
+            endTime = "23:55",
+            seatNum = "001",
+            captcha = "",
+            token = "0481bf1a636841d1974297d9660cb0d8",
+        )
+        assertEquals("d3e3a1a9abbd21c67ce7ed0c537a477f", enc)
+        assertEquals(
+            "0481bf1a636841d1974297d9660cb0d8",
+            LibrarySeatVerify.extractSelectToken("var id = '12', token = '0481bf1a636841d1974297d9660cb0d8', fidEnc = 'x'"),
+        )
+    }
+
+    @Test
+    fun parseIndexSummaryAndRoomGridWithMapLayout() {
+        val indexRaw = json.parseToJsonElement(
+            """
+            {
+              "success": true,
+              "data": {
+                "seatConfig": {
+                  "deptId": 24676,
+                  "isPosition": 8,
+                  "signDuration": 20,
+                  "leaveDuration": 30,
+                  "mealLeaveDuration": 120,
+                  "maxCancelPerDay": 3,
+                  "maxCancelPerWeek": 10,
+                  "securityVerify": 0,
+                  "renewal": 1,
+                  "reserveBeforeDay": 1,
+                  "reserveBeforeTime": "20:00"
+                },
+                "curReserves": [
+                  {
+                    "id": 9001,
+                    "roomId": 12,
+                    "firstLevelName": "第一自习室（5层）",
+                    "seatNum": "042",
+                    "today": "2026-12-17",
+                    "startTime": 1797465600000,
+                    "endTime": 1797522900000,
+                    "expireTime": 1797466800000,
+                    "duration": "15.9",
+                    "status": 0,
+                    "isPosition": 8,
+                    "uid": 10001,
+                    "deptId": 24676
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        ) as JsonObject
+        val summary = parseIndexSummary(indexRaw)
+        assertNotNull(summary)
+        assertEquals(1, summary.currentReservations.size)
+        val r = summary.currentReservations.single()
+        assertEquals(9001L, r.id)
+        assertEquals("042", r.seatNum)
+        assertEquals(LibrarySeatReservationStatus.WAIT_CHECK_IN, r.status)
+        assertTrue(r.canCancel)
+        assertTrue(r.canSignIn)
+        assertEquals(3, summary.seatConfig?.maxCancelPerDay)
+
+        val gridRaw = json.parseToJsonElement(
+            """
+            {
+              "success": true,
+              "data": {
+                "seatDatas": [
+                  {"seatNum": "001", "x": 11, "y": 26, "isReserve": 1},
+                  {"seatNum": "002", "x": 11, "y": 27, "isReserve": 1}
+                ],
+                "otherDatas": {
+                  "x": 35,
+                  "y": 29,
+                  "config": "[{\"x\":7,\"y\":29,\"type\":6,\"label\":\"\"},{\"x\":9,\"y\":7,\"type\":7,\"label\":\"\"}]"
+                }
+              }
+            }
+            """.trimIndent(),
+        ) as JsonObject
+        val attrs = mapOf("002" to RawSeatAttribute("002", reservable = false, labelIds = listOf(1)))
+        val grid = parseRoomGrid(12L, gridRaw, attrs)
+        assertNotNull(grid)
+        assertTrue(grid.hasMapLayout)
+        assertEquals(35, grid.gridWidth)
+        assertEquals(29, grid.gridHeight)
+        assertEquals(listOf("001"), grid.seatNums)
+        assertEquals(2, grid.elements.size)
+        assertEquals(LibrarySeatMapElementType.DOOR, grid.elements[0].type)
+        assertEquals(LibrarySeatMapElementType.COLUMN, grid.elements[1].type)
+    }
+
+    @Test
+    fun remoteSubmitFetchesTokenSignsEncAndSignInChecksInRoom() = runBlocking {
+        val requests = mutableListOf<SchoolHttpRequest>()
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse = executeWithoutRedirects(request)
+            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse {
+                requests.add(request)
+                return when {
+                    "/front/third/apps/seat/select" in request.url -> SchoolHttpResponse(
+                        statusCode = 200,
+                        headers = emptyMap(),
+                        body = "<script>var token = '0481bf1a636841d1974297d9660cb0d8';</script>".encodeToByteArray(),
+                        finalUrl = request.url,
+                    )
+                    "data/apps/seat/submit" in request.url -> jsonOk("""{"success":true,"msg":"预约成功"}""", request.url)
+                    "data/apps/seat/check/exist" in request.url -> jsonOk("""{"success":true,"data":{"existCount":0}}""", request.url)
+                    "data/apps/seat/in/room" in request.url -> jsonOk("""{"success":false,"msg":"请先刷卡进入图书馆"}""", request.url)
+                    else -> error("Unexpected URL: ${request.url}")
+                }
+            }
+            override fun clearSession() = Unit
+        }
+        val remote = SchoolLibrarySeatRemoteDataSource(transport)
+        val submit = remote.submitReservation(12L, LocalDate(2026, 12, 16), "18:00", "23:55", "001")
+        assertTrue(submit.success)
+        val submitReq = requests.first { "data/apps/seat/submit" in it.url }
+        assertTrue("enc=d3e3a1a9abbd21c67ce7ed0c537a477f" in submitReq.url)
+
+        val reservation = LibrarySeatReservation(
+            id = 9001L,
+            roomId = 12L,
+            roomName = "第一自习室（5层）",
+            seatNum = "001",
+            today = "2026-12-16",
+            startTimeEpochMillis = 1L,
+            endTimeEpochMillis = 2L,
+            expireTimeEpochMillis = 3L,
+            status = LibrarySeatReservationStatus.WAIT_CHECK_IN,
+            isPosition = 8,
+            uid = 10001L,
+            deptId = 24676L,
+        )
+        val signRes = remote.signInReservation(reservation)
+        assertFalse(signRes.success)
+        assertEquals("请先刷卡进入图书馆", signRes.message)
+        assertTrue(requests.none { "data/apps/seat/sign?" in it.url })
+    }
+
     private fun jsonOk(body: String, url: String) = SchoolHttpResponse(
         statusCode = 200,
         headers = emptyMap(),

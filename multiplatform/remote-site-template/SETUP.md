@@ -1,6 +1,6 @@
 # 交大自由行私人 Site 安装与升级
 
-发布版本 2.0.4-Expressive，模板版本 `2.0.4`。只在用户自己的私人 Site 操作。学校数据只读，不索取学校账号、密码、配对码或访问令牌。
+发布版本 2.0.5-Alpha，模板版本 `2.0.4`。只在用户自己的私人 Site 操作。学校数据只读，不索取学校账号、密码、配对码或访问令牌。
 
 ## 1. 先找站点，只选一条路径
 
@@ -14,7 +14,7 @@
 
 ## 2. 准备源码
 
-使用用户指定的同版模板，或从 [v2.0.4-Expressive 标签](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/tree/v2.0.4-Expressive/multiplatform/remote-site-template) 取该目录，包含隐藏文件。无需寻找单独的 Release 附件。核对 `src/protocol.js` 的两个版本和 `package.json` 的发布版本。不符或不可读就停，不拿其他分支替代。
+使用用户指定的同版模板，或从 [v2.0.5-Alpha 标签](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/tree/v2.0.5-Alpha/multiplatform/remote-site-template) 取该目录，包含隐藏文件。无需寻找单独的 Release 附件。核对 `src/protocol.js` 的两个版本和 `package.json` 的发布版本。不符或不可读就停，不拿其他分支替代。
 
 在独立的 Site 工作目录操作，使用 Node ≥22.5，无需安装依赖。模板自带 `.openai/hosting.json` 不含 `project_id`。只把实例 ID 写入站点副本，保留 `d1: "DB"` 和 `capabilities: ["mcp"]`。不要把机密、账号数据、Git 元数据或其他实例的身份带进模板或部署包。
 
@@ -37,7 +37,7 @@
 
 | 验证项 | 通过条件 |
 | --- | --- |
-| 站点版本 | 用本站已有授权读取 `GET /api/v1/health`，确认 `releaseVersion="2.0.4-Expressive"`、`templateVersion="2.0.4"`。若使用本站服务令牌，只在内存里通过 `OAI-Sites-Authorization` 发送 Bearer 凭据，仅发往核实过的本站 HTTPS 地址，不跟随重定向。不能安全传递时跳过并说明。 |
+| 站点版本 | 用本站已有授权读取 `GET /api/v1/health`，确认 `releaseVersion="2.0.5-Alpha"`、`templateVersion="2.0.4"`。若使用本站服务令牌，只在内存里通过 `OAI-Sites-Authorization` 发送 Bearer 凭据，仅发往核实过的本站 HTTPS 地址，不跟随重定向。不能安全传递时跳过并说明。 |
 | 插件能否调用 | 优先从已连接的原插件调用 `get_status`，核对 `version.templateVersion="2.0.4"`。不要用站点服务令牌代替插件的用户授权。首次安装尚未连接时，标记为待连接。 |
 | 工具是否齐全 | 有 MCP 用户授权时用 `/mcp` 的 `tools/list` 核对 18 个工具。若直连返回 401，可将已连接插件暴露的工具名逐个与 `src/mcp.js` 的 `MCP_TOOLS` 对照。说明验证途径，不能把源码计数当成线上调用成功。 |
 

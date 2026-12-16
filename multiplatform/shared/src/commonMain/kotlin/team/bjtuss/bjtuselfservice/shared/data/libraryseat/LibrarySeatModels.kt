@@ -2,7 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.data.libraryseat
 
 import kotlinx.datetime.LocalDate
 
-/** 图书馆座位查询失败分类；界面按分类展示中文提示，不透传原始异常。 */
+/** 自习室座位查询失败分类；界面按分类展示中文提示，不透传原始异常。 */
 enum class LibrarySeatFailureKind {
     NETWORK,
     SESSION_EXPIRED,
@@ -20,14 +20,14 @@ data class LibrarySeatFailure(
 ) {
     val userMessage: String
         get() = when (kind) {
-            LibrarySeatFailureKind.NETWORK -> "图书馆座位系统暂时无法连接，请检查网络后重试。"
-            LibrarySeatFailureKind.SESSION_EXPIRED -> "图书馆座位登录状态已过期，请点击刷新重新登录。"
-            LibrarySeatFailureKind.MALFORMED_RESPONSE -> "图书馆座位系统返回格式有变化，暂时无法解析。"
-            LibrarySeatFailureKind.LOGIN_REQUIRED -> "需要登录统一身份认证后才能查询图书馆座位。"
+            LibrarySeatFailureKind.NETWORK -> "自习室座位系统暂时无法连接，请检查网络后重试。"
+            LibrarySeatFailureKind.SESSION_EXPIRED -> "自习室座位登录状态已过期，请点击刷新重新登录。"
+            LibrarySeatFailureKind.MALFORMED_RESPONSE -> "自习室座位系统返回格式有变化，暂时无法解析。"
+            LibrarySeatFailureKind.LOGIN_REQUIRED -> "需要登录统一身份认证后才能使用自习室座位。"
             LibrarySeatFailureKind.LOGIN_REJECTED -> "统一身份认证拒绝了登录，请先在应用内重新登录。"
-            LibrarySeatFailureKind.SERVICE_UNAUTHORIZED -> "图书馆座位认证入口已调整，请更新应用后再试。"
+            LibrarySeatFailureKind.SERVICE_UNAUTHORIZED -> "自习室座位认证入口已调整，请更新应用后再试。"
             LibrarySeatFailureKind.CAPTCHA_REQUIRED -> "学校要求验证码，请在应用内重新登录后再试。"
-            LibrarySeatFailureKind.SERVER -> detail?.takeIf { it.isNotBlank() } ?: "图书馆座位服务暂时不可用，请稍后重试。"
+            LibrarySeatFailureKind.SERVER -> detail?.takeIf { it.isNotBlank() } ?: "自习室座位服务暂时不可用，请稍后重试。"
         }
 
     override fun toString(): String = "LibrarySeatFailure(kind=$kind, detail=<redacted>)"
@@ -44,7 +44,7 @@ data class LibrarySeatTimeSlot(
     val key: String get() = "$startTime-$endTime"
     val label: String get() = "$startTime–$endTime"
 
-    /** 紧凑时段名：早/午/晚。 */
+    /** 紧凑时段名：上午/下午/晚间。 */
     val shortTitle: String
         get() = when {
             startTime < "12:00" -> "上午"
@@ -99,8 +99,10 @@ data class LibrarySeatSlotStats(
     val otherOccupiedCount: Int = 0,
     /** 该时段所有已被预约/占用的座位号（去重，纯编号不含任何个人信息）。 */
     val occupiedSeatNums: Set<String> = emptySet(),
-    /** 该时段「已预约未签到」的座位号（仅用于本地统计，界面不提供监督操作）。 */
+    /** 该时段「已预约未签到」的座位号。 */
     val waitCheckInSeatNums: Set<String> = emptySet(),
+    /** 按座位号记录的占用状态码（0 待签到 / 1 使用中 / 3 暂离 / 5 监督中），用于平面图上色。 */
+    val seatStatusByNum: Map<String, Int> = emptyMap(),
 ) {
     val isOpen: Boolean get() = availability == LibrarySeatSlotAvailability.OPEN
 
@@ -249,11 +251,113 @@ data class LibrarySeatDaySnapshot(
         }
 }
 
-/** 房间所有有效座位号清单（按需加载，用来反推具体可预约空座号）。 */
+/** 个人有效预约状态（对应 `data/apps/seat/index` 中 `curReserves[].status`）。 */
+enum class LibrarySeatReservationStatus(val label: String) {
+    WAIT_CHECK_IN("待签到"),
+    IN_USE("使用中"),
+    AWAY("暂离中"),
+    SUPERVISED("被监督"),
+    OTHER("已预约"),
+}
+
+/** 用户的单条当前有效预约（来自 `data/apps/seat/index` 的 `curReserves`）。 */
+data class LibrarySeatReservation(
+    val id: Long,
+    val roomId: Long,
+    val roomName: String,
+    val seatNum: String,
+    val today: String,
+    val startTimeEpochMillis: Long,
+    val endTimeEpochMillis: Long,
+    val expireTimeEpochMillis: Long,
+    val durationHours: String = "",
+    val status: LibrarySeatReservationStatus,
+    val isPosition: Int = 8,
+    val uid: Long = 0L,
+    val deptId: Long = LibrarySeatEndpoints.BJTU_DEPT_ID,
+    val signDurationMinutes: Int = 20,
+    val reserveMode: Int = 0,
+) {
+    val canCancel: Boolean get() = status == LibrarySeatReservationStatus.WAIT_CHECK_IN
+    val canSignIn: Boolean get() = status == LibrarySeatReservationStatus.WAIT_CHECK_IN
+    val canReturnSeat: Boolean get() =
+        status == LibrarySeatReservationStatus.AWAY || status == LibrarySeatReservationStatus.SUPERVISED
+    val canLeave: Boolean get() = status == LibrarySeatReservationStatus.IN_USE
+    val canSignBack: Boolean get() =
+        status == LibrarySeatReservationStatus.IN_USE ||
+            status == LibrarySeatReservationStatus.AWAY ||
+            status == LibrarySeatReservationStatus.SUPERVISED
+}
+
+/** 图书馆座位全局规则配置（来自 `data/apps/seat/index` 的 `seatConfig`）。 */
+data class LibrarySeatConfig(
+    val deptId: Long = LibrarySeatEndpoints.BJTU_DEPT_ID,
+    val isPosition: Int = 8,
+    val signDurationMinutes: Int = 20,
+    val leaveDurationMinutes: Int = 30,
+    val mealLeaveDurationMinutes: Int = 120,
+    val maxCancelPerDay: Int = 3,
+    val maxCancelPerWeek: Int = 10,
+    val securityVerifyEnabled: Boolean = false,
+    val renewalEnabled: Boolean = true,
+    val reserveBeforeDay: Int = 1,
+    val reserveBeforeTime: String = "20:00",
+)
+
+/** 个人预约页摘要：当前有效预约 + 馆方规则配置。 */
+data class LibrarySeatIndexSummary(
+    val currentReservations: List<LibrarySeatReservation> = emptyList(),
+    val seatConfig: LibrarySeatConfig? = null,
+)
+
+/** 预约/取消/签到/暂离/退座等写操作结果。 */
+data class LibrarySeatActionResult(
+    val success: Boolean,
+    val message: String,
+)
+
+/** 房间平面图中的单个座位坐标点。 */
+data class LibrarySeatGridPoint(
+    val seatNum: String,
+    val x: Int,
+    val y: Int,
+    val reservable: Boolean = true,
+    /** 属性标签：1=有电源，2=电脑，3=无电源。 */
+    val labelIds: List<Int> = emptyList(),
+) {
+    val hasPower: Boolean get() = 1 in labelIds
+}
+
+/** 房间平面图中的非座位建筑/设施元素（门、柱、窗、桌等）。 */
+enum class LibrarySeatMapElementType {
+    DESK,
+    DOOR,
+    COLUMN,
+    WINDOW,
+    SHELF,
+    ELEVATOR,
+    TOILET,
+    OTHER,
+}
+
+data class LibrarySeatMapElement(
+    val x: Int,
+    val y: Int,
+    val type: LibrarySeatMapElementType,
+    val label: String = "",
+)
+
+/** 房间所有有效座位号与二维平面坐标（按需加载，支持空座编号与平面图选座）。 */
 data class LibrarySeatRoomGrid(
     val roomId: Long,
     val seatNums: List<String>,
+    val gridWidth: Int = 0,
+    val gridHeight: Int = 0,
+    val seats: List<LibrarySeatGridPoint> = emptyList(),
+    val elements: List<LibrarySeatMapElement> = emptyList(),
 ) {
+    val hasMapLayout: Boolean get() = seats.isNotEmpty() && gridWidth > 0 && gridHeight > 0
+
     fun freeSeatNums(occupied: Set<String>): List<String> =
         seatNums.filterNot { it in occupied }
 }
@@ -262,6 +366,28 @@ interface LibrarySeatRepository {
     suspend fun loadDaySnapshot(date: LocalDate): LibrarySeatDaySnapshot
 
     suspend fun loadRoomGrid(roomId: Long): LibrarySeatRoomGrid
+
+    suspend fun loadIndexSummary(): LibrarySeatIndexSummary = LibrarySeatIndexSummary()
+
+    suspend fun submitReservation(
+        roomId: Long,
+        date: LocalDate,
+        startTime: String,
+        endTime: String,
+        seatNum: String,
+    ): LibrarySeatActionResult = LibrarySeatActionResult(false, "当前环境暂不支持预约操作。")
+
+    suspend fun cancelReservation(reserveId: Long): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持取消预约。")
+
+    suspend fun leaveReservation(reserveId: Long): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持暂离操作。")
+
+    suspend fun signBackReservation(reserveId: Long): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持退座操作。")
+
+    suspend fun signInReservation(reservation: LibrarySeatReservation): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持签到操作。")
 }
 
 fun interface LibrarySeatAuthenticator {

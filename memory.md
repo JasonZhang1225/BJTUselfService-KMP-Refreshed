@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-16）
 >
-> - 当前开发分支 `feat/2.0.5-dev`（基于 `main` e9bee6cd），包含 macOS 应用内更新换包后未自动拉起的修复及新增只读「图书馆座位」查询功能（`wfw.bjtu.edu.cn`，纯 HTTPS 复用 SSO → opac CAS 会话），已推远端并触发 `KMP package` 四端打包测试。
+> - 当前开发分支 `feat/2.0.5-dev`（基于 `main` e9bee6cd），版本升至 **2.0.5-Alpha / Build 50**（四端包版本、`AppUpdateChecker` 与 `remote-site-template` 全量同步）：「图书馆」改名「图书借阅」、本功能改名「自习室座位」；修复上次 iOS IPA CI 因 `Map.putIfAbsent`（JVM 专有）导致的 Kotlin/Native 编译失败；修复自习室详情弹层 Android 双层 `verticalScroll` 闪退、莫奈动态取色下点击时段胶囊反色、切换日期/加载时顶部今明选择器消失等问题；采用 MD3 Expressive `ExpressiveStatusIndicator` 加载动效与「我的预约」等高连接式双操作条，接入「我的预约」状态管理（签到/取消/暂离/退座二次确认）与详情弹层原生单段/连续跨段选座预约（含 2D 真实平面图、双击居中缩放、暗色座号对比度自适应与空座号双视图 + `submitVerify` MD5 签名）。已在本地通过四端编译/打包与定向 `desktopTest`、`remote-site-template` `npm test` 134/134，并在 Android 16 平板模拟器实测真实登录、我的预约展示、今明切换保顶与第一自习室 207 座 2D 平面图选座交互（严格只读，未触碰真实预约写操作）；即将推远端并触发 `KMP package` 四端打包验证（重点确认 iOS IPA 通过）。
 >
 > - `feat/2.0.4-dev`（PR #114）合入 `t3/fix-ci-review-and-schedule` 修复。处理桌面测试、Windows 更新脚本和选课课表标记，版本不变。
 >

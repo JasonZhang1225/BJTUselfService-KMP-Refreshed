@@ -140,6 +140,33 @@ class LibrarySeatModelTest {
         assertTrue(model.state.value.roomGrids.containsKey(12L))
     }
 
+    @Test
+    fun bookingMultiSlotRangeIntersectsFreeSeatsAndSubmits() = runBlocking {
+        val repo = FakeLibrarySeatRepository()
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        model.initialize()
+
+        model.openRoomDetail(12L)
+        assertEquals(setOf("08:00-14:00"), model.state.value.bookingSlotKeys)
+        model.pickSeat("002")
+        assertEquals("002", model.state.value.pickedSeatNum)
+
+        // Extend continuously to 08:00-18:00 -> seat 002 is occupied in afternoon, so picked seat clears.
+        model.toggleBookingSlot("14:00-18:00")
+        assertEquals(setOf("08:00-14:00", "14:00-18:00"), model.state.value.bookingSlotKeys)
+        assertEquals("08:00–18:00", model.state.value.selectedBookingRange?.label)
+        assertNull(model.state.value.pickedSeatNum)
+
+        // Pick a seat free across both slots and submit.
+        model.pickSeat("001")
+        model.bookPickedSeat()
+
+        assertEquals(1, repo.submissions.size)
+        assertEquals("12:2026-12-16:08:00-18:00:001", repo.submissions.single())
+        assertNull(model.state.value.selectedRoom)
+        assertTrue(model.state.value.actionNotice?.success == true)
+    }
+
     private fun fixedClock(year: Int, month: Int, day: Int, hour: Int, minute: Int): Clock =
         MutableClock(LocalDateTime(year, month, day, hour, minute).toInstant(SchoolTimeZone))
 
@@ -153,6 +180,7 @@ class LibrarySeatModelTest {
     ) : LibrarySeatRepository {
         val dayLoads = mutableListOf<LocalDate>()
         val gridLoads = mutableListOf<Long>()
+        val submissions = mutableListOf<String>()
         var dayFailure: LibrarySeatFailure? = null
 
         override suspend fun loadDaySnapshot(date: LocalDate): LibrarySeatDaySnapshot {
@@ -181,8 +209,8 @@ class LibrarySeatModelTest {
                 capacity = 100,
                 curUsedCount = 88,
                 slotStats = listOf(
-                    LibrarySeatSlotStats(slots[0], 100, availability = morningAvail, availableCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 12 else 0, waitCheckInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 10 else 0, checkedInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 78 else 0),
-                    LibrarySeatSlotStats(slots[1], 100, availableCount = 5, waitCheckInCount = 6, checkedInCount = 89),
+                    LibrarySeatSlotStats(slots[0], 100, availability = morningAvail, availableCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 12 else 0, waitCheckInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 10 else 0, checkedInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 78 else 0, occupiedSeatNums = setOf("003")),
+                    LibrarySeatSlotStats(slots[1], 100, availableCount = 5, waitCheckInCount = 6, checkedInCount = 89, occupiedSeatNums = setOf("002")),
                     LibrarySeatSlotStats(slots[2], 100, availableCount = 3, waitCheckInCount = 4, checkedInCount = 93),
                 ),
             )
@@ -209,6 +237,17 @@ class LibrarySeatModelTest {
         override suspend fun loadRoomGrid(roomId: Long): LibrarySeatRoomGrid {
             gridLoads.add(roomId)
             return LibrarySeatRoomGrid(roomId, listOf("001", "002", "003"))
+        }
+
+        override suspend fun submitReservation(
+            roomId: Long,
+            date: LocalDate,
+            startTime: String,
+            endTime: String,
+            seatNum: String,
+        ): team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult {
+            submissions.add("$roomId:$date:$startTime-$endTime:$seatNum")
+            return team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult(true, "预约成功")
         }
     }
 }

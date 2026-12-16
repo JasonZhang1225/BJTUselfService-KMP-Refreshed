@@ -24,8 +24,8 @@ class AppUpdateCheckerTest {
 
     @Test
     fun formalVersionOnlyOffersNewerReleases() {
-        assertTrue(AppUpdateChecker.CURRENT_VERSION == "2.0.4-Expressive")
-        assertTrue(AppUpdateChecker.CURRENT_BUILD == 49)
+        assertTrue(AppUpdateChecker.CURRENT_VERSION == "2.0.5-Alpha")
+        assertTrue(AppUpdateChecker.CURRENT_BUILD == 50)
         assertTrue(AppUpdateChecker.compareVersions(AppUpdateChecker.CURRENT_VERSION, "2.0.1-KMP") > 0)
         assertTrue(AppUpdateChecker.compareVersions(AppUpdateChecker.CURRENT_VERSION, "2.0.0-KMP") > 0)
         assertTrue(AppUpdateChecker.compareVersions(AppUpdateChecker.CURRENT_VERSION, "2.0.0-Alpha") > 0)
@@ -39,12 +39,14 @@ class AppUpdateCheckerTest {
         assertFalse(AppUpdateChecker.isNewer(AppUpdateChecker.Release("v2.0.3-KMP", htmlUrl = "https://github.com/release")))
         assertFalse(AppUpdateChecker.isNewer(AppUpdateChecker.Release("v2.0.4-Alpha", htmlUrl = "https://github.com/release")))
         assertFalse(AppUpdateChecker.isNewer(AppUpdateChecker.Release("v2.0.4-Expressive", htmlUrl = "https://github.com/release")))
+        assertFalse(AppUpdateChecker.isNewer(AppUpdateChecker.Release("v2.0.5-Alpha", htmlUrl = "https://github.com/release")))
         assertTrue(AppUpdateChecker.compareVersions("2.0.1-KMP", AppUpdateChecker.CURRENT_VERSION) < 0)
         assertTrue(AppUpdateChecker.compareVersions("2.0.1-Beta", AppUpdateChecker.CURRENT_VERSION) < 0)
         assertTrue(AppUpdateChecker.compareVersions("v2.0.2-Alpha-fix", AppUpdateChecker.CURRENT_VERSION) < 0)
         assertTrue(AppUpdateChecker.compareVersions("v2.0.3-Alpha", AppUpdateChecker.CURRENT_VERSION) < 0)
         assertTrue(AppUpdateChecker.compareVersions("v2.0.3-KMP", AppUpdateChecker.CURRENT_VERSION) < 0)
-        assertTrue(AppUpdateChecker.compareVersions("v2.0.4-Expressive", AppUpdateChecker.CURRENT_VERSION) == 0)
+        assertTrue(AppUpdateChecker.compareVersions("v2.0.4-Expressive", AppUpdateChecker.CURRENT_VERSION) < 0)
+        assertTrue(AppUpdateChecker.compareVersions("v2.0.5-Alpha", AppUpdateChecker.CURRENT_VERSION) == 0)
         assertTrue(AppUpdateChecker.isNewer(AppUpdateChecker.Release("v2.0.5-KMP", htmlUrl = "https://github.com/release")))
         assertTrue(AppUpdateChecker.compareVersions(AppUpdateChecker.CURRENT_VERSION, "1.8.6-KMP") > 0)
         assertTrue(AppUpdateChecker.compareVersions(AppUpdateChecker.CURRENT_VERSION, "1.8.6-Alpha") > 0)

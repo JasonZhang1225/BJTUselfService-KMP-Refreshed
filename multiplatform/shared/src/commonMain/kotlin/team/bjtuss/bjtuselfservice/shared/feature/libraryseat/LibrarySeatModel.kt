@@ -21,11 +21,13 @@ import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatDaySnapshot
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatException
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatFailure
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatFailureKind
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRepository
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservation
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatTimeSlot
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountMutationLock
@@ -34,7 +36,8 @@ import team.bjtuss.bjtuselfservice.shared.runtime.accountState
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 
 /**
- * 图书馆座位查询模型：仅内存保存，串行拉取全馆开放时段的占座明细。
+ * 自习室座位页面模型：仅内存保存，串行拉取全馆开放时段占座明细与个人有效预约，
+ * 并集中处理用户显式确认后的预约、取消、签到、暂离与退座动作。
  */
 class LibrarySeatModel(
     private val repository: LibrarySeatRepository,
@@ -60,7 +63,7 @@ class LibrarySeatModel(
         lateinit var completion: Deferred<Unit>
     }
 
-    /** 首次进入页面时拉取「今天」的全馆座位；已有数据时不再重复联网。 */
+    /** 首次进入页面时拉取「今天」的全馆座位与个人预约；已有数据时不再重复联网。 */
     suspend fun initialize() {
         val currentDay = state.value.dayOption
         requestRefresh(day = currentDay, silent = true) {
@@ -68,7 +71,7 @@ class LibrarySeatModel(
         }
     }
 
-    /** 主动刷新当前选中日期（今天或明天）的全馆座位数据。 */
+    /** 主动刷新当前选中日期（今天或明天）的全馆座位数据与个人预约。 */
     suspend fun refresh(silent: Boolean = false) {
         requestRefresh(day = state.value.dayOption, silent = silent)
     }
@@ -96,6 +99,9 @@ class LibrarySeatModel(
                 tomorrowOpenNow = tomorrowOpen,
                 selectedSlotKey = nextSlotKey,
                 selectedRoomId = null,
+                bookingSlotKeys = emptySet(),
+                pickedSeatNum = null,
+                bookingErrorMessage = null,
                 gridFailureMessage = null,
                 failure = null,
             )
@@ -129,9 +135,27 @@ class LibrarySeatModel(
         }
     }
 
-    /** 点开某个自习室详情，并按需拉取一次该房间的座位号网格（已缓存则不重复请求）。 */
+    fun dismissActionNotice() {
+        mutableState.update { current ->
+            if (current.actionNotice == null) current else current.copy(actionNotice = null)
+        }
+    }
+
+    /** 点开某个自习室详情，初始化连续选座窗口并按需拉取一次该房间的座位平面图（已缓存则不重复请求）。 */
     suspend fun openRoomDetail(roomId: Long) = accountWork.inAccount {
-        mutableState.update { it.copy(selectedRoomId = roomId, gridFailureMessage = null) }
+        mutableState.update { current ->
+            val room = current.activeSnapshot?.rooms?.firstOrNull { it.id == roomId }
+            val initialKey = current.selectedSlot?.key?.takeIf { key ->
+                room?.openSlotStats?.any { it.slot.key == key } == true
+            } ?: room?.openSlotStats?.firstOrNull()?.slot?.key
+            current.copy(
+                selectedRoomId = roomId,
+                bookingSlotKeys = initialKey?.let(::setOf) ?: emptySet(),
+                pickedSeatNum = null,
+                bookingErrorMessage = null,
+                gridFailureMessage = null,
+            )
+        }
         if (state.value.roomGrids.containsKey(roomId)) return@inAccount
         loadRoomGrid(roomId)
     }
@@ -143,7 +167,164 @@ class LibrarySeatModel(
     fun closeRoomDetail() {
         mutableState.update { current ->
             if (current.selectedRoomId == null) current
-            else current.copy(selectedRoomId = null, gridFailureMessage = null)
+            else current.copy(
+                selectedRoomId = null,
+                bookingSlotKeys = emptySet(),
+                pickedSeatNum = null,
+                bookingErrorMessage = null,
+                gridFailureMessage = null,
+            )
+        }
+    }
+
+    /**
+     * 详情弹层中勾选/连选时段（对齐学校官方 `timeType === 1` 连续跨段规则）：
+     * - 点选相邻开放时段会自动扩展成连续区间（例如 上午+下午=08:00–18:00、全天=08:00–23:55）；
+     * - 若已多选，再点已选中的某一段会收敛为仅选该段；
+     * - 若目标段与已选段不连续，直接切换为仅选目标段。
+     */
+    fun toggleBookingSlot(slotKey: String) {
+        mutableState.update { current ->
+            val room = current.selectedRoom ?: return@update current
+            val orderedSlots = room.slotStats.sortedBy { it.slot.startMinutes ?: Int.MAX_VALUE }
+            val tappedIdx = orderedSlots.indexOfFirst { it.slot.key == slotKey }
+            if (tappedIdx < 0 || !orderedSlots[tappedIdx].isOpen) return@update current
+
+            val currentKeys = current.bookingSlotKeys
+            val nextKeys: Set<String> = when {
+                currentKeys.isEmpty() -> setOf(slotKey)
+                slotKey in currentKeys -> setOf(slotKey)
+                else -> {
+                    val selectedIndices = orderedSlots.indices.filter { orderedSlots[it].slot.key in currentKeys }
+                    if (selectedIndices.isEmpty()) {
+                        setOf(slotKey)
+                    } else {
+                        val minIdx = minOf(selectedIndices.first(), tappedIdx)
+                        val maxIdx = maxOf(selectedIndices.last(), tappedIdx)
+                        val span = (minIdx..maxIdx).map { orderedSlots[it] }
+                        val allOpen = span.all { it.isOpen }
+                        val contiguous = span.zipWithNext().all { (a, b) -> a.slot.endTime == b.slot.startTime }
+                        if (allOpen && contiguous) {
+                            span.mapTo(linkedSetOf()) { it.slot.key }
+                        } else {
+                            setOf(slotKey)
+                        }
+                    }
+                }
+            }
+
+            val updated = current.copy(bookingSlotKeys = nextKeys, bookingErrorMessage = null)
+            val range = updated.selectedBookingRange
+            val keepSeat = updated.pickedSeatNum != null &&
+                range != null &&
+                updated.pickedSeatNum !in range.occupiedSeatNums
+            updated.copy(pickedSeatNum = if (keepSeat) updated.pickedSeatNum else null)
+        }
+    }
+
+    /** 在详情弹层里点选/取消点选一个空座号。 */
+    fun pickSeat(seatNum: String?) {
+        mutableState.update { current ->
+            val next = if (seatNum == null || current.pickedSeatNum == seatNum) null else seatNum
+            current.copy(pickedSeatNum = next, bookingErrorMessage = null)
+        }
+    }
+
+    /** 提交当前选定自习室 + 连续时段 + 空座号的预约（必须经界面弹窗二次确认后调用）。 */
+    suspend fun bookPickedSeat() = accountWork.inAccount {
+        val current = state.value
+        val room = current.selectedRoom ?: return@inAccount
+        val snapshot = current.activeSnapshot ?: return@inAccount
+        val range = current.selectedBookingRange ?: return@inAccount
+        val seatNum = current.pickedSeatNum?.takeIf { it.isNotBlank() } ?: return@inAccount
+        if (current.actionInProgress) return@inAccount
+
+        mutableState.update { it.copy(actionInProgress = true, bookingErrorMessage = null, actionNotice = null) }
+        try {
+            val result = mutex.withLock {
+                repository.submitReservation(
+                    roomId = room.id,
+                    date = snapshot.date,
+                    startTime = range.startTime,
+                    endTime = range.endTime,
+                    seatNum = seatNum,
+                )
+            }
+            if (result.success) {
+                mutableState.update {
+                    it.copy(
+                        actionInProgress = false,
+                        selectedRoomId = null,
+                        bookingSlotKeys = emptySet(),
+                        pickedSeatNum = null,
+                        bookingErrorMessage = null,
+                        actionNotice = LibrarySeatActionResult(
+                            success = true,
+                            message = "${room.name} ${seatNum}号（${range.label}）预约成功，请按时入馆签到。",
+                        ),
+                    )
+                }
+                refresh(silent = false)
+            } else {
+                mutableState.update {
+                    it.copy(
+                        actionInProgress = false,
+                        bookingErrorMessage = result.message,
+                    )
+                }
+            }
+        } catch (error: CancellationException) {
+            mutableState.update { it.copy(actionInProgress = false) }
+            throw error
+        } catch (error: Exception) {
+            val failure = error.asLibrarySeatFailure()
+            mutableState.update {
+                it.copy(
+                    actionInProgress = false,
+                    bookingErrorMessage = failure.userMessage,
+                )
+            }
+        }
+    }
+
+    suspend fun cancelReservation(reserveId: Long) = runReservationAction {
+        repository.cancelReservation(reserveId)
+    }
+
+    suspend fun leaveReservation(reserveId: Long) = runReservationAction {
+        repository.leaveReservation(reserveId)
+    }
+
+    suspend fun signBackReservation(reserveId: Long) = runReservationAction {
+        repository.signBackReservation(reserveId)
+    }
+
+    suspend fun signInReservation(reservation: LibrarySeatReservation) = runReservationAction {
+        repository.signInReservation(reservation)
+    }
+
+    private suspend fun runReservationAction(
+        block: suspend () -> LibrarySeatActionResult,
+    ) = accountWork.inAccount {
+        if (state.value.actionInProgress) return@inAccount
+        mutableState.update { it.copy(actionInProgress = true, actionNotice = null) }
+        try {
+            val result = mutex.withLock { block() }
+            mutableState.update { it.copy(actionInProgress = false, actionNotice = result) }
+            if (result.success) {
+                refresh(silent = false)
+            }
+        } catch (error: CancellationException) {
+            mutableState.update { it.copy(actionInProgress = false) }
+            throw error
+        } catch (error: Exception) {
+            val failure = error.asLibrarySeatFailure()
+            mutableState.update {
+                it.copy(
+                    actionInProgress = false,
+                    actionNotice = LibrarySeatActionResult(false, failure.userMessage),
+                )
+            }
         }
     }
 
@@ -238,6 +419,11 @@ class LibrarySeatModel(
         }
         try {
             val snapshot = repository.loadDaySnapshot(targetDate)
+            val indexSummary = runCatching { repository.loadIndexSummary() }
+                .getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    null
+                }
             val syncAt = clock.now().epochSeconds
             finishRefresh(refresh) {
                 val openSlotKeys = snapshot.openSlotSummaries.mapTo(mutableSetOf()) { it.slot.key }
@@ -257,6 +443,8 @@ class LibrarySeatModel(
                     todayDate = now.date,
                     tomorrowOpenNow = isTomorrowOpenAt(now, todayOpenAt),
                     snapshotsByDay = nextSnapshots,
+                    currentReservations = indexSummary?.currentReservations ?: currentReservations,
+                    seatConfig = indexSummary?.seatConfig ?: seatConfig,
                     selectedSlotKey = nextSlotKey,
                     failure = null,
                     lastSyncEpochSeconds = syncAt,
@@ -312,7 +500,7 @@ internal fun slotPhaseFor(
 
 /**
  * 仅从当前「开放可查」的时段中挑选默认聚焦时段：
- * - 「明天」默认选第一个开放时段（早场 08:00–14:00）；
+ * - 「明天」默认选第一个开放时段（上午 08:00–14:00）；
  * - 「今天」优先选正在进行的时段，其次选最近即将开始的时段；若全天均已结束或未放座则返回 null。
  */
 internal fun chooseDefaultSlotKey(

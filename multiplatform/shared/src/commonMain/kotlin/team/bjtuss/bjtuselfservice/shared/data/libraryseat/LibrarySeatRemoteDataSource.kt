@@ -27,11 +27,33 @@ private val seatJson = Json {
     isLenient = true
 }
 
-/** 图书馆座位只读数据源；会话由外部 Cookie jar 维护，这里不做登录。 */
+/** 自习室座位数据源；会话由外部 Cookie jar 维护，这里不做登录。 */
 interface LibrarySeatRemoteDataSource {
     suspend fun fetchDaySnapshot(date: LocalDate): LibrarySeatDaySnapshot
 
     suspend fun fetchRoomGrid(roomId: Long): LibrarySeatRoomGrid
+
+    suspend fun fetchIndexSummary(): LibrarySeatIndexSummary = LibrarySeatIndexSummary()
+
+    suspend fun submitReservation(
+        roomId: Long,
+        date: LocalDate,
+        startTime: String,
+        endTime: String,
+        seatNum: String,
+    ): LibrarySeatActionResult = LibrarySeatActionResult(false, "当前环境暂不支持预约操作。")
+
+    suspend fun cancelReservation(reserveId: Long): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持取消预约。")
+
+    suspend fun leaveReservation(reserveId: Long): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持暂离操作。")
+
+    suspend fun signBackReservation(reserveId: Long): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持退座操作。")
+
+    suspend fun signInReservation(reservation: LibrarySeatReservation): LibrarySeatActionResult =
+        LibrarySeatActionResult(false, "当前环境暂不支持签到操作。")
 }
 
 /** 暂停预约区间（北京时间毫秒）。 */
@@ -54,13 +76,21 @@ internal data class RawSeatRoom(
     val slots: List<LibrarySeatTimeSlot>,
 )
 
+/** 单座属性（来自 `data/apps/seat/room/info` 的 `seatAttributes`）。 */
+internal data class RawSeatAttribute(
+    val seatNum: String,
+    val reservable: Boolean,
+    val labelIds: List<Int>,
+)
+
 /**
- * `wfw.bjtu.edu.cn` 只读 JSON 适配器。
+ * `wfw.bjtu.edu.cn` JSON/HTML 协议适配器。
  *
- * - 网络请求保持串行，不并发轰炸学校接口；
+ * - 查询请求保持串行，不并发轰炸学校接口；
  * - **已结束时段**、**尚未到放座时刻（`beforeOpenTimeStamp`）**与**暂停/未开放时段**
  *   直接标记状态并跳过 `getusedseatnums`，既避免展示失真的假空座数，也显著缩短查询耗时；
- * - 所有 JSON 解析与会话过期判断在 [parseOffMain] 后台调度器执行。
+ * - 所有 JSON/HTML 解析与会话过期判断在 [parseOffMain] 后台调度器执行；
+ * - 预约提交严格按官方 `seat_select_third.js` + `submitVerify.min.js` 获取一次性页面 `token` 并计算 `enc`。
  */
 class SchoolLibrarySeatRemoteDataSource(
     private val transport: SchoolHttpTransport,
@@ -144,20 +174,193 @@ class SchoolLibrarySeatRemoteDataSource(
             url = url,
             referer = LibrarySeatEndpoints.SEAT_LIST_PAGE_URL,
         )
-        val seatNums = parseOffMain { parseRoomGridSeatNums(root) } ?: malformed()
-        return LibrarySeatRoomGrid(roomId = roomId, seatNums = seatNums)
+        val todayIso = clock.now().toLocalDateTime(SchoolTimeZone).date.toString()
+        val attributes = runCatching {
+            val infoUrl = "${LibrarySeatEndpoints.ROOM_INFO_API}?id=$roomId&toDay=$todayIso&fidEnc=${LibrarySeatEndpoints.FID_ENC}"
+            val infoRoot = requestJson(
+                url = infoUrl,
+                referer = LibrarySeatEndpoints.browserRoomSelectUrl(roomId, todayIso),
+            )
+            parseOffMain { parseRoomSeatAttributes(infoRoot) }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            emptyMap()
+        }
+        return parseOffMain { parseRoomGrid(roomId, root, attributes) } ?: malformed()
     }
 
-    private suspend fun requestJson(url: String, referer: String): JsonObject {
+    override suspend fun fetchIndexSummary(): LibrarySeatIndexSummary {
+        val url = "${LibrarySeatEndpoints.SEAT_INDEX_DATA_API}?fidEnc=${LibrarySeatEndpoints.FID_ENC}"
+        val root = requestJson(
+            url = url,
+            referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
+        )
+        return parseOffMain { parseIndexSummary(root) } ?: malformed()
+    }
+
+    override suspend fun submitReservation(
+        roomId: Long,
+        date: LocalDate,
+        startTime: String,
+        endTime: String,
+        seatNum: String,
+    ): LibrarySeatActionResult {
+        val dayIso = date.toString()
+        val selectUrl = LibrarySeatEndpoints.browserRoomSelectUrl(roomId, dayIso)
+        val selectHtml = requestHtml(url = selectUrl, referer = LibrarySeatEndpoints.SEAT_LIST_PAGE_URL)
+        val token = parseOffMain { LibrarySeatVerify.extractSelectToken(selectHtml) }
+            ?: throw LibrarySeatException(
+                LibrarySeatFailure(LibrarySeatFailureKind.MALFORMED_RESPONSE, "未能从选座页获取预约令牌，请稍后重试。"),
+            )
+        val enc = LibrarySeatVerify.computeSubmitEnc(
+            deptIdEnc = LibrarySeatEndpoints.FID_ENC,
+            roomId = roomId,
+            day = dayIso,
+            startTime = startTime,
+            endTime = endTime,
+            seatNum = seatNum,
+            captcha = "",
+            token = token,
+        )
+        val submitUrl = "${LibrarySeatEndpoints.SEAT_SUBMIT_API}" +
+            "?deptIdEnc=${LibrarySeatEndpoints.FID_ENC.encodeURLParameter()}" +
+            "&roomId=$roomId" +
+            "&startTime=${startTime.encodeURLParameter()}" +
+            "&endTime=${endTime.encodeURLParameter()}" +
+            "&day=${dayIso.encodeURLParameter()}" +
+            "&seatNum=${seatNum.encodeURLParameter()}" +
+            "&captcha=" +
+            "&token=${token.encodeURLParameter()}" +
+            "&enc=${enc.encodeURLParameter()}"
+        val root = requestJson(
+            url = submitUrl,
+            referer = selectUrl,
+            allowBusinessFailure = true,
+        )
+        return parseActionResult(root, defaultSuccess = "已成功预约 ${seatNum} 号座位。", defaultFailure = "预约未成功，请稍后重试。")
+    }
+
+    override suspend fun cancelReservation(reserveId: Long): LibrarySeatActionResult {
+        val url = "${LibrarySeatEndpoints.SEAT_CANCEL_API}?id=$reserveId"
+        val root = requestJson(
+            url = url,
+            referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
+            allowBusinessFailure = true,
+        )
+        return parseActionResult(root, defaultSuccess = "已取消预约。", defaultFailure = "取消预约失败，请稍后重试。")
+    }
+
+    override suspend fun leaveReservation(reserveId: Long): LibrarySeatActionResult {
+        val url = "${LibrarySeatEndpoints.SEAT_LEAVE_API}?id=$reserveId"
+        val root = requestJson(
+            url = url,
+            referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
+            allowBusinessFailure = true,
+        )
+        return parseActionResult(root, defaultSuccess = "已操作暂离，请在规定时间内返回落座。", defaultFailure = "暂离操作失败，请稍后重试。")
+    }
+
+    override suspend fun signBackReservation(reserveId: Long): LibrarySeatActionResult {
+        val url = "${LibrarySeatEndpoints.SEAT_SIGN_BACK_API}?id=$reserveId"
+        val root = requestJson(
+            url = url,
+            referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
+            allowBusinessFailure = true,
+        )
+        return parseActionResult(root, defaultSuccess = "已成功退座。", defaultFailure = "退座失败，请稍后重试。")
+    }
+
+    override suspend fun signInReservation(reservation: LibrarySeatReservation): LibrarySeatActionResult {
+        val checkUrl = "${LibrarySeatEndpoints.SEAT_CHECK_EXIST_API}" +
+            "?seatNum=${reservation.seatNum.encodeURLParameter()}&roomId=${reservation.roomId}"
+        val checkRoot = requestJson(
+            url = checkUrl,
+            referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
+            allowBusinessFailure = true,
+        )
+        if (checkRoot.booleanOrNull("success") == false) {
+            return parseActionResult(checkRoot, defaultSuccess = "", defaultFailure = "当前无法签到。")
+        }
+        val existCount = (checkRoot["data"] as? JsonObject)?.intOrNull("existCount") ?: 0
+        if (existCount > 0) {
+            return LibrarySeatActionResult(false, "您存在未签退座位，不可再次签到。")
+        }
+
+        if (reservation.isPosition == 8 && reservation.deptId == LibrarySeatEndpoints.BJTU_DEPT_ID && reservation.uid > 0L) {
+            val inRoomRoot = requestJson(
+                url = LibrarySeatEndpoints.SEAT_IN_ROOM_API,
+                referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
+                method = SchoolHttpMethod.POST,
+                formFields = mapOf(
+                    "deptId" to reservation.deptId.toString(),
+                    "uid" to reservation.uid.toString(),
+                ),
+                allowBusinessFailure = true,
+            )
+            if (inRoomRoot.booleanOrNull("success") == false) {
+                return parseActionResult(
+                    inRoomRoot,
+                    defaultSuccess = "",
+                    defaultFailure = "当前未检测到入馆记录，请先刷门禁入馆后再签到。",
+                )
+            }
+        }
+
+        val signUrl = "${LibrarySeatEndpoints.SEAT_SIGN_API}?id=${reservation.id}"
+        val signRoot = requestJson(
+            url = signUrl,
+            referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
+            allowBusinessFailure = true,
+        )
+        return parseActionResult(signRoot, defaultSuccess = "签到成功。", defaultFailure = "签到失败，请稍后重试。")
+    }
+
+    private suspend fun requestHtml(url: String, referer: String): String {
         val response = executeWithoutRedirects(
             SchoolHttpRequest(
                 method = SchoolHttpMethod.GET,
                 url = url,
                 headers = mapOf(
                     "Referer" to referer,
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                ),
+            ),
+        )
+        if (response.statusCode == 401 || response.statusCode == 403) sessionExpired()
+        if (response.statusCode in 300..399) {
+            val location = response.header("Location").orEmpty()
+            if (isAuthRedirectLocation(location)) sessionExpired()
+            throw LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.NETWORK))
+        }
+        if (response.statusCode !in 200..299) {
+            throw LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.NETWORK))
+        }
+        val (expired, body) = parseOffMain {
+            val text = response.bodyText()
+            val looksExpired = response.looksLikeSessionExpired() || looksLikeSeatAuthHtml(text)
+            looksExpired to text
+        }
+        if (expired) sessionExpired()
+        return body
+    }
+
+    private suspend fun requestJson(
+        url: String,
+        referer: String,
+        method: SchoolHttpMethod = SchoolHttpMethod.GET,
+        formFields: Map<String, String> = emptyMap(),
+        allowBusinessFailure: Boolean = false,
+    ): JsonObject {
+        val response = executeWithoutRedirects(
+            SchoolHttpRequest(
+                method = method,
+                url = url,
+                headers = mapOf(
+                    "Referer" to referer,
                     "X-Requested-With" to "XMLHttpRequest",
                     "Accept" to "application/json, text/javascript, */*; q=0.01",
                 ),
+                formFields = formFields,
             ),
         )
         if (response.statusCode == 401 || response.statusCode == 403) sessionExpired()
@@ -187,9 +390,27 @@ class SchoolLibrarySeatRemoteDataSource(
             if (msg.contains("登录") || msg.contains("会话") || msg.contains("超时") || msg.contains("未授权")) {
                 sessionExpired()
             }
-            throw LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.SERVER, msg.takeIf { it.isNotBlank() }))
+            if (!allowBusinessFailure) {
+                throw LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.SERVER, msg.takeIf { it.isNotBlank() }))
+            }
         }
         return root
+    }
+
+    private fun parseActionResult(
+        root: JsonObject,
+        defaultSuccess: String,
+        defaultFailure: String,
+    ): LibrarySeatActionResult {
+        val success = root.booleanOrNull("success") == true
+        val msg = root.stringOrNull("msg").orEmpty()
+            .ifBlank { root.stringOrNull("message").orEmpty() }
+            .trim()
+        return if (success) {
+            LibrarySeatActionResult(true, msg.ifBlank { defaultSuccess })
+        } else {
+            LibrarySeatActionResult(false, msg.ifBlank { defaultFailure })
+        }
     }
 
     private suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse = try {
@@ -282,6 +503,85 @@ internal fun looksLikeSeatAuthHtml(body: String): Boolean {
         trimmed.contains("loginForm", ignoreCase = true)
 }
 
+internal fun parseIndexSummary(root: JsonObject): LibrarySeatIndexSummary? {
+    val data = root["data"] as? JsonObject ?: return null
+    val configObj = data["seatConfig"] as? JsonObject
+    val config = configObj?.let { cfg ->
+        LibrarySeatConfig(
+            deptId = cfg.longOrNull("deptId") ?: LibrarySeatEndpoints.BJTU_DEPT_ID,
+            isPosition = cfg.intOrNull("isPosition") ?: 8,
+            signDurationMinutes = cfg.intOrNull("signDuration") ?: 20,
+            leaveDurationMinutes = cfg.intOrNull("leaveDuration") ?: 30,
+            mealLeaveDurationMinutes = cfg.intOrNull("mealLeaveDuration") ?: 120,
+            maxCancelPerDay = cfg.intOrNull("maxCancelPerDay") ?: 3,
+            maxCancelPerWeek = cfg.intOrNull("maxCancelPerWeek") ?: 10,
+            securityVerifyEnabled = cfg.intOrNull("securityVerify") == 1,
+            renewalEnabled = cfg.intOrNull("renewal") != 0,
+            reserveBeforeDay = cfg.intOrNull("reserveBeforeDay") ?: 1,
+            reserveBeforeTime = cfg.string("reserveBeforeTime").ifBlank { "20:00" },
+        )
+    }
+    val reservesArray = data["curReserves"] as? JsonArray ?: JsonArray(emptyList())
+    val reserves = reservesArray.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val id = obj.longOrNull("id") ?: return@mapNotNull null
+        val roomId = obj.longOrNull("roomId") ?: 0L
+        val seatNum = obj.string("seatNum").trim()
+        if (seatNum.isBlank()) return@mapNotNull null
+        val roomName = listOf(
+            obj.string("firstLevelName"),
+            obj.string("secondLevelName"),
+            obj.string("thirdLevelName"),
+        ).map(String::trim).filter(String::isNotBlank).joinToString("-")
+            .ifBlank { "自习室 #$roomId" }
+        val status = when (obj.intOrNull("status")) {
+            0 -> LibrarySeatReservationStatus.WAIT_CHECK_IN
+            1 -> LibrarySeatReservationStatus.IN_USE
+            3 -> LibrarySeatReservationStatus.AWAY
+            5 -> LibrarySeatReservationStatus.SUPERVISED
+            else -> LibrarySeatReservationStatus.OTHER
+        }
+        LibrarySeatReservation(
+            id = id,
+            roomId = roomId,
+            roomName = roomName,
+            seatNum = seatNum,
+            today = obj.string("today").trim(),
+            startTimeEpochMillis = obj.longOrNull("startTime") ?: 0L,
+            endTimeEpochMillis = obj.longOrNull("endTime") ?: 0L,
+            expireTimeEpochMillis = obj.longOrNull("expireTime") ?: 0L,
+            durationHours = obj.string("duration").trim(),
+            status = status,
+            isPosition = obj.intOrNull("isPosition") ?: (config?.isPosition ?: 8),
+            uid = obj.longOrNull("uid") ?: 0L,
+            deptId = obj.longOrNull("deptId") ?: (config?.deptId ?: LibrarySeatEndpoints.BJTU_DEPT_ID),
+            signDurationMinutes = obj.intOrNull("signDuration") ?: (config?.signDurationMinutes ?: 20),
+            reserveMode = obj.intOrNull("reserveMode") ?: 0,
+        )
+    }.sortedBy { it.startTimeEpochMillis }
+    return LibrarySeatIndexSummary(
+        currentReservations = reserves,
+        seatConfig = config,
+    )
+}
+
+internal fun parseRoomSeatAttributes(root: JsonObject): Map<String, RawSeatAttribute> {
+    val data = root["data"] as? JsonObject ?: return emptyMap()
+    val attrs = data["seatAttributes"] as? JsonArray ?: return emptyMap()
+    val result = linkedMapOf<String, RawSeatAttribute>()
+    attrs.forEach { item ->
+        val obj = item as? JsonObject ?: return@forEach
+        val seatNum = obj.string("seatNum").trim()
+        if (seatNum.isBlank()) return@forEach
+        val reservable = obj.intOrNull("isReserve") != 0
+        val labels = (obj["labelIds"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() }
+            .orEmpty()
+        result[seatNum] = RawSeatAttribute(seatNum = seatNum, reservable = reservable, labelIds = labels)
+    }
+    return result
+}
+
 internal fun parseRoomList(root: JsonObject, isoDayOfWeek: Int): List<RawSeatRoom>? {
     val data = root["data"] as? JsonObject ?: return null
     val list = data["seatRoomList"] as? JsonArray ?: return null
@@ -356,7 +656,7 @@ private fun parsePauseDateMillis(raw: String): Long? {
 internal fun collectOrderedSlots(rooms: List<RawSeatRoom>): List<LibrarySeatTimeSlot> {
     val merged = linkedMapOf<String, LibrarySeatTimeSlot>()
     rooms.forEach { room ->
-        room.slots.forEach { slot -> merged.putIfAbsent(slot.key, slot) }
+        room.slots.forEach { slot -> merged.getOrPut(slot.key) { slot } }
     }
     if (merged.isEmpty()) {
         return DEFAULT_BJTU_SEAT_SLOTS
@@ -422,17 +722,78 @@ internal fun parseSlotStats(
         otherOccupiedCount = other,
         occupiedSeatNums = statusBySeat.keys.toSet(),
         waitCheckInSeatNums = waitCheckInNums,
+        seatStatusByNum = statusBySeat.toMap(),
     )
 }
 
-internal fun parseRoomGridSeatNums(root: JsonObject): List<String>? {
+internal fun parseRoomGridSeatNums(root: JsonObject): List<String>? =
+    parseRoomGrid(roomId = 0L, root = root)?.seatNums
+
+internal fun parseRoomGrid(
+    roomId: Long,
+    root: JsonObject,
+    attributes: Map<String, RawSeatAttribute> = emptyMap(),
+): LibrarySeatRoomGrid? {
     val data = root["data"] as? JsonObject ?: return null
-    val seatDatas = data["seatDatas"] as? JsonArray ?: return emptyList()
-    return seatDatas.mapNotNull { item ->
+    val seatDatas = data["seatDatas"] as? JsonArray ?: return LibrarySeatRoomGrid(roomId, emptyList())
+    val points = seatDatas.mapNotNull { item ->
         val obj = item as? JsonObject ?: return@mapNotNull null
-        if (obj.intOrNull("isReserve") == 0) return@mapNotNull null
-        obj.string("seatNum").trim().takeIf { it.isNotBlank() }
-    }.distinct().sortedWith(compareBy<String>({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it }))
+        val seatNum = obj.string("seatNum").trim()
+        if (seatNum.isBlank()) return@mapNotNull null
+        val attr = attributes[seatNum]
+        val reservable = obj.intOrNull("isReserve") != 0 && (attr?.reservable != false)
+        val x = obj.intOrNull("x") ?: 0
+        val y = obj.intOrNull("y") ?: 0
+        LibrarySeatGridPoint(
+            seatNum = seatNum,
+            x = x,
+            y = y,
+            reservable = reservable,
+            labelIds = attr?.labelIds.orEmpty(),
+        )
+    }.distinctBy { it.seatNum }
+        .sortedWith(compareBy<LibrarySeatGridPoint>({ it.seatNum.toIntOrNull() ?: Int.MAX_VALUE }, { it.seatNum }))
+
+    val otherDatas = data["otherDatas"] as? JsonObject
+    val rawElements = otherDatas?.stringOrNull("config")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { cfg -> runCatching { seatJson.parseToJsonElement(cfg) as? JsonArray }.getOrNull() }
+    val elements = rawElements?.mapNotNull { item ->
+        val obj = item as? JsonObject ?: return@mapNotNull null
+        val x = obj.intOrNull("x") ?: return@mapNotNull null
+        val y = obj.intOrNull("y") ?: return@mapNotNull null
+        val type = when (obj.intOrNull("type")) {
+            5 -> LibrarySeatMapElementType.DESK
+            6 -> LibrarySeatMapElementType.DOOR
+            7 -> LibrarySeatMapElementType.COLUMN
+            8 -> LibrarySeatMapElementType.WINDOW
+            9 -> LibrarySeatMapElementType.SHELF
+            10 -> LibrarySeatMapElementType.ELEVATOR
+            11 -> LibrarySeatMapElementType.TOILET
+            else -> LibrarySeatMapElementType.OTHER
+        }
+        LibrarySeatMapElement(
+            x = x,
+            y = y,
+            type = type,
+            label = obj.string("label").trim(),
+        )
+    }.orEmpty()
+
+    val maxSeatX = points.maxOfOrNull { it.x } ?: 0
+    val maxSeatY = points.maxOfOrNull { it.y } ?: 0
+    val gridWidth = (otherDatas?.intOrNull("x") ?: maxSeatX).coerceAtLeast(maxSeatX)
+    val gridHeight = (otherDatas?.intOrNull("y") ?: maxSeatY).coerceAtLeast(maxSeatY)
+    val reservableNums = points.filter { it.reservable }.map { it.seatNum }
+
+    return LibrarySeatRoomGrid(
+        roomId = roomId,
+        seatNums = reservableNums,
+        gridWidth = gridWidth,
+        gridHeight = gridHeight,
+        seats = points,
+        elements = elements,
+    )
 }
 
 private fun seatStatusPriority(status: Int): Int = when (status) {
