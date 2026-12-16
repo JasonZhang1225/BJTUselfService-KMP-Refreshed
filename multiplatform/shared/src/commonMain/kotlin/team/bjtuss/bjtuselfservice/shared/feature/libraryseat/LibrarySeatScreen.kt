@@ -1,11 +1,13 @@
 package team.bjtuss.bjtuselfservice.shared.feature.libraryseat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,21 +23,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,7 +51,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +63,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -66,11 +80,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.hypot
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toLocalDateTime
-import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult
+import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatConfig
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatDaySnapshot
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatDayStatus
@@ -95,6 +111,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleWideDialog
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
@@ -158,11 +175,37 @@ fun LibrarySeatWorkspace(
     val nowSchool = model.currentSchoolDateTime()
     var pendingConfirm by remember { mutableStateOf<SeatPendingConfirmation?>(null) }
 
+    // LazyColumn 默认按首个可见 item 的 key 锚定：首次加载前「日期切换器」是第 0 项，
+    // 加载完成后在其上方插入「我的预约」会把列表锚回日期切换器，使预约卡被滚出顶栏上方。
+    // 除了固定顶部锚点 item key（见 LibrarySeatMainContent）外，这里在首次加载完成且用户
+    // 尚未手动滚动时再归位到 index 0 兜底；已经手动滚动过则保持当前浏览位置，刷新不拉回。
+    var listUserScrolled by remember(listState) { mutableStateOf(false) }
+    var initialTopRestored by remember(listState) { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            if (index != 0 || offset != 0) listUserScrolled = true
+        }
+    }
+    val initialSnapshotReady = state.activeSnapshot != null
+    LaunchedEffect(listState, initialSnapshotReady) {
+        if (initialSnapshotReady && !initialTopRestored) {
+            if (!listUserScrolled && !listState.canScrollBackward) {
+                listState.requestScrollToItem(0, 0)
+            }
+            initialTopRestored = true
+        }
+    }
+
     LaunchedEffect(holdNetwork) {
         if (!holdNetwork) model.initialize()
     }
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        // 可用宽度达到阈值或宿主进入宽屏布局（桌面/平板）时，选座详情使用左右分栏居中弹窗；
+        // 竖屏手机保留底部 Sheet（仅标题区可下拉关闭）。
+        val wideDetailLayout = expanded || maxWidth >= SeatDetailWideMinWidth
         Column(
             modifier = if (expanded) {
                 Modifier.widthIn(max = 980.dp).fillMaxSize()
@@ -177,11 +220,9 @@ fun LibrarySeatWorkspace(
                 listState = listState,
                 onSelectDay = { day -> scope.launch { model.selectDay(day) } },
                 onSelectSlot = model::selectSlot,
-                onToggleOnlyAvailable = model::toggleOnlyAvailableRooms,
                 onOpenRoom = { roomId -> scope.launch { model.openRoomDetail(roomId) } },
                 onRetry = { scope.launch { model.retry() } },
                 onDismissFailure = model::dismissFailure,
-                onDismissNotice = model::dismissActionNotice,
                 onRequestReservationConfirm = { pendingConfirm = it },
                 onOpenBrowserHome = { onOpenExternalUrl(LibrarySeatEndpoints.SEAT_INDEX_URL) },
             )
@@ -201,8 +242,8 @@ fun LibrarySeatWorkspace(
                 grid = state.selectedRoomGrid,
                 loadingGrid = state.loadingGridRoomId == detailRoom.id,
                 gridFailureMessage = state.gridFailureMessage,
-                bookingErrorMessage = state.bookingErrorMessage,
                 actionInProgress = state.actionInProgress,
+                wideLayout = wideDetailLayout,
                 onToggleBookingSlot = model::toggleBookingSlot,
                 onPickSeat = model::pickSeat,
                 onRequestBook = { seatNum, range ->
@@ -242,7 +283,46 @@ fun LibrarySeatWorkspace(
                 },
             )
         }
+
+        // 预约/签到/暂离/退座/取消的成功或失败结果统一用居中系统警告框展示，
+        // 放在最上层组合，预约失败时也能压在仍打开的选座 sheet 之上。
+        state.resultDialog?.let { dialog ->
+            SeatResultAlert(
+                dialog = dialog,
+                onDismiss = model::dismissResultDialog,
+            )
+        }
+
+        // 顶栏「…」菜单打开的「违约与取消记录」面板：宽屏居中宽弹窗、窄屏二级 Sheet，
+        // 显示/加载/刷新/关闭完全由模型状态驱动。
+        if (state.rulePanel.visible) {
+            LibrarySeatRulePanel(
+                panel = state.rulePanel,
+                wideLayout = wideDetailLayout,
+                onSelectFilter = model::selectRuleFilter,
+                onRefresh = { scope.launch { model.refreshRulePanel() } },
+                onRetry = { scope.launch { model.retryRulePanel() } },
+                onDismiss = model::closeRulePanel,
+            )
+        }
     }
+}
+
+@Composable
+private fun SeatResultAlert(
+    dialog: LibrarySeatResultDialog,
+    onDismiss: () -> Unit,
+) {
+    AppleAlert(
+        title = dialog.title,
+        message = dialog.message,
+        actions = listOf(
+            // Default 角色没有 Cancel 语义：Android/桌面回退对话框不能点外部或按返回键误关，
+            // 与「座位签到」二次确认弹窗采用同一套 AppleAlert 外观。
+            AppleAlertAction(label = "知道了", role = AppleAlertRole.Default, onClick = onDismiss),
+        ),
+        onDismissRequest = onDismiss,
+    )
 }
 
 @Composable
@@ -309,11 +389,9 @@ private fun LibrarySeatMainContent(
     listState: LazyListState,
     onSelectDay: (LibrarySeatDayOption) -> Unit,
     onSelectSlot: (String) -> Unit,
-    onToggleOnlyAvailable: () -> Unit,
     onOpenRoom: (Long) -> Unit,
     onRetry: () -> Unit,
     onDismissFailure: () -> Unit,
-    onDismissNotice: () -> Unit,
     onRequestReservationConfirm: (SeatPendingConfirmation) -> Unit,
     onOpenBrowserHome: () -> Unit,
 ) {
@@ -338,52 +416,44 @@ private fun LibrarySeatMainContent(
         ),
         verticalArrangement = Arrangement.Top,
     ) {
-        state.actionNotice?.let { notice ->
-            item(key = "seat-action-notice") {
-                Box(Modifier.padding(bottom = 10.dp)) {
-                    LibrarySeatActionNoticeBanner(
-                        notice = notice,
-                        onDismiss = onDismissNotice,
-                    )
-                }
-            }
-        }
-
-        if (state.currentReservations.isNotEmpty()) {
-            item(key = "seat-my-reservations") {
-                Box(Modifier.padding(bottom = 10.dp)) {
-                    LibrarySeatMyReservationsCard(
-                        reservations = state.currentReservations,
-                        today = today,
-                        seatConfig = state.seatConfig,
-                        actionInProgress = state.actionInProgress,
-                        onRequestConfirm = onRequestReservationConfirm,
-                    )
-                }
-            }
-        }
-
-        if (state.showDayPicker || (state.failure != null && snapshot != null)) {
-            item(key = "seat-day-picker") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (state.showDayPicker) {
-                        LibrarySeatDaySwitcher(
-                            selected = state.dayOption,
+        // 固定顶部锚点 item（key 永不随预约/日期条显隐或加载阶段变化）：
+        // 「我的预约」与日期切换器始终同属第 0 项，异步插入预约不会改变首个 item 的 key，
+        // LazyColumn 不会把日期切换器当成旧锚点而把新插入的预约卡挤出视口上方；
+        // 切换日期或加载刷新期间顶部日期选择器也保持原位。
+        item(key = "seat-top-anchor") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (state.currentReservations.isNotEmpty()) {
+                    Box(Modifier.padding(bottom = 10.dp)) {
+                        LibrarySeatMyReservationsCard(
+                            reservations = state.currentReservations,
                             today = today,
-                            tomorrowReleaseBadge = tomorrowReleaseBadge,
-                            tomorrowOpenNow = state.tomorrowOpenNow,
-                            onSelect = onSelectDay,
+                            seatConfig = state.seatConfig,
+                            actionInProgress = state.actionInProgress,
+                            onRequestConfirm = onRequestReservationConfirm,
                         )
                     }
-                    if (state.failure != null && snapshot != null) {
-                        AppErrorBanner(
-                            message = state.failure.userMessage,
-                            onRetry = onRetry,
-                            onDismiss = onDismissFailure,
-                        )
+                }
+                if (state.showDayPicker || (state.failure != null && snapshot != null)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (state.showDayPicker) {
+                            LibrarySeatDaySwitcher(
+                                selected = state.dayOption,
+                                today = today,
+                                tomorrowReleaseBadge = tomorrowReleaseBadge,
+                                tomorrowOpenNow = state.tomorrowOpenNow,
+                                onSelect = onSelectDay,
+                            )
+                        }
+                        if (state.failure != null && snapshot != null) {
+                            AppErrorBanner(
+                                message = state.failure.userMessage,
+                                onRetry = onRetry,
+                                onDismiss = onDismissFailure,
+                            )
+                        }
                     }
                 }
             }
@@ -445,81 +515,55 @@ private fun LibrarySeatMainContent(
 
             LibrarySeatDayStatus.OPEN -> {
                 item(key = "seat-hero") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LibrarySeatOverviewCard(
-                            snapshot = snapshot,
-                            dayOption = state.dayOption,
-                            selectedSlot = selectedSlot,
-                            nowSchool = nowSchool,
-                            refreshing = state.refreshing || state.loading || state.actionInProgress,
-                            expanded = expanded,
-                            onSelectSlot = onSelectSlot,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FilterChip(
-                                selected = state.onlyAvailableRooms,
-                                onClick = onToggleOnlyAvailable,
-                                label = { Text("仅看有空座") },
-                            )
-                            TextButton(onClick = onOpenBrowserHome) {
-                                Text("去网页预约")
-                            }
-                        }
-                    }
+                    LibrarySeatOverviewCard(
+                        snapshot = snapshot,
+                        dayOption = state.dayOption,
+                        selectedSlot = selectedSlot,
+                        nowSchool = nowSchool,
+                        refreshing = state.refreshing || state.loading || state.actionInProgress,
+                        expanded = expanded,
+                        onSelectSlot = onSelectSlot,
+                    )
                 }
 
-                val rooms = state.visibleRooms
-                if (rooms.isEmpty()) {
-                    item(key = "seat-empty-filtered") {
-                        Box(Modifier.padding(top = 12.dp)) {
-                            LibrarySeatEmptyFilteredHint(onShowAll = onToggleOnlyAvailable)
-                        }
+                // 默认显示全部自习室，不再提供「仅看有空座」筛选或顶部网页预约入口。
+                val rooms = snapshot.rooms
+                item(key = "seat-section-title") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 6.dp, start = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = selectedSlot?.let { "${it.shortTitle} ${it.label}" } ?: "各自习室",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "${rooms.size} 间",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                } else {
-                    item(key = "seat-section-title") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 6.dp, start = 4.dp, end = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = selectedSlot?.let { "${it.shortTitle} ${it.label}" } ?: "各自习室",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "${rooms.size} 间",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    itemsIndexed(
-                        items = rooms,
-                        key = { _, room -> room.id },
-                    ) { index, room ->
-                        Box(
-                            Modifier
-                                .padding(top = if (index == 0) 0.dp else ExpressiveSpacing.connection)
-                                .animateItem(),
-                        ) {
-                            LibrarySeatRoomCard(
-                                room = room,
-                                selectedSlot = selectedSlot,
-                                position = groupedCardPosition(index, rooms.size),
-                                onClick = { onOpenRoom(room.id) },
-                            )
-                        }
+                }
+                itemsIndexed(
+                    items = rooms,
+                    key = { _, room -> room.id },
+                ) { index, room ->
+                    Box(
+                        Modifier
+                            .padding(top = if (index == 0) 0.dp else ExpressiveSpacing.connection)
+                            .animateItem(),
+                    ) {
+                        LibrarySeatRoomCard(
+                            room = room,
+                            selectedSlot = selectedSlot,
+                            position = groupedCardPosition(index, rooms.size),
+                            onClick = { onOpenRoom(room.id) },
+                        )
                     }
                 }
             }
@@ -761,38 +805,6 @@ private fun LibrarySeatMyReservationsCard(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibrarySeatActionNoticeBanner(
-    notice: LibrarySeatActionResult,
-    onDismiss: () -> Unit,
-) {
-    val palette = rememberSeatStatusPalette()
-    val swatch = if (notice.success) palette.available else palette.checkedIn
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = swatch.capsuleBg,
-        contentColor = swatch.capsuleFg,
-        border = BorderStroke(0.75.dp, swatch.capsuleBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = notice.message,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onDismiss) {
-                Text("知道了", color = swatch.capsuleFg)
             }
         }
     }
@@ -1446,12 +1458,857 @@ private fun LibrarySeatDayStatusCard(
     }
 }
 
+private val SeatDetailWideMinWidth = 680.dp
+
+private const val SEAT_MAP_MIN_ZOOM = 1f
+private const val SEAT_MAP_MAX_ZOOM = 3.5f
+private const val SEAT_MAP_DOUBLE_TAP_ZOOM = 2.5f
+private const val SEAT_MAP_ZOOM_STEP = 0.75f
+private const val SEAT_MAP_PAN_LIMIT_FACTOR = 0.65f
+
+/**
+ * 2D 座位平面图的缩放/平移状态：双指捏合、双击、按钮、桌面滚轮与拖拽共享同一份数据，
+ * 百分比文本与按钮双向同步；缩小回 100% 时平移复位。
+ */
+@Stable
+internal class SeatMapTransformState {
+    var zoom by mutableFloatStateOf(SEAT_MAP_MIN_ZOOM)
+        private set
+    var panX by mutableFloatStateOf(0f)
+        private set
+    var panY by mutableFloatStateOf(0f)
+        private set
+    var viewportWidth by mutableFloatStateOf(0f)
+        private set
+    var viewportHeight by mutableFloatStateOf(0f)
+        private set
+
+    val isZoomed: Boolean get() = zoom > 1.01f
+
+    fun updateViewport(width: Float, height: Float) {
+        viewportWidth = width
+        viewportHeight = height
+        if (isZoomed) clampPanToBounds() else reset()
+    }
+
+    fun reset() {
+        zoom = SEAT_MAP_MIN_ZOOM
+        panX = 0f
+        panY = 0f
+    }
+
+    /** 以 [focalPoint]（画布像素坐标）为中心缩放并按双指位移平移，用于双指捏合与桌面滚轮。 */
+    fun applyPinch(scaleChange: Float, panChange: Offset, focalPoint: Offset) {
+        if (viewportWidth <= 0f || viewportHeight <= 0f) return
+        val oldZoom = zoom
+        val targetZoom = (oldZoom * scaleChange).coerceIn(SEAT_MAP_MIN_ZOOM, SEAT_MAP_MAX_ZOOM)
+        val nextZoom = if (targetZoom <= SEAT_MAP_MIN_ZOOM + 0.01f) SEAT_MAP_MIN_ZOOM else targetZoom
+        val ratio = nextZoom / oldZoom
+        val focalX = focalPoint.x - viewportWidth / 2f
+        val focalY = focalPoint.y - viewportHeight / 2f
+        panX = panX + panChange.x + (focalX - panX) * (1f - ratio)
+        panY = panY + panChange.y + (focalY - panY) * (1f - ratio)
+        zoom = nextZoom
+        if (isZoomed) clampPanToBounds() else reset()
+    }
+
+    fun panBy(delta: Offset) {
+        if (!isZoomed) return
+        panX += delta.x
+        panY += delta.y
+        clampPanToBounds()
+    }
+
+    fun zoomIn() = zoomTo(zoom + SEAT_MAP_ZOOM_STEP)
+
+    fun zoomOut() = zoomTo(zoom - SEAT_MAP_ZOOM_STEP)
+
+    fun zoomTo(targetZoom: Float) {
+        val next = targetZoom.coerceIn(SEAT_MAP_MIN_ZOOM, SEAT_MAP_MAX_ZOOM)
+        if (next <= SEAT_MAP_MIN_ZOOM + 0.01f) {
+            reset()
+            return
+        }
+        zoom = next
+        clampPanToBounds()
+    }
+
+    fun applyDoubleTap(tap: Offset) {
+        if (isZoomed) {
+            reset()
+            return
+        }
+        if (viewportWidth <= 0f || viewportHeight <= 0f) return
+        val nextZoom = SEAT_MAP_DOUBLE_TAP_ZOOM
+        val dx = (viewportWidth / 2f - tap.x) * (nextZoom - 1f)
+        val dy = (viewportHeight / 2f - tap.y) * (nextZoom - 1f)
+        zoom = nextZoom
+        panX = dx
+        panY = dy
+        clampPanToBounds()
+    }
+
+    private fun clampPanToBounds() {
+        if (!isZoomed) {
+            reset()
+            return
+        }
+        if (viewportWidth <= 0f || viewportHeight <= 0f) return
+        val maxShiftX = viewportWidth * (zoom - 1f) * SEAT_MAP_PAN_LIMIT_FACTOR
+        val maxShiftY = viewportHeight * (zoom - 1f) * SEAT_MAP_PAN_LIMIT_FACTOR
+        panX = panX.coerceIn(-maxShiftX, maxShiftX)
+        panY = panY.coerceIn(-maxShiftY, maxShiftY)
+    }
+}
+
+private sealed interface SeatMapGestureOutcome {
+    data class Tap(val position: Offset) : SeatMapGestureOutcome
+    data object Ignored : SeatMapGestureOutcome
+}
+
+private fun centroidOf(points: Collection<Offset>): Offset {
+    if (points.isEmpty()) return Offset.Zero
+    var sumX = 0f
+    var sumY = 0f
+    points.forEach { sumX += it.x; sumY += it.y }
+    val count = points.size.toFloat()
+    return Offset(sumX / count, sumY / count)
+}
+
+private fun spanOf(points: Collection<Offset>): Float {
+    val iterator = points.iterator()
+    if (!iterator.hasNext()) return 0f
+    val first = iterator.next()
+    if (!iterator.hasNext()) return 0f
+    val second = iterator.next()
+    return (first - second).getDistance()
+}
+
+/**
+ * 平面图单次手势判定：
+ * - 检测到双指后始终消费事件，按双指中心缩放/平移，双指数变化不产生点击；
+ * - 放大后单指拖动始终消费并平移，外层滚动容器与弹层无法抢走手势；
+ * - 未放大时单指拖动不消费，交给外层滚动；轻点返回 [SeatMapGestureOutcome.Tap]。
+ */
+private suspend fun AwaitPointerEventScope.trackSeatMapGesture(
+    firstDown: PointerInputChange,
+    transform: SeatMapTransformState,
+    touchSlop: Float,
+): SeatMapGestureOutcome {
+    val active = mutableMapOf<PointerId, Offset>(firstDown.id to firstDown.position)
+    val downPosition = firstDown.position
+    val firstPointerId = firstDown.id
+    var lastSinglePosition = firstDown.position
+    var maxDistance = 0f
+    var multiTouch = false
+    var dragging = false
+    var centroidReady = false
+    var prevCentroid = Offset.Zero
+    var prevSpan = 0f
+    var prevRemainderPosition: Offset? = null
+
+    while (true) {
+        val event = awaitPointerEvent()
+        val changes = event.changes
+        changes.forEach { change ->
+            if (change.pressed) active[change.id] = change.position else active.remove(change.id)
+        }
+        val pressedCount = active.size
+        if (pressedCount == 0) {
+            val wasConsumedByOther = changes.any { it.isConsumed }
+            if (multiTouch || dragging) {
+                changes.forEach { if (!it.isConsumed) it.consume() }
+            }
+            val upChange = changes.firstOrNull { it.id == firstPointerId }
+            return if (!multiTouch && !dragging && maxDistance <= touchSlop && !wasConsumedByOther) {
+                SeatMapGestureOutcome.Tap(upChange?.position ?: lastSinglePosition)
+            } else {
+                SeatMapGestureOutcome.Ignored
+            }
+        }
+        if (pressedCount >= 2) {
+            if (!multiTouch) {
+                multiTouch = true
+                dragging = false
+            }
+            changes.forEach { if (!it.isConsumed) it.consume() }
+            val points = active.values.toList()
+            val centroid = centroidOf(points)
+            val span = spanOf(points)
+            if (centroidReady) {
+                val zoomChange = if (prevSpan > 0f && span > 0f) span / prevSpan else 1f
+                val panChange = centroid - prevCentroid
+                if (zoomChange != 1f || panChange != Offset.Zero) {
+                    transform.applyPinch(zoomChange, panChange, centroid)
+                }
+            }
+            prevCentroid = centroid
+            prevSpan = span
+            centroidReady = true
+            prevRemainderPosition = null
+            continue
+        }
+        if (multiTouch) {
+            // 双指抬起一根后剩下一指：放大态继续跟手平移并消费事件，避免外层滚动接管。
+            changes.forEach { if (!it.isConsumed) it.consume() }
+            val remaining = active.values.firstOrNull() ?: continue
+            val previous = prevRemainderPosition
+            if (previous != null) {
+                val delta = remaining - previous
+                if (delta != Offset.Zero && transform.isZoomed) transform.panBy(delta)
+            }
+            prevRemainderPosition = remaining
+            continue
+        }
+        val change = changes.firstOrNull { it.id == firstPointerId } ?: continue
+        if (change.isConsumed && !dragging) {
+            // 外层先前已滚走时仍继续监听：若第二指随后落下，立即交给多指分支消费并捏合缩放。
+            continue
+        }
+        val delta = change.position - lastSinglePosition
+        lastSinglePosition = change.position
+        maxDistance = maxOf(maxDistance, (change.position - downPosition).getDistance())
+        if (transform.isZoomed) {
+            if (!dragging && maxDistance > touchSlop) dragging = true
+            if (dragging) {
+                if (!change.isConsumed) change.consume()
+                if (delta != Offset.Zero) transform.panBy(delta)
+            }
+        }
+    }
+}
+
+private data class SeatMapBounds(
+    val minX: Int,
+    val minY: Int,
+    val spanX: Int,
+    val spanY: Int,
+    val aspect: Float,
+)
+
+private fun seatMapBoundsFor(grid: LibrarySeatRoomGrid): SeatMapBounds {
+    val minX = minOf(
+        grid.seats.minOfOrNull { it.x } ?: 0,
+        grid.elements.minOfOrNull { it.x } ?: Int.MAX_VALUE,
+    ).coerceAtLeast(0)
+    val minY = minOf(
+        grid.seats.minOfOrNull { it.y } ?: 0,
+        grid.elements.minOfOrNull { it.y } ?: Int.MAX_VALUE,
+    ).coerceAtLeast(0)
+    val spanX = ((grid.gridWidth - minX) + 2).coerceAtLeast(6)
+    val spanY = ((grid.gridHeight - minY) + 2).coerceAtLeast(6)
+    val aspect = (spanX.toFloat() / spanY.toFloat()).coerceIn(0.95f, 1.45f)
+    return SeatMapBounds(minX, minY, spanX, spanY, aspect)
+}
+
+internal fun seatMapStatusText(
+    pickedSeatNum: String?,
+    inspectHint: String?,
+    zoomed: Boolean,
+    mobileHints: Boolean,
+): String = when {
+    pickedSeatNum != null -> "已选 ${pickedSeatNum}号 · 再次点按可取消"
+    inspectHint != null -> inspectHint
+    zoomed -> "拖动查看，双击复位，点绿色选座"
+    mobileHints -> "双指缩放或双击放大，点绿色选座"
+    else -> "滚轮或按钮缩放，点绿色选座"
+}
+
+@Composable
+private fun SeatMapZoomControls(
+    transform: SeatMapTransformState,
+    colors: ColorScheme,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (transform.isZoomed) {
+            Surface(
+                onClick = transform::reset,
+                shape = RoundedCornerShape(8.dp),
+                color = colors.controlSurface,
+                modifier = Modifier.semantics { contentDescription = "重置座位图缩放" },
+            ) {
+                Text(
+                    "复位",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                )
+            }
+        }
+        Surface(
+            onClick = transform::zoomOut,
+            enabled = transform.isZoomed,
+            shape = RoundedCornerShape(8.dp),
+            color = colors.controlSurface,
+            modifier = Modifier.semantics { contentDescription = "缩小座位图" },
+        ) {
+            Text("−", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+        }
+        Text(
+            text = "${(transform.zoom * 100).toInt()}%",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = colors.onSurfaceVariant,
+        )
+        Surface(
+            onClick = transform::zoomIn,
+            enabled = transform.zoom < SEAT_MAP_MAX_ZOOM - 0.01f,
+            shape = RoundedCornerShape(8.dp),
+            color = colors.controlSurface,
+            modifier = Modifier.semantics { contentDescription = "放大座位图" },
+        ) {
+            Text("+", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+        }
+    }
+}
+
+@Composable
+private fun SeatMapStatusRow(
+    statusText: String,
+    highlighted: Boolean,
+    colors: ColorScheme,
+    transform: SeatMapTransformState,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (highlighted) colors.primary else colors.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+        )
+        SeatMapZoomControls(transform = transform, colors = colors)
+    }
+}
+
+@Composable
+private fun SeatDetailCloseButton(onDismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(8.dp),
+        color = colors.controlSurface,
+    ) {
+        Text(
+            text = "关闭",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.onSurface,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun SeatRoomDateHeader(
+    snapshot: LibrarySeatDaySnapshot,
+    capacity: Int,
+    palette: SeatStatusPalette,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${snapshot.date} · 点选单段或相邻时段可连选",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+        )
+        SeatTotalRect(count = capacity, palette = palette)
+    }
+}
+
+@Composable
+private fun SeatRoomSlotList(
+    room: LibrarySeatRoomOverview,
+    bookingSlotKeys: Set<String>,
+    bookingRange: LibrarySeatBookingRange?,
+    dayOption: LibrarySeatDayOption,
+    nowSchool: LocalDateTime,
+    palette: SeatStatusPalette,
+    onToggleBookingSlot: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        room.slotStats.forEach { stats ->
+            val isSelected = stats.isOpen && (
+                stats.slot.key in bookingSlotKeys ||
+                    (bookingSlotKeys.isEmpty() && bookingRange?.slots?.any { it.key == stats.slot.key } == true)
+                )
+            val phase = slotPhaseFor(dayOption, stats.slot, nowSchool)
+            val phaseText = when (stats.availability) {
+                LibrarySeatSlotAvailability.ENDED -> "已结束"
+                LibrarySeatSlotAvailability.NOT_OPEN_YET -> "未放座"
+                LibrarySeatSlotAvailability.CLOSED -> "未开放"
+                LibrarySeatSlotAvailability.OPEN -> if (phase == LibrarySeatSlotPhase.ACTIVE) "进行中" else "可预约"
+            }
+            val cardBg = when {
+                isSelected -> palette.selectedSlotBg
+                !stats.isOpen -> palette.disabledSlotBg
+                else -> colors.nestedSurface
+            }
+            Surface(
+                onClick = { if (stats.isOpen) onToggleBookingSlot(stats.slot.key) },
+                enabled = stats.isOpen,
+                shape = RoundedCornerShape(14.dp),
+                color = cardBg,
+                border = if (isSelected) BorderStroke(1.5.dp, colors.primary) else null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${stats.slot.shortTitle} ${stats.slot.label}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = when {
+                                !stats.isOpen -> colors.onSurfaceVariant
+                                isSelected -> colors.primary
+                                else -> colors.onSurface
+                            },
+                        )
+                        Text(
+                            text = if (isSelected && (bookingRange?.slots?.size ?: 0) > 1) "已连选" else phaseText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = when {
+                                !stats.isOpen -> colors.onSurfaceVariant
+                                isSelected || phase == LibrarySeatSlotPhase.ACTIVE -> colors.primary
+                                else -> colors.onSurfaceVariant
+                            },
+                        )
+                    }
+                    if (stats.isOpen) {
+                        SeatUnifiedMetricsBlock(
+                            total = stats.capacity,
+                            available = stats.availableCount,
+                            waitCheckIn = stats.waitCheckInCount,
+                            checkedInAndAway = stats.checkedInAndAwayCount,
+                            supervised = stats.supervisedCount,
+                            palette = palette,
+                            showTotalInline = false,
+                        )
+                    } else {
+                        Text(
+                            text = when (stats.availability) {
+                                LibrarySeatSlotAvailability.ENDED -> "该时段已结束"
+                                LibrarySeatSlotAvailability.NOT_OPEN_YET -> "尚未到达放座时间"
+                                else -> "该时段未开放预约"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeatGridLoadingRow() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ExpressiveStatusIndicator(label = "正在加载座位图", modifier = Modifier.size(32.dp))
+        Text("正在加载座位图与编号…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SeatGridFailureRow(message: String, onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRetry) { Text("重试") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeatFreeSeatGrid(
+    freeSeats: List<String>,
+    pickedSeatNum: String?,
+    palette: SeatStatusPalette,
+    showAllSeats: Boolean,
+    onShowAllSeats: () -> Unit,
+    onPickSeat: (String?) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val displayed = if (showAllSeats) freeSeats else freeSeats.take(60)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            displayed.forEach { seatNum ->
+                val isPicked = seatNum == pickedSeatNum
+                Surface(
+                    onClick = { onPickSeat(seatNum) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isPicked) colors.primary else palette.available.capsuleBg,
+                    contentColor = if (isPicked) colors.onPrimary else palette.available.capsuleFg,
+                    border = if (isPicked) null else BorderStroke(0.75.dp, palette.available.capsuleBorder),
+                    modifier = Modifier.semantics { selected = isPicked },
+                ) {
+                    Text(
+                        text = seatNum,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+        if (!showAllSeats && freeSeats.size > displayed.size) {
+            TextButton(onClick = onShowAllSeats) {
+                Text("展开全部 ${freeSeats.size} 个可选空座")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeatBookButton(
+    pickedSeatNum: String?,
+    bookingRange: LibrarySeatBookingRange?,
+    loadingGrid: Boolean,
+    gridFailureMessage: String?,
+    hasSelectableSeat: Boolean,
+    actionInProgress: Boolean,
+    onRequestBook: (String, LibrarySeatBookingRange) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val busy = actionInProgress || loadingGrid
+    val enabled = pickedSeatNum != null &&
+        bookingRange != null &&
+        hasSelectableSeat &&
+        !busy &&
+        gridFailureMessage == null
+    val label = when {
+        actionInProgress -> "正在预约…"
+        loadingGrid -> "正在加载座位图…"
+        pickedSeatNum != null -> "确认预约 ${pickedSeatNum}号"
+        else -> "请先点选绿色空座"
+    }
+    Button(
+        onClick = {
+            val seat = pickedSeatNum ?: return@Button
+            val range = bookingRange ?: return@Button
+            onRequestBook(seat, range)
+        },
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 44.dp),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = LocalContentColor.current,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(label)
+    }
+}
+
+/**
+ * 自习室二维交互座位平面图：
+ * - 还原官方 `seatgrid/roomid` 真实坐标 `(x, y)` 与门/柱/窗/桌等设施标识；
+ * - 沿用全页统一 4 色（绿可选 / 黄待签 / 红已签 / 灰监督或不可选）；
+ * - 缩放至足够粒度时直接在方格座位内绘出座号，点击任何座位都会立即给出状态反馈（可选则选中，已占则提示状态）；
+ * - 支持双指捏合（以双指中心缩放）、桌面滚轮、`+ / − / 复位` 按钮、双击居中放大/复位与放大后单指拖拽平移；
+ *   未放大时单指拖动不消费，留给外层滚动；检测到双指或放大后拖动时消费事件，防止外层滚动/弹层抢手势。
+ */
+@Composable
+private fun SeatMapCanvas(
+    grid: LibrarySeatRoomGrid,
+    bookingRange: LibrarySeatBookingRange,
+    pickedSeatNum: String?,
+    palette: SeatStatusPalette,
+    transform: SeatMapTransformState,
+    onInspectHintChange: (String?) -> Unit,
+    onPickSeat: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val mapBg = colors.nestedSurface
+    val textMeasurer = rememberTextMeasurer()
+    val bounds = remember(grid) { seatMapBoundsFor(grid) }
+    val minX = bounds.minX
+    val minY = bounds.minY
+    val spanX = bounds.spanX
+    val spanY = bounds.spanY
+    val currentOnPickSeat by rememberUpdatedState(onPickSeat)
+    val currentOnInspectHintChange by rememberUpdatedState(onInspectHintChange)
+
+    val seatLabelStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum",
+    )
+    val landmarkStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 9.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = mapBg,
+        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+        modifier = modifier.clip(RoundedCornerShape(16.dp)),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { transform.updateViewport(it.width.toFloat(), it.height.toFloat()) }
+                .semantics { contentDescription = "可缩放座位平面图" }
+                .pointerInput(grid.roomId, bookingRange, transform, minX, minY, spanX, spanY) {
+                    val padPx = 12.dp.toPx()
+                    val hitRadiusFloor = 22.dp.toPx()
+                    val touchSlop = viewConfiguration.touchSlop
+                    val doubleTapTimeoutMillis = viewConfiguration.doubleTapTimeoutMillis
+                    val doubleTapSlop = touchSlop * 2f
+
+                    fun handleSeatTap(tap: Offset) {
+                        val width = transform.viewportWidth
+                        val height = transform.viewportHeight
+                        if (width <= 0f || height <= 0f) return
+                        val baseCell = minOf(
+                            (width - padPx * 2) / spanX,
+                            (height - padPx * 2) / spanY,
+                        )
+                        val cell = baseCell * transform.zoom
+                        val offsetX = (width - spanX * cell) / 2f + transform.panX
+                        val offsetY = (height - spanY * cell) / 2f + transform.panY
+                        val hitRadius = maxOf(cell * 1.15f, hitRadiusFloor)
+                        var bestFree: String? = null
+                        var bestFreeDist = hitRadius
+                        var bestAnySeat: String? = null
+                        var bestAnyDist = hitRadius
+                        var bestAnyReservable = true
+                        grid.seats.forEach { seat ->
+                            val cx = offsetX + (seat.x - minX + 1f) * cell
+                            val cy = offsetY + (seat.y - minY + 1f) * cell
+                            val d = hypot(tap.x - cx, tap.y - cy)
+                            if (d < bestAnyDist) {
+                                bestAnyDist = d
+                                bestAnySeat = seat.seatNum
+                                bestAnyReservable = seat.reservable
+                            }
+                            if (seat.reservable && seat.seatNum !in bookingRange.occupiedSeatNums && d < bestFreeDist) {
+                                bestFreeDist = d
+                                bestFree = seat.seatNum
+                            }
+                        }
+                        if (bestFree != null) {
+                            currentOnInspectHintChange(null)
+                            currentOnPickSeat(bestFree)
+                        } else if (bestAnySeat != null) {
+                            val st = bookingRange.seatStatusByNum[bestAnySeat]
+                            val reason = when {
+                                !bestAnyReservable -> "不可预约"
+                                st == 0 -> "待签到（不可选）"
+                                st == 5 -> "被监督中（不可选）"
+                                else -> "已被占用（不可选）"
+                            }
+                            currentOnInspectHintChange("${bestAnySeat}号 · $reason")
+                        }
+                    }
+
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        val firstOutcome = trackSeatMapGesture(firstDown, transform, touchSlop)
+                        if (firstOutcome is SeatMapGestureOutcome.Tap) {
+                            val secondDown = withTimeoutOrNull(doubleTapTimeoutMillis) {
+                                awaitFirstDown(requireUnconsumed = false)
+                            }
+                            if (secondDown == null) {
+                                handleSeatTap(firstOutcome.position)
+                            } else {
+                                val secondOutcome = trackSeatMapGesture(secondDown, transform, touchSlop)
+                                if (secondOutcome is SeatMapGestureOutcome.Tap) {
+                                    val distance = (secondOutcome.position - firstOutcome.position).getDistance()
+                                    if (distance <= doubleTapSlop) {
+                                        transform.applyDoubleTap(secondOutcome.position)
+                                    } else {
+                                        handleSeatTap(firstOutcome.position)
+                                        handleSeatTap(secondOutcome.position)
+                                    }
+                                } else {
+                                    handleSeatTap(firstOutcome.position)
+                                }
+                            }
+                        }
+                    }
+                }
+                .pointerInput(grid.roomId, transform) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type != PointerEventType.Scroll) continue
+                            val change = event.changes.firstOrNull() ?: continue
+                            val wheelDelta = change.scrollDelta.y
+                            if (wheelDelta == 0f) continue
+                            val zoomIn = wheelDelta < 0f
+                            if (zoomIn || transform.isZoomed) {
+                                val factor = if (zoomIn) 1.12f else 1f / 1.12f
+                                transform.applyPinch(factor, Offset.Zero, change.position)
+                                change.consume()
+                            }
+                        }
+                    }
+                },
+        ) {
+            val pad = 12.dp.toPx()
+            val width = size.width
+            val height = size.height
+            val zoom = transform.zoom
+            val panX = transform.panX
+            val panY = transform.panY
+            val baseCell = minOf(
+                (width - pad * 2) / spanX,
+                (height - pad * 2) / spanY,
+            )
+            val cell = baseCell * zoom
+            val offsetX = (width - spanX * cell) / 2f + panX
+            val offsetY = (height - spanY * cell) / 2f + panY
+            val showSeatNumbers = cell >= 18.dp.toPx()
+            val showLandmarks = cell >= 11.dp.toPx()
+
+            // 绘制建筑设施（门/柱/窗/桌等）并标明文字
+            grid.elements.forEach { el ->
+                val cx = offsetX + (el.x - minX + 1f) * cell
+                val cy = offsetY + (el.y - minY + 1f) * cell
+                if (cx < -cell || cx > width + cell || cy < -cell || cy > height + cell) return@forEach
+                val boxSize = maxOf(cell * 0.82f, 10.dp.toPx())
+                val elColor = when (el.type) {
+                    LibrarySeatMapElementType.DOOR -> colors.primary.copy(alpha = 0.22f)
+                    LibrarySeatMapElementType.WINDOW -> colors.secondary.copy(alpha = 0.22f)
+                    LibrarySeatMapElementType.COLUMN -> colors.outline.copy(alpha = 0.28f)
+                    else -> colors.outlineVariant.copy(alpha = 0.30f)
+                }
+                drawRoundRect(
+                    color = elColor,
+                    topLeft = Offset(cx - boxSize / 2f, cy - boxSize / 2f),
+                    size = Size(boxSize, boxSize),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                )
+                if (showLandmarks) {
+                    val glyph = el.label.take(1).ifBlank {
+                        when (el.type) {
+                            LibrarySeatMapElementType.DOOR -> "门"
+                            LibrarySeatMapElementType.COLUMN -> "柱"
+                            LibrarySeatMapElementType.WINDOW -> "窗"
+                            LibrarySeatMapElementType.ELEVATOR -> "梯"
+                            LibrarySeatMapElementType.TOILET -> "卫"
+                            LibrarySeatMapElementType.SHELF -> "架"
+                            else -> ""
+                        }
+                    }
+                    if (glyph.isNotEmpty()) {
+                        val measured = textMeasurer.measure(glyph, style = landmarkStyle)
+                        drawText(
+                            textLayoutResult = measured,
+                            color = colors.onSurfaceVariant,
+                            topLeft = Offset(
+                                cx - measured.size.width / 2f,
+                                cy - measured.size.height / 2f,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // 绘制全部圆角方格座位（绿可选 / 黄待签 / 红已签 / 灰监督或不可选 / 主色高亮已选）
+            val seatBox = (cell * 0.78f).coerceIn(5.dp.toPx(), 28.dp.toPx())
+            val seatCorner = CornerRadius((seatBox * 0.28f).coerceIn(1.5.dp.toPx(), 6.dp.toPx()))
+            grid.seats.forEach { seat ->
+                val cx = offsetX + (seat.x - minX + 1f) * cell
+                val cy = offsetY + (seat.y - minY + 1f) * cell
+                if (cx < -cell || cx > width + cell || cy < -cell || cy > height + cell) return@forEach
+                val isPicked = seat.seatNum == pickedSeatNum
+                val status = bookingRange.seatStatusByNum[seat.seatNum]
+                val (fillColor, inkColor) = when {
+                    isPicked -> colors.primary to colors.onPrimary
+                    !seat.reservable -> colors.outlineVariant.copy(alpha = 0.55f) to colors.onSurfaceVariant
+                    status == null -> palette.available.bar to palette.available.onBar
+                    status == 0 -> palette.waitCheckIn.bar to palette.waitCheckIn.onBar
+                    status == 5 -> palette.supervised.bar to palette.supervised.onBar
+                    else -> palette.checkedIn.bar to palette.checkedIn.onBar
+                }
+                val drawSize = if (isPicked) seatBox * 1.15f else seatBox
+                drawRoundRect(
+                    color = fillColor,
+                    topLeft = Offset(cx - drawSize / 2f, cy - drawSize / 2f),
+                    size = Size(drawSize, drawSize),
+                    cornerRadius = seatCorner,
+                )
+                if (isPicked) {
+                    val ringSize = drawSize + 4.dp.toPx()
+                    drawRoundRect(
+                        color = colors.primary,
+                        topLeft = Offset(cx - ringSize / 2f, cy - ringSize / 2f),
+                        size = Size(ringSize, ringSize),
+                        cornerRadius = CornerRadius(seatCorner.x + 2.dp.toPx()),
+                        style = Stroke(width = 1.6.dp.toPx()),
+                    )
+                }
+                if (showSeatNumbers) {
+                    val shortNum = seat.seatNum.trimStart('0').ifEmpty { "0" }
+                    val measured = textMeasurer.measure(shortNum, style = seatLabelStyle)
+                    drawText(
+                        textLayoutResult = measured,
+                        color = inkColor,
+                        topLeft = Offset(
+                            cx - measured.size.width / 2f,
+                            cy - measured.size.height / 2f,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * 自习室详情与选座弹层：
- * - 外层 `AppleSheet(fitContentHeight = true)` 统一负责各平台滚动与底部安全区，
- *   内部 Column **不再套** `sheetBodyScroll`/`verticalScroll`，修复 Android 嵌套滚动崩溃；
+ * - 竖屏手机：底部 `AppleSheet(fitContentHeight = true)`，只有顶部抓手/标题区可下拉关闭，
+ *   正文滚动与平面图手势不会误关；内部 Column 不再套 `verticalScroll`，避免 Android 嵌套滚动崩溃；
+ * - 横屏平板 / 桌面宽屏（可用宽度 ≥ 680.dp 或宽屏宿主）：左右分栏居中弹窗（约 88% × 86%），
+ *   左栏时段与固定底部预约按钮，右栏顶部视图切换 + 缩放/关闭，下方整块高度给平面图或空座号网格；
  * - 支持单段或连续跨段选座（如 上午+下午=08:00–18:00、全天=08:00–23:55），自动取全段空闲交集；
- * - 提供「空座号 / 平面图」双视图选座，确认后弹 `AppleAlert` 二次确认再提交。
+ * - 提供「座位平面图 / 空座号」双视图选座，确认后弹 `AppleAlert` 二次确认再提交。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1466,8 +2323,8 @@ private fun LibrarySeatRoomDetailSheet(
     grid: LibrarySeatRoomGrid?,
     loadingGrid: Boolean,
     gridFailureMessage: String?,
-    bookingErrorMessage: String?,
     actionInProgress: Boolean,
+    wideLayout: Boolean,
     onToggleBookingSlot: (String) -> Unit,
     onPickSeat: (String?) -> Unit,
     onRequestBook: (seatNum: String, range: LibrarySeatBookingRange) -> Unit,
@@ -1477,606 +2334,313 @@ private fun LibrarySeatRoomDetailSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = rememberSeatStatusPalette()
+    val mobileHints = remember { currentPlatform().isMobile }
     var pickerMode by remember(room.id) { mutableIntStateOf(0) } // 0 = 平面图（若可用）, 1 = 空座号
     var showAllSeats by remember(room.id, bookingRange?.label) { mutableStateOf(false) }
+    var inspectHint by remember(room.id, bookingRange?.label) { mutableStateOf<String?>(null) }
+    val mapTransform = remember(room.id) { SeatMapTransformState() }
+    val freeSeats = remember(grid, bookingRange) {
+        if (grid != null && bookingRange != null) grid.freeSeatNums(bookingRange.occupiedSeatNums) else emptyList()
+    }
+    val hasSelectableSeat = grid != null &&
+        bookingRange != null &&
+        !loadingGrid &&
+        gridFailureMessage == null &&
+        freeSeats.isNotEmpty()
+    val statusText = seatMapStatusText(pickedSeatNum, inspectHint, mapTransform.isZoomed, mobileHints)
+    val showMap = grid != null && grid.hasMapLayout && pickerMode == 0
+    val emptySeatsMessage = "所选时段内暂无全段空闲座位，可尝试取消跨段连选或切换其他自习室。"
 
-    AppleSheet(
-        onDismissRequest = onDismiss,
-        title = room.name,
-        fitContentHeight = true,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    if (wideLayout) {
+        AppleWideDialog(onDismissRequest = onDismiss) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics { contentDescription = "自习室选座分栏弹窗" },
+                shape = RoundedCornerShape(ExpressiveCorners.group),
+                color = colors.contentCard,
+                border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+                shadowElevation = 12.dp,
             ) {
-                Text(
-                    text = "${snapshot.date} · 点选单段或相邻时段可连选",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                )
-                SeatTotalRect(count = room.capacity, palette = palette)
-            }
-
-            SeatLegendBar(palette = palette)
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                room.slotStats.forEach { stats ->
-                    val isSelected = stats.isOpen && (
-                        stats.slot.key in bookingSlotKeys ||
-                            (bookingSlotKeys.isEmpty() && bookingRange?.slots?.any { it.key == stats.slot.key } == true)
-                        )
-                    val phase = slotPhaseFor(dayOption, stats.slot, nowSchool)
-                    val phaseText = when (stats.availability) {
-                        LibrarySeatSlotAvailability.ENDED -> "已结束"
-                        LibrarySeatSlotAvailability.NOT_OPEN_YET -> "未放座"
-                        LibrarySeatSlotAvailability.CLOSED -> "未开放"
-                        LibrarySeatSlotAvailability.OPEN -> if (phase == LibrarySeatSlotPhase.ACTIVE) "进行中" else "可预约"
-                    }
-                    val cardBg = when {
-                        isSelected -> palette.selectedSlotBg
-                        !stats.isOpen -> palette.disabledSlotBg
-                        else -> colors.nestedSurface
-                    }
-                    Surface(
-                        onClick = { if (stats.isOpen) onToggleBookingSlot(stats.slot.key) },
-                        enabled = stats.isOpen,
-                        shape = RoundedCornerShape(14.dp),
-                        color = cardBg,
-                        border = if (isSelected) BorderStroke(1.5.dp, colors.primary) else null,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // 左栏（约 36%）：房间名称、日期、图例、时段卡片，栏内独立滚动，底部固定主操作按钮。
+                    Column(modifier = Modifier.weight(36f).fillMaxHeight().background(colors.nestedSurface)) {
+                        val leftScroll = rememberScrollState()
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(leftScroll)
+                                .desktopTouchScroll(leftScroll)
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
+                            Text(
+                                text = room.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            SeatRoomDateHeader(snapshot = snapshot, capacity = room.capacity, palette = palette)
+                            SeatLegendBar(palette = palette)
+                            SeatRoomSlotList(
+                                room = room,
+                                bookingSlotKeys = bookingSlotKeys,
+                                bookingRange = bookingRange,
+                                dayOption = dayOption,
+                                nowSchool = nowSchool,
+                                palette = palette,
+                                onToggleBookingSlot = onToggleBookingSlot,
+                            )
+                            TextButton(
+                                onClick = onOpenRoomInBrowser,
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = "${stats.slot.shortTitle} ${stats.slot.label}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = when {
-                                        !stats.isOpen -> colors.onSurfaceVariant
-                                        isSelected -> colors.primary
-                                        else -> colors.onSurface
-                                    },
-                                )
-                                Text(
-                                    text = if (isSelected && (bookingRange?.slots?.size ?: 0) > 1) "已连选" else phaseText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = when {
-                                        !stats.isOpen -> colors.onSurfaceVariant
-                                        isSelected || phase == LibrarySeatSlotPhase.ACTIVE -> colors.primary
-                                        else -> colors.onSurfaceVariant
-                                    },
-                                )
+                                Text("在浏览器打开此自习室")
                             }
-                            if (stats.isOpen) {
-                                SeatUnifiedMetricsBlock(
-                                    total = stats.capacity,
-                                    available = stats.availableCount,
-                                    waitCheckIn = stats.waitCheckInCount,
-                                    checkedInAndAway = stats.checkedInAndAwayCount,
-                                    supervised = stats.supervisedCount,
-                                    palette = palette,
-                                    showTotalInline = false,
+                        }
+                        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            SeatBookButton(
+                                pickedSeatNum = pickedSeatNum,
+                                bookingRange = bookingRange,
+                                loadingGrid = loadingGrid,
+                                gridFailureMessage = gridFailureMessage,
+                                hasSelectableSeat = hasSelectableSeat,
+                                actionInProgress = actionInProgress,
+                                onRequestBook = onRequestBook,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    // 右栏（约 64%）：顶部视图切换 + 缩放控件 + 关闭按钮，其余高度全部给平面图或空座号网格。
+                    Column(modifier = Modifier.weight(64f).fillMaxHeight().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (grid != null && grid.hasMapLayout) {
+                                AppleSegmentedControl(
+                                    options = listOf("座位平面图", "空座号 (${freeSeats.size})"),
+                                    selectedIndex = pickerMode,
+                                    onSelect = { pickerMode = it },
+                                    modifier = Modifier.weight(1f),
                                 )
                             } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            if (showMap) {
+                                SeatMapZoomControls(transform = mapTransform, colors = colors)
+                            }
+                            SeatDetailCloseButton(onDismiss = onDismiss)
+                        }
+                        if (bookingRange != null) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    text = when (stats.availability) {
-                                        LibrarySeatSlotAvailability.ENDED -> "该时段已结束"
-                                        LibrarySeatSlotAvailability.NOT_OPEN_YET -> "尚未到达放座时间"
-                                        else -> "该时段未开放预约"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
+                                    text = "${bookingRange.spanTitle} 选座",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (pickedSeatNum != null) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (pickedSeatNum != null) colors.primary else colors.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp)) {
+                            when {
+                                bookingRange == null -> {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "当前自习室暂无开放可预约时段",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                loadingGrid -> {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        SeatGridLoadingRow()
+                                    }
+                                }
+                                gridFailureMessage != null -> {
+                                    SeatGridFailureRow(message = gridFailureMessage, onRetry = onRetryGrid)
+                                }
+                                grid != null -> {
+                                    if (showMap) {
+                                        SeatMapCanvas(
+                                            grid = grid,
+                                            bookingRange = bookingRange,
+                                            pickedSeatNum = pickedSeatNum,
+                                            palette = palette,
+                                            transform = mapTransform,
+                                            onInspectHintChange = { inspectHint = it },
+                                            onPickSeat = onPickSeat,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else if (freeSeats.isEmpty()) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = emptySeatsMessage,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                    } else {
+                                        val gridScroll = rememberScrollState()
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(gridScroll)
+                                                .desktopTouchScroll(gridScroll)
+                                                .padding(bottom = 8.dp),
+                                        ) {
+                                            SeatFreeSeatGrid(
+                                                freeSeats = freeSeats,
+                                                pickedSeatNum = pickedSeatNum,
+                                                palette = palette,
+                                                showAllSeats = showAllSeats,
+                                                onShowAllSeats = { showAllSeats = true },
+                                                onPickSeat = onPickSeat,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    } else {
+        AppleSheet(
+            onDismissRequest = onDismiss,
+            title = room.name,
+            fitContentHeight = true,
+            dragDismissOnlyFromHeader = true,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SeatRoomDateHeader(snapshot = snapshot, capacity = room.capacity, palette = palette)
+                SeatLegendBar(palette = palette)
+                SeatRoomSlotList(
+                    room = room,
+                    bookingSlotKeys = bookingSlotKeys,
+                    bookingRange = bookingRange,
+                    dayOption = dayOption,
+                    nowSchool = nowSchool,
+                    palette = palette,
+                    onToggleBookingSlot = onToggleBookingSlot,
+                )
 
-            if (bookingRange != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${bookingRange.spanTitle} 选座",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (pickedSeatNum != null) {
-                            Text(
-                                text = "已选 ${pickedSeatNum}号",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.primary,
-                            )
-                        }
-                    }
-
-                    when {
-                        loadingGrid -> Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ExpressiveStatusIndicator(label = "正在加载座位图", modifier = Modifier.size(32.dp))
-                            Text("正在加载座位图与编号…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                        }
-
-                        gridFailureMessage != null -> Row(
+                if (bookingRange != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = gridFailureMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.error,
-                                modifier = Modifier.weight(1f),
+                                text = "${bookingRange.spanTitle} 选座",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            TextButton(onClick = onRetryGrid) { Text("重试") }
-                        }
-
-                        grid != null -> {
-                            val freeSeats = grid.freeSeatNums(bookingRange.occupiedSeatNums)
-                            if (grid.hasMapLayout) {
-                                AppleSegmentedControl(
-                                    options = listOf("座位平面图", "空座号 (${freeSeats.size})"),
-                                    selectedIndex = pickerMode,
-                                    onSelect = { pickerMode = it },
-                                )
-                            }
-                            val showMap = grid.hasMapLayout && pickerMode == 0
-                            if (showMap) {
-                                SeatRoomInteractiveMap(
-                                    grid = grid,
-                                    bookingRange = bookingRange,
-                                    pickedSeatNum = pickedSeatNum,
-                                    palette = palette,
-                                    onPickSeat = onPickSeat,
-                                )
-                            } else if (freeSeats.isEmpty()) {
+                            if (pickedSeatNum != null) {
                                 Text(
-                                    text = "所选时段内暂无全段空闲座位，可尝试取消跨段连选或切换其他自习室。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
+                                    text = "已选 ${pickedSeatNum}号",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.primary,
                                 )
-                            } else {
-                                val displayed = if (showAllSeats) freeSeats else freeSeats.take(60)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    displayed.forEach { seatNum ->
-                                        val isPicked = seatNum == pickedSeatNum
-                                        Surface(
-                                            onClick = { onPickSeat(seatNum) },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isPicked) colors.primary else palette.available.capsuleBg,
-                                            contentColor = if (isPicked) colors.onPrimary else palette.available.capsuleFg,
-                                            border = if (isPicked) null else BorderStroke(0.75.dp, palette.available.capsuleBorder),
-                                        ) {
-                                            Text(
-                                                text = seatNum,
-                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                            )
-                                        }
-                                    }
+                            }
+                        }
+
+                        when {
+                            loadingGrid -> SeatGridLoadingRow()
+
+                            gridFailureMessage != null -> SeatGridFailureRow(message = gridFailureMessage, onRetry = onRetryGrid)
+
+                            grid != null -> {
+                                if (grid.hasMapLayout) {
+                                    AppleSegmentedControl(
+                                        options = listOf("座位平面图", "空座号 (${freeSeats.size})"),
+                                        selectedIndex = pickerMode,
+                                        onSelect = { pickerMode = it },
+                                    )
                                 }
-                                if (!showAllSeats && freeSeats.size > displayed.size) {
-                                    TextButton(onClick = { showAllSeats = true }) {
-                                        Text("展开全部 ${freeSeats.size} 个可选空座")
+                                if (showMap) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SeatMapStatusRow(
+                                            statusText = statusText,
+                                            highlighted = pickedSeatNum != null,
+                                            colors = colors,
+                                            transform = mapTransform,
+                                        )
+                                        val bounds = remember(grid) { seatMapBoundsFor(grid) }
+                                        SeatMapCanvas(
+                                            grid = grid,
+                                            bookingRange = bookingRange,
+                                            pickedSeatNum = pickedSeatNum,
+                                            palette = palette,
+                                            transform = mapTransform,
+                                            onInspectHintChange = { inspectHint = it },
+                                            onPickSeat = onPickSeat,
+                                            modifier = Modifier.fillMaxWidth().aspectRatio(bounds.aspect),
+                                        )
                                     }
+                                } else if (freeSeats.isEmpty()) {
+                                    Text(
+                                        text = emptySeatsMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                } else {
+                                    SeatFreeSeatGrid(
+                                        freeSeats = freeSeats,
+                                        pickedSeatNum = pickedSeatNum,
+                                        palette = palette,
+                                        showAllSeats = showAllSeats,
+                                        onShowAllSeats = { showAllSeats = true },
+                                        onPickSeat = onPickSeat,
+                                    )
                                 }
                             }
                         }
                     }
-                }
 
-                bookingErrorMessage?.let { err ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.errorContainer,
-                        contentColor = colors.onErrorContainer,
+                    SeatBookButton(
+                        pickedSeatNum = pickedSeatNum,
+                        bookingRange = bookingRange,
+                        loadingGrid = loadingGrid,
+                        gridFailureMessage = gridFailureMessage,
+                        hasSelectableSeat = hasSelectableSeat,
+                        actionInProgress = actionInProgress,
+                        onRequestBook = onRequestBook,
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
+                    )
                 }
 
-                Button(
-                    onClick = {
-                        val seat = pickedSeatNum ?: return@Button
-                        onRequestBook(seat, bookingRange)
-                    },
-                    enabled = pickedSeatNum != null && !actionInProgress,
+                TextButton(
+                    onClick = onOpenRoomInBrowser,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    if (actionInProgress) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.onPrimary,
-                        )
-                    } else {
-                        Text(
-                            text = if (pickedSeatNum != null) {
-                                "预约 ${pickedSeatNum}号（${bookingRange.label}）"
-                            } else {
-                                "请先点选绿色空座"
-                            },
-                        )
-                    }
+                    Text("在浏览器打开此自习室")
                 }
-            }
-
-            TextButton(
-                onClick = onOpenRoomInBrowser,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("在浏览器打开此自习室")
-            }
-            Spacer(Modifier.height(4.dp))
-        }
-    }
-}
-
-/**
- * 自习室二维交互座位平面图：
- * - 还原官方 `seatgrid/roomid` 真实坐标 `(x, y)` 与门/柱/窗/桌等设施标识；
- * - 沿用全页统一 4 色（绿可选 / 黄待签 / 红已签 / 灰监督或不可选）；
- * - 缩放至足够粒度时直接在方格座位内绘出座号，点击任何座位都会立即给出状态反馈（可选则选中，已占则提示状态）；
- * - 支持 `100% / 175% / 260% / 350%` 缩放、复位居中与放大后拖拽平移，未放大时不抢占外层 sheet 纵向滚动。
- */
-@Composable
-private fun SeatRoomInteractiveMap(
-    grid: LibrarySeatRoomGrid,
-    bookingRange: LibrarySeatBookingRange,
-    pickedSeatNum: String?,
-    palette: SeatStatusPalette,
-    onPickSeat: (String?) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val mapBg = colors.nestedSurface
-    val textMeasurer = rememberTextMeasurer()
-
-    var zoom by remember(grid.roomId) { mutableFloatStateOf(1f) }
-    var panX by remember(grid.roomId) { mutableFloatStateOf(0f) }
-    var panY by remember(grid.roomId) { mutableFloatStateOf(0f) }
-    var inspectHint by remember(grid.roomId, bookingRange.label) { mutableStateOf<String?>(null) }
-
-    val minX = remember(grid) {
-        minOf(
-            grid.seats.minOfOrNull { it.x } ?: 0,
-            grid.elements.minOfOrNull { it.x } ?: Int.MAX_VALUE,
-        ).coerceAtLeast(0)
-    }
-    val minY = remember(grid) {
-        minOf(
-            grid.seats.minOfOrNull { it.y } ?: 0,
-            grid.elements.minOfOrNull { it.y } ?: Int.MAX_VALUE,
-        ).coerceAtLeast(0)
-    }
-    val spanX = ((grid.gridWidth - minX) + 2).coerceAtLeast(6)
-    val spanY = ((grid.gridHeight - minY) + 2).coerceAtLeast(6)
-    val aspect = (spanX.toFloat() / spanY.toFloat()).coerceIn(0.95f, 1.45f)
-
-    val statusText = when {
-        pickedSeatNum != null -> "已选 ${pickedSeatNum}号 · 再次点按可取消"
-        inspectHint != null -> inspectHint!!
-        zoom > 1.01f -> "拖动查看各区，双击复位，点绿色选座"
-        else -> "双击或点 + 放大看座号，点绿色选座"
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (pickedSeatNum != null) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (pickedSeatNum != null) colors.primary else colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (zoom > 1.01f) {
-                    Surface(
-                        onClick = {
-                            zoom = 1f
-                            panX = 0f
-                            panY = 0f
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.controlSurface,
-                    ) {
-                        Text(
-                            "复位",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-                Surface(
-                    onClick = {
-                        zoom = (zoom - 0.75f).coerceAtLeast(1f)
-                        if (zoom <= 1.01f) {
-                            zoom = 1f
-                            panX = 0f
-                            panY = 0f
-                        }
-                    },
-                    enabled = zoom > 1.01f,
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.controlSurface,
-                ) {
-                    Text("−", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-                }
-                Text(
-                    text = "${(zoom * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = colors.onSurfaceVariant,
-                )
-                Surface(
-                    onClick = { zoom = (zoom + 0.75f).coerceAtMost(3.25f) },
-                    enabled = zoom < 3.24f,
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.controlSurface,
-                ) {
-                    Text("+", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-                }
+                Spacer(Modifier.height(4.dp))
             }
         }
-
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = mapBg,
-            border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(aspect)
-                .clip(RoundedCornerShape(16.dp)),
-        ) {
-            val seatLabelStyle = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
-            )
-            val landmarkStyle = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(grid, bookingRange, zoom, panX, panY) {
-                        detectTapGestures(
-                            onDoubleTap = { tap ->
-                                if (zoom > 1.01f) {
-                                    zoom = 1f
-                                    panX = 0f
-                                    panY = 0f
-                                } else {
-                                    val nextZoom = 2.5f
-                                    val maxShiftX = size.width * (nextZoom - 1f) * 0.65f
-                                    val maxShiftY = size.height * (nextZoom - 1f) * 0.65f
-                                    val dx = (size.width / 2f - tap.x) * (nextZoom - 1f)
-                                    val dy = (size.height / 2f - tap.y) * (nextZoom - 1f)
-                                    zoom = nextZoom
-                                    panX = dx.coerceIn(-maxShiftX, maxShiftX)
-                                    panY = dy.coerceIn(-maxShiftY, maxShiftY)
-                                }
-                            },
-                            onTap = { tap ->
-                                val pad = 12.dp.toPx()
-                                val baseCell = minOf(
-                                    (size.width - pad * 2) / spanX,
-                                    (size.height - pad * 2) / spanY,
-                                )
-                                val cell = baseCell * zoom
-                                val offsetX = (size.width - spanX * cell) / 2f + panX
-                                val offsetY = (size.height - spanY * cell) / 2f + panY
-                                val hitRadius = maxOf(cell * 1.15f, 22.dp.toPx())
-                                var bestFree: String? = null
-                                var bestFreeDist = hitRadius
-                                var bestAnySeat: String? = null
-                                var bestAnyDist = hitRadius
-                                var bestAnyReservable = true
-                                grid.seats.forEach { seat ->
-                                    val cx = offsetX + (seat.x - minX + 1f) * cell
-                                    val cy = offsetY + (seat.y - minY + 1f) * cell
-                                    val d = hypot(tap.x - cx, tap.y - cy)
-                                    if (d < bestAnyDist) {
-                                        bestAnyDist = d
-                                        bestAnySeat = seat.seatNum
-                                        bestAnyReservable = seat.reservable
-                                    }
-                                    if (seat.reservable && seat.seatNum !in bookingRange.occupiedSeatNums && d < bestFreeDist) {
-                                        bestFreeDist = d
-                                        bestFree = seat.seatNum
-                                    }
-                                }
-                                if (bestFree != null) {
-                                    inspectHint = null
-                                    onPickSeat(bestFree)
-                                } else if (bestAnySeat != null) {
-                                    val st = bookingRange.seatStatusByNum[bestAnySeat]
-                                    val reason = when {
-                                        !bestAnyReservable -> "不可预约"
-                                        st == 0 -> "待签到（不可选）"
-                                        st == 5 -> "被监督中（不可选）"
-                                        else -> "已被占用（不可选）"
-                                    }
-                                    inspectHint = "${bestAnySeat}号 · $reason"
-                                }
-                            },
-                        )
-                    }
-                    .then(
-                        if (zoom > 1.01f) {
-                            Modifier.pointerInput(zoom) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val maxShiftX = size.width * (zoom - 1f) * 0.65f
-                                    val maxShiftY = size.height * (zoom - 1f) * 0.65f
-                                    panX = (panX + dragAmount.x).coerceIn(-maxShiftX, maxShiftX)
-                                    panY = (panY + dragAmount.y).coerceIn(-maxShiftY, maxShiftY)
-                                }
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
-            ) {
-                val pad = 12.dp.toPx()
-                val baseCell = minOf(
-                    (size.width - pad * 2) / spanX,
-                    (size.height - pad * 2) / spanY,
-                )
-                val cell = baseCell * zoom
-                val offsetX = (size.width - spanX * cell) / 2f + panX
-                val offsetY = (size.height - spanY * cell) / 2f + panY
-                val showSeatNumbers = cell >= 18.dp.toPx()
-                val showLandmarks = cell >= 11.dp.toPx()
-
-                // 绘制建筑设施（门/柱/窗/桌等）并标明文字
-                grid.elements.forEach { el ->
-                    val cx = offsetX + (el.x - minX + 1f) * cell
-                    val cy = offsetY + (el.y - minY + 1f) * cell
-                    if (cx < -cell || cx > size.width + cell || cy < -cell || cy > size.height + cell) return@forEach
-                    val boxSize = maxOf(cell * 0.82f, 10.dp.toPx())
-                    val elColor = when (el.type) {
-                        LibrarySeatMapElementType.DOOR -> colors.primary.copy(alpha = 0.22f)
-                        LibrarySeatMapElementType.WINDOW -> colors.secondary.copy(alpha = 0.22f)
-                        LibrarySeatMapElementType.COLUMN -> colors.outline.copy(alpha = 0.28f)
-                        else -> colors.outlineVariant.copy(alpha = 0.30f)
-                    }
-                    drawRoundRect(
-                        color = elColor,
-                        topLeft = Offset(cx - boxSize / 2f, cy - boxSize / 2f),
-                        size = Size(boxSize, boxSize),
-                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    )
-                    if (showLandmarks) {
-                        val glyph = el.label.take(1).ifBlank {
-                            when (el.type) {
-                                LibrarySeatMapElementType.DOOR -> "门"
-                                LibrarySeatMapElementType.COLUMN -> "柱"
-                                LibrarySeatMapElementType.WINDOW -> "窗"
-                                LibrarySeatMapElementType.ELEVATOR -> "梯"
-                                LibrarySeatMapElementType.TOILET -> "卫"
-                                LibrarySeatMapElementType.SHELF -> "架"
-                                else -> ""
-                            }
-                        }
-                        if (glyph.isNotEmpty()) {
-                            val measured = textMeasurer.measure(glyph, style = landmarkStyle)
-                            drawText(
-                                textLayoutResult = measured,
-                                color = colors.onSurfaceVariant,
-                                topLeft = Offset(
-                                    cx - measured.size.width / 2f,
-                                    cy - measured.size.height / 2f,
-                                ),
-                            )
-                        }
-                    }
-                }
-
-                // 绘制全部圆角方格座位（绿可选 / 黄待签 / 红已签 / 灰监督或不可选 / 主色高亮已选）
-                val seatBox = (cell * 0.78f).coerceIn(5.dp.toPx(), 28.dp.toPx())
-                val seatCorner = CornerRadius((seatBox * 0.28f).coerceIn(1.5.dp.toPx(), 6.dp.toPx()))
-                grid.seats.forEach { seat ->
-                    val cx = offsetX + (seat.x - minX + 1f) * cell
-                    val cy = offsetY + (seat.y - minY + 1f) * cell
-                    if (cx < -cell || cx > size.width + cell || cy < -cell || cy > size.height + cell) return@forEach
-                    val isPicked = seat.seatNum == pickedSeatNum
-                    val status = bookingRange.seatStatusByNum[seat.seatNum]
-                    val (fillColor, inkColor) = when {
-                        isPicked -> colors.primary to colors.onPrimary
-                        !seat.reservable -> colors.outlineVariant.copy(alpha = 0.55f) to colors.onSurfaceVariant
-                        status == null -> palette.available.bar to palette.available.onBar
-                        status == 0 -> palette.waitCheckIn.bar to palette.waitCheckIn.onBar
-                        status == 5 -> palette.supervised.bar to palette.supervised.onBar
-                        else -> palette.checkedIn.bar to palette.checkedIn.onBar
-                    }
-                    val drawSize = if (isPicked) seatBox * 1.15f else seatBox
-                    drawRoundRect(
-                        color = fillColor,
-                        topLeft = Offset(cx - drawSize / 2f, cy - drawSize / 2f),
-                        size = Size(drawSize, drawSize),
-                        cornerRadius = seatCorner,
-                    )
-                    if (isPicked) {
-                        val ringSize = drawSize + 4.dp.toPx()
-                        drawRoundRect(
-                            color = colors.primary,
-                            topLeft = Offset(cx - ringSize / 2f, cy - ringSize / 2f),
-                            size = Size(ringSize, ringSize),
-                            cornerRadius = CornerRadius(seatCorner.x + 2.dp.toPx()),
-                            style = Stroke(width = 1.6.dp.toPx()),
-                        )
-                    }
-                    if (showSeatNumbers) {
-                        val shortNum = seat.seatNum.trimStart('0').ifEmpty { "0" }
-                        val measured = textMeasurer.measure(shortNum, style = seatLabelStyle)
-                        drawText(
-                            textLayoutResult = measured,
-                            color = inkColor,
-                            topLeft = Offset(
-                                cx - measured.size.width / 2f,
-                                cy - measured.size.height / 2f,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibrarySeatEmptyFilteredHint(onShowAll: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("当前时段暂无有空座的自习室", style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = "可关闭「仅看有空座」查看各空间待签到情况，或切换其他时段。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TextButton(onClick = onShowAll) { Text("显示全部自习室") }
     }
 }
 

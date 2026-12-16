@@ -1,6 +1,8 @@
 package team.bjtuss.bjtuselfservice.shared.data.libraryseat
 
 import kotlinx.datetime.LocalDate
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** 自习室座位查询失败分类；界面按分类展示中文提示，不透传原始异常。 */
 enum class LibrarySeatFailureKind {
@@ -289,7 +291,14 @@ data class LibrarySeatReservation(
             status == LibrarySeatReservationStatus.SUPERVISED
 }
 
-/** 图书馆座位全局规则配置（来自 `data/apps/seat/index` 的 `seatConfig`）。 */
+/**
+ * 图书馆座位全局规则配置（来自 `data/apps/seat/index` 的 `seatConfig`）。
+ *
+ * 取消与违约相关字段为 2026-12-17 实测的北京交通大学图书馆配置：
+ * `maxCancelPerDay=3`、`maxCancelPerWeek=10`、`violationType=1`、`violateTimes=3`、
+ * `violationLimitDay=14`、`violationLimitDuration=7`、`openAutoRemoveBlackList=0`。
+ * 字段缺失时沿用这些官方默认值。
+ */
 data class LibrarySeatConfig(
     val deptId: Long = LibrarySeatEndpoints.BJTU_DEPT_ID,
     val isPosition: Int = 8,
@@ -302,6 +311,16 @@ data class LibrarySeatConfig(
     val renewalEnabled: Boolean = true,
     val reserveBeforeDay: Int = 1,
     val reserveBeforeTime: String = "20:00",
+    /** 违约处罚口径：0 = 每周达到上限后暂停本周，1 = 每 N 天达到上限后暂停 M 天。 */
+    val violationType: Int = 1,
+    /** 处罚阈值；0 表示不限制违约次数。 */
+    val violateTimes: Int = 3,
+    /** `violationType == 1` 时回看的自然日天数。 */
+    val violationLimitDay: Int = 14,
+    /** `violationType == 1` 时暂停预约的天数。 */
+    val violationLimitDuration: Int = 7,
+    /** 是否自动移除违约黑名单（均在 `data/apps/seat/index` 返回，供展示/诊断）。 */
+    val openAutoRemoveBlackList: Boolean = false,
 )
 
 /** 个人预约页摘要：当前有效预约 + 馆方规则配置。 */
@@ -368,6 +387,15 @@ interface LibrarySeatRepository {
     suspend fun loadRoomGrid(roomId: Long): LibrarySeatRoomGrid
 
     suspend fun loadIndexSummary(): LibrarySeatIndexSummary = LibrarySeatIndexSummary()
+
+    /**
+     * 拉取违约/取消规则总览：规则配置、当前周期统计与按时间倒序的记录列表。
+     *
+     * 默认实现返回空基线，保证既有 fake 仓库无需修改即可编译；真实仓库在会话过期时
+     * 由 [DefaultLibrarySeatRepository] 统一重登一次，其余加载失败会降级为带标记的部分结果。
+     */
+    suspend fun loadRuleOverview(now: Instant = Clock.System.now()): LibrarySeatRuleOverview =
+        LibrarySeatRuleOverview.empty(now)
 
     suspend fun submitReservation(
         roomId: Long,

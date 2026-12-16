@@ -1,11 +1,12 @@
 package team.bjtuss.bjtuselfservice.shared.feature.libraryseat
 
 import kotlinx.datetime.LocalDate
-import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatConfig
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatDaySnapshot
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatFailure
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservation
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleOverview
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleRecord
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRoomGrid
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRoomOverview
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatSlotSummary
@@ -41,6 +42,57 @@ data class LibrarySeatBookingRange(
 }
 
 /**
+ * 主页面写操作结果弹窗模型（预约、签到、暂离、退座、取消共用）：
+ * 居中系统警告框用 [title] 说明操作与结果，用 [message] 展示学校返回的成功提示或失败原因。
+ */
+data class LibrarySeatResultDialog(
+    val title: String,
+    val message: String,
+    val success: Boolean,
+)
+
+/** 「违约与取消记录」面板中的记录筛选标签（顺序与分段控件一致）。 */
+enum class LibrarySeatRuleRecordFilter(val label: String) {
+    ALL("全部"),
+    VIOLATION("违约"),
+    CANCELLATION("取消"),
+}
+
+/**
+ * 「违约与取消记录」面板状态：由 [LibrarySeatModel] 统一驱动显示、加载、刷新、失败与筛选，
+ * 保证顶栏菜单入口、重试按钮与并发请求都经过同一份状态。
+ */
+data class LibrarySeatRulePanelState(
+    val visible: Boolean = false,
+    /** 首次加载（尚无 overview）时为 true。 */
+    val loading: Boolean = false,
+    /** 已有 overview 时后台刷新为 true。 */
+    val refreshing: Boolean = false,
+    val overview: LibrarySeatRuleOverview? = null,
+    /** 整次加载失败（抛异常）时的错误原因；部分数据降级由 [LibrarySeatRuleOverview.hasLoadFailure] 表达。 */
+    val errorMessage: String? = null,
+    val filter: LibrarySeatRuleRecordFilter = LibrarySeatRuleRecordFilter.ALL,
+) {
+    /** 当前筛选条件下的记录；排序沿用数据层的事件时间倒序。 */
+    val filteredRecords: List<LibrarySeatRuleRecord>
+        get() {
+            val records = overview?.records.orEmpty()
+            return when (filter) {
+                LibrarySeatRuleRecordFilter.ALL -> records
+                LibrarySeatRuleRecordFilter.VIOLATION -> records.filter { it.isViolation }
+                LibrarySeatRuleRecordFilter.CANCELLATION -> records.filter { it.isCancellation }
+            }
+        }
+
+    /** 指定筛选条件下的记录条数（仅统计已加载到 overview 中的记录）。 */
+    fun countFor(filter: LibrarySeatRuleRecordFilter): Int = when (filter) {
+        LibrarySeatRuleRecordFilter.ALL -> overview?.records?.size ?: 0
+        LibrarySeatRuleRecordFilter.VIOLATION -> overview?.violationRecords?.size ?: 0
+        LibrarySeatRuleRecordFilter.CANCELLATION -> overview?.cancellationRecords?.size ?: 0
+    }
+}
+
+/**
  * 自习室座位页面状态：不可变快照 + 明确事件入口，所有网络副作用集中在 [LibrarySeatModel]。
  */
 data class LibrarySeatUiState(
@@ -51,7 +103,6 @@ data class LibrarySeatUiState(
     /** 是否已到次日放座时间（北交大为 20:00）；未到前「明天」保持可见但禁用并显示灰色「20点开放」。 */
     val tomorrowOpenNow: Boolean = false,
     val selectedSlotKey: String? = null,
-    val onlyAvailableRooms: Boolean = false,
     val snapshotsByDay: Map<LibrarySeatDayOption, LibrarySeatDaySnapshot> = emptyMap(),
     /** 当前账号有效预约（来自 `data/apps/seat/index` 的 `curReserves`，今天与明天可同时存在）。 */
     val currentReservations: List<LibrarySeatReservation> = emptyList(),
@@ -65,10 +116,10 @@ data class LibrarySeatUiState(
     val loadingGridRoomId: Long? = null,
     val gridFailureMessage: String? = null,
     val actionInProgress: Boolean = false,
-    /** 主页面操作反馈（预约/取消/签到/暂离/退座结果）。 */
-    val actionNotice: LibrarySeatActionResult? = null,
-    /** 弹层内预约失败提示（保持弹层打开以便直接换座或换时段）。 */
-    val bookingErrorMessage: String? = null,
+    /** 主页面操作结果弹窗（预约/取消/签到/暂离/退座成功与失败统一使用居中警告框；为 null 时不显示）。 */
+    val resultDialog: LibrarySeatResultDialog? = null,
+    /** 顶栏「…」菜单打开的「违约与取消记录」面板状态。 */
+    val rulePanel: LibrarySeatRulePanelState = LibrarySeatRulePanelState(),
     val failure: LibrarySeatFailure? = null,
     val lastSyncEpochSeconds: Long? = null,
 ) {
@@ -94,17 +145,6 @@ data class LibrarySeatUiState(
     /** 始终在允许提前预约时展示今/明切换；未到 20:00 时在「明天」下方附灰色「20点开放」胶囊。 */
     val showDayPicker: Boolean
         get() = canSelectTomorrow
-
-    val visibleRooms: List<LibrarySeatRoomOverview>
-        get() {
-            val rooms = activeSnapshot?.rooms.orEmpty()
-            if (!onlyAvailableRooms) return rooms
-            val slot = selectedSlot ?: return rooms
-            return rooms.filter {
-                val stats = it.statsFor(slot)
-                stats != null && stats.isOpen && stats.availableCount > 0
-            }
-        }
 
     val selectedRoom: LibrarySeatRoomOverview?
         get() = selectedRoomId?.let { id -> activeSnapshot?.rooms?.firstOrNull { it.id == id } }

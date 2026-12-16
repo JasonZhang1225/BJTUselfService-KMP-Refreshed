@@ -55,6 +55,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkDetailWorkspa
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.loadHomeworkDetailsWithRecovery
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryWorkspace
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatEndpoints
 import team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxComposeScreen
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUiState
@@ -954,6 +955,24 @@ internal fun ShellDestination(
                 librarySeatState.lastSyncEpochSeconds != null -> "已更新"
                 else -> "未查询"
             },
+            topBarOverflowItems = librarySeatModel?.let { model ->
+                listOf(
+                    TopBarOverflowAction(
+                        title = "违约与取消记录",
+                        subtitle = "查看取消/违约次数、限制期与明细",
+                        glyph = TopBarMenuGlyph.INFO,
+                        iconKey = "info",
+                        onClick = { scope.launch { model.openRulePanel() } },
+                    ),
+                    TopBarOverflowAction(
+                        title = "在浏览器打开预约网页",
+                        subtitle = "学校官方座位预约页面",
+                        glyph = TopBarMenuGlyph.EXPORT,
+                        iconKey = "export",
+                        onClick = { onOpenExternalUrl(LibrarySeatEndpoints.SEAT_INDEX_URL) },
+                    ),
+                )
+            }.orEmpty(),
         ) {
             if (librarySeatModel != null) {
                 LibrarySeatWorkspace(

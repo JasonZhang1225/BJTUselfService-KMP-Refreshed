@@ -16,7 +16,7 @@ data class NativeTabItem(
 data class NativeBarMenuItem(
     val title: String,
     val subtitle: String? = null,
-    /** "refresh" | "check" | "warning" | "info" | "add" | "search" */
+    /** "refresh" | "check" | "warning" | "info" | "add" | "search" | "export" */
     val iconKey: String,
     val enabled: Boolean = true,
     val onClick: (() -> Unit)? = null,
@@ -66,6 +66,11 @@ class NativeBarAction(
     val overflowAlert: Boolean = false,
     /** 仅在有可点详情（或显式需要）时在导航栏画独立状态按钮；被动缓存状态不再占圆钮位。 */
     val showStatusButton: Boolean = true,
+    /**
+     * 非搜索页自定义溢出菜单时保留独立刷新按钮（与「…」并排进入原生玻璃胶囊，
+     * 形如 `[ 刷新 | … ]`）；作业等搜索页继续把刷新收进选单，行为不变。
+     */
+    val overflowKeepsRefresh: Boolean = false,
 )
 
 /** 原生底栏实际承载的一级入口；物理在线开启后与主分支一样是一级 tab。 */

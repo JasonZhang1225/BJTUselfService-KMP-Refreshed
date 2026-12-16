@@ -1,8 +1,31 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -84,6 +107,13 @@ fun AppleSheet(
     showDismissButton: Boolean = true,
     /** false 时不能下滑、点外部或返回键关闭，只能点标题栏按钮（如必须确认的版本说明）。 */
     dismissible: Boolean = true,
+    /**
+     * 仅非 iOS 底部 sheet 生效的 opt-in：为 true 时只有顶部抓手/标题区可下拉关闭，
+     * 正文滚动与内容区手势（如座位图缩放、拖拽）不会拖关 sheet。
+     * iOS 原生 sheet 无法把交互式下拉限定在标题区，改为关闭系统下滑关闭（仍可点关闭按钮）。
+     * 默认 false，其他页面保持整张 sheet 可下拉的既有行为。
+     */
+    dragDismissOnlyFromHeader: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val hostPresenter = LocalNativeSheetPresenter.current
@@ -160,7 +190,7 @@ fun AppleSheet(
             }
         }
         SideEffect {
-            presenter.setInteractiveDismissDisabled(!dismissible)
+            presenter.setInteractiveDismissDisabled(!dismissible || dragDismissOnlyFromHeader)
             presenter.setScrollableBody(scrollableBody)
             presenter.update(
                 content = currentContent,
@@ -192,26 +222,77 @@ fun AppleSheet(
         skipPartiallyExpanded = true,
         confirmValueChange = { dismissible || it != SheetValue.Hidden },
     )
+    val headerOnlyDragDismiss = dragDismissOnlyFromHeader && dismissible
+    var headerDragOffset by remember { mutableFloatStateOf(0f) }
+    val headerDismissThresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val latestOnDismissRequest by rememberUpdatedState(onDismissRequest)
+    fun headerDragToDismiss(): Modifier = if (!headerOnlyDragDismiss) {
+        Modifier
+    } else {
+        Modifier.pointerInput(headerOnlyDragDismiss) {
+            detectVerticalDragGestures(
+                onDragStart = { headerDragOffset = 0f },
+                onVerticalDrag = { change, dragAmount ->
+                    change.consume()
+                    headerDragOffset = (headerDragOffset + dragAmount).coerceAtLeast(0f)
+                },
+                onDragEnd = {
+                    val shouldDismiss = headerDragOffset >= headerDismissThresholdPx
+                    headerDragOffset = 0f
+                    if (shouldDismiss) latestOnDismissRequest()
+                },
+                onDragCancel = { headerDragOffset = 0f },
+            )
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
         sheetState = sheetState,
-        sheetGesturesEnabled = dismissible,
+        // headerOnly 模式关闭 Material 整张 sheet 的拖拽，改由顶部抓手/标题区承担下拉关闭，
+        // 避免正文滚动和内部手势误拖关弹层。
+        sheetGesturesEnabled = dismissible && !dragDismissOnlyFromHeader,
         containerColor = BottomSheetDefaults.ContainerColor,
         tonalElevation = 0.dp,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        dragHandle = { BottomSheetDefaults.DragHandle() },
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(headerDragToDismiss())
+                    .then(
+                        if (headerOnlyDragDismiss) {
+                            Modifier.graphicsLayer { translationY = headerDragOffset }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                BottomSheetDefaults.DragHandle()
+            }
+        },
         content = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (needsFullHeight) Modifier.fillMaxHeight() else Modifier),
+                    .then(if (needsFullHeight) Modifier.fillMaxHeight() else Modifier)
+                    .then(
+                        if (headerOnlyDragDismiss) {
+                            Modifier.graphicsLayer { translationY = headerDragOffset }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 if (title != null || confirmLabel != null || todayLabel != null ||
                     dismissLabel != null || showDismissButton
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(headerDragToDismiss())
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -371,5 +452,102 @@ fun AppleSheetOrAlert(
                 { TextButton(onClick = onDismissRequest, enabled = dismissEnabled) { Text(label) } }
             },
         )
+    }
+}
+
+
+private const val WIDE_DIALOG_WIDTH_FRACTION = 0.88f
+private const val WIDE_DIALOG_HEIGHT_FRACTION = 0.86f
+private val WIDE_DIALOG_MAX_WIDTH = 1320.dp
+private val WIDE_DIALOG_MAX_HEIGHT = 920.dp
+private val WIDE_DIALOG_EDGE_MARGIN = 12.dp
+
+/**
+ * 宽屏/横屏分栏弹层外壳：占窗口约 88% 宽 × 86% 高（最大宽高适配平板与桌面）的居中对话框。
+ *
+ * - 彻底禁用底部 sheet 下拉手势，只能通过关闭按钮、Esc、Android 返回键或点击遮罩关闭；
+ * - 遮罩点击按面板范围二次判定，面板内点击不会被误判为点外部；
+ * - 内容固定在窗口范围内，避免溢出；正文自行负责分栏与列内滚动（外层不再套统一滚动）。
+ */
+@Composable
+fun AppleWideDialog(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissible: Boolean = true,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = { if (dismissible) onDismissRequest() },
+        properties = DialogProperties(
+            dismissOnBackPress = dismissible,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val colors = MaterialTheme.colorScheme
+            val focusRequester = remember { FocusRequester() }
+            val panelWidth = (maxWidth * WIDE_DIALOG_WIDTH_FRACTION)
+                .coerceAtMost(WIDE_DIALOG_MAX_WIDTH)
+                .coerceAtMost((maxWidth - WIDE_DIALOG_EDGE_MARGIN * 2).coerceAtLeast(0.dp))
+            val panelHeight = (maxHeight * WIDE_DIALOG_HEIGHT_FRACTION)
+                .coerceAtMost(WIDE_DIALOG_MAX_HEIGHT)
+                .coerceAtMost((maxHeight - WIDE_DIALOG_EDGE_MARGIN * 2).coerceAtLeast(0.dp))
+
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(colors.scrim.copy(alpha = 0.42f))
+                    .then(
+                        if (dismissible) {
+                            Modifier.pointerInput(dismissible, panelWidth, panelHeight) {
+                                val panelLeft = (size.width - panelWidth.toPx()) / 2f
+                                val panelTop = (size.height - panelHeight.toPx()) / 2f
+                                detectTapGestures { position ->
+                                    val insidePanel = position.x in panelLeft..(panelLeft + panelWidth.toPx()) &&
+                                        position.y in panelTop..(panelTop + panelHeight.toPx())
+                                    if (!insidePanel) onDismissRequest()
+                                }
+                            }
+                        } else {
+                            Modifier.pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        },
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(panelWidth, panelHeight)
+                    .focusRequester(focusRequester)
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        if (event.key == Key.Escape) {
+                            if (event.type == KeyEventType.KeyDown && dismissible) onDismissRequest()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    // 让面板成为指针命中的最上层节点，遮罩不会收到面板内部的点击。
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent()
+                            }
+                        }
+                    },
+            ) {
+                content()
+            }
+            LaunchedEffect(focusRequester) {
+                runCatching { focusRequester.requestFocus() }
+            }
+        }
     }
 }

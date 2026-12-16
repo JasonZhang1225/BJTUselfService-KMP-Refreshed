@@ -107,6 +107,12 @@ class LibrarySeatScreenRenderTest {
             RenderCase("seat-palette-bjtublue-dark", createModel(19, 0, morningEnded = true, afternoonEnded = true, withReservations = true), 750, 1620, 2f, 1f, dark = true, pureBlack = false, expanded = false, paletteId = "bjtublue"),
             RenderCase("seat-palette-pureblack", createModel(20, 10, withReservations = false), 750, 1520, 2f, 1f, dark = true, pureBlack = true, expanded = false, paletteId = "sunflower"),
             RenderCase("seat-compact-room-detail-sheet", createModel(20, 10, openRoomId = 12L), 750, 1620, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "sunflower"),
+            RenderCase("seat-portrait-detail-sheet-light", createModel(20, 10, openRoomId = 12L), 750, 1620, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "sunflower"),
+            RenderCase("seat-portrait-detail-sheet-dark", createModel(20, 10, openRoomId = 12L), 750, 1620, 2f, 1f, dark = true, pureBlack = false, expanded = false, paletteId = "bjtublue"),
+            RenderCase("seat-wide-split-dialog-light", createModel(20, 10, openRoomId = 12L), 1770, 1140, 1.5f, 1f, dark = false, pureBlack = false, expanded = true, paletteId = "sunflower"),
+            RenderCase("seat-wide-split-dialog-dark", createModel(20, 10, openRoomId = 12L), 1770, 1140, 1.5f, 1f, dark = true, pureBlack = false, expanded = false, paletteId = "bjtublue"),
+            RenderCase("seat-landscape-phone-split-dialog-light", createModel(20, 10, openRoomId = 12L), 1688, 780, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "sunflower"),
+            RenderCase("seat-portrait-detail-unselected-hint-light", createModel(20, 10, openRoomId = 12L, pickSeat = false), 750, 1620, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "sunflower"),
         )
         cases.forEach { cfg ->
             val scene = ImageComposeScene(
@@ -168,6 +174,7 @@ class LibrarySeatScreenRenderTest {
         afternoonEnded: Boolean = false,
         withReservations: Boolean = false,
         openRoomId: Long? = null,
+        pickSeat: Boolean = true,
     ): LibrarySeatModel {
         val instant = LocalDateTime(2026, 12, 16, hour, minute).toInstant(SchoolTimeZone)
         val clock = object : Clock { override fun now(): Instant = instant }
@@ -256,7 +263,7 @@ class LibrarySeatScreenRenderTest {
                 if (openRoomId != null) {
                     it.openRoomDetail(openRoomId)
                     it.toggleBookingSlot("14:00-18:00")
-                    it.pickSeat("001")
+                    if (pickSeat) it.pickSeat("001")
                 }
             }
         }

@@ -56,10 +56,16 @@ class LibrarySeatModel(
 
     private val mutex = Mutex()
     private val refreshLock = AccountMutationLock()
+    private val ruleLoadLock = AccountMutationLock()
     private var inFlightRefresh: Refresh? = null
+    private var inFlightRuleLoad: RuleLoad? = null
 
     private class Refresh(val day: LibrarySeatDayOption, var silent: Boolean) {
         var started = false
+        lateinit var completion: Deferred<Unit>
+    }
+
+    private class RuleLoad {
         lateinit var completion: Deferred<Unit>
     }
 
@@ -101,7 +107,6 @@ class LibrarySeatModel(
                 selectedRoomId = null,
                 bookingSlotKeys = emptySet(),
                 pickedSeatNum = null,
-                bookingErrorMessage = null,
                 gridFailureMessage = null,
                 failure = null,
             )
@@ -123,21 +128,61 @@ class LibrarySeatModel(
         }
     }
 
-    fun toggleOnlyAvailableRooms() {
-        mutableState.update { current ->
-            current.copy(onlyAvailableRooms = !current.onlyAvailableRooms)
-        }
-    }
-
     fun dismissFailure() {
         mutableState.update { current ->
             if (current.failure == null) current else current.copy(failure = null)
         }
     }
 
-    fun dismissActionNotice() {
+    fun dismissResultDialog() {
         mutableState.update { current ->
-            if (current.actionNotice == null) current else current.copy(actionNotice = null)
+            if (current.resultDialog == null) current else current.copy(resultDialog = null)
+        }
+    }
+
+    /**
+     * 打开「违约与取消记录」面板并按需拉取规则总览。
+     *
+     * 已有 overview 时先展示缓存并在后台刷新（[LibrarySeatRulePanelState.refreshing]）；
+     * 首次打开显示加载态（[LibrarySeatRulePanelState.loading]）。并发调用会合并为同一网络请求。
+     */
+    suspend fun openRulePanel() = accountWork.inAccount {
+        mutableState.update { current ->
+            val panel = current.rulePanel
+            if (panel.visible) current else current.copy(rulePanel = panel.copy(visible = true))
+        }
+        requestRuleLoad()
+    }
+
+    /** 刷新已打开的「违约与取消记录」面板；不会关闭面板或清空已有 overview。 */
+    suspend fun refreshRulePanel() = accountWork.inAccount {
+        if (!state.value.rulePanel.visible) return@inAccount
+        requestRuleLoad()
+    }
+
+    /** 失败后重试加载规则总览（清空错误并重新请求，保持面板打开）。 */
+    suspend fun retryRulePanel() = accountWork.inAccount {
+        if (!state.value.rulePanel.visible) return@inAccount
+        mutableState.update { current ->
+            val panel = current.rulePanel
+            if (panel.errorMessage == null) current else current.copy(rulePanel = panel.copy(errorMessage = null))
+        }
+        requestRuleLoad()
+    }
+
+    /** 关闭规则面板；缓存的总览与当前筛选保留，下次打开可立即展示并后台刷新。 */
+    fun closeRulePanel() {
+        mutableState.update { current ->
+            val panel = current.rulePanel
+            if (!panel.visible) current else current.copy(rulePanel = panel.copy(visible = false))
+        }
+    }
+
+    /** 切换记录筛选标签（全部 / 违约 / 取消）。 */
+    fun selectRuleFilter(filter: LibrarySeatRuleRecordFilter) {
+        mutableState.update { current ->
+            val panel = current.rulePanel
+            if (panel.filter == filter) current else current.copy(rulePanel = panel.copy(filter = filter))
         }
     }
 
@@ -152,7 +197,6 @@ class LibrarySeatModel(
                 selectedRoomId = roomId,
                 bookingSlotKeys = initialKey?.let(::setOf) ?: emptySet(),
                 pickedSeatNum = null,
-                bookingErrorMessage = null,
                 gridFailureMessage = null,
             )
         }
@@ -171,7 +215,6 @@ class LibrarySeatModel(
                 selectedRoomId = null,
                 bookingSlotKeys = emptySet(),
                 pickedSeatNum = null,
-                bookingErrorMessage = null,
                 gridFailureMessage = null,
             )
         }
@@ -213,7 +256,7 @@ class LibrarySeatModel(
                 }
             }
 
-            val updated = current.copy(bookingSlotKeys = nextKeys, bookingErrorMessage = null)
+            val updated = current.copy(bookingSlotKeys = nextKeys)
             val range = updated.selectedBookingRange
             val keepSeat = updated.pickedSeatNum != null &&
                 range != null &&
@@ -226,7 +269,7 @@ class LibrarySeatModel(
     fun pickSeat(seatNum: String?) {
         mutableState.update { current ->
             val next = if (seatNum == null || current.pickedSeatNum == seatNum) null else seatNum
-            current.copy(pickedSeatNum = next, bookingErrorMessage = null)
+            current.copy(pickedSeatNum = next)
         }
     }
 
@@ -239,7 +282,7 @@ class LibrarySeatModel(
         val seatNum = current.pickedSeatNum?.takeIf { it.isNotBlank() } ?: return@inAccount
         if (current.actionInProgress) return@inAccount
 
-        mutableState.update { it.copy(actionInProgress = true, bookingErrorMessage = null, actionNotice = null) }
+        mutableState.update { it.copy(actionInProgress = true, resultDialog = null) }
         try {
             val result = mutex.withLock {
                 repository.submitReservation(
@@ -257,10 +300,10 @@ class LibrarySeatModel(
                         selectedRoomId = null,
                         bookingSlotKeys = emptySet(),
                         pickedSeatNum = null,
-                        bookingErrorMessage = null,
-                        actionNotice = LibrarySeatActionResult(
-                            success = true,
+                        resultDialog = LibrarySeatResultDialog(
+                            title = "预约成功",
                             message = "${room.name} ${seatNum}号（${range.label}）预约成功，请按时入馆签到。",
+                            success = true,
                         ),
                     )
                 }
@@ -269,7 +312,11 @@ class LibrarySeatModel(
                 mutableState.update {
                     it.copy(
                         actionInProgress = false,
-                        bookingErrorMessage = result.message,
+                        resultDialog = LibrarySeatResultDialog(
+                            title = "预约失败",
+                            message = result.message.trim().ifBlank { "预约未成功，请稍后重试。" },
+                            success = false,
+                        ),
                     )
                 }
             }
@@ -281,36 +328,54 @@ class LibrarySeatModel(
             mutableState.update {
                 it.copy(
                     actionInProgress = false,
-                    bookingErrorMessage = failure.userMessage,
+                    resultDialog = LibrarySeatResultDialog(
+                        title = "预约失败",
+                        message = failure.userMessage,
+                        success = false,
+                    ),
                 )
             }
         }
     }
 
-    suspend fun cancelReservation(reserveId: Long) = runReservationAction {
+    suspend fun cancelReservation(reserveId: Long) = runReservationAction(ReservationActionKind.CANCEL) {
         repository.cancelReservation(reserveId)
     }
 
-    suspend fun leaveReservation(reserveId: Long) = runReservationAction {
+    suspend fun leaveReservation(reserveId: Long) = runReservationAction(ReservationActionKind.LEAVE) {
         repository.leaveReservation(reserveId)
     }
 
-    suspend fun signBackReservation(reserveId: Long) = runReservationAction {
+    suspend fun signBackReservation(reserveId: Long) = runReservationAction(ReservationActionKind.SIGN_BACK) {
         repository.signBackReservation(reserveId)
     }
 
-    suspend fun signInReservation(reservation: LibrarySeatReservation) = runReservationAction {
+    suspend fun signInReservation(reservation: LibrarySeatReservation) = runReservationAction(
+        if (reservation.canReturnSeat) ReservationActionKind.SIGN_BACK_IN else ReservationActionKind.SIGN_IN,
+    ) {
         repository.signInReservation(reservation)
     }
 
     private suspend fun runReservationAction(
+        kind: ReservationActionKind,
         block: suspend () -> LibrarySeatActionResult,
     ) = accountWork.inAccount {
         if (state.value.actionInProgress) return@inAccount
-        mutableState.update { it.copy(actionInProgress = true, actionNotice = null) }
+        mutableState.update { it.copy(actionInProgress = true, resultDialog = null) }
         try {
             val result = mutex.withLock { block() }
-            mutableState.update { it.copy(actionInProgress = false, actionNotice = result) }
+            mutableState.update {
+                it.copy(
+                    actionInProgress = false,
+                    resultDialog = LibrarySeatResultDialog(
+                        title = if (result.success) kind.successTitle else kind.failureTitle,
+                        message = result.message.trim().ifEmpty {
+                            if (result.success) kind.successTitle else "${kind.failureTitle}，请稍后重试。"
+                        },
+                        success = result.success,
+                    ),
+                )
+            }
             if (result.success) {
                 refresh(silent = false)
             }
@@ -322,7 +387,11 @@ class LibrarySeatModel(
             mutableState.update {
                 it.copy(
                     actionInProgress = false,
-                    actionNotice = LibrarySeatActionResult(false, failure.userMessage),
+                    resultDialog = LibrarySeatResultDialog(
+                        title = kind.failureTitle,
+                        message = failure.userMessage,
+                        success = false,
+                    ),
                 )
             }
         }
@@ -468,6 +537,91 @@ class LibrarySeatModel(
         }
     }
 
+    /**
+     * 规则总览的单飞加载：并发 open/refresh/retry 共用同一 in-flight Deferred；
+     * 取消行为与 [requestRefresh] 一致（账户停止时由 [accountWork] 取消，调用方取消不会让状态卡在加载中）。
+     */
+    private suspend fun requestRuleLoad() {
+        while (true) {
+            val restarted = coroutineScope {
+                val completion = ruleLoadLock.withLock {
+                    val active = inFlightRuleLoad
+                    if (active != null && !active.completion.isCompleted) {
+                        return@withLock active.completion
+                    }
+                    val next = RuleLoad()
+                    next.completion = (refreshScope ?: this).async(start = CoroutineStart.LAZY) {
+                        mutex.withLock { loadRuleOverview(next) }
+                    }
+                    inFlightRuleLoad = next
+                    next.completion
+                }
+                try {
+                    completion.await()
+                    false
+                } catch (error: CancellationException) {
+                    if (refreshScope != null || !currentCoroutineContext().isActive) throw error
+                    ruleLoadLock.withLock {
+                        if (inFlightRuleLoad?.completion === completion) inFlightRuleLoad = null
+                    }
+                    true
+                }
+            }
+            if (!restarted) return
+        }
+    }
+
+    private suspend fun loadRuleOverview(load: RuleLoad) {
+        val now = clock.now()
+        mutableState.update { current ->
+            val panel = current.rulePanel
+            current.copy(
+                rulePanel = panel.copy(
+                    loading = panel.overview == null,
+                    refreshing = panel.overview != null,
+                    errorMessage = null,
+                ),
+            )
+        }
+        try {
+            val overview = repository.loadRuleOverview(now)
+            finishRuleLoad(load) { panel ->
+                panel.copy(
+                    overview = overview,
+                    loading = false,
+                    refreshing = false,
+                    errorMessage = null,
+                )
+            }
+        } catch (error: CancellationException) {
+            finishRuleLoad(load) { panel -> panel.copy(loading = false, refreshing = false) }
+            throw error
+        } catch (error: Exception) {
+            val failure = error.asLibrarySeatFailure()
+            finishRuleLoad(load) { panel ->
+                panel.copy(
+                    loading = false,
+                    refreshing = false,
+                    errorMessage = failure.userMessage,
+                )
+            }
+        }
+    }
+
+    private fun finishRuleLoad(
+        load: RuleLoad,
+        update: (LibrarySeatRulePanelState) -> LibrarySeatRulePanelState,
+    ) {
+        ruleLoadLock.withLock {
+            if (inFlightRuleLoad === load) {
+                inFlightRuleLoad = null
+                mutableState.update { current ->
+                    current.copy(rulePanel = update(current.rulePanel))
+                }
+            }
+        }
+    }
+
     fun currentSchoolDateTime(): LocalDateTime = nowSchoolDateTime()
 
     private fun nowSchoolDateTime(): LocalDateTime =
@@ -481,6 +635,17 @@ class LibrarySeatModel(
 
 internal fun dateFor(option: LibrarySeatDayOption, today: LocalDate): LocalDate =
     if (option.offsetDays == 0) today else today.plus(DatePeriod(days = option.offsetDays))
+
+private enum class ReservationActionKind(
+    val successTitle: String,
+    val failureTitle: String,
+) {
+    CANCEL("预约已取消", "取消预约失败"),
+    LEAVE("已暂离", "暂离失败"),
+    SIGN_BACK("已退座", "退座失败"),
+    SIGN_IN("签到成功", "签到失败"),
+    SIGN_BACK_IN("落座成功", "落座失败"),
+}
 
 internal fun slotPhaseFor(
     dayOption: LibrarySeatDayOption,

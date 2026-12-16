@@ -174,6 +174,7 @@ final class NativeChromeBinding {
         case "warning": return "exclamationmark.triangle"
         case "add": return "plus"
         case "search": return "magnifyingglass"
+        case "export": return "square.and.arrow.up"
         default: return "info.circle"
         }
     }
@@ -359,6 +360,9 @@ final class NativeChromeBinding {
 
         if !action.overflowItems.isEmpty {
             items.append(overflowBarItem(action: action))
+            if action.overflowKeepsRefresh, let refreshItem {
+                items.append(refreshItem)
+            }
         } else if let statusItem, let refreshItem {
             // rightBarButtonItems is laid out from index 0 at the trailing
             // edge, so refresh is first and status follows after a fixed gap.
@@ -545,6 +549,7 @@ private struct NativeBarActionLayoutKey: Equatable {
     let hasExtraAction: Bool
     let hasSearch: Bool
     let hasOverflow: Bool
+    let overflowKeepsRefresh: Bool
     let showStatusButton: Bool
 
     init(_ action: NativeBarAction) {
@@ -556,6 +561,7 @@ private struct NativeBarActionLayoutKey: Equatable {
         hasExtraAction = action.onExtraClick != nil
         hasSearch = action.searchPrompt != nil
         hasOverflow = !action.overflowItems.isEmpty
+        overflowKeepsRefresh = action.overflowKeepsRefresh
         showStatusButton = action.showStatusButton
     }
 }

@@ -51,6 +51,17 @@ import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
 
+internal data class TopBarOverflowAction(
+    val title: String,
+    val subtitle: String? = null,
+    val glyph: TopBarMenuGlyph = TopBarMenuGlyph.INFO,
+    val iconKey: String = "info",
+    val enabled: Boolean = true,
+    val isAlert: Boolean = false,
+    val isHighlighted: Boolean = false,
+    val onClick: (() -> Unit)? = null,
+)
+
 @Composable
 internal fun DestinationPage(
     title: String,
@@ -84,6 +95,7 @@ internal fun DestinationPage(
     onStatusClick: (() -> Unit)? = null,
     /** 未显式提供 [onStatusClick] 时，首页聚合同步失败可由此生成失败详情弹窗。 */
     syncFailureItems: List<String> = emptyList(),
+    topBarOverflowItems: List<TopBarOverflowAction> = emptyList(),
     /**
      * 本页内容滚进原生导航栏后面（真原生模糊用）。
      *
@@ -298,7 +310,29 @@ internal fun DestinationPage(
                 }
             }
         }
-        val showNativeStatusButton = statusClickHandler != null && nativeOverflowItems.isEmpty()
+        val customCompose = if (usesOverflowMenu) emptyList() else topBarOverflowItems.map { a ->
+            TopBarMenuItem(
+                title = a.title,
+                subtitle = a.subtitle,
+                glyph = a.glyph,
+                enabled = a.enabled,
+                isAlert = a.isAlert,
+                isHighlighted = a.isHighlighted,
+                onClick = a.onClick,
+            )
+        }
+        val customNative = if (usesOverflowMenu) emptyList() else topBarOverflowItems.map { a ->
+            NativeBarMenuItem(
+                title = a.title,
+                subtitle = a.subtitle,
+                iconKey = a.iconKey,
+                enabled = a.enabled,
+                onClick = a.onClick,
+            )
+        }
+        val effectiveComposeOverflowItems = if (usesOverflowMenu) composeOverflowItems else customCompose
+        val effectiveNativeOverflowItems = if (usesOverflowMenu) nativeOverflowItems else customNative
+        val showNativeStatusButton = statusClickHandler != null && effectiveNativeOverflowItems.isEmpty()
         if (nativeTitleBarActive) {
             SideEffect { onNativeTitleChanged(title) }
         }
@@ -400,9 +434,10 @@ internal fun DestinationPage(
                         onSearchOpen = search?.let { it::activate },
                         onSearchQueryChange = search?.let { it::update },
                         onSearchClose = search?.let { it::close },
-                        overflowItems = nativeOverflowItems,
+                        overflowItems = effectiveNativeOverflowItems,
                         overflowAlert = statusIsFailure,
                         showStatusButton = showNativeStatusButton,
+                        overflowKeepsRefresh = !usesOverflowMenu && effectiveNativeOverflowItems.isNotEmpty() && refreshable,
                     )
                 else ->
                     NativeBarAction(
@@ -469,7 +504,7 @@ internal fun DestinationPage(
                     primaryActionLabel = nonTodayActionLabel.takeUnless { extraHandledByHost },
                     onPrimaryActionClick = nonTodayActionClick.takeUnless { extraHandledByHost },
                     searchState = search,
-                    overflowMenuItems = composeOverflowItems,
+                    overflowMenuItems = effectiveComposeOverflowItems,
                     overflowHasAlert = statusIsFailure,
                     mergedStatusAndRefresh = statusClickHandler != null && !usesOverflowMenu,
                     showMergedBusySpinner = !topEdgeRefreshProgress,

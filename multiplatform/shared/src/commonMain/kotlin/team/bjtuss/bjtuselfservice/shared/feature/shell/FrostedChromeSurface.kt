@@ -467,18 +467,6 @@ internal fun TopBarGlassOverflowMenu(
     if (items.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    val dark = colors.isDarkSurface
-    val glassMenu = !frostedChromeIsSolid(solidChromeRequested(), rememberPlatformIncreasedContrast())
-    val menuBg = when {
-        glassMenu && dark -> darkGlassTint(colors).copy(alpha = 0.94f)
-        glassMenu -> colors.surfaceBright.copy(alpha = 0.96f)
-        else -> colors.contentCard
-    }
-    val menuBorder = if (dark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.Black.copy(alpha = 0.08f)
-    }
     Box(modifier = modifier) {
         val description = when {
             busy && busyText != null -> "更多操作，$busyText"
@@ -510,80 +498,110 @@ internal fun TopBarGlassOverflowMenu(
                 }
             }
         }
-
-        DropdownMenu(
+        TopBarOverflowDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            offset = DpOffset(0.dp, 6.dp),
-            containerColor = menuBg,
-            shape = ExpressiveCorners.menuContainerShape,
-            tonalElevation = 0.dp,
-            shadowElevation = 12.dp,
-            border = BorderStroke(FrostedChromeHairlineWidth, menuBorder),
+            items = items,
+            onItemClick = { item ->
+                expanded = false
+                item.onClick?.invoke()
+            },
+        )
+    }
+}
+
+/** FlClash 风格圆角选单本体；合并胶囊内的「…」与独立更多按钮共用同一套样式与可访问语义。 */
+@Composable
+internal fun TopBarOverflowDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    items: List<TopBarMenuItem>,
+    onItemClick: (TopBarMenuItem) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.isDarkSurface
+    val glassMenu = !frostedChromeIsSolid(solidChromeRequested(), rememberPlatformIncreasedContrast())
+    val menuBg = when {
+        glassMenu && dark -> darkGlassTint(colors).copy(alpha = 0.94f)
+        glassMenu -> colors.surfaceBright.copy(alpha = 0.96f)
+        else -> colors.contentCard
+    }
+    val menuBorder = if (dark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        offset = DpOffset(0.dp, 6.dp),
+        containerColor = menuBg,
+        shape = ExpressiveCorners.menuContainerShape,
+        tonalElevation = 0.dp,
+        shadowElevation = 12.dp,
+        border = BorderStroke(FrostedChromeHairlineWidth, menuBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(IntrinsicSize.Max)
+                .widthIn(min = 204.dp, max = 264.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .width(IntrinsicSize.Max)
-                    .widthIn(min = 204.dp, max = 264.dp)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items.forEach { item ->
-                    val interactive = item.enabled && item.onClick != null
-                    val iconTint = when {
-                        !interactive && !item.isAlert -> colors.onSurfaceVariant.copy(alpha = 0.72f)
-                        item.isAlert -> colors.error
-                        item.isHighlighted -> colors.primary
-                        else -> colors.onSurface
+            items.forEach { item ->
+                val interactive = item.enabled && item.onClick != null
+                val iconTint = when {
+                    !interactive && !item.isAlert -> colors.onSurfaceVariant.copy(alpha = 0.72f)
+                    item.isAlert -> colors.error
+                    item.isHighlighted -> colors.primary
+                    else -> colors.onSurface
+                }
+                val titleColor = when {
+                    !item.enabled && item.onClick != null -> colors.onSurface.copy(alpha = 0.42f)
+                    item.isAlert -> colors.error
+                    else -> colors.onSurface
+                }
+                val rowShape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rowShape)
+                        .then(
+                            if (interactive) {
+                                Modifier.clickable(role = Role.Button) {
+                                    onItemClick(item)
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                        TopBarMenuGlyphIcon(
+                            glyph = item.glyph,
+                            modifier = Modifier.size(19.dp),
+                            tint = iconTint,
+                        )
                     }
-                    val titleColor = when {
-                        !item.enabled && item.onClick != null -> colors.onSurface.copy(alpha = 0.42f)
-                        item.isAlert -> colors.error
-                        else -> colors.onSurface
-                    }
-                    val rowShape = RoundedCornerShape(12.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(rowShape)
-                            .then(
-                                if (interactive) {
-                                    Modifier.clickable(role = Role.Button) {
-                                        expanded = false
-                                        item.onClick?.invoke()
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
-                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                            TopBarMenuGlyphIcon(
-                                glyph = item.glyph,
-                                modifier = Modifier.size(19.dp),
-                                tint = iconTint,
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp),
-                        ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = titleColor,
+                        )
+                        item.subtitle?.let { sub ->
                             Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = titleColor,
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
                             )
-                            item.subtitle?.let { sub ->
-                                Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
                 }

@@ -13,12 +13,16 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.DEFAULT_BJTU_SEAT_SLOTS
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatDaySnapshot
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatDayStatus
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatException
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatFailure
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatFailureKind
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatIndexSummary
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRepository
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservation
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservationStatus
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRoomGrid
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRoomOverview
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatSlotAvailability
@@ -90,7 +94,7 @@ class LibrarySeatModelTest {
     }
 
     @Test
-    fun manualSlotChoicePersistsAcrossRefreshAndFilterWorks() = runBlocking {
+    fun manualSlotChoicePersistsAcrossRefreshAndAllRoomsRemainVisible() = runBlocking {
         val repo = FakeLibrarySeatRepository()
         val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 8, 15))
 
@@ -99,10 +103,8 @@ class LibrarySeatModelTest {
         model.refresh()
 
         assertEquals("18:00-23:55", model.state.value.selectedSlot?.key)
-        assertEquals(2, model.state.value.visibleRooms.size)
-
-        model.toggleOnlyAvailableRooms()
-        assertEquals(listOf(12L), model.state.value.visibleRooms.map { it.id })
+        // 默认展示全部自习室（包括当前时段没有空座的房间），不再有「仅看有空座」筛选。
+        assertEquals(listOf(12L, 13L), model.state.value.activeSnapshot?.rooms?.map { it.id })
     }
 
     @Test
@@ -164,8 +166,112 @@ class LibrarySeatModelTest {
         assertEquals(1, repo.submissions.size)
         assertEquals("12:2026-12-16:08:00-18:00:001", repo.submissions.single())
         assertNull(model.state.value.selectedRoom)
-        assertTrue(model.state.value.actionNotice?.success == true)
+        val dialog = model.state.value.resultDialog
+        assertNotNull(dialog)
+        assertTrue(dialog.success)
+        assertEquals("预约成功", dialog.title)
+        assertTrue("第一自习室（5层） 001号" in dialog.message)
     }
+
+    @Test
+    fun bookingFailureShowsResultDialogKeepsSheetOpenAndAllowsRetry() = runBlocking {
+        val repo = FakeLibrarySeatRepository()
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        model.initialize()
+        model.openRoomDetail(12L)
+        model.pickSeat("001")
+
+        repo.submitResult = LibrarySeatActionResult(false, "该座位已被占用，请选择其他座位。")
+        model.bookPickedSeat()
+
+        val failure = model.state.value.resultDialog
+        assertNotNull(failure)
+        assertFalse(failure.success)
+        assertEquals("预约失败", failure.title)
+        assertEquals("该座位已被占用，请选择其他座位。", failure.message)
+        assertFalse(model.state.value.actionInProgress)
+        // 失败后保留选座弹层和已选座位，方便直接换座或重试。
+        assertEquals(12L, model.state.value.selectedRoom?.id)
+        assertEquals("001", model.state.value.pickedSeatNum)
+
+        repo.submitResult = LibrarySeatActionResult(true, "预约成功")
+        model.bookPickedSeat()
+        assertNull(model.state.value.selectedRoom)
+        assertEquals("预约成功", model.state.value.resultDialog?.title)
+    }
+
+    @Test
+    fun reservationActionSuccessAndFailureBothUseResultDialog() = runBlocking {
+        val repo = FakeLibrarySeatRepository()
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        model.initialize()
+        val reservation = sampleReservation()
+
+        // 学校业务失败（例如「不可再次签到」）进入居中弹窗模型，且状态复位可再次操作。
+        repo.signInResult = LibrarySeatActionResult(false, "您存在未签退座位，不可再次签到。")
+        model.signInReservation(reservation)
+        val failed = model.state.value.resultDialog
+        assertNotNull(failed)
+        assertFalse(failed.success)
+        assertEquals("签到失败", failed.title)
+        assertEquals("您存在未签退座位，不可再次签到。", failed.message)
+        assertFalse(model.state.value.actionInProgress)
+        assertNotNull(model.state.value.activeSnapshot)
+
+        model.dismissResultDialog()
+        assertNull(model.state.value.resultDialog)
+
+        // 成功结果同样用弹窗模型，并在成功后刷新数据。
+        val loadsBefore = repo.dayLoads.size
+        repo.signInResult = LibrarySeatActionResult(true, "签到成功。")
+        model.signInReservation(reservation)
+        val succeeded = model.state.value.resultDialog
+        assertNotNull(succeeded)
+        assertTrue(succeeded.success)
+        assertEquals("签到成功", succeeded.title)
+        assertEquals("签到成功。", succeeded.message)
+        assertFalse(model.state.value.actionInProgress)
+        assertTrue(repo.dayLoads.size > loadsBefore)
+
+        // 取消预约失败也有独立标题与原因。
+        repo.cancelResult = LibrarySeatActionResult(false, "今日取消次数已达上限。")
+        model.cancelReservation(reservation.id)
+        val cancelFailed = model.state.value.resultDialog
+        assertNotNull(cancelFailed)
+        assertFalse(cancelFailed.success)
+        assertEquals("取消预约失败", cancelFailed.title)
+        assertEquals("今日取消次数已达上限。", cancelFailed.message)
+        assertFalse(model.state.value.actionInProgress)
+    }
+
+    @Test
+    fun reservationActionExceptionRestoresLoadingStateAndShowsFailureDialog() = runBlocking {
+        val repo = FakeLibrarySeatRepository()
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        model.initialize()
+
+        repo.leaveError = LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.NETWORK))
+        model.leaveReservation(1001L)
+
+        val dialog = model.state.value.resultDialog
+        assertNotNull(dialog)
+        assertFalse(dialog.success)
+        assertEquals("暂离失败", dialog.title)
+        assertTrue(dialog.message.isNotBlank())
+        assertFalse(model.state.value.actionInProgress)
+    }
+
+    private fun sampleReservation(): LibrarySeatReservation = LibrarySeatReservation(
+        id = 1001L,
+        roomId = 12L,
+        roomName = "第一自习室（5层）",
+        seatNum = "001",
+        today = "2026-12-16",
+        startTimeEpochMillis = 1_797_465_600_000L,
+        endTimeEpochMillis = 1_797_495_000_000L,
+        expireTimeEpochMillis = 1_797_466_800_000L,
+        status = LibrarySeatReservationStatus.WAIT_CHECK_IN,
+    )
 
     private fun fixedClock(year: Int, month: Int, day: Int, hour: Int, minute: Int): Clock =
         MutableClock(LocalDateTime(year, month, day, hour, minute).toInstant(SchoolTimeZone))
@@ -181,7 +287,14 @@ class LibrarySeatModelTest {
         val dayLoads = mutableListOf<LocalDate>()
         val gridLoads = mutableListOf<Long>()
         val submissions = mutableListOf<String>()
+        val actionCalls = mutableListOf<String>()
         var dayFailure: LibrarySeatFailure? = null
+        var submitResult = LibrarySeatActionResult(true, "预约成功")
+        var cancelResult = LibrarySeatActionResult(true, "已取消预约。")
+        var leaveResult = LibrarySeatActionResult(true, "已操作暂离，请在规定时间内返回落座。")
+        var signBackResult = LibrarySeatActionResult(true, "已成功退座。")
+        var signInResult = LibrarySeatActionResult(true, "签到成功。")
+        var leaveError: Exception? = null
 
         override suspend fun loadDaySnapshot(date: LocalDate): LibrarySeatDaySnapshot {
             dayLoads.add(date)
@@ -239,15 +352,38 @@ class LibrarySeatModelTest {
             return LibrarySeatRoomGrid(roomId, listOf("001", "002", "003"))
         }
 
+        override suspend fun loadIndexSummary(): LibrarySeatIndexSummary = LibrarySeatIndexSummary()
+
         override suspend fun submitReservation(
             roomId: Long,
             date: LocalDate,
             startTime: String,
             endTime: String,
             seatNum: String,
-        ): team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult {
+        ): LibrarySeatActionResult {
             submissions.add("$roomId:$date:$startTime-$endTime:$seatNum")
-            return team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult(true, "预约成功")
+            return submitResult
+        }
+
+        override suspend fun cancelReservation(reserveId: Long): LibrarySeatActionResult {
+            actionCalls.add("cancel:$reserveId")
+            return cancelResult
+        }
+
+        override suspend fun leaveReservation(reserveId: Long): LibrarySeatActionResult {
+            actionCalls.add("leave:$reserveId")
+            leaveError?.let { throw it }
+            return leaveResult
+        }
+
+        override suspend fun signBackReservation(reserveId: Long): LibrarySeatActionResult {
+            actionCalls.add("signBack:$reserveId")
+            return signBackResult
+        }
+
+        override suspend fun signInReservation(reservation: LibrarySeatReservation): LibrarySeatActionResult {
+            actionCalls.add("signIn:${reservation.id}")
+            return signInResult
         }
     }
 }

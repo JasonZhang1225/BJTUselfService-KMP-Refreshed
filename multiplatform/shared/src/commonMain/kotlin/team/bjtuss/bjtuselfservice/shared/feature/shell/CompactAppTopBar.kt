@@ -33,7 +33,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -231,6 +234,16 @@ internal fun CompactAppTopBar(
                 if (overflowMenuItems.isNotEmpty()) {
                     val hasSearch = searchState != null
                     val hasPrimary = primaryActionLabel != null && onPrimaryActionClick != null
+                    if (!hasSearch && !hasPrimary && (onRefresh != null || busyText != null)) {
+                        TopBarRefreshOverflowGroup(
+                            onRefresh = onRefresh,
+                            busyText = busyText,
+                            idleStatusText = idleStatusText,
+                            hasAlert = overflowHasAlert || hasFailureAlert,
+                            items = overflowMenuItems,
+                            visualHeight = visualSize,
+                        )
+                    } else {
                     when {
                         hasSearch && hasPrimary -> {
                             TopBarGlassGroup(visualHeight = visualSize) {
@@ -264,6 +277,7 @@ internal fun CompactAppTopBar(
                         hasAlert = overflowHasAlert || hasFailureAlert,
                         busyText = busyText,
                     )
+                    }
                 } else {
                     if (action != null) {
                         action()
@@ -436,6 +450,78 @@ private fun TopBarRefreshSlot(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 非搜索页顶栏右侧「[ 刷新 | … ]」合并胶囊：刷新与「…」更多选单并进同一根连续玻璃胶囊，
+ * 高度、按压反馈、禁用态与主题完全复用 [TopBarGlassGroup] 与 [TopBarOverflowDropdownMenu]。
+ */
+@Composable
+private fun TopBarRefreshOverflowGroup(
+    onRefresh: (() -> Unit)?,
+    busyText: String?,
+    idleStatusText: String?,
+    hasAlert: Boolean,
+    items: List<TopBarMenuItem>,
+    visualHeight: Dp = 40.dp,
+) {
+    val colors = MaterialTheme.colorScheme
+    val busy = busyText != null
+    var expanded by remember { mutableStateOf(false) }
+    TopBarGlassGroup(visualHeight = visualHeight) {
+        if (onRefresh != null) {
+            TopBarRefreshSlot(
+                onClick = onRefresh,
+                busy = busy,
+                hasAlert = hasAlert,
+                statusText = idleStatusText,
+                slotSize = visualHeight,
+            )
+            TopBarGroupDivider()
+        }
+        Box {
+            val description = when {
+                busy && busyText != null -> "更多操作，$busyText"
+                hasAlert -> "更多操作，有同步提醒"
+                else -> "更多操作"
+            }
+            TopBarGroupSlot(
+                onClick = { expanded = true },
+                contentDescription = description,
+                slotWidth = visualHeight,
+            ) {
+                Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 1.8.dp,
+                            color = colors.primary,
+                        )
+                    } else {
+                        FlClashMoreIcon(modifier = Modifier.size(19.dp), tint = colors.onSurface)
+                    }
+                    if (hasAlert && !busy) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 2.dp, y = (-1).dp)
+                                .size(6.dp)
+                                .background(colors.error, CircleShape),
+                        )
+                    }
+                }
+            }
+            TopBarOverflowDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                items = items,
+                onItemClick = { item ->
+                    expanded = false
+                    item.onClick?.invoke()
+                },
+            )
         }
     }
 }
