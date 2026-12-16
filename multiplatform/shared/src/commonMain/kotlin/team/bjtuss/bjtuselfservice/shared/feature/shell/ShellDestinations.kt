@@ -55,6 +55,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkDetailWorkspa
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.loadHomeworkDetailsWithRecovery
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryWorkspace
+import team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxComposeScreen
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUiState
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxWorkspace
@@ -171,6 +172,8 @@ internal fun ShellDestination(
     val otherFunctionModel = session.otherFunctionModel
     val libraryModel = session.libraryModel
     val libraryState = data.libraryState
+    val librarySeatModel = session.librarySeatModel
+    val librarySeatState = data.librarySeatState
     val libraryReminder = data.libraryReminder
     val staggeredClassTimes = data.staggeredClassTimes
     val remoteAgent = team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController.current
@@ -937,6 +940,30 @@ internal fun ShellDestination(
                 holdNetwork = entryLoggingIn,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+        AppSection.LIBRARY_SEATS -> DestinationPage(
+            title = AppSection.LIBRARY_SEATS.title,
+            expanded = expanded,
+            refreshable = librarySeatModel != null,
+            isRefreshing = librarySeatState.loading || librarySeatState.refreshing,
+            showBack = isPushedHostDestination || route !in compactBottomNavSections,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+            idleStatusText = when {
+                librarySeatState.failure != null -> "查询失败"
+                librarySeatState.lastSyncEpochSeconds != null -> "已更新"
+                else -> "未查询"
+            },
+        ) {
+            if (librarySeatModel != null) {
+                LibrarySeatWorkspace(
+                    model = librarySeatModel,
+                    expanded = expanded,
+                    onOpenExternalUrl = onOpenExternalUrl,
+                    holdNetwork = entryLoggingIn,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         AppSection.CALENDAR -> DestinationPage(
             title = AppSection.CALENDAR.title,

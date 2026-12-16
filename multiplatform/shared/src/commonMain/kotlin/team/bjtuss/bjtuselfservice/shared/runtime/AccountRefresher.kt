@@ -130,6 +130,7 @@ internal class AccountRefresher(
                 AppSection.CLASSROOM_OCCUPANCY -> session.classroomOccupancyModel.refreshWithSession(sessionRefresh)
                 AppSection.MAILBOX -> session.mailboxModel.refreshWithSession(sessionRefresh)
                 AppSection.LIBRARY -> session.libraryModel.refresh()
+                AppSection.LIBRARY_SEATS -> session.librarySeatModel?.refresh()
                 AppSection.PHYVLAB -> if (session.settingsModel.state.value.preferences.isPhyVlabEnabled) {
                     session.phyVlabModel?.refresh()
                 }

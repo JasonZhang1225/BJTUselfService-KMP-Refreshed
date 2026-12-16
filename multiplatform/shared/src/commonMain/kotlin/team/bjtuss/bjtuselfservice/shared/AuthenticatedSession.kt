@@ -73,6 +73,8 @@ class AuthenticatedSession(
     val citelModel: team.bjtuss.bjtuselfservice.shared.feature.citel.CitelModel? = null,
     /** 图书馆（opac）借阅：随会话存活，登录态/借阅数据仅内存保存。 */
     val libraryModel: team.bjtuss.bjtuselfservice.shared.feature.library.LibraryModel,
+    /** 图书馆座位只读查询（wfw.bjtu.edu.cn）：随会话存活，仅内存保存。 */
+    val librarySeatModel: team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatModel? = null,
     val aggregateFilterStore: team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregateAssignmentFilterStore? = null,
     val physicsDemoModel: team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoModel? = null,
     val phyVlabAccountModel: team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabAccountModel? = null,

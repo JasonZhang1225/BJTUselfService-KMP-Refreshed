@@ -18,6 +18,10 @@ import team.bjtuss.bjtuselfservice.shared.calendar.SystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.data.library.DefaultLibraryRepository
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.data.library.SchoolLibraryRemoteDataSource
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.DefaultLibrarySeatRepository
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatLoginProtocol
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.SchoolLibrarySeatRemoteDataSource
+import team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatModel
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregateAssignmentFilterStore
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryModel
@@ -195,6 +199,19 @@ internal fun AppRuntime.obtainAccountSession(
             remote = SchoolLibraryRemoteDataSource(graph.transport),
             authenticator = libraryProtocol,
         ), accountWork = graphWork, refreshScope = graphWork.scope(taskDispatcher))
+        // 图书馆座位只读查询复用 MIS/SSO Cookie 罐与当前内存凭据，不落盘、不做写操作。
+        val librarySeatProtocol = LibrarySeatLoginProtocol(
+            transport = graph.transport,
+            credentialsProvider = { bindings.credentials?.takeIf(Credentials::isValid) },
+        )
+        val librarySeatModel = LibrarySeatModel(
+            repository = DefaultLibrarySeatRepository(
+                remote = SchoolLibrarySeatRemoteDataSource(graph.transport),
+                authenticator = librarySeatProtocol,
+            ),
+            accountWork = graphWork,
+            refreshScope = graphWork.scope(taskDispatcher),
+        )
         val presentation = AuthenticatedSession(
             profile = profile,
             entryLoggingIn = entryLoggingIn,
@@ -216,6 +233,7 @@ internal fun AppRuntime.obtainAccountSession(
             phyVlabAccountModel = graph.phyVlabAccountModel,
             citelModel = graph.citelModel,
             libraryModel = libraryModel,
+            librarySeatModel = librarySeatModel,
             aggregateFilterStore = AggregateAssignmentFilterStore(graph.cacheStore, profile.studentId),
             assignmentCompletionStore = graph.assignmentCompletionStore,
             homeModel = graph.homeModel,

@@ -1176,6 +1176,19 @@ internal fun CompactTabIcon(section: AppSection) {
                 drawLine(color, Offset(6.5.dp.toPx(), 8.dp.toPx()), Offset(10.dp.toPx(), 8.dp.toPx()), strokeWidth)
                 drawLine(color, Offset(14.dp.toPx(), 8.dp.toPx()), Offset(17.5.dp.toPx(), 8.dp.toPx()), strokeWidth)
             }
+            AppSection.LIBRARY_SEATS -> {
+                // 自习室座位/书桌图标：椅背、座面与桌腿，简洁高辨识。
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(6.dp.toPx(), 4.dp.toPx()),
+                    size = Size(12.dp.toPx(), 8.dp.toPx()),
+                    cornerRadius = CornerRadius(2.dp.toPx()),
+                    style = Stroke(width = strokeWidth),
+                )
+                drawLine(color, Offset(4.5.dp.toPx(), 14.5.dp.toPx()), Offset(19.5.dp.toPx(), 14.5.dp.toPx()), strokeWidth, cap = StrokeCap.Round)
+                drawLine(color, Offset(7.dp.toPx(), 14.5.dp.toPx()), Offset(7.dp.toPx(), 20.dp.toPx()), strokeWidth, cap = StrokeCap.Round)
+                drawLine(color, Offset(17.dp.toPx(), 14.5.dp.toPx()), Offset(17.dp.toPx(), 20.dp.toPx()), strokeWidth, cap = StrokeCap.Round)
+            }
             AppSection.MAILBOX -> {
                 drawRoundRect(color, Offset(3.dp.toPx(), 5.dp.toPx()), Size(18.dp.toPx(), 14.dp.toPx()), CornerRadius(2.dp.toPx()), style = Stroke(strokeWidth))
                 drawLine(color, Offset(3.dp.toPx(), 6.dp.toPx()), Offset(12.dp.toPx(), 13.dp.toPx()), strokeWidth)

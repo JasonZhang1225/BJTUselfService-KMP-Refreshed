@@ -26,6 +26,8 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
         "PLAYBACK": "play.rectangle",
         "CLASSROOM_OCCUPANCY": "building.2",
         "MAILBOX": "envelope",
+        "LIBRARY": "books.vertical",
+        "LIBRARY_SEATS": "studentdesk",
         "CALENDAR": "calendar",
         "REPORT_CARD_DOWNLOAD": "doc.text",
         "SETTINGS": "gearshape",

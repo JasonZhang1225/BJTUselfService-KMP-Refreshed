@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-16）
 >
-> - 当前开发分支 `feat/2.0.5-dev`（基于 `main` e9bee6cd），包含 macOS 应用内更新换包后未自动拉起的修复；2.0.4 已合入 `main`，远端 `feat/2.0.4-dev` 与旧 `t3` 工作树已清理。
+> - 当前开发分支 `feat/2.0.5-dev`（基于 `main` e9bee6cd），包含 macOS 应用内更新换包后未自动拉起的修复及新增只读「图书馆座位」查询功能（`wfw.bjtu.edu.cn`，纯 HTTPS 复用 SSO → opac CAS 会话），已推远端并触发 `KMP package` 四端打包测试。
 >
 > - `feat/2.0.4-dev`（PR #114）合入 `t3/fix-ci-review-and-schedule` 修复。处理桌面测试、Windows 更新脚本和选课课表标记，版本不变。
 >
@@ -65,6 +65,10 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **图书馆座位只读查询（`feat/2.0.5-dev`，2026-12-16）**：
+  - 改动：新增 `data/libraryseat/` 与 `feature/libraryseat/`，接入 `AppSection.LIBRARY_SEATS`（「图书馆座位」，应用页磁贴 + 底栏自定义候选 + 侧栏 + iOS `NativeTabsController.swift` SF Symbol `studentdesk`）。复用 MIS/SSO 共享 Cookie 罐，经 `wfw.bjtu.edu.cn` → `opac.bjtu.edu.cn/OAuth2/bjtu/cas/init` → `sso.bjtu.edu.cn` 纯 HTTPS 建会话，严格只读调用 `room/list`、`getusedseatnums`、`seatgrid/roomid`。按官方 `seatConfig` 规则建模开放态：已结束时段（`now >= endTime`）、未放座日期（前一日 20:00）与暂停/闭馆跳过 `getusedseatnums`。界面手机与桌面完全统一为一套数字语言：顶部今/明切换条固定最小高 `58.dp`，「明天」第二行常驻放座胶囊「20点开放」（20:00 前灰色禁用，20:00 后转为语义绿并允许点击切换）；全馆总数与各自习室总数均唯一放在各自大框右上角；顶部唯一单行图例（矩形=总数、绿=可选、黄=待签、红=已签、灰=监督）；全馆「上午 / 下午 / 晚间」采用横向全宽圆角矩形纵向排列，与下方自习室卡片及 `AppleSheet` 详情共用同一套四色纯数字胶囊 + 同序同色四段占比条。
+  - 验证：Windows / JDK 21 下 `.\gradlew.bat --offline --no-configuration-cache :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest --tests '*LibrarySeat*' --rerun` 全部通过；已目视核对 5 张桌面离屏渲染图（`multiplatform/shared/build/reports/library-seat-ui/seat-{compact-morning-light,compact-afternoon-light,compact-evening-dark,compact-after20-light,wide-light}.png`）；已推远端 `feat/2.0.5-dev` 并触发 `KMP package` 四端打包验证（含 iOS/macOS 原生编译）。
 
 - **macOS 应用内更新换包后未自动拉起修复（`feat/2.0.5-dev`，2026-12-16）**：
   - 现象与根因：2.0.4-Beta 更新到 `v2.0.4-Expressive` 时换包成功，但应用退出后没有重启。统一日志显示换包脚本在旧进程刚退出时调用 `/usr/bin/open`，LaunchServices 仍把旧实例登记为运行中（`LAUNCH: Asking CSUI to launch 0 items`），请求被转给正在消失的进程，0.25 秒后才收到 appDeath，因此没有新实例启动。

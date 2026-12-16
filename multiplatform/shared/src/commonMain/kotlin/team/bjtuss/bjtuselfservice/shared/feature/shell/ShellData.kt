@@ -31,6 +31,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.HomeSyncItemState
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeUiState
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkUiState
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryUiState
+import team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatUiState
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUiState
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUnreadSummary
 import team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoState
@@ -62,6 +63,7 @@ internal data class ShellData(
     val citelState: CitelState,
     val homeState: HomeUiState,
     val libraryState: LibraryUiState,
+    val librarySeatState: LibrarySeatUiState,
     val physicsLabState: PhysicsLabState,
     val physicsDemoState: PhysicsDemoState,
     val homeChanges: List<HomeChangeRecord>,
@@ -110,6 +112,12 @@ internal fun rememberShellData(
         kotlinx.coroutines.flow.MutableStateFlow(PhyVlabAccountState())
     }), (route == null && !overlays) || route in setOf(AppSection.PHYVLAB, PhyVlabDetailRoute, PhyVlabSettingsRoute, AppSection.SETTINGS))
     val homeChanges = collectShellState(session.homeChangeFeed.records, (route == null && !overlays) || route in setOf(AppSection.HOME))
+    val librarySeatState = collectShellState(
+        session.librarySeatModel?.state ?: remember(session) {
+            kotlinx.coroutines.flow.MutableStateFlow(LibrarySeatUiState())
+        },
+        (route == null && !overlays) || route == AppSection.LIBRARY_SEATS,
+    )
     return ShellData(
         settingsState = input.settingsState,
         entryMode = input.entryMode,
@@ -121,6 +129,7 @@ internal fun rememberShellData(
         citelState = input.citelState,
         homeState = input.homeState,
         libraryState = input.libraryState,
+        librarySeatState = librarySeatState,
         physicsLabState = input.physicsLabState,
         physicsDemoState = input.physicsDemoState,
         coursewareState = coursewareState,
@@ -171,6 +180,7 @@ internal fun shellPresentationKey(state: AccountPageState, route: AppRoute?, ove
         AppSection.PHYSICS_LAB, PhysicsLabSettingsRoute -> input.physicsLabState
         PhysicsDemoRoute, PhysicsDemoSettingsRoute -> input.physicsDemoState
         AppSection.LIBRARY -> listOf(input.libraryState, state.home.libraryReminder)
+        AppSection.LIBRARY_SEATS,
         AppSection.COURSEWARE, AppSection.PLAYBACK, PlaybackDetailRoute,
         AppSection.CLASSROOMS, ClassroomDetailRoute, AppSection.CLASSROOM_OCCUPANCY, ClassroomOccupancyDetailRoute,
         AppSection.MAILBOX, MailboxDetailRoute, MailboxComposeRoute, AppSection.CALENDAR,

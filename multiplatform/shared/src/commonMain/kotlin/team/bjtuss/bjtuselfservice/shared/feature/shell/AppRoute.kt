@@ -202,6 +202,7 @@ internal enum class AppSection(
     CLASSROOMS("教室人数估计"),
     MAILBOX("邮箱"),
     LIBRARY("图书馆"),
+    LIBRARY_SEATS("图书馆座位"),
     PHYVLAB("物理在线", "物理在线（仅能在校园网下访问）"),
     PHYSICS_LAB("物理实验同步"),
     CITEL("CITEL 作业"),
