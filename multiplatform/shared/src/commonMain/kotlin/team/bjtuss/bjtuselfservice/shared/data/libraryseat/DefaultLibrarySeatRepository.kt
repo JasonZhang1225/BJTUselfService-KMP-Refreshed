@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.data.libraryseat
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.LocalDate
+import kotlin.time.Instant
 
 /**
  * 自习室座位仓库：会话失效时自动经 SSO → opac CAS → wfw 恢复一次并重试。
@@ -23,6 +24,9 @@ class DefaultLibrarySeatRepository(
 
     override suspend fun loadIndexSummary(): LibrarySeatIndexSummary =
         retryOnSessionExpired { remote.fetchIndexSummary() }
+
+    override suspend fun loadRuleOverview(now: Instant): LibrarySeatRuleOverview =
+        retryOnSessionExpired { remote.fetchRuleOverview(now) }
 
     override suspend fun submitReservation(
         roomId: Long,

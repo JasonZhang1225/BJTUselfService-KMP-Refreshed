@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlin.time.Clock
+import kotlin.time.Instant
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
@@ -34,6 +35,13 @@ interface LibrarySeatRemoteDataSource {
     suspend fun fetchRoomGrid(roomId: Long): LibrarySeatRoomGrid
 
     suspend fun fetchIndexSummary(): LibrarySeatIndexSummary = LibrarySeatIndexSummary()
+
+    /**
+     * 拉取违约与取消规则总览（规则配置、当前周期统计、倒序记录列表）。
+     * 默认返回空基线，便于现有 fake 数据源无需修改即可编译。
+     */
+    suspend fun fetchRuleOverview(now: Instant): LibrarySeatRuleOverview =
+        LibrarySeatRuleOverview.empty(now)
 
     suspend fun submitReservation(
         roomId: Long,
@@ -196,6 +204,118 @@ class SchoolLibrarySeatRemoteDataSource(
             referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
         )
         return parseOffMain { parseIndexSummary(root) } ?: malformed()
+    }
+
+    /**
+     * 拉取违约/取消规则总览（只读）：
+     * 1. 优先复用/拉取一次 `seat/index` 的 `seatConfig`，失败时降级为官方默认配置；
+     * 2. 分别按 `type=7`（已取消）与 `type=8`（违约）游标分页拉取记录；
+     * 3. 违约记录尽量补拉 `violation` 详情（原因码与违约时间），失败时退回列表字段；
+     * 4. 任一分页/详情失败只降级对应标记，会话过期仍向上抛出以触发一次重登重试。
+     */
+    override suspend fun fetchRuleOverview(now: Instant): LibrarySeatRuleOverview {
+        var configDegraded = false
+        val config = try {
+            fetchIndexSummary().seatConfig ?: LibrarySeatConfig().also { configDegraded = true }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: LibrarySeatException) {
+            if (error.failure.kind == LibrarySeatFailureKind.SESSION_EXPIRED) throw error
+            configDegraded = true
+            LibrarySeatConfig()
+        } catch (_: Exception) {
+            configDegraded = true
+            LibrarySeatConfig()
+        }
+
+        val cancellationPage = fetchRuleRecords(type = RULE_RECORD_TYPE_CANCELLED)
+        val violationPage = fetchRuleRecords(type = RULE_RECORD_TYPE_VIOLATION)
+
+        var detailLookupPaused = false
+        var detailRequestCount = 0
+        val violationRecords = mutableListOf<LibrarySeatRuleRecord>()
+        violationPage.records.forEach { raw ->
+            var detail: RawViolationDetail? = null
+            if (!detailLookupPaused && detailRequestCount < MAX_VIOLATION_DETAIL_REQUESTS) {
+                detailRequestCount += 1
+                detail = try {
+                    val root = requestJson(
+                        url = "${LibrarySeatEndpoints.VIOLATION_DETAIL_API}?reserveId=${raw.id}",
+                        referer = LibrarySeatEndpoints.RESERVE_LIST_PAGE_URL,
+                        allowBusinessFailure = true,
+                    )
+                    parseOffMain { parseViolationDetail(root) }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: LibrarySeatException) {
+                    if (error.failure.kind == LibrarySeatFailureKind.SESSION_EXPIRED) throw error
+                    detailLookupPaused = true
+                    null
+                } catch (_: Exception) {
+                    detailLookupPaused = true
+                    null
+                }
+            }
+            violationRecords += raw.toRuleRecord(LibrarySeatRuleRecordKind.VIOLATION, detail)
+        }
+
+        val cancellationRecords = cancellationPage.records.map {
+            it.toRuleRecord(LibrarySeatRuleRecordKind.CANCELLED)
+        }
+        val violationDetailsDegraded = violationRecords.any { !it.detailLoaded }
+        return computeLibrarySeatRuleOverview(
+            config = config,
+            records = cancellationRecords + violationRecords,
+            nowEpochMillis = now.toEpochMilliseconds(),
+            configDegraded = configDegraded,
+            cancellationsLoadFailed = cancellationPage.failed,
+            violationsLoadFailed = violationPage.failed,
+            cancellationsComplete = cancellationPage.complete,
+            violationsComplete = violationPage.complete,
+            violationDetailsDegraded = violationDetailsDegraded,
+        )
+    }
+
+    private suspend fun fetchRuleRecords(type: Int): RuleRecordPageResult {
+        val collected = mutableListOf<RawReserveRecord>()
+        val seenIds = mutableSetOf<Long>()
+        var indexId = 0L
+        var pages = 0
+        while (pages < MAX_RULE_RECORD_PAGES) {
+            val url = "${LibrarySeatEndpoints.RESERVE_LIST_API}" +
+                "?indexId=$indexId" +
+                "&pageSize=$RULE_RECORD_PAGE_SIZE" +
+                "&type=$type" +
+                "&fidEnc=${LibrarySeatEndpoints.FID_ENC}" +
+                "&showQrCode=0"
+            val root = try {
+                requestJson(
+                    url = url,
+                    referer = LibrarySeatEndpoints.RESERVE_LIST_PAGE_URL,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LibrarySeatException) {
+                if (error.failure.kind == LibrarySeatFailureKind.SESSION_EXPIRED) throw error
+                return RuleRecordPageResult(collected.toList(), complete = false, failed = true)
+            } catch (_: Exception) {
+                return RuleRecordPageResult(collected.toList(), complete = false, failed = true)
+            }
+            val page = parseOffMain { parseReserveListPage(root) }
+                ?: return RuleRecordPageResult(collected.toList(), complete = false, failed = true)
+            page.records.forEach { record -> if (seenIds.add(record.id)) collected += record }
+            pages += 1
+            if (!page.exitNextPage || page.records.isEmpty()) {
+                return RuleRecordPageResult(collected.toList(), complete = true, failed = false)
+            }
+            val nextIndexId = page.records.last().id
+            if (nextIndexId <= 0L || nextIndexId == indexId) {
+                // 游标未前进，停止翻页但保留已取得的数据。
+                return RuleRecordPageResult(collected.toList(), complete = false, failed = false)
+            }
+            indexId = nextIndexId
+        }
+        return RuleRecordPageResult(collected.toList(), complete = false, failed = false)
     }
 
     override suspend fun submitReservation(
@@ -428,6 +548,25 @@ class SchoolLibrarySeatRemoteDataSource(
         throw LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.SESSION_EXPIRED))
 }
 
+/** `reservelist` 的 `type` 过滤值：已取消 / 违约。 */
+private const val RULE_RECORD_TYPE_CANCELLED = 7
+private const val RULE_RECORD_TYPE_VIOLATION = 8
+
+/** 官方默认 `pageSize=10`，实测 50/100 均可；取 50 平衡请求次数与单页体积。 */
+private const val RULE_RECORD_PAGE_SIZE = 50
+
+/** 分页保护：最多 40 页（约 2000 条），避免异常游标导致无限请求。 */
+private const val MAX_RULE_RECORD_PAGES = 40
+
+/** 违约详情补拉保护：最多 50 条，超出时其余记录使用列表字段兜底并标记详情降级。 */
+private const val MAX_VIOLATION_DETAIL_REQUESTS = 50
+
+private data class RuleRecordPageResult(
+    val records: List<RawReserveRecord>,
+    val complete: Boolean,
+    val failed: Boolean,
+)
+
 /**
  * 判断某个房间在某个日期的某个时段当前是否处于开放可查态。
  *
@@ -519,6 +658,11 @@ internal fun parseIndexSummary(root: JsonObject): LibrarySeatIndexSummary? {
             renewalEnabled = cfg.intOrNull("renewal") != 0,
             reserveBeforeDay = cfg.intOrNull("reserveBeforeDay") ?: 1,
             reserveBeforeTime = cfg.string("reserveBeforeTime").ifBlank { "20:00" },
+            violationType = cfg.intOrNull("violationType") ?: 1,
+            violateTimes = cfg.intOrNull("violateTimes") ?: 3,
+            violationLimitDay = cfg.intOrNull("violationLimitDay") ?: 14,
+            violationLimitDuration = cfg.intOrNull("violationLimitDuration") ?: 7,
+            openAutoRemoveBlackList = cfg.intOrNull("openAutoRemoveBlackList") == 1,
         )
     }
     val reservesArray = data["curReserves"] as? JsonArray ?: JsonArray(emptyList())

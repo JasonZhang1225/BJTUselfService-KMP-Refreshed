@@ -27,6 +27,20 @@ object LibrarySeatEndpoints {
     /** 区域列表页（Referer 来源）。 */
     const val SEAT_LIST_PAGE_URL = "$BASE/front/third/apps/seat/list?fidEnc=$FID_ENC"
 
+    /** 预约记录页（Referer 来源），页面提供「全部 / 待履约 / 已履约 / 已取消 / 违约」五个分页。 */
+    const val RESERVE_LIST_PAGE_URL = "$BASE/front/third/apps/seat/reserve/list?deptIdEnc=$FID_ENC"
+
+    /**
+     * 个人预约记录列表（只读 GET，`indexId` 游标分页）。
+     *
+     * 参数：`indexId`（第一页 0，下一页为上一页最后一条 `id`）、`pageSize`、`type`
+     * （-1 全部、0 待履约、2 已履约、7 已取消、8 违约）、`fidEnc`、`showQrCode`。
+     */
+    const val RESERVE_LIST_API = "$BASE/data/apps/seat/reservelist"
+
+    /** 单条预约的违约详情（只读 GET，`reserveId`），返回 `data.viLog` 与可选的 `data.reLog`。 */
+    const val VIOLATION_DETAIL_API = "$BASE/data/apps/seat/violation"
+
     /** 当前有效预约与规则配置（`curReserves` / `seatConfig`）。 */
     const val SEAT_INDEX_DATA_API = "$BASE/data/apps/seat/index"
 
