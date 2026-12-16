@@ -313,7 +313,7 @@ fun CourseScheduleWorkspace(
                                     onOpenPicker = { showSchedulePicker = true },
                                     onOpenDatePicker = { showDatePicker = true },
                                     onBackToCurrentWeek = if (
-                                        state.currentWeek > 0 &&
+                                        state.hasCurrentTeachingWeek &&
                                         state.selectedWeek != state.currentWeek &&
                                         state.selectedNonTeachingWeekStart == null
                                     ) {
@@ -895,7 +895,9 @@ internal fun courseOngoingNow(
     staggered: Boolean,
     now: LocalDateTime,
 ): Boolean {
-    if (schoolDate != now.date) return false
+    // 教务解析沿用旧字段名，true 表示选课课表。
+    if (course.isCurrentSemester || schoolDate != now.date) return false
+    if (course.scheduleEventKind != null && course.eventDates.let { it.isNotEmpty() && schoolDate.toString() !in it }) return false
     val range = course.scheduleEventTime ?: course.classTimeRange(staggered) ?: return false
     val (start, end) = parseHmRange(range) ?: return false
     return now.hour * 60 + now.minute in start until end
@@ -1161,7 +1163,7 @@ private fun CourseControlBar(
     modifier: Modifier = Modifier,
 ) {
     val (weekLabel, weekRange) = courseWeekGroupLabels(state)
-    val onCurrentWeek = state.currentWeek > 0 &&
+    val onCurrentWeek = state.hasCurrentTeachingWeek &&
         state.selectedWeek == state.currentWeek &&
         state.selectedNonTeachingWeekStart == null
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -1570,7 +1572,7 @@ private fun CourseCompactScrollableContent(
                     onOpenPicker = onOpenPicker,
                     onOpenDatePicker = onOpenDatePicker,
                     onBackToCurrentWeek = if (
-                        state.currentWeek > 0 &&
+                        state.hasCurrentTeachingWeek &&
                         state.selectedWeek != state.currentWeek &&
                         state.selectedNonTeachingWeekStart == null
                     ) {

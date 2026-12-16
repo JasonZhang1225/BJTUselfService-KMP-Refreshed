@@ -70,7 +70,7 @@ object NativeMacosDetachedStarter : MacosDetachedStarter {
  */
 fun appBundleOf(executablePath: String): File? {
     if (executablePath.isBlank()) return null
-    val executable = File(executablePath)
+    val executable = File(executablePath.replace('\\', '/'))
     val macos = executable.parentFile ?: return null
     val contents = macos.parentFile ?: return null
     val bundle = contents.parentFile ?: return null

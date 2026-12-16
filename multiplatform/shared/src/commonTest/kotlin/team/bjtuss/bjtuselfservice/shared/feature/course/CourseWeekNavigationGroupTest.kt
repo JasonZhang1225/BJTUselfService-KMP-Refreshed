@@ -56,10 +56,14 @@ class CourseWeekNavigationGroupTest {
         val date = LocalDate(2026, 12, 1)
         assertTrue(courseOngoingNow(course, date, staggered = false, now = LocalDateTime(date, LocalTime(8, 30))))
         assertFalse(courseOngoingNow(course, date, false, LocalDateTime(date, LocalTime(7, 59))))
+        val selection = course.copy(isCurrentSemester = true)
+        assertFalse(courseOngoingNow(selection, date, false, LocalDateTime(date, LocalTime(8, 30))))
         // 结束时刻不算进行中。
         assertFalse(courseOngoingNow(course, date, false, LocalDateTime(date, LocalTime(9, 50))))
         assertFalse(courseOngoingNow(course, LocalDate(2026, 12, 2), false, LocalDateTime(date, LocalTime(8, 30))))
         val lab = course.copy(scheduleEventKind = "physicslab", scheduleEventTime = "13:20-15:50")
+        val futureLab = lab.copy(scheduleEventDate = "2027-03-01")
+        assertFalse(courseOngoingNow(futureLab, date, false, LocalDateTime(date, LocalTime(14, 0))))
         assertTrue(courseOngoingNow(lab, date, false, LocalDateTime(date, LocalTime(14, 0))))
         assertFalse(courseOngoingNow(lab, date, false, LocalDateTime(date, LocalTime(8, 30))))
     }

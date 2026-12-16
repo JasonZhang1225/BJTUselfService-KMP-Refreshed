@@ -215,6 +215,9 @@ data class CourseScheduleUiState(
     /** 当前分页落在校历补出的非教学自然周时使用；0 周仍保留“全部教学周”语义。 */
     val selectedNonTeachingWeekStart: LocalDate? = null,
 ) {
+    val hasCurrentTeachingWeek: Boolean
+        get() = scheduleType == CourseScheduleType.CURRENT && currentWeek > 0
+
     val scheduleCourses: List<Course>
         get() = courses.filter { course ->
             course.isCurrentSemester == (scheduleType == CourseScheduleType.SELECTION)

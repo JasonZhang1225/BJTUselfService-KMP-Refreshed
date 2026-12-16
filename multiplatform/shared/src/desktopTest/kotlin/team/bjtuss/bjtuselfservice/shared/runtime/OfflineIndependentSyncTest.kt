@@ -145,21 +145,26 @@ class OfflineIndependentSyncTest {
         for (mode in listOf(EntryMode.OFFLINE, EntryMode.LOGIN_REQUIRED)) {
             var now = INITIAL_FLOWER_NOW_MILLIS
             withFixture(preferences = QUIET_PREFERENCES, flowerNow = { now }) {
-                bindReady(mode)
+                val quotes = bindReady(mode).graph.flowerQuoteRepository
                 val session = presentation
-                withTimeout(5_000) { while (flowerRequests.get() < 1) delay(10) }
+                // 先等本轮写入缓存并结束，否则下一次触发会复用尚未退出的任务。
+                suspend fun awaitRefresh() = withTimeout(5_000) {
+                    quotes.state.first { it.remoteFetchedAt == now }
+                    quotes.awaitCurrentRefresh()
+                }
+                awaitRefresh()
                 assertEquals(1, flowerRequests.get(), "$mode 启动后应刷新小花词库")
 
                 now += FLOWER_QUOTE_INTERVAL_MILLIS + 1
                 forceForegroundRefreshDue(session)
                 session.notifyAppBecameActive()
-                withTimeout(5_000) { while (flowerRequests.get() < 2) delay(10) }
+                awaitRefresh()
                 assertEquals(2, flowerRequests.get(), "$mode 回到前台应补拉小花词库")
 
                 now += FLOWER_QUOTE_INTERVAL_MILLIS + 1
                 forceIdleClickRefreshDue(session)
                 session.notifyFunctionClicked()
-                withTimeout(5_000) { while (flowerRequests.get() < 3) delay(10) }
+                awaitRefresh()
                 assertEquals(3, flowerRequests.get(), "$mode 空闲点击应补拉小花词库")
             }
         }

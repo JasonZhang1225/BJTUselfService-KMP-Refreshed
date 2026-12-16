@@ -2,6 +2,8 @@
 
 > ## 顶部摘要（2026-12-16）
 >
+> - `feat/2.0.4-dev`（PR #114）合入 `t3/fix-ci-review-and-schedule` 修复。处理桌面测试、Windows 更新脚本和选课课表标记，版本不变。
+>
 > - `feat/2.0.4-dev` 已合入离线/待登录模式独立板块同步解耦（四站独立校园源 + 小花 Worker + SitesGPT 轻量同步）及 Windows/macOS 应用内更新（共享 `DesktopInstallerDownloader`、Windows 保留 UAC 监控脚本、macOS 静默挂 DMG 原子换包重启），同步更新 `docs/releases/v2.0.4-Expressive.md` 与离线更新日志，保留 2.0.4-Expressive / Build 49。本轮触发 `KMP package` 四端打包并开 PR 到 `main`。
 >
 > - `feat/2.0.4-dev` 新增四站独立账号登录引导，保留 2.0.4-Expressive / Build 49。仅在 MIS 在线登录后提示，原设置入口保留。
@@ -61,6 +63,8 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- PR #114 修复：选课课表沿用全部教学周入口，禁用本学期周标记与回本周入口，排除选课课程和日期不符的实验/考试实时标记。补齐模板指南版本与迁移名、兼容反斜杠应用包路径、登录及词库测试等待实际异步结果、MSI 脚本显式写入等待次数。按用户要求不恢复旧 HTTP 提示。Windows 更新器 7 项、模板 npm test 134 项通过。Android assembleDebug 通过。Windows 全量 :shared:desktopTest 共 2142 项，7 失败、1 跳过（6 项脚本/链接/macOS 清理相关，1 项 destinationReaders 超时）；定向复跑 62 项全过，含上述超时、原 CI 4 项和课表 57 项。远端 macOS CI 结果以 PR 最新提交为准，未目视验证。
 
 - 桌面端（Windows / macOS）应用内更新与离线独立同步解耦：泛化 `AppUpdateDownloadUi`/`LocalAppUpdateDownloadHost` 并新增共享 `DesktopInstallerDownloader`（GitHub ↔ Gitee 同版本换源、SHA-256 校验、HTTPS 防降级与 tag 重试查找）；Windows 保留 `perUserInstall = false` 与前台 UAC，经普通用户 PowerShell 监控脚本在退进程后提权执行 `msiexec /passive` 并以普通用户重启；macOS 参考 FlClash 静默挂载 DMG、`ditto` 暂存、`CFBundleIdentifier` 校验、清隔离、TCC 写入探测及 detached `/bin/sh` 原子换包重启；离线/待登录态解耦四站独立校园源、小花 Worker 与 SitesGPT 轻量同步，MIS 主业务仍受 `entryOnline` 门控。验证：Windows / JDK 21 下 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug`、`sync-bundled-changelog.py --check` 及 216 项定向/Windows 测试（214 通过、2 项硬件/真机测试跳过、0 失败）通过；未验证真实 MSI 覆写安装/UAC、macOS 真机换包与 Keychain 读取、Android 真机安装。
 

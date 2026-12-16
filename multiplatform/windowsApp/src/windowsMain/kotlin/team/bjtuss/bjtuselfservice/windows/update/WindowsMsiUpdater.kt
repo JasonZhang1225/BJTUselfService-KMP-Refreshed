@@ -155,6 +155,7 @@ internal fun buildInstallMonitorScript(request: InstallMonitorRequest): String {
     return """
 ${'$'}ErrorActionPreference = 'Stop'
 ${'$'}parentProcessId = ${request.parentProcessId}
+${'$'}waitIterations = $waitIterations
 ${'$'}msiPath = $msiLiteral
 ${'$'}appExecutable = $appLiteral
 ${'$'}installDirectory = $directoryLiteral
@@ -179,7 +180,7 @@ function Start-AppProcess {
 
 try {
     ${'$'}waited = 0
-    while (${'$'}waited -lt $waitIterations) {
+    while (${'$'}waited -lt ${'$'}waitIterations) {
         if (-not (Get-Process -Id ${'$'}parentProcessId -ErrorAction SilentlyContinue)) { break }
         Start-Sleep -Milliseconds 100
         ${'$'}waited++

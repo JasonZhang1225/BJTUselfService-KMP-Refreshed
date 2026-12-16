@@ -1,6 +1,6 @@
 # 交大自由行私人 Site 安装与升级
 
-发布版本 `2.0.4-Expressive`，模板版本 `2.0.4`。只在用户自己的私人 Site 操作。学校数据只读，不索取学校账号、密码、配对码或访问令牌。
+发布版本 2.0.4-Expressive，模板版本 `2.0.4`。只在用户自己的私人 Site 操作。学校数据只读，不索取学校账号、密码、配对码或访问令牌。
 
 ## 1. 先找站点，只选一条路径
 
@@ -26,7 +26,7 @@
 
 1. 仅创建一次 owner-private Site。确认返回的可见性和 `project_id`，写入实例副本。创建结果不明时先查原操作，不重复创建。
 2. 仅通过 Sites 机密配置设置 `OWNER_PRIVATE_BOOTSTRAP=true` 和 `SITE_DEVICE_ACCESS`。后者只使用本站 get_site 返回的 `siwc_bypass_bearer_token`，不得打印、落盘或发到聊天。拿不到就停止，不能用其他站点的值替代。不设置 `OWNER_TOKEN`。
-3. 空库由随包的 Drizzle 迁移按序初始化到 0007。不要再手动执行另一套 SQL。用户首次可信登录时绑定身份。
+3. 空库由随包的 Drizzle 迁移按序初始化到 0007。最后两项为 `0006_manual_assignment_completion.sql` 和 `0007_user_sync_state.sql`。不要再手动执行另一套 SQL。用户首次可信登录时绑定身份。
 
 ## 3. 构建、发布和验证
 

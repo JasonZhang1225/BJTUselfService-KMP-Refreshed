@@ -808,7 +808,13 @@ class CourseScheduleScreenModelTest {
         model.selectScheduleType(CourseScheduleType.SELECTION)
         assertEquals(0, model.state.value.selectedWeek)
         assertEquals(listOf(2), model.state.value.visibleCourses.map(Course::id))
+        assertFalse(model.state.value.hasCurrentTeachingWeek)
+        model.refresh()
+        assertEquals(0, model.state.value.selectedWeek)
+        model.selectWeek(6)
+        assertFalse(model.state.value.hasCurrentTeachingWeek)
         model.selectScheduleType(CourseScheduleType.CURRENT)
+        assertTrue(model.state.value.hasCurrentTeachingWeek)
         assertEquals(6, model.state.value.selectedWeek)
         assertTrue(model.state.value.visibleCourses.isEmpty())
     }

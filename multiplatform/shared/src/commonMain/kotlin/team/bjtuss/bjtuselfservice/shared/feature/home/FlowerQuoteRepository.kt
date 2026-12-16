@@ -113,6 +113,11 @@ internal class FlowerQuoteRepository(
     private var customAttemptDate: String = cache.setting(KEY_CUSTOM_ATTEMPT).orEmpty()
     private var lastRemoteFailureAt: Long = 0L
     private val remoteJobState = MutableStateFlow<Job?>(null)
+
+    internal suspend fun awaitCurrentRefresh() {
+        remoteJobState.value?.join()
+    }
+
     private val keyMutex = Mutex()
     private val mutex = Mutex()
     private val remoteMutex = Mutex()

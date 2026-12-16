@@ -150,8 +150,9 @@ class AppRuntimeTest {
                 val presentation = published!!
                 assertTrue(presentation.entryLoggingIn)
 
+                val workStarted = CompletableDeferred<Unit>()
+                requestHandler = { workStarted.complete(Unit); awaitCancellation() }
                 entryLoggingIn.value = false
-                requestHandler = { awaitCancellation() }
                 preferences.value = AppPreferences(dynamicColor = false)
                 profile.value = profile.value.copy(name = "恢复后的测试名称")
                 settle()
@@ -171,7 +172,7 @@ class AppRuntimeTest {
                 settle()
                 assertSame(presentation, published)
                 assertSame(account, runtime.currentAccount)
-                assertTrue(networkCalls > 0, "Login completion starts account work without a page host")
+                runBlocking { withTimeout(5_000) { workStarted.await() } }
             } finally { scene.close() }
 
             val account = runtime.currentAccount!!
