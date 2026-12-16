@@ -2,7 +2,7 @@
 
 > ## 顶部摘要（2026-12-16）
 >
-> - 当前开发分支 `feat/2.0.5-dev`（基于 `main` e9bee6cd），版本升至 **2.0.5-Alpha / Build 50**（四端包版本、`AppUpdateChecker` 与 `remote-site-template` 全量同步）：「图书馆」改名「图书借阅」、本功能改名「自习室座位」；修复上次 iOS IPA CI 因 `Map.putIfAbsent`（JVM 专有）导致的 Kotlin/Native 编译失败；修复自习室详情弹层 Android 双层 `verticalScroll` 闪退、莫奈动态取色下点击时段胶囊反色、切换日期/加载时顶部今明选择器消失等问题；采用 MD3 Expressive `ExpressiveStatusIndicator` 加载动效与「我的预约」等高连接式双操作条，接入「我的预约」状态管理（签到/取消/暂离/退座二次确认）与详情弹层原生单段/连续跨段选座预约（含 2D 真实平面图、双击居中缩放、暗色座号对比度自适应与空座号双视图 + `submitVerify` MD5 签名）。已在本地通过四端编译/打包与定向 `desktopTest`、`remote-site-template` `npm test` 134/134，并在 Android 16 平板模拟器实测真实登录、我的预约展示、今明切换保顶与第一自习室 207 座 2D 平面图选座交互（严格只读，未触碰真实预约写操作）；即将推远端并触发 `KMP package` 四端打包验证（重点确认 iOS IPA 通过）。
+> - 当前工作分支 `t3/add-library-seat-query`（已推送至 `origin/feat/2.0.5-dev` 至 `c154f695`，最新多色系配色修复已本地提交、暂未推送），版本 **2.0.5-Alpha / Build 50**（四端包版本、`AppUpdateChecker` 与 `remote-site-template` 全量同步）：「图书馆」改名「图书借阅」、本功能改名「自习室座位」；页面排序调整为「我的预约 → 日期切换器 → 全馆概览 → 各自习室」；新增 `LibrarySeatPalette.kt` 统一 HCT 联合三底面（`contentCard` / `nestedSurface` / `selectedSlotBg`）求解四态语义色板，使顶部图例（微缩胶囊+色点）、数字胶囊、四段占比条、2D 座位图与预约标签像素级同色，15 套莫奈色板 × 3 变体 × 浅/深/纯黑 OLED 共 135 套真实 `ColorScheme` 对比度测试与多色系渲染验证全通过；此前已在 `c154f695` 触发 `KMP package` CI（`#49806196748`）并在 Android 16 平板模拟器实测真实登录、我的预约、今明切换保顶与第一自习室 207 座 2D 平面图选座交互（严格只读，未触碰真实预约写操作）。
 >
 > - `feat/2.0.4-dev`（PR #114）合入 `t3/fix-ci-review-and-schedule` 修复。处理桌面测试、Windows 更新脚本和选课课表标记，版本不变。
 >
@@ -66,9 +66,9 @@
 
 ## 进行中
 
-- **图书馆座位只读查询（`feat/2.0.5-dev`，2026-12-16）**：
-  - 改动：新增 `data/libraryseat/` 与 `feature/libraryseat/`，接入 `AppSection.LIBRARY_SEATS`（「图书馆座位」，应用页磁贴 + 底栏自定义候选 + 侧栏 + iOS `NativeTabsController.swift` SF Symbol `studentdesk`）。复用 MIS/SSO 共享 Cookie 罐，经 `wfw.bjtu.edu.cn` → `opac.bjtu.edu.cn/OAuth2/bjtu/cas/init` → `sso.bjtu.edu.cn` 纯 HTTPS 建会话，严格只读调用 `room/list`、`getusedseatnums`、`seatgrid/roomid`。按官方 `seatConfig` 规则建模开放态：已结束时段（`now >= endTime`）、未放座日期（前一日 20:00）与暂停/闭馆跳过 `getusedseatnums`。界面手机与桌面完全统一为一套数字语言：顶部今/明切换条固定最小高 `58.dp`，「明天」第二行常驻放座胶囊「20点开放」（20:00 前灰色禁用，20:00 后转为语义绿并允许点击切换）；全馆总数与各自习室总数均唯一放在各自大框右上角；顶部唯一单行图例（矩形=总数、绿=可选、黄=待签、红=已签、灰=监督）；全馆「上午 / 下午 / 晚间」采用横向全宽圆角矩形纵向排列，与下方自习室卡片及 `AppleSheet` 详情共用同一套四色纯数字胶囊 + 同序同色四段占比条。
-  - 验证：Windows / JDK 21 下 `.\gradlew.bat --offline --no-configuration-cache :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest --tests '*LibrarySeat*' --rerun` 全部通过；已目视核对 5 张桌面离屏渲染图（`multiplatform/shared/build/reports/library-seat-ui/seat-{compact-morning-light,compact-afternoon-light,compact-evening-dark,compact-after20-light,wide-light}.png`）；已推远端 `feat/2.0.5-dev` 并触发 `KMP package` 四端打包验证（含 iOS/macOS 原生编译）。
+- **自习室座位查询、我的预约与 2D 平面图选座（`t3/add-library-seat-query` → `feat/2.0.5-dev`，2026-12-16）**：
+  - 改动：新增 `data/libraryseat/` 与 `feature/libraryseat/`，接入 `AppSection.LIBRARY_SEATS`（「自习室座位」，原「图书馆」改名「图书借阅」）。复用 MIS/SSO 共享 Cookie 罐纯 HTTPS 建会话，接入全馆三时段余座查询、`我的预约` 状态展示与动作（签到/取消/暂离/退座均带 `AppleAlert` 二次确认）、单段/连续跨段选座预约（含 2D 真实平面图、双击居中缩放、空座号双视图与纯 Kotlin `submitVerify` MD5 签名）。页面结构为 `我的预约 → 日期切换器 → 全馆概览 → 各自习室`，切换日期/刷新保留顶部今明切换器；新增 `LibrarySeatPalette.kt` 统一 HCT 联合三底面求解四态色板，统一顶部图例（`[总数]` + `(● 可选/待签/已签/监督)`）、数字胶囊、四段占比条、2D 座位图与预约标签配色，彻底消除多套莫奈色系与深浅/纯黑模式下的图例色差与「监督」灰融底问题。
+  - 验证：Windows / JDK 21 下 `.\gradlew.bat --offline --no-configuration-cache :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest --tests '*LibrarySeat*' --rerun` 全通过（含 135 套真实莫奈/深浅/纯黑 `ColorScheme` 对比度断言 + 多色系离屏渲染图目视核对）；此前 `c154f695` 已通过 `remote-site-template` `npm test` 134/134 与 Android 16 平板模拟器实测（严格只读）并触发 `KMP package` CI `#49806196748`；本轮配色统一改动已本地提交、暂未推送，iOS/macOS 原生编译待后续推送由 CI 覆盖。
 
 - **macOS 应用内更新换包后未自动拉起修复（`feat/2.0.5-dev`，2026-12-16）**：
   - 现象与根因：2.0.4-Beta 更新到 `v2.0.4-Expressive` 时换包成功，但应用退出后没有重启。统一日志显示换包脚本在旧进程刚退出时调用 `/usr/bin/open`，LaunchServices 仍把旧实例登记为运行中（`LAUNCH: Asking CSUI to launch 0 items`），请求被转给正在消失的进程，0.25 秒后才收到 appDeath，因此没有新实例启动。

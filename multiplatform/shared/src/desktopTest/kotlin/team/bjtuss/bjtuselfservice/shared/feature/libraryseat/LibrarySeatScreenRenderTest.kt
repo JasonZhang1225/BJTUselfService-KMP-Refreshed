@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.test.Test
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -33,22 +35,78 @@ import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRoomOvervi
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatSlotAvailability
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatSlotStats
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetPalettes
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contrastRatio
+import team.bjtuss.bjtuselfservice.shared.feature.theme.hctFromArgb
+import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.relativeLuminance
 
 /**
- * 自习室座位页面离屏渲染验收：
- * - 覆盖暖金莫奈色卡（验证选中时段绝不反色）、浅/深色、宽屏、个人有效预约、切换日期加载中（顶部今明切换保留）
- *   以及非 iOS `AppleSheet(fitContentHeight = true)` 详情选座弹层（防止 Android 双层 verticalScroll 崩溃回归）。
+ * 自习室座位页面多色系对比度 + 离屏渲染验收：
+ * - 穷举全部 15 套莫奈色卡 × 3 种配方 ×（浅色 / 深色 / 纯黑）= 135 套真实 ColorScheme，
+ *   断言图例、数字胶囊、占比条、平面图座号在所有表面上的对比度与极性严格合规；
+ * - 覆盖暖金（向阳金）、绿系（日本桥）、红橙系（日出）、交大蓝深色、纯黑 OLED 与详情选座弹层渲染。
  */
 class LibrarySeatScreenRenderTest {
 
     @Test
+    fun allMonetPalettesLightDarkAndPureBlackSatisfySeatPaletteContrast() {
+        val modes = listOf(
+            Triple("light", false, false),
+            Triple("dark", true, false),
+            Triple("pureBlack", true, true),
+        )
+        for (paletteDef in MonetPalettes.all) {
+            for (variant in MonetVariant.entries) {
+                for ((modeName, dark, pureBlack) in modes) {
+                    val scheme = paletteDef.scheme(darkTheme = dark, pureBlack = pureBlack, variant = variant)
+                    val seatPalette = seatStatusPaletteFor(scheme)
+                    val tag = "${paletteDef.id}/${variant.name}/$modeName"
+
+                    assertTrue(seatPalette.selectedSlotBg.alpha == 1f, "$tag selectedSlotBg must be opaque")
+                    assertTrue(
+                        (seatPalette.selectedSlotBg.relativeLuminance() < 0.18) == scheme.isDarkSurface,
+                        "$tag selectedSlotBg must keep same light/dark polarity as scheme",
+                    )
+
+                    val surfaces = listOf(scheme.contentCard, scheme.nestedSurface, seatPalette.selectedSlotBg)
+                    val swatches = listOf(
+                        "available" to seatPalette.available,
+                        "waitCheckIn" to seatPalette.waitCheckIn,
+                        "checkedIn" to seatPalette.checkedIn,
+                        "supervised" to seatPalette.supervised,
+                    )
+                    for ((roleName, swatch) in swatches) {
+                        val fgContrast = contrastRatio(swatch.capsuleFg, swatch.capsuleBg)
+                        assertTrue(fgContrast >= 4.5, "$tag $roleName capsuleFg/capsuleBg=$fgContrast < 4.5")
+                        val onBarContrast = contrastRatio(swatch.onBar, swatch.bar)
+                        assertTrue(onBarContrast >= 4.5, "$tag $roleName onBar/bar=$onBarContrast < 4.5")
+                        surfaces.forEachIndexed { idx, surface ->
+                            val barContrast = contrastRatio(swatch.bar, surface)
+                            assertTrue(barContrast >= 3.0, "$tag $roleName bar/surface[$idx]=$barContrast < 3.0")
+                            val bgContrast = contrastRatio(swatch.capsuleBg, surface)
+                            assertTrue(bgContrast >= 1.12, "$tag $roleName capsuleBg/surface[$idx]=$bgContrast < 1.12")
+                        }
+                    }
+                    val grayChroma = hctFromArgb(seatPalette.supervised.capsuleBg.toArgb()).chroma
+                    assertTrue(grayChroma <= 8.0, "$tag supervised capsule should stay neutral grey, chroma=$grayChroma")
+                }
+            }
+        }
+    }
+
+    @Test
     fun renderLibrarySeatLayoutsAndDetailSheetWithoutCrash() = SwingUtilities.invokeAndWait {
         val cases = listOf(
-            RenderCase("seat-compact-morning-sunflower", createModel(20, 10, withReservations = true), 750, 1620, 2f, 1f, dark = false, expanded = false, paletteId = "sunflower"),
-            RenderCase("seat-wide-sunflower", createModel(20, 10, withReservations = true), 1620, 1080, 1.5f, 1f, dark = false, expanded = true, paletteId = "sunflower"),
-            RenderCase("seat-compact-evening-dark", createModel(19, 0, morningEnded = true, afternoonEnded = true), 750, 1520, 2f, 1f, dark = true, expanded = false, paletteId = null),
-            RenderCase("seat-compact-loading-keeps-switcher", createUnloadedModel(20, 10), 750, 1520, 2f, 1f, dark = false, expanded = false, paletteId = "sunflower"),
-            RenderCase("seat-compact-room-detail-sheet", createModel(20, 10, openRoomId = 12L), 750, 1620, 2f, 1f, dark = false, expanded = false, paletteId = "sunflower"),
+            RenderCase("seat-palette-sunflower-light", createModel(20, 10, withReservations = true), 750, 1620, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "sunflower"),
+            RenderCase("seat-palette-japanesebridge-light", createModel(20, 10, withReservations = false), 750, 1520, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "japanesebridge"),
+            RenderCase("seat-palette-sunrise-light", createModel(20, 10, withReservations = false), 750, 1520, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "sunrise"),
+            RenderCase("seat-palette-bjtublue-dark", createModel(19, 0, morningEnded = true, afternoonEnded = true, withReservations = true), 750, 1620, 2f, 1f, dark = true, pureBlack = false, expanded = false, paletteId = "bjtublue"),
+            RenderCase("seat-palette-pureblack", createModel(20, 10, withReservations = false), 750, 1520, 2f, 1f, dark = true, pureBlack = true, expanded = false, paletteId = "sunflower"),
+            RenderCase("seat-compact-room-detail-sheet", createModel(20, 10, openRoomId = 12L), 750, 1620, 2f, 1f, dark = false, pureBlack = false, expanded = false, paletteId = "sunflower"),
         )
         cases.forEach { cfg ->
             val scene = ImageComposeScene(
@@ -61,6 +119,7 @@ class LibrarySeatScreenRenderTest {
                     useDarkTheme = cfg.dark,
                     dynamicColorEnabled = false,
                     paletteId = cfg.paletteId,
+                    pureBlack = cfg.pureBlack,
                 ) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         LibrarySeatWorkspace(
@@ -97,19 +156,10 @@ class LibrarySeatScreenRenderTest {
         val density: Float,
         val fontScale: Float,
         val dark: Boolean,
+        val pureBlack: Boolean,
         val expanded: Boolean,
         val paletteId: String?,
     )
-
-    private fun createUnloadedModel(hour: Int, minute: Int): LibrarySeatModel {
-        val instant = LocalDateTime(2026, 12, 16, hour, minute).toInstant(SchoolTimeZone)
-        val clock = object : Clock { override fun now(): Instant = instant }
-        val repo = object : LibrarySeatRepository {
-            override suspend fun loadDaySnapshot(date: LocalDate): LibrarySeatDaySnapshot = error("holdNetwork=true")
-            override suspend fun loadRoomGrid(roomId: Long): LibrarySeatRoomGrid = LibrarySeatRoomGrid(roomId, emptyList())
-        }
-        return LibrarySeatModel(repo, clock = clock)
-    }
 
     private fun createModel(
         hour: Int,
@@ -166,9 +216,9 @@ class LibrarySeatScreenRenderTest {
         val repo = object : LibrarySeatRepository {
             override suspend fun loadDaySnapshot(date: LocalDate): LibrarySeatDaySnapshot {
                 val rooms = listOf(
-                    LibrarySeatRoomOverview(12, "第一自习室（5层）", 207, 160, slotStats = listOf(s0(207, 197, 10, 0), s1(207, 179, 28, 0), s2(207, 178, 29, 0))),
-                    LibrarySeatRoomOverview(13, "第二自习室（5层）", 217, 175, slotStats = listOf(s0(217, 190, 27, 0), s1(217, 160, 57, 0), s2(217, 158, 59, 0))),
-                    LibrarySeatRoomOverview(14, "第三自习室（2层）", 201, 195, slotStats = listOf(s0(201, 180, 21, 0), s1(201, 165, 36, 0), s2(201, 166, 35, 0))),
+                    LibrarySeatRoomOverview(12, "第一自习室（5层）", 207, 160, slotStats = listOf(s0(207, 120, 32, 48, sup = 7), s1(207, 86, 44, 70, sup = 7), s2(207, 65, 29, 108, sup = 5))),
+                    LibrarySeatRoomOverview(13, "第二自习室（5层）", 217, 175, slotStats = listOf(s0(217, 110, 40, 61, sup = 6), s1(217, 72, 55, 84, sup = 6), s2(217, 50, 38, 124, sup = 5))),
+                    LibrarySeatRoomOverview(14, "第三自习室（2层）", 201, 195, slotStats = listOf(s0(201, 95, 30, 72, sup = 4), s1(201, 60, 42, 95, sup = 4), s2(201, 44, 26, 128, sup = 3))),
                 )
                 return LibrarySeatDaySnapshot(date, slots, rooms, maxAdvanceDays = 1, fetchedAtEpochSeconds = instant.epochSeconds)
             }

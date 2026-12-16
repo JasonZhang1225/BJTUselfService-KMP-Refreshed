@@ -54,7 +54,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -543,9 +542,7 @@ private fun LibrarySeatMyReservationsCard(
     val colors = MaterialTheme.colorScheme
     val cardBg = colors.contentCard
     val itemBg = colors.nestedSurface
-    val greenTone = rememberSemanticTone(SemanticRole.SUBMITTED, itemBg)
-    val yellowTone = rememberSemanticTone(SemanticRole.STARTING, itemBg)
-    val redTone = rememberSemanticTone(SemanticRole.DEADLINE, itemBg)
+    val palette = rememberSeatStatusPalette()
 
     GroupedCardRow(
         position = GroupedCardPosition.SINGLE,
@@ -573,13 +570,13 @@ private fun LibrarySeatMyReservationsCard(
             }
 
             reservations.forEach { item ->
-                val (badgeBg, badgeFg) = when (item.status) {
-                    LibrarySeatReservationStatus.IN_USE -> greenTone.container to greenTone.onContainer
+                val statusSwatch = when (item.status) {
+                    LibrarySeatReservationStatus.IN_USE -> palette.available
                     LibrarySeatReservationStatus.WAIT_CHECK_IN,
                     LibrarySeatReservationStatus.AWAY,
-                    -> yellowTone.container to yellowTone.onContainer
-                    LibrarySeatReservationStatus.SUPERVISED -> redTone.container to redTone.onContainer
-                    LibrarySeatReservationStatus.OTHER -> colors.controlSurface to colors.onSurfaceVariant
+                    -> palette.waitCheckIn
+                    LibrarySeatReservationStatus.SUPERVISED -> palette.checkedIn
+                    LibrarySeatReservationStatus.OTHER -> palette.supervised
                 }
                 val primaryLabel = when {
                     item.canReturnSeat -> "重新落座"
@@ -640,8 +637,9 @@ private fun LibrarySeatMyReservationsCard(
                             }
                             Surface(
                                 shape = ExpressiveCorners.capsule,
-                                color = badgeBg,
-                                contentColor = badgeFg,
+                                color = statusSwatch.capsuleBg,
+                                contentColor = statusSwatch.capsuleFg,
+                                border = BorderStroke(0.75.dp, statusSwatch.capsuleBorder),
                             ) {
                                 Text(
                                     text = item.status.label,
@@ -658,7 +656,7 @@ private fun LibrarySeatMyReservationsCard(
                             text = summaryLine,
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = if (item.status == LibrarySeatReservationStatus.SUPERVISED) {
-                                redTone.text
+                                palette.checkedIn.bar
                             } else {
                                 colors.onSurfaceVariant
                             },
@@ -745,8 +743,8 @@ private fun LibrarySeatMyReservationsCard(
                                         },
                                         enabled = !actionInProgress,
                                         shape = rightShape,
-                                        color = redTone.container,
-                                        contentColor = redTone.onContainer,
+                                        color = palette.checkedIn.capsuleBg,
+                                        contentColor = palette.checkedIn.capsuleFg,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
@@ -773,15 +771,13 @@ private fun LibrarySeatActionNoticeBanner(
     notice: LibrarySeatActionResult,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val tone = rememberSemanticTone(
-        if (notice.success) SemanticRole.SUBMITTED else SemanticRole.DEADLINE,
-        colors.contentCard,
-    )
+    val palette = rememberSeatStatusPalette()
+    val swatch = if (notice.success) palette.available else palette.checkedIn
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = tone.container,
-        contentColor = tone.onContainer,
+        color = swatch.capsuleBg,
+        contentColor = swatch.capsuleFg,
+        border = BorderStroke(0.75.dp, swatch.capsuleBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -796,7 +792,7 @@ private fun LibrarySeatActionNoticeBanner(
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onDismiss) {
-                Text("知道了", color = tone.onContainer)
+                Text("知道了", color = swatch.capsuleFg)
             }
         }
     }
@@ -944,6 +940,7 @@ private fun LibrarySeatOverviewCard(
     onSelectSlot: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val palette = rememberSeatStatusPalette()
 
     GroupedCardRow(
         position = GroupedCardPosition.SINGLE,
@@ -965,11 +962,11 @@ private fun LibrarySeatOverviewCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                SeatTotalRect(count = snapshot.totalCapacity)
+                SeatTotalRect(count = snapshot.totalCapacity, palette = palette)
             }
 
-            // 全页唯一的统一图例：矩形=总数，绿=可选，黄=待签，红=已签，灰=监督。
-            SeatLegendBar(surfaceColor = colors.contentCard)
+            // 全页唯一的统一图例：与下方总数框、4 色数字胶囊及占比条像素级同色。
+            SeatLegendBar(palette = palette)
 
             if (refreshing) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -986,6 +983,7 @@ private fun LibrarySeatOverviewCard(
                         summary = summary,
                         phase = phase,
                         selected = isSelected,
+                        palette = palette,
                         onClick = { if (summary.isOpen) onSelectSlot(summary.slot.key) },
                     )
                 }
@@ -995,71 +993,69 @@ private fun LibrarySeatOverviewCard(
 }
 
 /**
- * 计算与当前页面表面同明暗极性的不透明选中底色。
- *
- * 绝不把半透明色或深色 `primaryContainer` 直接传给 `rememberSemanticTone`，
- * 否则在暖黄/高饱和莫奈动态取色下会误判为暗底，导致绿/黄/红数字胶囊与占比条反色。
+ * 顶部统一图例：
+ * - 「总数」复用与右上角数字框完全一致的描边矩形；
+ * - 「可选 / 待签 / 已签 / 监督」直接复用与下方数字胶囊完全一致的底色、描边与文字色，
+ *   并在胶囊左侧嵌一枚同色相小圆点与下方 4 段占比条及 2D 平面图一一对应。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun opaqueSlotSurfaceColor(selected: Boolean, interactive: Boolean): Color {
-    val colors = MaterialTheme.colorScheme
-    return when {
-        selected -> colors.primary.copy(alpha = 0.08f).compositeOver(colors.contentCard)
-        !interactive -> colors.nestedSurface.copy(alpha = 0.6f).compositeOver(colors.contentCard)
-        else -> colors.nestedSurface
+private fun SeatLegendBar(palette: SeatStatusPalette) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = palette.totalBg,
+            border = BorderStroke(1.dp, palette.totalBorder),
+        ) {
+            Text(
+                text = "总数",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.totalFg,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+        }
+        LegendStatusChip(swatch = palette.available, label = "可选")
+        LegendStatusChip(swatch = palette.waitCheckIn, label = "待签")
+        LegendStatusChip(swatch = palette.checkedIn, label = "已签")
+        LegendStatusChip(swatch = palette.supervised, label = "监督")
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SeatLegendBar(surfaceColor: Color) {
-    val colors = MaterialTheme.colorScheme
-    val greenTone = rememberSemanticTone(SemanticRole.SUBMITTED, surfaceColor)
-    val yellowTone = rememberSemanticTone(SemanticRole.STARTING, surfaceColor)
-    val redTone = rememberSemanticTone(SemanticRole.DEADLINE, surfaceColor)
-
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
+private fun LegendStatusChip(swatch: SeatStatusSwatch, label: String) {
+    Surface(
+        shape = ExpressiveCorners.capsule,
+        color = swatch.capsuleBg,
+        contentColor = swatch.capsuleFg,
+        border = BorderStroke(0.75.dp, swatch.capsuleBorder),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = colors.nestedSurface,
-                border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = Modifier.size(width = 14.dp, height = 10.dp),
+                shape = ExpressiveCorners.capsule,
+                color = swatch.bar,
+                modifier = Modifier.size(6.dp),
             ) {}
-            Text("总数", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = swatch.capsuleFg,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
-        LegendCapsuleItem(color = greenTone.mark, label = "可选")
-        LegendCapsuleItem(color = yellowTone.mark, label = "待签")
-        LegendCapsuleItem(color = redTone.mark, label = "已签")
-        LegendCapsuleItem(color = colors.outline, label = "监督")
-    }
-}
-
-@Composable
-private fun LegendCapsuleItem(color: Color, label: String) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(
-            shape = ExpressiveCorners.capsule,
-            color = color,
-            modifier = Modifier.size(width = 14.dp, height = 8.dp),
-        ) {}
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }
 
@@ -1068,12 +1064,17 @@ private fun LibrarySeatOverviewSlotRow(
     summary: LibrarySeatSlotSummary,
     phase: LibrarySeatSlotPhase,
     selected: Boolean,
+    palette: SeatStatusPalette,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val isEnded = summary.availability == LibrarySeatSlotAvailability.ENDED
     val isInteractive = summary.isOpen
-    val rowBg = opaqueSlotSurfaceColor(selected = selected, interactive = isInteractive)
+    val rowBg = when {
+        selected -> palette.selectedSlotBg
+        !isInteractive -> palette.disabledSlotBg
+        else -> colors.nestedSurface
+    }
     val border = if (selected) {
         BorderStroke(1.5.dp, colors.primary)
     } else {
@@ -1159,7 +1160,7 @@ private fun LibrarySeatOverviewSlotRow(
                     waitCheckIn = summary.waitCheckInCount,
                     checkedInAndAway = summary.checkedInAndAwayCount,
                     supervised = summary.supervisedCount,
-                    surfaceColor = rowBg,
+                    palette = palette,
                     showTotalInline = false,
                 )
             }
@@ -1181,6 +1182,7 @@ private fun LibrarySeatRoomCard(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val palette = rememberSeatStatusPalette()
     val activeStats = selectedSlot?.let { room.statsFor(it) } ?: room.openSlotStats.firstOrNull()
 
     GroupedCardRow(
@@ -1207,7 +1209,7 @@ private fun LibrarySeatRoomCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 12.dp),
                 )
-                SeatTotalRect(count = room.capacity)
+                SeatTotalRect(count = room.capacity, palette = palette)
             }
 
             if (activeStats != null && activeStats.isOpen) {
@@ -1217,7 +1219,7 @@ private fun LibrarySeatRoomCard(
                     waitCheckIn = activeStats.waitCheckInCount,
                     checkedInAndAway = activeStats.checkedInAndAwayCount,
                     supervised = activeStats.supervisedCount,
-                    surfaceColor = colors.contentCard,
+                    palette = palette,
                     showTotalInline = false,
                 )
             } else {
@@ -1233,7 +1235,7 @@ private fun LibrarySeatRoomCard(
 
 /**
  * 全页唯一的数字统计块（全馆概览、各房间卡片、详情弹层共用）：
- * - 上行：可选 `[总数]` 矩形 + 固定顺序 4 色数字胶囊（绿 / 黄 / 红 / 灰）
+ * - 上行：可选 `[总数]` 矩形 + 固定顺序 4 色数字胶囊（绿 / 黄 / 红 / 灰，与顶部图例同色板）
  * - 下行：同色同序 4 段占比条（绿 | 黄 | 红 | 灰，段间 2.dp 间隙）
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -1244,16 +1246,9 @@ private fun SeatUnifiedMetricsBlock(
     waitCheckIn: Int,
     checkedInAndAway: Int,
     supervised: Int,
-    surfaceColor: Color,
+    palette: SeatStatusPalette,
     showTotalInline: Boolean,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val greenTone = rememberSemanticTone(SemanticRole.SUBMITTED, surfaceColor)
-    val yellowTone = rememberSemanticTone(SemanticRole.STARTING, surfaceColor)
-    val redTone = rememberSemanticTone(SemanticRole.DEADLINE, surfaceColor)
-    val grayBg = colors.controlSurface
-    val grayFg = colors.onSurfaceVariant
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1265,30 +1260,26 @@ private fun SeatUnifiedMetricsBlock(
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             if (showTotalInline) {
-                SeatTotalRect(count = total)
+                SeatTotalRect(count = total, palette = palette)
             }
             SeatNumberCapsule(
                 count = available,
-                container = greenTone.container,
-                content = greenTone.onContainer,
+                swatch = palette.available,
                 description = "可选 $available",
             )
             SeatNumberCapsule(
                 count = waitCheckIn,
-                container = yellowTone.container,
-                content = yellowTone.onContainer,
+                swatch = palette.waitCheckIn,
                 description = "待签到 $waitCheckIn",
             )
             SeatNumberCapsule(
                 count = checkedInAndAway,
-                container = redTone.container,
-                content = redTone.onContainer,
+                swatch = palette.checkedIn,
                 description = "已签到 $checkedInAndAway",
             )
             SeatNumberCapsule(
                 count = supervised,
-                container = grayBg,
-                content = grayFg,
+                swatch = palette.supervised,
                 description = "被监督 $supervised",
             )
         }
@@ -1299,23 +1290,22 @@ private fun SeatUnifiedMetricsBlock(
             waitCheckIn = waitCheckIn,
             checkedInAndAway = checkedInAndAway,
             supervised = supervised,
-            availableColor = greenTone.mark,
-            waitColor = yellowTone.mark,
-            checkedInColor = redTone.mark,
-            supervisedColor = colors.outline,
-            trackColor = colors.controlSurface,
+            availableColor = palette.available.bar,
+            waitColor = palette.waitCheckIn.bar,
+            checkedInColor = palette.checkedIn.bar,
+            supervisedColor = palette.supervised.bar,
+            trackColor = palette.barTrack,
         )
     }
 }
 
 /** 浅描边小矩形：代表总数。 */
 @Composable
-private fun SeatTotalRect(count: Int) {
-    val colors = MaterialTheme.colorScheme
+private fun SeatTotalRect(count: Int, palette: SeatStatusPalette) {
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = colors.nestedSurface,
-        border = BorderStroke(1.dp, colors.outlineVariant),
+        color = palette.totalBg,
+        border = BorderStroke(1.dp, palette.totalBorder),
         modifier = Modifier.semantics(mergeDescendants = true) {
             contentDescription = "总数 $count"
         },
@@ -1324,25 +1314,25 @@ private fun SeatTotalRect(count: Int) {
             text = "$count",
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.SemiBold,
-            color = colors.onSurface,
+            color = palette.totalFg,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
         )
     }
 }
 
-/** 纯数字彩色胶囊：颜色含义由顶部统一图例定义，单行不折行。 */
+/** 纯数字彩色胶囊：与顶部图例胶囊共用 [SeatStatusSwatch]，单行不折行。 */
 @Composable
 private fun SeatNumberCapsule(
     count: Int,
-    container: Color,
-    content: Color,
+    swatch: SeatStatusSwatch,
     description: String,
     compact: Boolean = false,
 ) {
     Surface(
         shape = ExpressiveCorners.capsule,
-        color = container,
-        contentColor = content,
+        color = swatch.capsuleBg,
+        contentColor = swatch.capsuleFg,
+        border = BorderStroke(0.75.dp, swatch.capsuleBorder),
         modifier = Modifier.semantics(mergeDescendants = true) {
             contentDescription = description
         },
@@ -1486,7 +1476,7 @@ private fun LibrarySeatRoomDetailSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val greenTone = rememberSemanticTone(SemanticRole.SUBMITTED, colors.contentCard)
+    val palette = rememberSeatStatusPalette()
     var pickerMode by remember(room.id) { mutableIntStateOf(0) } // 0 = 平面图（若可用）, 1 = 空座号
     var showAllSeats by remember(room.id, bookingRange?.label) { mutableStateOf(false) }
 
@@ -1512,10 +1502,10 @@ private fun LibrarySeatRoomDetailSheet(
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
-                SeatTotalRect(count = room.capacity)
+                SeatTotalRect(count = room.capacity, palette = palette)
             }
 
-            SeatLegendBar(surfaceColor = colors.surface)
+            SeatLegendBar(palette = palette)
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 room.slotStats.forEach { stats ->
@@ -1530,7 +1520,11 @@ private fun LibrarySeatRoomDetailSheet(
                         LibrarySeatSlotAvailability.CLOSED -> "未开放"
                         LibrarySeatSlotAvailability.OPEN -> if (phase == LibrarySeatSlotPhase.ACTIVE) "进行中" else "可预约"
                     }
-                    val cardBg = opaqueSlotSurfaceColor(selected = isSelected, interactive = stats.isOpen)
+                    val cardBg = when {
+                        isSelected -> palette.selectedSlotBg
+                        !stats.isOpen -> palette.disabledSlotBg
+                        else -> colors.nestedSurface
+                    }
                     Surface(
                         onClick = { if (stats.isOpen) onToggleBookingSlot(stats.slot.key) },
                         enabled = stats.isOpen,
@@ -1576,7 +1570,7 @@ private fun LibrarySeatRoomDetailSheet(
                                     waitCheckIn = stats.waitCheckInCount,
                                     checkedInAndAway = stats.checkedInAndAwayCount,
                                     supervised = stats.supervisedCount,
-                                    surfaceColor = cardBg,
+                                    palette = palette,
                                     showTotalInline = false,
                                 )
                             } else {
@@ -1656,6 +1650,7 @@ private fun LibrarySeatRoomDetailSheet(
                                     grid = grid,
                                     bookingRange = bookingRange,
                                     pickedSeatNum = pickedSeatNum,
+                                    palette = palette,
                                     onPickSeat = onPickSeat,
                                 )
                             } else if (freeSeats.isEmpty()) {
@@ -1675,8 +1670,9 @@ private fun LibrarySeatRoomDetailSheet(
                                         Surface(
                                             onClick = { onPickSeat(seatNum) },
                                             shape = RoundedCornerShape(8.dp),
-                                            color = if (isPicked) colors.primary else greenTone.container,
-                                            contentColor = if (isPicked) colors.onPrimary else greenTone.onContainer,
+                                            color = if (isPicked) colors.primary else palette.available.capsuleBg,
+                                            contentColor = if (isPicked) colors.onPrimary else palette.available.capsuleFg,
+                                            border = if (isPicked) null else BorderStroke(0.75.dp, palette.available.capsuleBorder),
                                         ) {
                                             Text(
                                                 text = seatNum,
@@ -1761,13 +1757,11 @@ private fun SeatRoomInteractiveMap(
     grid: LibrarySeatRoomGrid,
     bookingRange: LibrarySeatBookingRange,
     pickedSeatNum: String?,
+    palette: SeatStatusPalette,
     onPickSeat: (String?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val mapBg = colors.nestedSurface
-    val greenTone = rememberSemanticTone(SemanticRole.SUBMITTED, mapBg)
-    val yellowTone = rememberSemanticTone(SemanticRole.STARTING, mapBg)
-    val redTone = rememberSemanticTone(SemanticRole.DEADLINE, mapBg)
     val textMeasurer = rememberTextMeasurer()
 
     var zoom by remember(grid.roomId) { mutableFloatStateOf(1f) }
@@ -2026,13 +2020,13 @@ private fun SeatRoomInteractiveMap(
                     if (cx < -cell || cx > size.width + cell || cy < -cell || cy > size.height + cell) return@forEach
                     val isPicked = seat.seatNum == pickedSeatNum
                     val status = bookingRange.seatStatusByNum[seat.seatNum]
-                    val fillColor = when {
-                        isPicked -> colors.primary
-                        !seat.reservable -> colors.outlineVariant.copy(alpha = 0.55f)
-                        status == null -> greenTone.mark
-                        status == 0 -> yellowTone.mark
-                        status == 5 -> colors.outline
-                        else -> redTone.mark
+                    val (fillColor, inkColor) = when {
+                        isPicked -> colors.primary to colors.onPrimary
+                        !seat.reservable -> colors.outlineVariant.copy(alpha = 0.55f) to colors.onSurfaceVariant
+                        status == null -> palette.available.bar to palette.available.onBar
+                        status == 0 -> palette.waitCheckIn.bar to palette.waitCheckIn.onBar
+                        status == 5 -> palette.supervised.bar to palette.supervised.onBar
+                        else -> palette.checkedIn.bar to palette.checkedIn.onBar
                     }
                     val drawSize = if (isPicked) seatBox * 1.15f else seatBox
                     drawRoundRect(
@@ -2054,11 +2048,6 @@ private fun SeatRoomInteractiveMap(
                     if (showSeatNumbers) {
                         val shortNum = seat.seatNum.trimStart('0').ifEmpty { "0" }
                         val measured = textMeasurer.measure(shortNum, style = seatLabelStyle)
-                        val inkColor = when {
-                            isPicked -> colors.onPrimary
-                            fillColor.luminance() > 0.35f -> Color(0xFF141414)
-                            else -> Color.White
-                        }
                         drawText(
                             textLayoutResult = measured,
                             color = inkColor,
