@@ -48,8 +48,8 @@ val AGENT_QUERY_PARAMS: Map<String, Set<String>> = mapOf(
 val AGENT_RANGES = listOf("today", "tomorrow", "this_week", "next_week", "next_7_days")
 val AGENT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open")
 val AGENT_DEFAULT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount")
-val AGENT_ASSIGNMENT_SOURCES = listOf("course_platform", "phyvlab", "citel")
-val AGENT_HOMEWORK_STATUSES = listOf("pending", "unsubmitted", "overdue", "submitted", "all")
+val AGENT_ASSIGNMENT_SOURCES = listOf("course_platform", "phyvlab", "citel", "manual")
+val AGENT_HOMEWORK_STATUSES = listOf("pending", "unsubmitted", "overdue", "ignored", "submitted", "all")
 val AGENT_EXAM_STATUSES = listOf("upcoming", "all")
 const val AGENT_MAX_RANGE_DAYS = 120
 const val AGENT_STALE_AFTER_HOURS = 4
@@ -69,7 +69,7 @@ private val COMMAND_SOURCES = mapOf(
 )
 
 const val AGENT_DUE_NOTE = "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。"
-const val AGENT_SOURCES_NOTE = "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。"
+const val AGENT_SOURCES_NOTE = "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。"
 
 class AgentQueryException(val code: String, message: String) : IllegalArgumentException(message)
 
@@ -315,15 +315,21 @@ private fun freshnessJson(sources: Map<String, AgentSourceState>, command: Strin
 // region homework
 
 private fun homeworkStatus(item: AgentAssignment, now: Long): String = when {
+    item.ignored -> "ignored"
     item.submitted -> "submitted"
     item.due != null && item.due.epoch <= now -> "overdue"
     else -> "pending"
 }
 
 private fun homeworkStatusLabel(item: AgentAssignment, status: String): String = when (status) {
-    "submitted" -> "已提交"
-    "overdue" -> if (item.allowLate == true) "已截止（允许补交）" else "已截止未提交"
-    else -> "未提交"
+    "ignored" -> if (item.manualCompleted) "已标记完成" else "已忽略"
+    "submitted" -> if (item.source == "manual") "已完成" else "已提交"
+    "overdue" -> when {
+        item.source == "manual" -> "已截止未完成"
+        item.allowLate == true -> "已截止（允许补交）"
+        else -> "已截止未提交"
+    }
+    else -> if (item.source == "manual") "未完成" else "未提交"
 }
 
 private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): Body {
@@ -341,7 +347,7 @@ private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): B
     val shown = withStatus.filter { (_, s) ->
         when (status) {
             "all" -> true
-            "unsubmitted" -> s != "submitted"
+            "unsubmitted" -> s == "pending" || s == "overdue"
             else -> s == status
         }
     }.sortedWith(compareBy({ it.first.due?.epoch ?: Long.MAX_VALUE }, { it.first.title }, { it.first.id }))
@@ -349,6 +355,7 @@ private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): B
         builder.put("total", list.size)
         builder.put("pending", list.count { it.second == "pending" })
         builder.put("overdue", list.count { it.second == "overdue" })
+        builder.put("ignored", list.count { it.second == "ignored" })
         builder.put("submitted", list.count { it.second == "submitted" })
     }
     val summary = buildJsonObject {
@@ -396,6 +403,7 @@ private fun homeworkBody(dataset: AgentDataset, query: AgentQuery, now: Long): B
             item.totalCount?.let { put("totalCount", it) }
             item.enrollment?.let { put("enrollment", it) }
             item.matchedBooking?.let { put("matchedBooking", it) }
+            item.project?.let { put("project", it) }
             if (query.detail) {
                 item.content?.let { put("content", it) }
                 item.url?.let { put("url", it) }
@@ -631,6 +639,7 @@ private fun statusBody(dataset: AgentDataset): Body {
         })
         put("assignments", buildJsonObject {
             put("available", dataset.assignments != null)
+            put("ignored", dataset.assignments?.items?.count { it.ignored } ?: 0)
             put("bySource", buildJsonArray {
                 dataset.assignments?.sources.orEmpty().forEach { info ->
                     add(buildJsonObject {
@@ -638,6 +647,7 @@ private fun statusBody(dataset: AgentDataset): Body {
                         put("label", info.label)
                         put("enabled", info.enabled)
                         put("total", dataset.assignments!!.items.count { it.source == info.source })
+                        put("ignored", dataset.assignments!!.items.count { it.source == info.source && it.ignored })
                     })
                 }
             })

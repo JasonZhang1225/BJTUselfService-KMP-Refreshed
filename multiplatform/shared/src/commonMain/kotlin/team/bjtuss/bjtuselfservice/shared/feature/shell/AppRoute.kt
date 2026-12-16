@@ -205,6 +205,8 @@ internal enum class AppSection(
     PHYVLAB("物理在线", "物理在线（仅能在校园网下访问）"),
     PHYSICS_LAB("物理实验同步"),
     CITEL("CITEL 作业"),
+    /** 关闭作业聚合后手动作业的独立入口；开启聚合时手动作业归在「作业」内，本入口隐藏。 */
+    MANUAL_ASSIGNMENTS("手动作业"),
     CALENDAR("校历下载"),
     REPORT_CARD_DOWNLOAD("成绩单下载"),
     SETTINGS("设置"),
@@ -229,6 +231,8 @@ internal fun bottomNavigationCandidates(showPhyVlab: Boolean, showPhysicsLab: Bo
             (showPhysicsLab || it != AppSection.PHYSICS_LAB) &&
             (showCitel || it != AppSection.CITEL) &&
             (aggregate || it != AppSection.ASSIGNMENTS) &&
+            // 手动作业只在关闭聚合时单独成页；开启时它在「作业」里，不再重复入口。
+            (!aggregate || it != AppSection.MANUAL_ASSIGNMENTS) &&
             (!aggregate || it !in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL))
     }
 
@@ -267,6 +271,17 @@ const val CLASSROOM_OCCUPANCY_DETAIL_ROUTE_ID = "CLASSROOM_OCCUPANCY_DETAIL"
 internal data object HomeworkDetailRoute : AppRoute
 const val HOMEWORK_DETAIL_ROUTE_ID = "HOMEWORK_DETAIL"
 
+/**
+ * 聚合模式下的作业详情二级路由：归属「作业」，只用于无法页面内分栏的紧凑原生壳（iPhone）。
+ * 可拉伸窗口一律走「作业」页内的选中状态，不推这条路由。
+ */
+internal data object AssignmentDetailRoute : AppRoute
+const val ASSIGNMENT_DETAIL_ROUTE_ID = "ASSIGNMENT_DETAIL"
+
+@kotlinx.serialization.Serializable
+internal data object ManualAssignmentDetailRoute : AppRoute
+const val MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID = "MANUAL_ASSIGNMENT_DETAIL"
+
 /** 首页考试安排详情：从首页返回时直接回到首页。 */
 internal data object ExamDetailRoute : AppRoute
 const val EXAM_DETAIL_ROUTE_ID = "EXAM_DETAIL"
@@ -278,6 +293,10 @@ internal data object CitelDetailRoute : AppRoute
 const val CITEL_DETAIL_ROUTE_ID = "CITEL_DETAIL"
 internal data object PlaybackDetailRoute : AppRoute
 const val PLAYBACK_DETAIL_ROUTE_ID = "PLAYBACK_DETAIL"
+
+/** 独立播放页（Wave 6）：黑底全屏，不经过 DestinationPage 的页头与滚动容器。 */
+internal data object PlaybackPlayerRoute : AppRoute
+const val PLAYBACK_PLAYER_ROUTE_ID = "PLAYBACK_PLAYER"
 internal data object CitelSettingsRoute : AppRoute
 const val CITEL_SETTINGS_ROUTE_ID = "CITEL_SETTINGS"
 internal data object CitelBatchCacheRoute : AppRoute
@@ -304,6 +323,18 @@ const val PHYVLAB_SETTINGS_ROUTE_ID = "PHYVLAB_SETTINGS"
 internal data object AiAssistantSettingsRoute : AppRoute
 const val AI_ASSISTANT_SETTINGS_ROUTE_ID = "AI_ASSISTANT_SETTINGS"
 
+/** 外观与配色：从设置页最上方进入，带全屏预览。 */
+internal data object AppearanceRoute : AppRoute
+const val APPEARANCE_ROUTE_ID = "APPEARANCE"
+
+/** 小花台词与 BYOK 配置：从设置页「课程体验」进入。 */
+internal data object FlowerQuotesSettingsRoute : AppRoute
+const val FLOWER_QUOTES_SETTINGS_ROUTE_ID = "FLOWER_QUOTES_SETTINGS"
+
+/** 空间占用：从设置页「本地数据与会话」进入，展示四端口径与分类清理。 */
+internal data object StorageUsageRoute : AppRoute
+const val STORAGE_USAGE_ROUTE_ID = "STORAGE_USAGE"
+
 /** Google predictive-back full-screen surface 的 SystemUI 插值。 */
 internal val androidPredictiveEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
@@ -312,8 +343,12 @@ internal fun String.toAppRoute(): AppRoute? =
         ClassroomDetailRoute
     } else if (this == CLASSROOM_OCCUPANCY_DETAIL_ROUTE_ID) {
         ClassroomOccupancyDetailRoute
+    } else if (this == MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID) {
+        ManualAssignmentDetailRoute
     } else if (this == HOMEWORK_DETAIL_ROUTE_ID) {
         HomeworkDetailRoute
+    } else if (this == ASSIGNMENT_DETAIL_ROUTE_ID) {
+        AssignmentDetailRoute
     } else if (this == EXAM_DETAIL_ROUTE_ID) {
         ExamDetailRoute
     } else if (this == PHYVLAB_DETAIL_ROUTE_ID) {
@@ -322,6 +357,8 @@ internal fun String.toAppRoute(): AppRoute? =
         CitelDetailRoute
     } else if (this == PLAYBACK_DETAIL_ROUTE_ID) {
         PlaybackDetailRoute
+    } else if (this == PLAYBACK_PLAYER_ROUTE_ID) {
+        PlaybackPlayerRoute
     } else if (this == CITEL_SETTINGS_ROUTE_ID) {
         CitelSettingsRoute
     } else if (this == CITEL_BATCH_CACHE_ROUTE_ID) {
@@ -340,6 +377,12 @@ internal fun String.toAppRoute(): AppRoute? =
         AiAssistantSettingsRoute
     } else if (this == PHYVLAB_SETTINGS_ROUTE_ID) {
         PhyVlabSettingsRoute
+    } else if (this == APPEARANCE_ROUTE_ID) {
+        AppearanceRoute
+    } else if (this == FLOWER_QUOTES_SETTINGS_ROUTE_ID) {
+        FlowerQuotesSettingsRoute
+    } else if (this == STORAGE_USAGE_ROUTE_ID) {
+        StorageUsageRoute
     } else {
         AppSection.entries.firstOrNull { it.name == this }
     }
@@ -384,13 +427,21 @@ internal fun shouldOpenNativeSectionRoute(
     return route !in tabSections
 }
 
-internal fun HomeChangeDomain.toAppSection(): AppSection = when (this) {
+/**
+ * 首页「更新记录」按领域跳转的一级入口。
+ *
+ * 聚合开启时学校作业/物理在线/CITEL 都归「作业」，手动作业也在「作业」内；
+ * 关闭聚合时各自回原入口，手动作业回到它独立的「手动作业」页。
+ */
+internal fun HomeChangeDomain.toAppSection(aggregateAssignments: Boolean = true): AppSection = when (this) {
     HomeChangeDomain.GRADES -> AppSection.GRADES
     HomeChangeDomain.COURSES -> AppSection.SCHEDULE
     HomeChangeDomain.EXAMS -> AppSection.EXAMS
-    HomeChangeDomain.HOMEWORK -> AppSection.HOMEWORK
-    HomeChangeDomain.PHYVLAB -> AppSection.PHYVLAB
-    HomeChangeDomain.CITEL -> AppSection.CITEL
+    HomeChangeDomain.HOMEWORK -> if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.HOMEWORK
+    HomeChangeDomain.MANUAL_ASSIGNMENT ->
+        if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.MANUAL_ASSIGNMENTS
+    HomeChangeDomain.PHYVLAB -> if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.PHYVLAB
+    HomeChangeDomain.CITEL -> if (aggregateAssignments) AppSection.ASSIGNMENTS else AppSection.CITEL
     HomeChangeDomain.PHYSICS_LAB -> AppSection.PHYSICS_LAB
     HomeChangeDomain.PHYSICS_DEMO -> AppSection.MORE
 }

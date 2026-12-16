@@ -2,6 +2,9 @@ import BJTUShared
 import Foundation
 import UIKit
 
+/// 与 shared/.../feature/shell/AppRoute.kt 的 `PLAYBACK_PLAYER_ROUTE_ID` 一致。
+private let playbackPlayerRouteId = "PLAYBACK_PLAYER"
+
 /// 单个一级入口的原生导航栈：根页面与 push 后的二级页都使用稳定的 UIKit 行内标题，
 /// Compose 只负责正文，系统导航栏统一承载标题、同步状态和页面动作。
 final class TabRootNavigationController: UINavigationController, UINavigationControllerDelegate, UIGestureRecognizerDelegate, NativeChromeHosting {
@@ -26,8 +29,13 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
     private var navigationBarGlassView: NativeNavigationBarGlassView?
     private var systemTitleVertical: Bool?
     private let glassState = NativeNavigationGlassState<ObjectIdentifier>()
+    private var playbackFullscreen = false
+    private var playbackFullscreenObserver: NSObjectProtocol?
     /// 二级页盖住底栏玻璃。玻璃留在原位，这里不负责把它收起或延后显示。
     var onNavigationWillShow: ((UINavigationController, UIViewController, Bool) -> Void)?
+
+    override var prefersStatusBarHidden: Bool { playbackFullscreen }
+    override var prefersHomeIndicatorAutoHidden: Bool { playbackFullscreen }
 
     init(
         session: AuthenticatedSession,
@@ -48,6 +56,33 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
         // 避免 Compose/UIKit 两套滚动模型互相错位。
         navigationBar.prefersLargeTitles = false
         installInteractivePopGesture(on: self)
+        playbackFullscreenObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("BJTUPlaybackFullscreenChanged"),
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let fullscreen = (notification.userInfo?["fullscreen"] as? Bool) ?? false
+            self?.applyPlaybackFullscreen(fullscreen)
+        }
+    }
+
+    deinit {
+        if let playbackFullscreenObserver {
+            NotificationCenter.default.removeObserver(playbackFullscreenObserver)
+        }
+    }
+
+    private func applyPlaybackFullscreen(_ fullscreen: Bool) {
+        guard playbackFullscreen != fullscreen else { return }
+        playbackFullscreen = fullscreen
+        refreshNavigationBarVisibility()
+        updateInteractivePopEnabled()
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        if let windowScene = viewIfLoaded?.window?.windowScene {
+            let mask: UIInterfaceOrientationMask = fullscreen ? .landscape : .all
+            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        }
     }
 
     @available(*, unavailable)
@@ -81,7 +116,7 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
     /// Compose 根控制器推迟到这里创建，冷启动不必同时付多份组合与 Metal 层的成本。
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = appBackgroundUIColor
+        applyHostBackground(view)
         guard viewControllers.isEmpty else { return }
         navigationBar.clipsToBounds = false
         // Horizontal scroll-underlap uses NativeNavigationBarGlassView or the
@@ -171,7 +206,12 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
                 self?.selectTab(targetRouteId)
             }
         )
-        let destination = usesSystemBars ? SafeAreaComposeHost(content: composeDestination, nativeHostState: nativeHostState) : composeDestination
+        // 播放页视频要铺满整屏（横屏左右安全区交给页内控制条自己让开）；
+        // 其他页继续由安全区宿主约束正文，避免内容压到刘海/圆角。
+        let edgeToEdgePlayer = routeId == playbackPlayerRouteId
+        let destination = (usesSystemBars && !edgeToEdgePlayer)
+            ? SafeAreaComposeHost(content: composeDestination, nativeHostState: nativeHostState)
+            : composeDestination
         if usesSystemBars { destination.navigationItem.style = nativeBarIsVertical(in: traitCollection) ? .browser : .navigator }
         destination.restorationIdentifier = routeId
         let destinationTitle = NativeShellKt.nativeRouteTitle(routeId: routeId)
@@ -362,11 +402,11 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
     }
 
     private func shouldHideBar(for viewController: UIViewController) -> Bool {
-        navigationBarShouldBeHidden(for: viewController)
+        playbackFullscreen || navigationBarShouldBeHidden(for: viewController)
     }
 
     private func updateInteractivePopEnabled() {
-        interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1
+        interactivePopGestureRecognizer?.isEnabled = viewControllers.count > 1 && !playbackFullscreen
     }
 
     // MARK: - UINavigationControllerDelegate

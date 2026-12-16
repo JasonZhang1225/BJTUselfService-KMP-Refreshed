@@ -71,19 +71,32 @@ fun AuthenticatedAppShell(
     val navigator = rememberShellNavigator(
         platform, scope, forcedRouteId, onOpenNativeRoute, onSelectNativeTab, onCloseNativeRoute,
         nativeNavigationEnabled, nativeTabBarEnabled, windowClass,
+        aggregateAssignments = preferences.aggregateAssignments,
     )
+    // 聚合开关切换后，当前页可能已不存在（作业 ↔ 课程平台/手动作业），就地归位。
+    LaunchedEffect(navigator, preferences.aggregateAssignments) {
+        navigator.realignAfterAggregateChange(preferences.aggregateAssignments)
+    }
     val refresher = remember(session) { ShellRefresher(session) }
+    val compactBottomNavSections = remember(preferences) { bottomNavSections(preferences) }
+    val systemBottomInset = WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding()
+    // 紧凑底栏的真实遮挡高度：首帧用与实测同构的 fallback，随后由底栏自己回报
+    // 「胶囊 + 悬浮间距 + 系统安全区」。绘制与否只认下面这一条判断。
+    var measuredCompactBarInset by remember {
+        mutableStateOf(estimatedCompactBottomBarInset(systemBottomInset))
+    }
     val compactBottomBarOverlayPadding = if (nativeTabBarEnabled) {
         // 底栏换成系统玻璃 TabBar：宿主是全出血的，真实高度由宿主写进 hostState。
-        maxOf(
-            WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding(),
-            hostState.glassTabBarBottomInsetDp.dp,
-        )
+        maxOf(systemBottomInset, hostState.glassTabBarBottomInsetDp.dp)
     } else if (windowClass == WindowClass.Expanded) {
         0.dp
     } else {
-        80.dp + WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding()
+        measuredCompactBarInset
     }
+    val showsCompactBottomBar = !nativeTabBarEnabled &&
+        windowClass != WindowClass.Expanded &&
+        !navigator.hasForcedRoute &&
+        navigator.currentRoute in compactBottomNavSections
     val actions = remember(navigator, refresher, view) {
         ShellActions(session, navigator, scope, refresher, view = view) {
             refresher.refresh(navigator.sectionFor(navigator.currentRoute), navigator.currentRoute)
@@ -95,6 +108,8 @@ fun AuthenticatedAppShell(
         entryLoggingIn = entryLoggingIn,
         sessionRecoveryInProgress = sessionRecoveryInProgress,
         compactBottomBarOverlayPadding = compactBottomBarOverlayPadding,
+        showsCompactBottomBar = showsCompactBottomBar,
+        onCompactBottomBarMeasured = { measured -> measuredCompactBarInset = measured },
         nativeNavigationEnabled = nativeNavigationEnabled,
         useNativeTitleBar = useNativeTitleBar,
         nativeHostState = hostState,
@@ -117,9 +132,6 @@ fun AuthenticatedAppShell(
         scope = scope,
     )
 
-    val compactBottomNavSections = remember(preferences) {
-        bottomNavSections(preferences)
-    }
     if (nativeTabBarEnabled) {
         // 底栏由 UIKit 装配，Compose 侧的入口集合变化必须显式回推给宿主，否则切换「物理在线」底栏不动。
         LaunchedEffect(session, compactBottomNavSections) {
@@ -128,7 +140,8 @@ fun AuthenticatedAppShell(
     }
     // 作业详情页（含聚合页跳到的物理在线/CITEL 详情）返回时保留搜索；离开作业相关页才关闭。
     val assignmentSearchRoutes = remember {
-        setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, HomeworkDetailRoute, PhyVlabDetailRoute, CitelDetailRoute)
+        setOf(AppSection.ASSIGNMENTS, AssignmentDetailRoute, AppSection.HOMEWORK, HomeworkDetailRoute,
+            ManualAssignmentDetailRoute, PhyVlabDetailRoute, CitelDetailRoute)
     }
     LaunchedEffect(navigator.currentRoute) {
         if (navigator.currentRoute !in assignmentSearchRoutes) view.assignmentSearch.close()

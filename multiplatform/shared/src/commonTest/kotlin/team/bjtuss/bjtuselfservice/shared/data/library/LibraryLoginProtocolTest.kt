@@ -1,11 +1,14 @@
 package team.bjtuss.bjtuselfservice.shared.data.library
 
+import io.ktor.http.Url
+import io.ktor.http.encodeURLParameter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
- * 回调页解析测试。HTML 结构按学校真实页面（超星 CASAuth）构造，值全部是虚构的；
+ * 回调页与 CAS 接入页解析测试。HTML 结构按学校真实页面（超星 CASAuth）构造，值全部是虚构的；
  * `data/time/enc` 是学校每次登录现场生成的一次性参数，解析失败必须返回 null，
  * 不能拿空值继续请求。
  */
@@ -104,5 +107,71 @@ class LibraryLoginProtocolTest {
         ).forEach { referer ->
             assertEquals(LibraryEndpoints.LOGIN_REFER, libraryFinishUrl(referer), "referer=$referer")
         }
+    }
+
+    /** 图书馆 CAS 接入页：注释里也有 window.location，真实赋值排在后面且带转义。 */
+    private fun casInitHtml(target: String, escaped: Boolean = true): String {
+        val literal = if (escaped) target.replace("/", "\\/") else target
+        return """
+            <!DOCTYPE html>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <head><meta charset="utf-8"/><title>跳转中...</title></head>
+            <body></body>
+            <script>
+                /*let url = "$target";
+                url = fullyDecodeURI(url);
+                window.location = url;*/
+                window.location = "$literal";
+            </script>
+            </html>
+        """.trimIndent()
+    }
+
+    @Test
+    fun parsesCasInitRedirectToSsoLogin() {
+        val target = LibraryEndpoints.SSO_LOGIN + "?service=" +
+            "https://opac.bjtu.edu.cn/OAuth2/bjtu/cas/index".encodeURLParameter()
+        val parsed = parseCasInitRedirect(casInitHtml(target))
+            ?: error("expected sso login url")
+        val url = Url(parsed)
+        assertEquals("sso.bjtu.edu.cn", url.host)
+        assertEquals("/sso/login", url.encodedPath)
+        assertEquals(LibraryEndpoints.CAS_CALLBACK, url.parameters["service"])
+    }
+
+    @Test
+    fun parsesCasInitRedirectWrittenWithWindowLocationHref() {
+        val target = LibraryEndpoints.SSO_LOGIN + "?service=" +
+            "https://opac.bjtu.edu.cn/OAuth2/bjtu/cas/index".encodeURLParameter()
+        val html = """<script language='javascript'>window.location.href='$target'</script>"""
+        assertEquals(target, parseCasInitRedirect(html))
+    }
+
+    @Test
+    fun casInitRedirectRejectsUntrustedTargets() {
+        val callbacks = "https://opac.bjtu.edu.cn/OAuth2/bjtu/cas/index".encodeURLParameter()
+        listOf(
+            "https://sso.bjtu.edu.cn.attacker.example/sso/login?service=$callbacks",
+            "https://sso.bjtu.edu.cn@attacker.example/sso/login?service=$callbacks",
+            "http://sso.bjtu.edu.cn/sso/login?service=$callbacks",
+            "https://sso.bjtu.edu.cn:8443/sso/login?service=$callbacks",
+            "https://sso.bjtu.edu.cn/sso/login?service=https://attacker.example/callback",
+            "https://sso.bjtu.edu.cn/sso/login",
+            "https://attacker.example/sso/login?service=$callbacks",
+            "window.location = url;",
+            "",
+        ).forEach { html ->
+            assertNull(parseCasInitRedirect(html), "html=$html")
+        }
+    }
+
+    @Test
+    fun casInitUrlRecordsLibraryFinishReferer() {
+        assertEquals(
+            "${LibraryEndpoints.CAS_INIT}?isLogout=0&refer=${LibraryEndpoints.LOGIN_REFER}",
+            LibraryEndpoints.CAS_INIT_URL,
+        )
+        assertTrue(LibraryEndpoints.CAS_CALLBACK.startsWith("${LibraryEndpoints.ORIGIN}/OAuth2/bjtu/cas/"))
+        assertTrue(LibraryEndpoints.CAS_LOGIN.startsWith("${LibraryEndpoints.ORIGIN}/OAuth2/bjtu/cas/"))
     }
 }

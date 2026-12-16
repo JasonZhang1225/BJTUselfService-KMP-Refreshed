@@ -35,6 +35,15 @@ struct iOSApp: App {
         Task { @MainActor in CourseLiveActivityCoordinator.shared.start() }
         // 回放下载实时活动（灵动岛）：共享层发状态通知，这里开/更新活动。
         Task { @MainActor in PlaybackDownloadCoordinator.shared.start() }
+        // 换色卡后共享层发此通知：已存在的 Compose 宿主视图与顶栏玻璃要重新取色。
+        // 名称与共享层 IosHostBackground.kt 的 HOST_BACKGROUND_DID_CHANGE_NOTIFICATION 一致。
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("BJTUHostBackgroundDidChange"),
+            object: nil,
+            queue: .main
+        ) { _ in
+            HostBackgroundRegistry.shared.refresh()
+        }
     }
 
     var body: some Scene {

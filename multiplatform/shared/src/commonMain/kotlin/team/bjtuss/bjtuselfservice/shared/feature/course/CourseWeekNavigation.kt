@@ -21,7 +21,7 @@ internal fun courseWeekTransitionMovesForward(
     else -> (target.teachingWeek ?: 0) > (initial.teachingWeek ?: 0)
 }
 
-/** 触摸板滚轮只给 Mac/Windows 宽屏课表。Android/iOS 宽屏改走 HorizontalPager，跟手连滑。 */
+/** Mac/Windows 课表宽窄屏都走桌面切周逻辑；Android/iOS 保留 HorizontalPager 手势。 */
 internal fun shouldUseFingerWeekPager(platform: PlatformInfo): Boolean =
     platform.family == PlatformFamily.Android || platform.family == PlatformFamily.IOS
 

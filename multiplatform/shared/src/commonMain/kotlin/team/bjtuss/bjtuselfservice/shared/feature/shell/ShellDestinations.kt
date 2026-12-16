@@ -3,16 +3,26 @@ package team.bjtuss.bjtuselfservice.shared.feature.shell
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ADD_MANUAL_ASSIGNMENT_LABEL
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
@@ -30,6 +40,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackScreen
+import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.PlaybackPlayerScreen
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleWorkspace
@@ -38,9 +49,11 @@ import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeSyncItemState
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.home.homeIdleStatusText
+import team.bjtuss.bjtuselfservice.shared.feature.home.entryModeStatusText
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkWorkspace
+import team.bjtuss.bjtuselfservice.shared.feature.homework.loadHomeworkDetailsWithRecovery
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxComposeScreen
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUiState
@@ -54,7 +67,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsWorkspace
 import team.bjtuss.bjtuselfservice.shared.logging.SyncTiming
-import team.bjtuss.bjtuselfservice.shared.usesLegacySmartTransportFor
 
 @Composable
 internal fun ShellDestination(
@@ -62,7 +74,6 @@ internal fun ShellDestination(
     route: AppRoute,
     expanded: Boolean,
     modifier: Modifier,
-    usesLegacySmartTransport: Boolean,
 ) {
     val session = ui.session
     val data = rememberShellData(session, ui.sessionRecoveryInProgress, route = route)
@@ -145,6 +156,9 @@ internal fun ShellDestination(
     val settingsState = data.settingsState
     val homeModel = session.homeModel
     val homeState = data.homeState
+    val flowerQuotes = homeModel.flowerQuotes
+    val flowerQuoteState = flowerQuotes?.state?.collectAsState()?.value
+    val flowerAiConfigured = settingsState.preferences.flowerAiEnabled && flowerQuoteState?.hasApiKey == true
     val homeChangeFeed = session.homeChangeFeed
     val homeScheduleEvents = data.homeScheduleEvents
     val homeChanges = data.homeChanges
@@ -153,6 +167,7 @@ internal fun ShellDestination(
     val homeSyncItems = data.homeSyncItems
     val homeSyncFailureItems = data.homeSyncFailureItems
     val homeSyncInProgress = data.homeSyncInProgress
+    val entryStatus = entryModeStatusText(data.entryMode)
     val otherFunctionModel = session.otherFunctionModel
     val libraryModel = session.libraryModel
     val libraryState = data.libraryState
@@ -160,23 +175,49 @@ internal fun ShellDestination(
     val staggeredClassTimes = data.staggeredClassTimes
     val remoteAgent = team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController.current
         ?: session.remoteAgent
+    LaunchedEffect(remoteAgent, session) {
+        session.lightSyncGeneration.drop(1).collect {
+            remoteAgent?.requestLightSync(delayMillis = 0, minIntervalMillis = 30_000)
+        }
+    }
+    LaunchedEffect(flowerQuotes, route) {
+        if (route == AppSection.SETTINGS || route == FlowerQuotesSettingsRoute) {
+            flowerQuotes?.initialize()
+        }
+        if (route == AppSection.HOME) {
+            // 回到首页时按 15 分钟冷却与跨天判断静默检查远端，后台执行、不阻塞首帧。
+            homeModel.refreshQuotesIfDue()
+        }
+    }
+    LaunchedEffect(remoteAgent, route) {
+        if (route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, AppSection.MANUAL_ASSIGNMENTS,
+                AssignmentDetailRoute, ManualAssignmentDetailRoute, AppSection.PLAYBACK, PlaybackDetailRoute)) {
+            remoteAgent?.requestLightSync(delayMillis = 0, minIntervalMillis = 45_000)
+        }
+    }
+        ?: session.remoteAgent
     var homeTodayRequest by ui.view.homeTodayRequest
     var homeTodaySelected by ui.view.homeTodaySelected
     var homeSyncDialogVisible by ui.view.homeSyncDialogVisible
     var citelSyncDialogVisible by ui.view.citelSyncDialogVisible
     var aggregateSyncDialogVisible by ui.view.aggregateSyncDialogVisible
     var showCourseCalendarExport by ui.view.showCourseCalendarExport
-    var legacyWarningDismissed by ui.view.legacyWarningDismissed
     var classroomIntroBannerDismissed by ui.view.classroomIntroBannerDismissed
-    val dismissLegacyWarning: () -> Unit = {
-        session.legacyHttpWarningDismissed = true
-        legacyWarningDismissed = true
-    }
     val dismissClassroomIntroBanner: () -> Unit = {
         session.classroomIntroBannerDismissed = true
         classroomIntroBannerDismissed = true
     }
     val assignmentSearch = ui.view.assignmentSearch
+    val manualAssignmentModel = session.manualAssignmentModel.also { model ->
+        // 只读本机缓存，不访问网络；聚合模式也需要课表课程名作为课程选项。
+        LaunchedEffect(model, route) {
+            if (model != null && route in setOf(AppSection.ASSIGNMENTS, AssignmentDetailRoute,
+                    AppSection.HOMEWORK, AppSection.MANUAL_ASSIGNMENTS, ManualAssignmentDetailRoute)) {
+                courseScheduleModel.initialize(refreshFromNetwork = false)
+            }
+        }
+    }
+    val manualActions = rememberManualAssignmentActions(manualAssignmentModel, courseState.courses)
     val openPhyVlabCaptcha: (Boolean) -> Unit = ui.actions::openPhyVlabCaptcha
     val requestManualPhyVlabCaptcha: () -> Unit = ui.actions::requestManualPhyVlabCaptcha
     val refreshPhyVlabAfterLogin: () -> Unit = ui.actions::refreshPhyVlabAfterLogin
@@ -185,6 +226,7 @@ internal fun ShellDestination(
             AssignmentSource.COURSE_PLATFORM -> aggregateAssignments(listOfNotNull(homeworkState.selectedHomework), emptyList(), emptyList())
             AssignmentSource.PHYVLAB -> aggregateAssignments(emptyList(), listOfNotNull(phyVlabState.selectedActivity), emptyList())
             AssignmentSource.CITEL -> aggregateAssignments(emptyList(), emptyList(), listOfNotNull(citelState.selectedTask))
+            AssignmentSource.MANUAL -> emptyList()
         }.singleOrNull()
         selected?.let { item ->
             // 紧凑端详情可能由原生容器另起组合，壳层的 CompositionLocal 不一定传得过去，这里显式提供。
@@ -197,6 +239,115 @@ internal fun ShellDestination(
         }
     }
 
+    val assignmentNavigation = session.assignmentNavigation
+    val aggregateAssignmentsEnabled = data.settingsState.preferences.aggregateAssignments
+    /**
+     * 紧凑端详情承载方式：
+     * - 桌面 / Android / iPad 等可拉伸窗口在页面内切换，拉宽窗口时原地展开为列表 + 详情分栏；
+     * - iPhone 玻璃 TabBar 与被宿主 push 的页面没有可自绘返回顶栏，继续交给原生导航。
+     */
+    val inlineCompactDetailAllowed = !expanded && !navigator.nativeTabBarEnabled && !isPushedHostDestination
+
+    // 首页跳转到某一级入口的详情时，先写完来源模型的选中，详情页/右栏才能立刻有内容。
+    val selectAssignmentSource: (AggregatedAssignment) -> Unit = { item ->
+        when (item.source) {
+            AssignmentSource.MANUAL -> item.manual?.let { manualAssignmentModel?.select(it.id) }
+            AssignmentSource.COURSE_PLATFORM -> item.homework?.let { homework ->
+                val key = homework.stableKey()
+                if (homeworkModel.state.value.selectedHomeworkKey != key) {
+                    homeworkModel.selectHomework(key)
+                    scope.launch { loadHomeworkDetailsWithRecovery(homeworkModel, key, reauthenticateSession) }
+                }
+            }
+            AssignmentSource.PHYVLAB -> item.physical?.let(phyVlabModel::showActivityDetails)
+            AssignmentSource.CITEL -> item.citel?.let { task -> session.citelModel?.showTask(task) }
+        }
+    }
+
+    /**
+     * 聚合开启时：首页任何来源的作业都收敛为「作业」页内的选中状态。
+     * 原生紧凑壳再请求一次详情 push（归属「作业」，保留液态玻璃与系统侧滑返回）。
+     */
+    val openAggregatedAssignment: (AggregatedAssignment) -> Unit = { item ->
+        selectAssignmentSource(item)
+        assignmentNavigation.select(item.key)
+        navigateToSection(AppSection.ASSIGNMENTS)
+        // 目标页自己决定是页内展开还是交给宿主 push；这里只把「要看这条详情」的意图传过去。
+        if (useNativeSecondaryRoutes) assignmentNavigation.requestNativeDetail()
+    }
+
+    /**
+     * 聚合关闭时：来源详情仍回各自子应用。紧凑原生壳先把详情请求交给归属入口，
+     * 由它在自己的导航栈里 push，避免落在首页栈上、侧栏/底栏高亮错位。
+     */
+    val openSourceAssignmentDetail: (AppRoute, String, AppSection) -> Unit = { detailRoute, routeId, section ->
+        if (useNativeSecondaryRoutes) {
+            session.pendingNativeDetailRouteId = routeId
+            navigateToSection(section)
+        } else {
+            navigator.pushOrOpen(detailRoute, routeId)
+        }
+    }
+    // 归属页面消费一次性 push 请求（只在确实由本页承载时才执行）。
+    val pendingNativeDetailRouteId = session.pendingNativeDetailRouteId
+    LaunchedEffect(pendingNativeDetailRouteId, route) {
+        if (pendingNativeDetailRouteId != null && useNativeSecondaryRoutes) {
+            val pendingRoute = pendingNativeDetailRouteId.toAppRoute()
+            if (pendingRoute != null && navigator.sectionFor(pendingRoute) == route) {
+                session.pendingNativeDetailRouteId = null
+                onOpenNativeRoute(pendingNativeDetailRouteId)
+            }
+        }
+    }
+
+    val assignmentMarkdown: (AggregatedAssignment) -> String = { item ->
+        aggregateAssignmentMarkdown(item, homeworkState, phyVlabState, citelState)
+    }
+    val aggregatedDetailHeader: @Composable (AggregatedAssignment) -> Unit = { item ->
+        AssignmentMarkdownActions(item, fileGateway, assignmentMarkdown(item), showHeading = false)
+    }
+    /** 四类来源共用同一详情骨架；宽屏右栏由外层固定操作栏（header = null），窄屏把操作栏放进滚动内容。 */
+    val aggregatedDetailBody: @Composable (AggregatedAssignment, Boolean, (@Composable () -> Unit)?) -> Unit =
+        { item, inPane, header ->
+            when (item.source) {
+                AssignmentSource.MANUAL -> item.manual?.let { manual ->
+                    ManualAssignmentDetailWorkspace(
+                        item = manual,
+                        model = manualAssignmentModel,
+                        actions = manualActions,
+                        expanded = inPane,
+                        showIgnoreInBody = false,
+                        headerContent = header,
+                    )
+                }
+                AssignmentSource.COURSE_PLATFORM -> HomeworkDetailWorkspace(
+                    model = homeworkModel,
+                    fileGateway = fileGateway,
+                    onReauthenticate = reauthenticateSession,
+                    modifier = Modifier.fillMaxSize(),
+                    headerContent = header,
+                )
+                AssignmentSource.PHYVLAB -> PhyVlabDetailWorkspace(
+                    model = phyVlabModel,
+                    fileGateway = fileGateway,
+                    onOpenActivity = { url -> onOpenExternalUrl(upgradePhyVlabUrlToHttps(url)) },
+                    onRetry = retryPhyVlabDetail,
+                    modifier = Modifier.fillMaxSize(),
+                    headerContent = header,
+                )
+                AssignmentSource.CITEL -> session.citelModel?.let { model ->
+                    CitelDetailWorkspace(
+                        model = model,
+                        fileGateway = fileGateway,
+                        onOpen = onOpenExternalUrl,
+                        modifier = Modifier.fillMaxSize(),
+                        directoryGateway = directoryGateway,
+                        headerContent = header,
+                    )
+                }
+            }
+        }
+
     when (route) {
         AppSection.HOME -> DestinationPage(
             title = AppSection.HOME.title,
@@ -204,11 +355,8 @@ internal fun ShellDestination(
             onTopBarActionClick = { homeTodayRequest += 1 },
             expanded = expanded,
             refreshable = true,
-            refreshAction = {
-                homeSyncDialogVisible = true
-                refresh()
-            },
             isRefreshing = homeSyncInProgress,
+            topEdgeRefreshProgress = true,
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier,
             // 与成绩/课表一致：同步态并入顶栏右上胶囊，勿只留孤图标。
@@ -231,6 +379,7 @@ internal fun ShellDestination(
                         phyVlabState.courses.isNotEmpty() ||
                             phyVlabState.agendaEvents.isNotEmpty()
                         )),
+                entryMode = data.entryMode,
             ),
             onStatusClick = { homeSyncDialogVisible = true },
             syncFailureItems = homeSyncFailureItems,
@@ -270,41 +419,60 @@ internal fun ShellDestination(
                     exams = examState.exams,
                     phyVlabEvents = homeAgendaEvents,
                     reminderAssignments = aggregatedAssignments,
+                    manualAssignments = data.manualAssignmentState.items,
+                    // 与学校作业一致：点首页那条手动作业直接进入它自己的详情。
+                    // 聚合开启时收敛到「作业」页内选中；关闭时回「手动作业」独立入口的详情。
+                    onOpenManual = { manual ->
+                        if (aggregateAssignmentsEnabled) {
+                            openAggregatedAssignment(manual.asAggregatedAssignment())
+                        } else {
+                            manualAssignmentModel?.select(manual.id)
+                            openSourceAssignmentDetail(
+                                ManualAssignmentDetailRoute, MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID, AppSection.MANUAL_ASSIGNMENTS,
+                            )
+                        }
+                    },
                     currentWeek = courseState.currentWeek,
                     academicWeeks = courseState.homeAcademicWeeks,
-                    // 周数只在被校历确认后显示：确认前统一「日程加载中」，
-                    // 拿到确切结果后一次显示最终值，不再出现中间值弹跳。
-                    isWeekResolved = courseState.weekResolved,
+                    // 已有带日期的本学期校历缓存时，先用它展示；后台仍会确认。
+                    isWeekResolved = courseState.weekResolved || courseState.homeAcademicWeeks.isNotEmpty(),
+                    hasCourseSchedule = courseState.hasHomeScheduleSnapshot,
                     now = homeworkState.now,
                     nowInstant = homeworkState.nowInstant,
                     timeZone = homeworkState.timeZone,
+                    hasCachedAgenda = homeworkState.source != null || courseState.hasHomeScheduleSnapshot ||
+                        examState.source != null,
                     isAgendaLoading = homeworkState.isLoading || examState.isLoading ||
                         courseState.isLoading || (phyVlabEnabled && phyVlabState.isLoading) || citelState.refreshing,
+                    animateAgendaChanges = !homeSyncInProgress &&
+                        homeSyncItems.none { it.state == HomeSyncItemState.SYNCING },
+                    flowerQuotesEnabled = settingsState.preferences.flowerQuotesEnabled,
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
                     onOpenHomework = { navigateToSection(AppSection.HOMEWORK) },
                     onOpenHomeworkDetail = { homework ->
-                        val key = homework.stableKey()
-                        homeworkModel.selectHomework(key)
-                        scope.launch { team.bjtuss.bjtuselfservice.shared.feature.homework.loadHomeworkDetailsWithRecovery(homeworkModel, key, reauthenticateSession) }
-                        if (useNativeSecondaryRoutes) {
-                            onOpenNativeRoute(HOMEWORK_DETAIL_ROUTE_ID)
-                        } else if (backStack.lastOrNull() != HomeworkDetailRoute) {
-                            backStack.add(HomeworkDetailRoute)
+                        val item = aggregateAssignments(listOf(homework), emptyList(), emptyList()).firstOrNull()
+                        if (item != null) {
+                            if (aggregateAssignmentsEnabled) {
+                                openAggregatedAssignment(item)
+                            } else {
+                                selectAssignmentSource(item)
+                                openSourceAssignmentDetail(HomeworkDetailRoute, HOMEWORK_DETAIL_ROUTE_ID, AppSection.HOMEWORK)
+                            }
                         }
                     },
                     onOpenExams = { exam -> openExamDetail(exam.id) },
                     onOpenPhyVlab = { event ->
                         if (event.id.startsWith("citel-")) {
-                            // 与作业/考试一致：直接进入该 CITEL 作业的二级详情页。
+                            // 与作业/考试一致：直接定位该 CITEL 作业。
                             val taskId = event.id.substringAfterLast('-').toIntOrNull()
                             val task = citelState.tasks.firstOrNull { it.id == taskId }
-                            val model = session.citelModel
-                            if (task != null && model != null) {
-                                model.showTask(task)
-                                if (useNativeSecondaryRoutes) {
-                                    onOpenNativeRoute(CITEL_DETAIL_ROUTE_ID)
-                                } else if (backStack.lastOrNull() != CitelDetailRoute) {
-                                    backStack.add(CitelDetailRoute)
+                            val item = task?.let { aggregateAssignments(emptyList(), emptyList(), listOf(it)).firstOrNull() }
+                            if (task != null && item != null && session.citelModel != null) {
+                                if (aggregateAssignmentsEnabled) {
+                                    openAggregatedAssignment(item)
+                                } else {
+                                    session.citelModel.showTask(task)
+                                    openSourceAssignmentDetail(CitelDetailRoute, CITEL_DETAIL_ROUTE_ID, AppSection.CITEL)
                                 }
                             } else {
                                 navigateToSection(AppSection.CITEL)
@@ -312,12 +480,13 @@ internal fun ShellDestination(
                         } else {
                             // 首页事件可能来自任一物理在线课程；当前页 activities 只含所选课程。
                             val activity = phyVlabModel.findActivityForEvent(event)
-                            if (activity != null) {
-                                phyVlabModel.showActivityDetails(activity)
-                                if (useNativeSecondaryRoutes) {
-                                    onOpenNativeRoute(PHYVLAB_DETAIL_ROUTE_ID)
-                                } else if (backStack.lastOrNull() != PhyVlabDetailRoute) {
-                                    backStack.add(PhyVlabDetailRoute)
+                            val item = activity?.let { aggregateAssignments(emptyList(), listOf(it), emptyList()).firstOrNull() }
+                            if (activity != null && item != null) {
+                                if (aggregateAssignmentsEnabled) {
+                                    openAggregatedAssignment(item)
+                                } else {
+                                    phyVlabModel.showActivityDetails(activity)
+                                    openSourceAssignmentDetail(PhyVlabDetailRoute, PHYVLAB_DETAIL_ROUTE_ID, AppSection.PHYVLAB)
                                 }
                             } else {
                                 event.eventUrl?.let { onOpenExternalUrl(upgradePhyVlabUrlToHttps(it)) }
@@ -330,7 +499,7 @@ internal fun ShellDestination(
                     onOpenChangeDomain = { domain ->
                         if (domain == HomeChangeDomain.PHYSICS_DEMO) {
                             navigator.pushOrOpen(PhysicsDemoRoute, PHYSICS_DEMO_ROUTE_ID)
-                        } else navigateToSection(domain.toAppSection())
+                        } else navigateToSection(domain.toAppSection(aggregateAssignmentsEnabled))
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -345,12 +514,13 @@ internal fun ShellDestination(
             modifier = modifier,
             scrollUnderTopBar = true,
             // 与课表一致：同步态在顶栏右上，banner 内只放成绩摘要与筛选入口。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 gradeState.failure != null -> "同步失败"
                 gradeState.source == GradeContentSource.NETWORK -> "已同步"
                 gradeState.source == GradeContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
         ) {
             GradeWorkspace(
                 state = gradeState,
@@ -368,12 +538,14 @@ internal fun ShellDestination(
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier,
             // 同步状态放在顶栏右上；有失败横幅时不要仍显示「已同步」。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 courseState.failure != null -> "同步失败"
                 courseState.source == CourseScheduleContentSource.NETWORK -> "已同步"
                 courseState.source == CourseScheduleContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            // 离线/待登录时点状态查看同步详情；详情里有「前往登录页」出口。
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
             // 「添加到日历」声明成文字 + 回调，好让系统导航栏能直接画它。
             topBarActionLabel =
                 if (systemCalendarGateway.isAvailable) "添加到日历" else "导出",
@@ -410,12 +582,13 @@ internal fun ShellDestination(
             modifier = modifier,
             scrollUnderTopBar = true,
             // 与成绩/作业一致：同步态顶栏右上，banner 内放类型筛选入口。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 examState.failure != null -> "同步失败"
                 examState.source == ExamScheduleContentSource.NETWORK -> "已同步"
                 examState.source == ExamScheduleContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
         ) {
             ExamScheduleWorkspace(
                 state = examState,
@@ -442,60 +615,157 @@ internal fun ShellDestination(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        AppSection.ASSIGNMENTS -> DestinationPage(
-            title = "作业", expanded = expanded, refreshable = true,
-            refreshAction = { aggregateSyncDialogVisible = true; refresh() },
-            isRefreshing = assignmentSync.any { it.busy }, idleStatusText = aggregateAssignmentSyncStatus(assignmentSync),
-            onStatusClick = { aggregateSyncDialogVisible = true },
-            search = assignmentSearch, searchPrompt = "搜索课程、作业或来源",
-            showBack = isPushedHostDestination || route !in compactBottomNavSections,
-            modifier = modifier, scrollUnderTopBar = true,
-        ) {
-            AggregatedAssignmentWorkspace(aggregatedAssignments, assignmentSync, session.aggregateFilterStore,
-                onInitialize = {
-                    homeworkModel.initialize(refreshFromNetwork = false)
-                    if (phyVlabEnabled) phyVlabModel.initialize(refreshFromNetwork = false)
-                    if (citelEnabled) session.citelModel?.let { model ->
-                        model.setEnabled(true)
-                        SyncTiming.measure("feature.citel") { model.refreshForAppEntry(0) }
-                    }
-                }, onOpen = { item ->
-                    val detailRoute = when (item.source) {
-                        AssignmentSource.COURSE_PLATFORM -> {
-                            item.homework?.let { homework ->
-                                homeworkModel.selectHomework(homework.stableKey())
-                                scope.launch { team.bjtuss.bjtuselfservice.shared.feature.homework.loadHomeworkDetailsWithRecovery(homeworkModel, homework.stableKey(), reauthenticateSession) }
+        AppSection.ASSIGNMENTS -> {
+            val selectedKey = assignmentNavigation.selectedKey
+            val selectedItem = selectedKey?.let { key -> aggregatedAssignments.firstOrNull { it.key == key } }
+            // iPhone 玻璃 TabBar 从首页跳过来：切到「作业」后由本页 push 原生详情页。
+            val pendingNativeDetail = assignmentNavigation.pendingNativeDetail
+            LaunchedEffect(pendingNativeDetail) {
+                if (pendingNativeDetail) {
+                    if (useNativeSecondaryRoutes && !inlineCompactDetailAllowed) onOpenNativeRoute(ASSIGNMENT_DETAIL_ROUTE_ID)
+                    assignmentNavigation.consumeNativeDetailRequest()
+                }
+            }
+            // 可拉伸紧凑窗口（桌面 / iPad / Android 平板）页内显示详情，系统返回先回列表。
+            val inlineDetail = inlineCompactDetailAllowed && selectedItem != null
+            if (inlineDetail) {
+                val backToList: () -> Unit = { assignmentNavigation.clear() }
+                NavigationBackHandler(
+                    state = rememberNavigationEventState(NavigationEventInfo.None),
+                    isBackEnabled = true,
+                    onBackCompleted = backToList,
+                )
+                DestinationPage(
+                    title = "作业详情", expanded = expanded, refreshable = false, isRefreshing = false,
+                    showBack = true, onBack = backToList, ownsBackAction = true,
+                    modifier = modifier, scrollUnderTopBar = true,
+                ) {
+                    aggregatedDetailBody(selectedItem, false) { aggregatedDetailHeader(selectedItem) }
+                }
+            } else {
+                DestinationPage(
+                    title = "作业", expanded = expanded, refreshable = true,
+                    refreshAction = { aggregateSyncDialogVisible = true; refresh() },
+                    isRefreshing = assignmentSync.any { it.busy },
+                    idleStatusText = entryStatus ?: aggregateAssignmentSyncStatus(assignmentSync),
+                    onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } }
+                        ?: { aggregateSyncDialogVisible = true },
+                    search = assignmentSearch, searchPrompt = "搜索课程、作业或来源",
+                    showBack = isPushedHostDestination || route !in compactBottomNavSections,
+                    modifier = modifier, scrollUnderTopBar = true,
+                    topBarActionLabel = ADD_MANUAL_ASSIGNMENT_LABEL.takeIf { manualActions != null },
+                    onTopBarActionClick = { manualActions?.add() },
+                ) {
+                    AggregatedAssignmentWorkspace(
+                        assignments = aggregatedAssignments,
+                        sync = assignmentSync,
+                        store = session.aggregateFilterStore,
+                        onInitialize = {
+                            homeworkModel.initialize(refreshFromNetwork = false)
+                            if (phyVlabEnabled) phyVlabModel.initialize(refreshFromNetwork = false)
+                            if (citelEnabled) session.citelModel?.let { model ->
+                                model.setEnabled(true)
+                                SyncTiming.measure("feature.citel") { model.refreshForAppEntry(0) }
                             }
-                            HomeworkDetailRoute
-                        }
-                        AssignmentSource.PHYVLAB -> { item.physical?.let(phyVlabModel::showActivityDetails); PhyVlabDetailRoute }
-                        AssignmentSource.CITEL -> { item.citel?.let { session.citelModel?.showTask(it) }; CitelDetailRoute }
-                    }
-                    val routeId = when (detailRoute) {
-                        HomeworkDetailRoute -> HOMEWORK_DETAIL_ROUTE_ID
-                        PhyVlabDetailRoute -> PHYVLAB_DETAIL_ROUTE_ID
-                        else -> CITEL_DETAIL_ROUTE_ID
-                    }
-                    if (!expanded) {
-                        navigator.pushOrOpen(detailRoute, routeId)
-                    }
-                }, onRefreshSource = { source -> refreshAssignmentSource(source) },
-                showSyncDetails = aggregateSyncDialogVisible, onDismissSyncDetails = { aggregateSyncDialogVisible = false },
-                modifier = Modifier.fillMaxSize(), expanded = expanded, fileGateway = fileGateway,
-                markdown = { item -> aggregateAssignmentMarkdown(item, homeworkState, phyVlabState, citelState) },
-                search = assignmentSearch,
-                onEnterCaptcha = { openPhyVlabCaptcha(true) },
-                detailContent = { item ->
-                    when (item.source) {
-                        AssignmentSource.COURSE_PLATFORM -> HomeworkDetailWorkspace(homeworkModel, fileGateway,
-                            reauthenticateSession, Modifier.fillMaxSize())
-                        AssignmentSource.PHYVLAB -> PhyVlabDetailWorkspace(phyVlabModel, fileGateway,
-                            onOpenExternalUrl, modifier = Modifier.fillMaxSize())
-                        AssignmentSource.CITEL -> session.citelModel?.let { model ->
-                            CitelDetailWorkspace(model, fileGateway, onOpenExternalUrl, modifier = Modifier.fillMaxSize(), directoryGateway = directoryGateway)
-                        }
-                    }
-                })
+                        },
+                        onOpen = { item ->
+                            selectAssignmentSource(item)
+                            if (useNativeSecondaryRoutes && !inlineCompactDetailAllowed) {
+                                onOpenNativeRoute(ASSIGNMENT_DETAIL_ROUTE_ID)
+                            }
+                        },
+                        onRefreshSource = { source -> refreshAssignmentSource(source) },
+                        showSyncDetails = aggregateSyncDialogVisible,
+                        onDismissSyncDetails = { aggregateSyncDialogVisible = false },
+                        modifier = Modifier.fillMaxSize(),
+                        expanded = expanded,
+                        fileGateway = fileGateway,
+                        markdown = assignmentMarkdown,
+                        detailContent = { item -> aggregatedDetailBody(item, true, null) },
+                        search = assignmentSearch,
+                        onEnterCaptcha = { openPhyVlabCaptcha(true) },
+                        manualLoadFailed = data.manualAssignmentState.loadFailed,
+                        onRetryManual = { manualAssignmentModel?.reload() },
+                        selectedKey = selectedKey,
+                        onSelect = { assignmentNavigation.select(it) },
+                        onPreview = selectAssignmentSource,
+                    )
+                }
+            }
+        }
+        AppSection.MANUAL_ASSIGNMENTS -> {
+            val manualItems = data.manualAssignmentState.items
+            val selectedKey = assignmentNavigation.selectedKey
+            val selectedManual = selectedKey
+                ?.takeIf { it.startsWith("manual:") }
+                ?.removePrefix("manual:")
+                ?.let { id -> manualItems.firstOrNull { it.id == id && !it.deleted } }
+            val inlineDetail = inlineCompactDetailAllowed && selectedManual != null
+            if (inlineDetail) {
+                val backToList: () -> Unit = { assignmentNavigation.clear() }
+                NavigationBackHandler(
+                    state = rememberNavigationEventState(NavigationEventInfo.None),
+                    isBackEnabled = true,
+                    onBackCompleted = backToList,
+                )
+                DestinationPage(
+                    title = "手动作业详情", expanded = expanded, refreshable = false, isRefreshing = false,
+                    showBack = true, onBack = backToList, ownsBackAction = true,
+                    modifier = modifier, scrollUnderTopBar = true,
+                ) {
+                    val item = selectedManual.asAggregatedAssignment()
+                    ManualAssignmentDetailWorkspace(
+                        item = selectedManual,
+                        model = manualAssignmentModel,
+                        actions = manualActions,
+                        expanded = false,
+                        showIgnoreInBody = false,
+                        headerContent = { AssignmentMarkdownActions(item, fileGateway, assignmentMarkdown(item), showHeading = false) },
+                    )
+                }
+            } else {
+                DestinationPage(
+                    title = AppSection.MANUAL_ASSIGNMENTS.title,
+                    expanded = expanded,
+                    refreshable = false,
+                    isRefreshing = false,
+                    showBack = isPushedHostDestination || route !in compactBottomNavSections,
+                    modifier = modifier,
+                    scrollUnderTopBar = true,
+                    topBarActionLabel = ADD_MANUAL_ASSIGNMENT_LABEL.takeIf { manualActions != null },
+                    onTopBarActionClick = { manualActions?.add() },
+                ) {
+                    ManualAssignmentsWorkspace(
+                        items = manualItems,
+                        loadFailed = data.manualAssignmentState.loadFailed,
+                        onRetry = { manualAssignmentModel?.reload() },
+                        selectedKey = selectedKey,
+                        onSelect = { assignmentNavigation.select(it) },
+                        onOpen = { item ->
+                            selectAssignmentSource(item)
+                            if (useNativeSecondaryRoutes && !inlineCompactDetailAllowed) {
+                                onOpenNativeRoute(MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID)
+                            }
+                        },
+                        onPreview = selectAssignmentSource,
+                        expanded = expanded,
+                        fileGateway = fileGateway,
+                        markdown = assignmentMarkdown,
+                        detailContent = { item ->
+                            item.manual?.let { manual ->
+                                ManualAssignmentDetailWorkspace(
+                                    item = manual,
+                                    model = manualAssignmentModel,
+                                    actions = manualActions,
+                                    expanded = true,
+                                    showIgnoreInBody = false,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
         AppSection.HOMEWORK -> DestinationPage(
             title = AppSection.HOMEWORK.title,
@@ -508,19 +778,19 @@ internal fun ShellDestination(
             search = assignmentSearch,
             searchPrompt = "搜索课程或作业",
             // 与课表/成绩一致：同步态在顶栏右上，banner 内只放摘要与筛选入口。
-            idleStatusText = when {
+            idleStatusText = entryStatus ?: when {
                 homeworkState.failure != null -> "同步失败"
                 homeworkState.source == HomeworkContentSource.NETWORK -> "已同步"
                 homeworkState.source == HomeworkContentSource.CACHE -> "已同步"
                 else -> "未同步"
             },
+            onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
         ) {
+            // 手动作业已收口到独立的「手动作业」入口（关闭聚合时）或「作业」（开启聚合时），
+            // 本页只保留课程平台作业，也不再提供「添加作业」。
             HomeworkWorkspace(
                 state = homeworkState,
                 expanded = expanded,
-                usesLegacySmartTransport = usesLegacySmartTransport,
-                legacyWarningVisible = usesLegacySmartTransportFor(platform.family) && !legacyWarningDismissed,
-                onDismissLegacyWarning = dismissLegacyWarning,
                 model = homeworkModel,
                 fileGateway = fileGateway,
                 onReauthenticate = reauthenticateSession,
@@ -557,9 +827,6 @@ internal fun ShellDestination(
             CoursewareWorkspace(
                 state = coursewareState,
                 expanded = expanded,
-                usesLegacySmartTransport = usesLegacySmartTransport,
-                legacyWarningVisible = usesLegacySmartTransportFor(platform.family) && !legacyWarningDismissed,
-                onDismissLegacyWarning = dismissLegacyWarning,
                 model = coursewareModel,
                 fileGateway = fileGateway,
                 directoryGateway = directoryGateway,
@@ -573,7 +840,43 @@ internal fun ShellDestination(
         ) {
             session.playbackModel?.let { model ->
                 team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackDetailWorkspace(
-                    model, coursewareState.courses, fileGateway, Modifier.fillMaxSize())
+                    model, coursewareState.courses, fileGateway, Modifier.fillMaxSize(),
+                    onOpenPlayer = { navigator.pushOrOpen(PlaybackPlayerRoute, PLAYBACK_PLAYER_ROUTE_ID) },
+                )
+            }
+        }
+        // 独立播放页（Wave 6）：整页黑底，不套 DestinationPage 与滚动容器。
+        PlaybackPlayerRoute -> {
+            val playbackModel = session.playbackModel
+            val request = playbackModel?.playerRequest?.collectAsState()?.value
+            if (playbackModel == null || request == null) {
+                // 请求已清空（返回或换课节）：不留黑屏，直接回上一页。
+                LaunchedEffect(Unit) { if (backStack.lastOrNull() == PlaybackPlayerRoute) popBackStack() }
+                Box(Modifier.fillMaxSize().background(Color.Black))
+            } else {
+                LaunchedEffect(remoteAgent, request.lessonKey) {
+                    remoteAgent?.requestLightSync(delayMillis = 0, minIntervalMillis = 45_000)
+                }
+                DisposableEffect(playbackModel) {
+                    onDispose {
+                        playbackModel.stopPlayer()
+                    }
+                }
+                PlaybackPlayerScreen(
+                    request = request,
+                    onBack = {
+                        playbackModel.stopPlayer()
+                        popBackStack()
+                    },
+                    modifier = modifier.fillMaxSize(),
+                    initialBoostRate = playbackModel.loadBoostRate(),
+                    onBoostRateChange = playbackModel::saveBoostRate,
+                    onConfirmedPosition = { millis, final ->
+                        playbackModel.savePosition(request.lessonKey, millis, force = final)
+                        remoteAgent?.requestPlaybackSync(force = final)
+                    },
+                    onFullscreenChange = { fullscreen -> ui.view.playbackFullscreen.value = fullscreen },
+                )
             }
         }
         AppSection.PLAYBACK -> DestinationPage(
@@ -604,12 +907,12 @@ internal fun ShellDestination(
                     expanded = expanded,
                     onRefresh = refresh,
                     modifier = Modifier.fillMaxSize(),
-                    onOpenDetail = if (platform.family == PlatformFamily.IOS) {
-                        {
-                            if (nativeNavigationEnabled) onOpenNativeRoute(PLAYBACK_DETAIL_ROUTE_ID)
-                            else if (backStack.lastOrNull() != PlaybackDetailRoute) backStack.add(PlaybackDetailRoute)
-                        }
-                    } else null,
+                    // 紧凑端课节详情一律走二级页面（Android 走原生 Activity，平板小窗同样走紧凑分支），
+                    // 只有宽屏用右侧详情窗格，不再用可下滑的 sheet。
+                    onOpenDetail = if (expanded) null else {
+                        { navigator.pushOrOpen(PlaybackDetailRoute, PLAYBACK_DETAIL_ROUTE_ID) }
+                    },
+                    onOpenPlayer = { navigator.pushOrOpen(PlaybackPlayerRoute, PLAYBACK_PLAYER_ROUTE_ID) },
                 )
             }
         }
@@ -754,6 +1057,51 @@ internal fun ShellDestination(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        ManualAssignmentDetailRoute -> DestinationPage(
+            title = "手动作业详情",
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            val selectedId = manualAssignmentModel?.selectedId?.collectAsState()?.value
+            val item = data.manualAssignmentState.items.firstOrNull { it.id == selectedId }
+            val aggregated = item?.asAggregatedAssignment()
+            ManualAssignmentDetailWorkspace(
+                item = item,
+                model = manualAssignmentModel,
+                actions = manualActions,
+                expanded = expanded,
+                loading = data.manualAssignmentState.loading,
+                loadFailed = data.manualAssignmentState.loadFailed,
+                showIgnoreInBody = false,
+                headerContent = aggregated?.let { target ->
+                    { AssignmentMarkdownActions(target, fileGateway, assignmentMarkdown(target), showHeading = false) }
+                },
+            )
+        }
+        AssignmentDetailRoute -> DestinationPage(
+            // 聚合模式下的作业详情二级页：只由 iPhone/Android 紧凑原生壳 push，归属「作业」。
+            title = "作业详情",
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            val selected = assignmentNavigation.selectedKey
+                ?.let { key -> aggregatedAssignments.firstOrNull { it.key == key } }
+            if (selected == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("这项作业已删除或不存在。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                aggregatedDetailBody(selected, expanded) { aggregatedDetailHeader(selected) }
+            }
+        }
         HomeworkDetailRoute -> DestinationPage(
             // 二级页顶栏固定显示「作业详情」，页内不再重复标题；返回即原生层级返回。
             title = "作业详情",
@@ -803,6 +1151,10 @@ internal fun ShellDestination(
                 physicsDemoConfigured = physicsDemoState.configured,
                 phyVlabConfigured = phyVlabAccountState.configured,
                 onPhyVlabSettings = openPhyVlabSettings,
+                flowerAiConfigured = flowerAiConfigured,
+                onOpenFlowerQuotesSettings = {
+                    navigator.pushOrOpen(FlowerQuotesSettingsRoute, FLOWER_QUOTES_SETTINGS_ROUTE_ID)
+                },
                 onAgentPluginEnabled = { enabled ->
                     settingsModel.setAgentPluginEnabled(enabled)
                     // 关闭功能同时暂停上云同步，不在入口隐藏后继续悄悄上传。
@@ -820,6 +1172,14 @@ internal fun ShellDestination(
                 onCitelSettings = {
                     navigator.pushOrOpen(CitelSettingsRoute, CITEL_SETTINGS_ROUTE_ID)
                 },
+                onOpenAppearance = {
+                    navigator.pushOrOpen(AppearanceRoute, APPEARANCE_ROUTE_ID)
+                },
+                onOpenStorageUsage = {
+                    navigator.pushOrOpen(StorageUsageRoute, STORAGE_USAGE_ROUTE_ID)
+                },
+                // 更新日志仍按「更多」子页处理：返回一定回到更多目录，不会把设置挤成两级。
+                onOpenChangelog = { navigateToSection(AppSection.CHANGELOG) },
             )
         }
         AppSection.MAILBOX -> DestinationPage(
@@ -833,7 +1193,7 @@ internal fun ShellDestination(
             // 邮箱右上角只有一个可执行的列表刷新圆钮：不要再传 idleStatusText，
             // 否则状态圆圈也会画一个刷新 glyph，和刷新圆钮重复成两个。
             // 同步中时顶栏显示 KMP 风格「同步中」胶囊。
-            topBarActionLabel = if (mailboxReadyState != null) "写信" else null,
+            topBarActionLabel = if (mailboxReadyState != null && !mailboxInlineCompose && !mailboxInlineDetail) "写信" else null,
             onTopBarActionClick = startMailboxComposeFromTopBar,
             modifier = modifier,
             // 文件夹选单与邮件同在一个列表里，内容穿到玻璃顶栏后。
@@ -972,6 +1332,55 @@ internal fun ShellDestination(
                 )
             }
         }
+        AppearanceRoute -> DestinationPage(
+            title = nativeRouteTitle(APPEARANCE_ROUTE_ID),
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            team.bjtuss.bjtuselfservice.shared.feature.settings.AppearanceScreen(
+                model = settingsModel,
+                wallpaperColorAvailable = team.bjtuss.bjtuselfservice.shared.platformSupportsDynamicColor(),
+                increasedContrast = team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast(),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        FlowerQuotesSettingsRoute -> DestinationPage(
+            title = nativeRouteTitle(FLOWER_QUOTES_SETTINGS_ROUTE_ID),
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            flowerQuotes?.let { quotes ->
+                team.bjtuss.bjtuselfservice.shared.feature.settings.FlowerQuotesSettingsScreen(
+                    model = settingsModel,
+                    quotes = quotes,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        StorageUsageRoute -> DestinationPage(
+            title = nativeRouteTitle(STORAGE_USAGE_ROUTE_ID),
+            expanded = expanded,
+            // 顶栏只放刷新：清理是批量业务动作，按 DESIGN 4.3/6 落在底部浮动胶囊。
+            refreshable = true,
+            refreshAction = { settingsModel.scanStorageMaintenance() },
+            isRefreshing = data.settingsState.storage.scanning,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            team.bjtuss.bjtuselfservice.shared.feature.settings.StorageUsageScreen(
+                model = settingsModel,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         CitelBatchCacheRoute -> DestinationPage(
             title = nativeRouteTitle(CITEL_BATCH_CACHE_ROUTE_ID),
             expanded = expanded,
@@ -1019,7 +1428,9 @@ internal fun ShellDestination(
             }
         }
         PhysicsDemoRoute -> DestinationPage(
-            title = "演示实验查询", expanded = expanded, refreshable = false,
+            title = "演示实验查询", expanded = expanded,
+            refreshable = physicsDemoState.enabled && physicsDemoState.configured,
+            refreshAction = { session.physicsDemoModel?.let { demoModel -> scope.launch { demoModel.refresh() } } },
             isRefreshing = physicsDemoState.refreshing, showBack = true,
             modifier = modifier, scrollUnderTopBar = true,
         ) {

@@ -90,31 +90,6 @@ class SettingsScreenModelTest {
         assertTrue(team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections(stored).any { it.name == "CITEL" })
     }
     @Test
-    fun release186ConfirmationRequiresSuccessfulSaveAndRetiresOlderGuides() {
-        var canSave = false
-        var stored = AppPreferences(bottomNavigationItems = listOf("MAILBOX", "EXAMS"), phyVlabAccountNoticePending = true)
-        val model = model(initialPreferences = stored, persistPreferences = {
-            if (canSave) stored = it
-            canSave
-        })
-        assertFalse(model.state.value.preferences.release186GuideAcknowledged)
-        model.acknowledgeRelease186Guide()
-        assertFalse(model.state.value.preferences.release186GuideAcknowledged)
-        assertTrue(model.state.value.saveFailed)
-        canSave = true
-        model.acknowledgeRelease186Guide()
-        assertTrue(stored.release186GuideAcknowledged)
-        assertFalse(stored.release183GuidePending)
-        assertTrue(stored.release184GuideAcknowledged)
-        assertTrue(stored.emergencyFix185NoticeAcknowledged)
-        assertFalse(stored.phyVlabAccountNoticePending)
-        assertFalse(model.state.value.saveFailed)
-        assertEquals(listOf("MAILBOX", "EXAMS"), stored.bottomNavigationItems)
-        model.setDynamicColor(false)
-        assertTrue(stored.release186GuideAcknowledged)
-    }
-
-    @Test
     fun release183GuideStaysPendingUntilAllOldGuidesAcknowledged() {
         assertFalse(AppPreferences(redesignGuideAcknowledged = true, citelGuideAcknowledged = true,
             assignmentAggregateGuideAcknowledged = true).release183GuidePending)
@@ -441,6 +416,40 @@ class SettingsScreenModelTest {
         model.checkForUpdate()
         assertEquals(2, calls)
         assertIs<UpdateCheckState.Done>(model.state.value.updateCheck)
+    }
+
+    @Test
+    fun failedSilentAutoCheckCanRetryOnceLaterAndStopsAfterSuccess(): Unit = runBlocking {
+        var calls = 0
+        val nextTag = newerReleaseTag(1)
+        val model = model(checkLatestRelease = {
+            calls++
+            if (calls == 1) {
+                AppUpdateChecker.Result.Unavailable
+            } else {
+                AppUpdateChecker.Result.Success(
+                    AppUpdateChecker.Release(tagName = nextTag, htmlUrl = "https://example.com/release"),
+                )
+            }
+        })
+
+        // 首次静默检查失败（如设备彻底断网）不弹窗，也不永久锁死本轮自动检查。
+        model.checkForUpdate(silentOnMiss = true)
+        assertEquals(1, calls)
+        assertIs<UpdateCheckState.Idle>(model.state.value.updateCheck)
+
+        // 网络恢复后再次触发静默检查可成功弹出更新。
+        model.checkForUpdate(silentOnMiss = true)
+        assertEquals(2, calls)
+        val done = assertIs<UpdateCheckState.Done>(model.state.value.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
+
+        // 一旦本轮静默检查已成功拿到结果，后续重复触发不再重复请求。
+        model.dismissUpdateCheck()
+        model.checkForUpdate(silentOnMiss = true)
+        assertEquals(2, calls)
+        assertIs<UpdateCheckState.Idle>(model.state.value.updateCheck)
     }
 
     @Test

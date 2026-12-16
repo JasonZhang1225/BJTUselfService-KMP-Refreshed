@@ -47,6 +47,21 @@ class CourseScheduleScreenModelTest {
         assertEquals(LocalDate(2026, 11, 8), morning.copy(courseLocationIndex = 7).dateInWeek(LocalDate(2026, 11, 2)))
     }
 
+    @Test fun previouslySyncedEmptyScheduleIsReadyFromCacheAndSurvivesARefreshFailure() = runBlocking {
+        val cached = CourseScheduleSnapshot(emptyList(), 5, hasCachedSchedule = true)
+        val repository = object : CourseScheduleRepository {
+            override fun load() = cached
+            override suspend fun refresh() =
+                CourseScheduleRefreshResult.Failure(cached, CourseScheduleSyncFailure.NETWORK)
+        }
+        val model = CourseScheduleScreenModel(repository)
+        model.initialize(refreshFromNetwork = false)
+        assertTrue(model.state.value.hasHomeScheduleSnapshot)
+        model.refresh()
+        assertTrue(model.state.value.hasHomeScheduleSnapshot)
+        assertEquals(CourseScheduleSyncFailure.NETWORK, model.state.value.failure)
+    }
+
     @Test fun cancelledStartupCanInitializeAgainWithoutRestartingApp() = runBlocking {
         val started = CompletableDeferred<Unit>()
         var calls = 0
@@ -67,6 +82,22 @@ class CourseScheduleScreenModelTest {
     }
 
     @Test
+    fun previousSemesterCalendarDoesNotLabelTodaysHomeWeek() = runBlocking {
+        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 2)), 2)
+        val model = CourseScheduleScreenModel(
+            repository = FakeRepository(snapshot, snapshot),
+            calendarRepository = FakeCalendarRepository(emptyList()),
+            todayProvider = { LocalDate(2026, 9, 16) },
+            loadCachedAcademicWeeks = {
+                listOf(week(2, LocalDate(2026, 6, 8)), week(3, LocalDate(2026, 6, 15)))
+            },
+        )
+        model.initialize(refreshFromNetwork = false)
+        assertTrue(model.state.value.homeAcademicWeeks.isEmpty())
+        assertFalse(model.state.value.weekResolved)
+    }
+
+    @Test
     fun slowCalendarDoesNotDelayScheduleOrExposeRemoteBareWeek() = runBlocking {
         val calendarGate = CompletableDeferred<Unit>()
         val publicCalendarStarted = CompletableDeferred<Unit>()
@@ -82,6 +113,7 @@ class CourseScheduleScreenModelTest {
                 beforeWeekDates = { publicCalendarStarted.complete(Unit) },
             ),
             todayProvider = { LocalDate(2026, 9, 16) },
+            loadCachedAcademicWeeks = { listOf(week(4, LocalDate(2026, 9, 14))) },
         )
         val sync = launch { model.initialize() }
         try {
@@ -90,11 +122,13 @@ class CourseScheduleScreenModelTest {
             assertEquals(2, model.state.value.courses.single().id)
             assertEquals(CourseScheduleContentSource.NETWORK, model.state.value.source)
             assertEquals(5, model.state.value.currentWeek)
+            assertEquals(4, model.state.value.homeAcademicWeeks.single().week)
             assertFalse(model.state.value.weekResolved)
             assertTrue(model.state.value.isCalendarLoading)
             calendarGate.complete(Unit)
             sync.join()
             assertEquals(2, model.state.value.currentWeek)
+            assertEquals(listOf(1, 2), model.state.value.homeAcademicWeeks.map { it.week })
             assertTrue(model.state.value.weekResolved)
         } finally {
             sync.cancelAndJoin()
@@ -322,6 +356,17 @@ class CourseScheduleScreenModelTest {
         assertEquals(null, accumulator.add(1f, 20f, 1_048L))
         assertEquals(null, accumulator.add(40f, 0f, 1_140L))
         assertEquals(CourseWeekScrollDirection.NEXT, accumulator.add(31f, 0f, 1_400L))
+    }
+
+    @Test
+    fun wideGestureStateRearmsAfterItsOwnQuietGap() {
+        val accumulator = CourseWeekScrollAccumulator()
+
+        assertEquals(CourseWeekScrollDirection.NEXT, accumulator.add(60f, 0f, 1_000L))
+        assertEquals(null, accumulator.add(60f, 0f, 1_050L))
+        assertEquals(null, accumulator.add(60f, 0f, 1_100L))
+        // 宽屏逻辑只要求 120ms 安静期，不再被窄屏旧状态机的 250ms 静默锁住。
+        assertEquals(CourseWeekScrollDirection.NEXT, accumulator.add(60f, 0f, 1_221L))
     }
 
     @Test
@@ -763,7 +808,13 @@ class CourseScheduleScreenModelTest {
         model.selectScheduleType(CourseScheduleType.SELECTION)
         assertEquals(0, model.state.value.selectedWeek)
         assertEquals(listOf(2), model.state.value.visibleCourses.map(Course::id))
+        assertFalse(model.state.value.hasCurrentTeachingWeek)
+        model.refresh()
+        assertEquals(0, model.state.value.selectedWeek)
+        model.selectWeek(6)
+        assertFalse(model.state.value.hasCurrentTeachingWeek)
         model.selectScheduleType(CourseScheduleType.CURRENT)
+        assertTrue(model.state.value.hasCurrentTeachingWeek)
         assertEquals(6, model.state.value.selectedWeek)
         assertTrue(model.state.value.visibleCourses.isEmpty())
     }

@@ -265,6 +265,42 @@ class SchoolLoginProtocolTest {
         assertEquals("https://mis.bjtu.edu.cn/auth/slogout/", transport.requests.single().url)
     }
 
+    @Test
+    fun misEntryServerErrorIsClassifiedAsNetworkFailure() = runSuspend {
+        val transport = QueueTransport(listOf(response("https://mis.bjtu.edu.cn/home/", status = 503)))
+
+        val failed = assertIs<ChallengeResult.Failed>(
+            SchoolLoginProtocol(transport).requestCaptchaChallenge("student"),
+        )
+
+        assertEquals(LoginFailure.NETWORK, failed.reason)
+    }
+
+    @Test
+    fun credentialSubmissionServerErrorIsNetworkFailureAndNeverRetried() = runSuspend {
+        val transport = QueueTransport(
+            listOf(
+                response(SSO_AUTHORIZE_FIXTURE_URL, ssoLoginPageFixture()),
+                SchoolHttpResponse(
+                    statusCode = 502,
+                    finalUrl = "https://sso.bjtu.edu.cn/sso/login",
+                ),
+            ),
+        )
+        val protocol = SchoolLoginProtocol(transport)
+        val challenge = assertIs<ChallengeResult.Ready>(
+            protocol.requestCaptchaChallenge("student"),
+        ).challenge
+
+        val failed = assertIs<AuthenticationResult.Failed>(
+            protocol.authenticateMis(Credentials("student", "secret"), challenge, ""),
+        )
+
+        assertEquals(LoginFailure.NETWORK, failed.reason)
+        assertEquals(2, transport.requests.size)
+        assertEquals(1, transport.requests.count { it.method.name == "POST" })
+    }
+
     private fun response(finalUrl: String, body: String = "", status: Int = 200) = SchoolHttpResponse(
         statusCode = status,
         finalUrl = finalUrl,

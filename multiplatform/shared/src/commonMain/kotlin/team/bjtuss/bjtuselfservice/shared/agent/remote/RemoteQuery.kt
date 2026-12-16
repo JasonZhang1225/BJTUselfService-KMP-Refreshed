@@ -26,16 +26,17 @@ fun remoteCommandScopes(command: String): Set<RemoteScope> = when (command) {
     AgentQueryCommand.EXAMS -> setOf(RemoteScope.EXAMS)
     AgentQueryCommand.GRADES -> setOf(RemoteScope.GRADES)
     AgentQueryCommand.MAIL -> setOf(RemoteScope.MAIL)
-    else -> RemoteScope.entries.toSet()
+    else -> RemoteScope.entries.toSet() - RemoteScope.PLAYBACK
 }
 
-fun remoteDatasetParts(scopes: Set<RemoteScope>): Set<AgentDatasetPart> = scopes.map { scope ->
+fun remoteDatasetParts(scopes: Set<RemoteScope>): Set<AgentDatasetPart> = scopes.mapNotNull { scope ->
     when (scope) {
         RemoteScope.SCHEDULE -> AgentDatasetPart.SCHEDULE
         RemoteScope.EXAMS -> AgentDatasetPart.EXAMS
         RemoteScope.ASSIGNMENTS -> AgentDatasetPart.ASSIGNMENTS
         RemoteScope.GRADES -> AgentDatasetPart.GRADES
         RemoteScope.MAIL -> AgentDatasetPart.MAIL
+        RemoteScope.PLAYBACK -> null
     }
 }.toSet()
 

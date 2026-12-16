@@ -13,6 +13,9 @@ package team.bjtuss.bjtuselfservice.shared.cache
 internal fun isRefetchableAccountMetadata(key: String): Boolean =
     key in refetchableAccountMetadataKeys || refetchableAccountMetadataPrefixes.any(key::startsWith)
 
+internal fun isAssignmentDetailCacheMetadata(key: String): Boolean =
+    key.startsWith("agent.assignment_details.")
+
 private val refetchableAccountMetadataKeys = setOf(
     "profile_name",
     "profile_identity",
@@ -33,6 +36,7 @@ private val refetchableAccountMetadataKeys = setOf(
 )
 
 private val refetchableAccountMetadataPrefixes = listOf(
+    team.bjtuss.bjtuselfservice.shared.feature.courseware.PLAYBACK_RESUME_METADATA_PREFIX,
     "synced_at_v1.",
     "refresh_synced_at_v1.",
     "citel.problem.",

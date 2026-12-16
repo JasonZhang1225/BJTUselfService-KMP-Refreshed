@@ -22,6 +22,12 @@ fun createDesktopAccountSecurityStore(): AccountSecurityStore = AccountSecurityS
             legacyAccount = name,
         )
     },
+    flowerAiVault = MacOsBagBackedCredentialVault(
+        bag = productionMacOsSecretBag,
+        key = "flower-ai",
+        legacyService = "team.bjtuss.bjtuselfservice.kmp.flowerai",
+        legacyAccount = "default",
+    ),
     physicsDemoVault = { accountScope ->
         MacOsBagBackedCredentialVault(
             bag = productionMacOsSecretBag,

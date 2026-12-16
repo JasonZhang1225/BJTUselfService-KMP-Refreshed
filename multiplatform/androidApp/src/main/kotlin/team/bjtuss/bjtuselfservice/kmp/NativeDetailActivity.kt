@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedDestinationApp
+import team.bjtuss.bjtuselfservice.kmp.update.AndroidUpdateHost
+import team.bjtuss.bjtuselfservice.kmp.update.observeAndroidUpdateInstallation
 import team.bjtuss.bjtuselfservice.shared.isNativeDetailRoute
 
 class NativeDetailActivity : ComponentActivity() {
@@ -32,17 +34,20 @@ class NativeDetailActivity : ComponentActivity() {
         presentedSession = session
         nativeHostState.systemBottomInsetDp = intent.getFloatExtra(EXTRA_SYSTEM_BOTTOM_INSET, 0f)
         val fileGateway = AndroidFileGateway(this)
+        observeAndroidUpdateInstallation()
         setContent {
-            AuthenticatedDestinationApp(
-                session = session,
-                routeId = routeId,
-                nativeHostState = nativeHostState,
-                fileGateway = fileGateway,
-                directoryGateway = fileGateway,
-                onOpenExternalUrl = ::openExternalUrl,
-                onOpenNativeRoute = ::openRoute,
-                onCloseNativeRoute = ::finish,
-            )
+            AndroidUpdateHost {
+                AuthenticatedDestinationApp(
+                    session = session,
+                    routeId = routeId,
+                    nativeHostState = nativeHostState,
+                    fileGateway = fileGateway,
+                    directoryGateway = fileGateway,
+                    onOpenExternalUrl = ::openExternalUrl,
+                    onOpenNativeRoute = ::openRoute,
+                    onCloseNativeRoute = ::finish,
+                )
+            }
         }
     }
 

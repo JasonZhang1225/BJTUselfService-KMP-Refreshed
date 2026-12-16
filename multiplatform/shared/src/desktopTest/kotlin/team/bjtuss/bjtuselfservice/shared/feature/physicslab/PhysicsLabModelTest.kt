@@ -19,6 +19,31 @@ import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 
 class PhysicsLabModelTest {
+    @Test fun guideOnlyStoresCredentialsAfterSuccessfulFetch() = runBlocking<Unit> {
+        val cache = store()
+        try {
+            val transport = TestTransport().apply { fail = true }
+            val vault = MemoryVault()
+            val model = PhysicsLabModel("guide", cache, vault, PhysicsLabRemote(transport))
+            val account = Credentials("fixture", "fixture")
+            assertFalse(model.configureFromGuide(account))
+            assertNull(vault.load())
+            assertFalse(model.state.value.configured)
+            transport.fail = false
+            assertTrue(model.configureFromGuide(account))
+            assertEquals(account, vault.load())
+            assertTrue(model.state.value.synced)
+            val calls = transport.calls
+            model.setEnabled(true)
+            model.refreshForAppEntry()
+            assertEquals(calls, transport.calls)
+            model.refresh()
+            assertTrue(transport.calls > calls)
+            assertFalse(model.configureFromGuide(Credentials("other", "other")))
+            assertEquals(account, vault.load())
+        } finally { cache.close() }
+    }
+
     @Test fun missingMetadataRestoresVaultButExplicitOptOutRemainsRespected() = runBlocking<Unit> {
         for (marker in listOf<String?>(null, "false")) {
             val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)

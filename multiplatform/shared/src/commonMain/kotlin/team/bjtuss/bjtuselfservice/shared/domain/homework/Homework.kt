@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.domain.homework
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.domain.time.displayTimeZone
 import team.bjtuss.bjtuselfservice.shared.domain.time.schoolEpochSeconds
@@ -189,10 +190,12 @@ fun sortHomework(
     order: HomeworkSortOrder,
 ): List<Homework> = when (order) {
     HomeworkSortOrder.ORIGINAL -> homework
-    // 由近到远：更早截止在前；无日期沉底。
+    // 由近到远：更早截止在前；无日期沉底；同一截止时刻按课程名 → 作业标题字典序。
     HomeworkSortOrder.ASCENDING -> homework.sortedWith(
         compareBy<Homework> { parseSchoolLocalDateTime(it.endTime) == null }
-            .thenBy { parseSchoolLocalDateTime(it.endTime) },
+            .thenBy { parseSchoolLocalDateTime(it.endTime) }
+            .thenBy { displayScheduleCourseName(it.courseName).trim() }
+            .thenBy { it.title.trim() },
     )
     // 由远到近：更晚截止在前；无日期沉底。
     HomeworkSortOrder.DESCENDING -> homework.sortedWith(

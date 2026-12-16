@@ -16,7 +16,7 @@ const val AGENT_SETUP_PROMPT = "用 bjtuss 技能看看我这周的课、日程�
 fun renderAgentSkill(cliCommand: String, isWindows: Boolean, appVersion: String): String = """
 ---
 name: $AGENT_SKILL_NAME
-description: 读取北京交通大学“交大自由行”App 在本机缓存的作业（课程平台、物理在线、CITEL）、课表日程、考试、成绩、邮箱和 CITEL 题面，并能读取课程平台作业要求、在用户明确要求时提交课程平台作业。用户问“有什么作业/DDL 没交”“今天/这周有什么课”“考试什么时候”“有没有新邮件”，或让你看作业要求、“把这份作业交了”时使用。默认读取本机缓存；用户同意后可联网刷新或获取 CITEL 题面。
+description: 读取北京交通大学“交大自由行”App 在本机缓存的作业（课程平台、物理在线、CITEL、手动）、课表日程、考试、成绩、邮箱和 CITEL 题面，并能读取课程平台作业要求、在用户明确要求时提交课程平台作业。用户问“有什么作业/DDL 没交”“今天/这周有什么课”“考试什么时候”“有没有新邮件”，或让你看作业要求、“把这份作业交了”时使用。默认读取本机缓存；用户同意后可联网刷新或获取 CITEL 题面。
 ---
 
 # 交大自由行（BJTU）本机数据
@@ -38,7 +38,7 @@ $cliCommand <命令> [选项] --json
 
 | 用户在问 | 命令 |
 |---|---|
-| 这周的 DDL / 有什么作业 / 还有什么没交 | `homework`（问某段时间就带范围，如 `--range this_week`），**运行一次即可**：结果已包含课程平台、物理在线、CITEL 全部来源。不要按来源分开查 |
+| 这周的 DDL / 有什么作业 / 还有什么没交 | `homework`（问某段时间就带范围，如 `--range this_week`），**运行一次即可**：结果已包含课程平台、物理在线、CITEL 和手动作业。不要按来源分开查 |
 | 今天 / 明天 / 这周 / 下周有什么课、有什么安排 | `calendar --range today`（或 `tomorrow`、`this_week`、`next_week`）；具体日期 `--date YYYY-MM-DD` 或 `--from … --to …`，第 N 教学周 `--week N` |
 | 只看课程与实验 | `courses`（默认本周，范围选项同上） |
 | 考试 | `exams`（默认只列今天及以后；`--status all` 全部） |
@@ -49,12 +49,12 @@ $cliCommand <命令> [选项] --json
 | 用户明确要求提交作业 | 按下面“交作业”一节操作 |
 | CITEL 题面 | `citel show <id>`（`id` 是作业 id 的数字部分，`citel:9265` → `9265`）；`citel export <id> --out <新目录>` 导出 problem.md 和 tests/N.in、N.out |
 
-`homework` 默认 `--status all`：已交、未交、已截止的都列出，每项带 `status`/`statusLabel`。用户问“这周的 DDL”“这周有什么作业”时，带上范围（如 `--range this_week`）查全部，回答时**每一项都列出**并标明已交/未交/已截止；不带范围会返回整学期。只有用户明确问“还有什么没交”时才用 `--status unsubmitted`（含已截止）或 `pending`（未交且未截止）；问“交了哪些”用 `submitted`。其他：`--course 关键词`、`--sources course_platform,phyvlab,citel`（一般不要传）、`--include-unbooked`（含没约的物理实验）、`--detail`（含作业说明与链接）。`calendar` 可用 `--kinds class,lab,exam,assignment_due,assignment_discount,assignment_open`。
+`homework` 默认 `--status all`：已交、未交、已截止的都列出，每项带 `status`/`statusLabel`。用户问“这周的 DDL”“这周有什么作业”时，带上范围（如 `--range this_week`）查全部，回答时**每一项都列出**并标明已交/未交/已截止；不带范围会返回整学期。只有用户明确问“还有什么没交”时才用 `--status unsubmitted`（含已截止）或 `pending`（未交且未截止）；问“交了哪些”用 `submitted`。其他：`--course 关键词`、`--sources course_platform,phyvlab,citel,manual`（一般不要传；`manual` 的 `project` 是项目，手动作业无附件或学校作业详情）、`--include-unbooked`（含没约的物理实验）、`--detail`（含作业说明与链接）。`calendar` 可用 `--kinds class,lab,exam,assignment_due,assignment_discount,assignment_open`。
 
 ## 回答规则（必须遵守）
 
 1. **时间照抄原文。** `due`、`open`、`time` 等字段已经是换算好的北京时间文字，例如 `2026-10-25（周日）24:00`。直接引用，写成“10 月 25 日（周日）24:00 截止”。`24:00` 表示当天结束：**不要**改成“26 日 0 点”，**不要**说成“25 日 0 点”，也不要自己再加减一天。需要按天归类时用 `dueDate`。
-2. **作业逐个来源核对。** 先看 `summary.bySource`：它列出课程平台、物理在线、CITEL 每个来源的数量和是否启用。回答时每个来源都要交代（某来源 0 项也说“没有”），列出的条数要等于 `summary.shown`。`enabled: false` 表示用户没启用该来源，不代表没有作业。
+2. **作业逐个来源核对。** 先看 `summary.bySource`：它列出课程平台、物理在线、CITEL、手动各来源的数量和是否启用。回答时每个来源都要交代（某来源 0 项也说“没有”），列出的条数要等于 `summary.shown`。`enabled: false` 表示用户没启用该来源，不代表没有作业。
 3. **先读 `notes`。** 里面有本次结果的特别说明（隐藏了几个没约的物理实验、校历是推算的等），需要时转告用户。
 4. **数据新旧看 `freshness`。** `stale` 是超过 $AGENT_STALE_AFTER_HOURS 小时没同步的来源，`unknown` 是没有同步时间记录的来源。有 `stale` 时先告诉用户哪些数据较旧（如“物理在线 7 小时前同步”），问是否先刷新：
    - 用户同意：运行 `cache update`（可只带相关来源，如 `cache update homework,phyvlab,citel --json`），完成后重新查询再回答。刷新结果逐项给出 `success/failed/skipped/needs_user_action`：`skipped` 是用户没开启或没配置，不要催刷新；`needs_user_action` 请用户打开 App 处理。退出码 6 表示旧版 App 开着，请用户在 App 里点刷新；退出码 3 表示自动登录失败或 App 未登录，请用户打开 App 登录。

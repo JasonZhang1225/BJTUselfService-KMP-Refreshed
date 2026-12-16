@@ -108,6 +108,42 @@ internal fun buildCourseWidgetSnapshot(
     },
 )
 
+/**
+ * 本次快照是否只是把已有快照的课程类别从彩色降级为灰色。
+ *
+ * 只有“课程内容完全一致、旧快照有已知类别、新快照对应课程变成 unknown”时才返回 true；
+ * 课程内容变化（真正的新课表）仍允许发布，避免新学期一直停留在旧课表。
+ */
+internal fun shouldPreserveExistingCourseWidgetSnapshot(
+    existing: CourseWidgetSnapshot?,
+    next: CourseWidgetSnapshot,
+): Boolean {
+    existing ?: return false
+    val oldSessions = existing.days.flatMap { day -> day.sessions.map { day.date to it } }
+    val newSessions = next.days.flatMap { day -> day.sessions.map { day.date to it } }
+    if (oldSessions.size != newSessions.size) return false
+    var sawCategoryDowngrade = false
+    for (index in oldSessions.indices) {
+        val (oldDate, oldSession) = oldSessions[index]
+        val (newDate, newSession) = newSessions[index]
+        if (oldDate != newDate || !sameWidgetSessionContent(oldSession, newSession)) return false
+        if (oldSession.kind != CourseColorCategory.UNKNOWN.widgetKind &&
+            newSession.kind == CourseColorCategory.UNKNOWN.widgetKind
+        ) {
+            sawCategoryDowngrade = true
+        }
+    }
+    return sawCategoryDowngrade
+}
+
+private fun sameWidgetSessionContent(a: CourseWidgetSession, b: CourseWidgetSession): Boolean =
+    a.name == b.name &&
+        a.place == b.place &&
+        a.teacher == b.teacher &&
+        a.startMinute == b.startMinute &&
+        a.endMinute == b.endMinute &&
+        a.isLab == b.isLab
+
 private val widgetJson = Json { encodeDefaults = true }
 
 fun CourseWidgetSnapshot.encode(): String = widgetJson.encodeToString(CourseWidgetSnapshot.serializer(), this)

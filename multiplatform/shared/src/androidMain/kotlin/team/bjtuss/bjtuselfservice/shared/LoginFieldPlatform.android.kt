@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 
 /**
  * Android 学号框：维持现有数字键盘。Android 侧键盘默认就不允许密码/用户名框
@@ -36,6 +37,8 @@ actual fun PlatformCredentialFields(
     onPasswordChange: (String) -> Unit,
     onPasswordImeAction: () -> Unit,
     modifier: Modifier,
+    fieldHeight: Dp,
+    fieldSpacing: Dp,
 ) {
     ComposeCredentialFields(
         username = username,
@@ -45,6 +48,8 @@ actual fun PlatformCredentialFields(
         onPasswordChange = onPasswordChange,
         onPasswordImeAction = onPasswordImeAction,
         modifier = modifier,
+        fieldHeight = fieldHeight,
+        fieldSpacing = fieldSpacing,
     )
 }
 

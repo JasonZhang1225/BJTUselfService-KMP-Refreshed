@@ -1,0 +1,386 @@
+package team.bjtuss.bjtuselfservice.windows.update
+
+import com.sun.jna.platform.win32.Shell32
+import com.sun.jna.platform.win32.WinUser
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Properties
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
+
+private val RELEASE_TAG_PATTERN = Regex("[A-Za-z0-9._-]+")
+private val STALE_SCRIPT_PATTERN = Regex("install-\\d+\\.ps1")
+private val MSI_MAGIC = byteArrayOf(
+    0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
+    0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte(),
+)
+
+internal data class InstalledWindowsApp(
+    val executable: File,
+    val installDirectory: File,
+)
+
+/**
+ * 判断当前进程是否是 jpackage 打包后的安装版 Windows 应用。
+ * 只有 `jpackage.app-path` 指向真实存在的 `.exe`（且不是 java/javaw 启动器）时才视为安装版；
+ * 源码 `gradlew run` 不设置该属性，自动回退为浏览器下载安装包。
+ */
+internal fun detectInstalledWindowsApp(
+    appPath: String? = System.getProperty("jpackage.app-path"),
+    isFile: (File) -> Boolean = { it.isFile },
+    isDirectory: (File) -> Boolean = { it.isDirectory },
+): InstalledWindowsApp? {
+    val raw = appPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val executable = File(raw).absoluteFile
+    if (!executable.name.endsWith(".exe", ignoreCase = true)) return null
+    if (executable.name.equals("java.exe", ignoreCase = true) ||
+        executable.name.equals("javaw.exe", ignoreCase = true)
+    ) return null
+    if (!isFile(executable)) return null
+    val directory = executable.parentFile ?: return null
+    if (!isDirectory(directory)) return null
+    return InstalledWindowsApp(executable, directory)
+}
+
+internal fun hasMsiMagic(header: ByteArray): Boolean {
+    if (header.size < MSI_MAGIC.size) return false
+    return MSI_MAGIC.indices.all { header[it] == MSI_MAGIC[it] }
+}
+
+/** MSI 使用 OLE Compound Document 格式，文件头前 8 字节为固定魔数。 */
+internal fun isValidMsiFile(file: File): Boolean {
+    if (!file.isFile || file.length() < MSI_MAGIC.size) return false
+    return runCatching {
+        val header = ByteArray(MSI_MAGIC.size)
+        val read = file.inputStream().use { it.readNBytes(header, 0, header.size) }
+        read == MSI_MAGIC.size && hasMsiMagic(header)
+    }.getOrDefault(false)
+}
+
+internal data class InstallFailure(val tag: String, val reason: String) {
+    fun userMessage(): String = when {
+        reason == "elevation_cancelled" ->
+            "已取消管理员授权，更新尚未安装。可重试并在系统提示中选择“是”，或选择“下载安装包”手动安装。"
+        reason.startsWith("elevation_failed") ->
+            "无法启动系统安装程序（需要管理员权限）。可重试或选择“下载安装包”手动安装。"
+        reason.startsWith("msi_exit_") -> {
+            val code = reason.removePrefix("msi_exit_")
+            "安装程序未能完成更新（代码 $code）。可重试或选择“下载安装包”手动安装。"
+        }
+        reason == "installer_missing" -> "更新安装包已不存在，请重新下载后再安装。"
+        reason == "installer_invalid" -> "更新安装包校验失败，请重新下载后再安装。"
+        else -> "更新安装失败，请重试或选择“下载安装包”手动安装。"
+    }
+}
+
+internal fun installFailedMarkerFile(updateDirectory: File): File = File(updateDirectory, "install-failed")
+
+internal fun writeInstallFailure(updateDirectory: File, failure: InstallFailure) {
+    updateDirectory.mkdirs()
+    val marker = installFailedMarkerFile(updateDirectory)
+    val tag = failure.tag.replace(Regex("[\\r\\n]+"), " ").trim()
+    val reason = failure.reason.replace(Regex("[\\r\\n]+"), " ").trim().ifEmpty { "unknown" }
+    val temp = File(updateDirectory, "install-failed.tmp")
+    temp.writeText("tag=$tag\nreason=$reason\n", Charsets.UTF_8)
+    Files.move(temp.toPath(), marker.toPath(), StandardCopyOption.REPLACE_EXISTING)
+}
+
+internal fun readInstallFailure(updateDirectory: File): InstallFailure? {
+    val marker = installFailedMarkerFile(updateDirectory)
+    if (!marker.isFile) return null
+    val text = runCatching { marker.readText(Charsets.UTF_8) }.getOrNull()
+        ?.removePrefix("\uFEFF")?.trim().orEmpty()
+    if (text.isEmpty()) return InstallFailure("", "unknown")
+    var tag = ""
+    var reason = ""
+    text.lineSequence().forEach { line ->
+        when {
+            line.startsWith("tag=") && tag.isEmpty() -> tag = line.removePrefix("tag=").trim()
+            line.startsWith("reason=") && reason.isEmpty() -> reason = line.removePrefix("reason=").trim()
+        }
+    }
+    if (tag.isEmpty() && reason.isEmpty()) {
+        reason = text.lineSequence().firstOrNull()?.trim().orEmpty()
+    }
+    return InstallFailure(tag, reason.ifEmpty { "unknown" })
+}
+
+internal data class ReadyInstallerState(
+    val tag: String,
+    val source: UpdateSource,
+    val baseVersion: String,
+    val baseBuild: Int,
+)
+
+internal data class UpdateSettlement(
+    val failure: InstallFailure?,
+    val ready: ReadyInstallerState?,
+)
+
+internal data class InstallMonitorRequest(
+    val parentProcessId: Long,
+    val msi: File,
+    val appExecutable: File,
+    val installDirectory: File,
+    val failureMarker: File,
+    val scriptPath: File,
+    val releaseTag: String,
+    val waitTimeoutMillis: Long = 20_000L,
+)
+
+internal fun escapePowerShellLiteral(value: String): String = "'" + value.replace("'", "''") + "'"
+
+internal fun writePowerShellScript(script: File, content: String) {
+    script.parentFile?.mkdirs()
+    val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+    script.writeBytes(bom + content.encodeToByteArray())
+}
+
+/**
+ * 生成由普通用户权限运行的监控脚本：
+ * 1. 等待原主程序 PID 退出（最多 [InstallMonitorRequest.waitTimeoutMillis]）；
+ * 2. 仅对 `msiexec.exe` 发起前台提权（`-Verb RunAs`），用户确认 UAC 后被动进度条覆盖安装；
+ * 3. 安装成功（0 / 3010）后以普通用户身份重新拉起主程序，否则写入 `install-failed` 标记并重新拉起旧版。
+ */
+internal fun buildInstallMonitorScript(request: InstallMonitorRequest): String {
+    val waitIterations = ((request.waitTimeoutMillis + 99) / 100).coerceAtLeast(1)
+    val msiLiteral = escapePowerShellLiteral(request.msi.absolutePath)
+    val appLiteral = escapePowerShellLiteral(request.appExecutable.absolutePath)
+    val directoryLiteral = escapePowerShellLiteral(request.installDirectory.absolutePath)
+    val markerLiteral = escapePowerShellLiteral(request.failureMarker.absolutePath)
+    val scriptLiteral = escapePowerShellLiteral(request.scriptPath.absolutePath)
+    val tagLiteral = escapePowerShellLiteral(request.releaseTag)
+    return """
+${'$'}ErrorActionPreference = 'Stop'
+${'$'}parentProcessId = ${request.parentProcessId}
+${'$'}waitIterations = $waitIterations
+${'$'}msiPath = $msiLiteral
+${'$'}appExecutable = $appLiteral
+${'$'}installDirectory = $directoryLiteral
+${'$'}failureMarker = $markerLiteral
+${'$'}scriptPath = $scriptLiteral
+${'$'}releaseTag = $tagLiteral
+
+function Write-InstallFailure([string]${'$'}reason) {
+    try {
+        ${'$'}text = "tag=${'$'}releaseTag`nreason=${'$'}reason`n"
+        [System.IO.File]::WriteAllText(${'$'}failureMarker, ${'$'}text, (New-Object System.Text.UTF8Encoding(${'$'}false)))
+    } catch {
+    }
+}
+
+function Start-AppProcess {
+    try {
+        Start-Process -FilePath ${'$'}appExecutable -WorkingDirectory ${'$'}installDirectory | Out-Null
+    } catch {
+    }
+}
+
+try {
+    ${'$'}waited = 0
+    while (${'$'}waited -lt ${'$'}waitIterations) {
+        if (-not (Get-Process -Id ${'$'}parentProcessId -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 100
+        ${'$'}waited++
+    }
+
+    if (-not (Test-Path -LiteralPath ${'$'}msiPath -PathType Leaf)) {
+        Write-InstallFailure 'installer_missing'
+        Start-AppProcess
+    } else {
+        ${'$'}installerArguments = '/i "' + ${'$'}msiPath + '" /passive /norestart'
+        ${'$'}elevationFailed = ${'$'}false
+        ${'$'}exitCode = ${'$'}null
+        try {
+            ${'$'}installer = Start-Process -FilePath 'msiexec.exe' -ArgumentList ${'$'}installerArguments -Verb RunAs -Wait -PassThru -ErrorAction Stop
+            ${'$'}exitCode = ${'$'}installer.ExitCode
+        } catch {
+            ${'$'}elevationFailed = ${'$'}true
+            ${'$'}exception = ${'$'}_.Exception
+            while (${'$'}exception.InnerException) { ${'$'}exception = ${'$'}exception.InnerException }
+            ${'$'}nativeCode = 0
+            if (${'$'}exception -is [System.ComponentModel.Win32Exception]) { ${'$'}nativeCode = ${'$'}exception.NativeErrorCode }
+            if (${'$'}nativeCode -eq 1223) {
+                Write-InstallFailure 'elevation_cancelled'
+            } else {
+                Write-InstallFailure ("elevation_failed_" + ${'$'}nativeCode)
+            }
+            Start-AppProcess
+        }
+        if (-not ${'$'}elevationFailed) {
+            if (${'$'}exitCode -eq 0 -or ${'$'}exitCode -eq 3010) {
+                Remove-Item -LiteralPath ${'$'}failureMarker -Force -ErrorAction SilentlyContinue
+                Start-AppProcess
+            } else {
+                Write-InstallFailure ("msi_exit_" + ${'$'}exitCode)
+                Start-AppProcess
+            }
+        }
+    }
+} catch {
+    Write-InstallFailure 'unexpected_error'
+    Start-AppProcess
+} finally {
+    Remove-Item -LiteralPath ${'$'}scriptPath -Force -ErrorAction SilentlyContinue
+}
+""".trimIndent() + "\n"
+}
+
+/** 以普通用户身份、隐藏控制台窗口 detached 启动 PowerShell 监控脚本（`ShellExecute` SW_HIDE）。 */
+internal fun launchInstallMonitorScript(script: File) {
+    val systemRoot = System.getenv("SystemRoot") ?: System.getenv("WINDIR") ?: "C:\\Windows"
+    val bundled = File(systemRoot, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    val powershell = if (bundled.isFile) bundled.absolutePath else "powershell.exe"
+    val arguments =
+        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"${script.absolutePath}\""
+    val result = Shell32.INSTANCE.ShellExecute(null, "open", powershell, arguments, null, WinUser.SW_HIDE)
+    val code = result.toInt()
+    if (code <= 32) throw IOException("Failed to launch update monitor script ($code)")
+}
+
+internal fun defaultWindowsUpdateDirectory(): File =
+    File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "BJTUselfServiceKMP/app-updates")
+
+/**
+ * Windows MSI 应用内更新：安装态探测、MSI 魔数校验、监控脚本生成/启动，
+ * 以及 `install-failed` 标记与 `ready/` 目录下旧 MSI 的跨版本清理。
+ *
+ * 保留系统级 Program Files 安装路径，不改造 MSI 权限：只有 `msiexec.exe` 通过前台 UAC 提权，
+ * 监控脚本与安装完成后的主程序始终以当前普通用户身份运行。
+ */
+internal class WindowsMsiUpdater(
+    private val app: InstalledWindowsApp? = detectInstalledWindowsApp(),
+    val updateDirectory: File = defaultWindowsUpdateDirectory(),
+    private val currentVersion: String = AppUpdateChecker.CURRENT_VERSION,
+    private val currentBuild: Int = AppUpdateChecker.CURRENT_BUILD,
+    private val processId: Long = ProcessHandle.current().pid(),
+    private val launchMonitorScript: (File) -> Unit = ::launchInstallMonitorScript,
+) {
+    sealed interface InstallResult {
+        data object Started : InstallResult
+        data class Failed(val message: String) : InstallResult
+    }
+
+    val supported: Boolean get() = app != null
+
+    fun readyFile(tag: String): File = File(File(updateDirectory, "ready"), "$tag.msi")
+
+    fun isValidInstaller(file: File): Boolean = isValidMsiFile(file)
+
+    fun startInstall(tag: String, installer: File): InstallResult {
+        val installed = app ?: return InstallResult.Failed("当前不是安装版，无法在应用内安装更新。")
+        if (!tag.matches(RELEASE_TAG_PATTERN)) return InstallResult.Failed("无法识别这个版本的发行标签。")
+        if (!isValidMsiFile(installer)) return InstallResult.Failed("更新安装包校验失败，请重新下载后再安装。")
+        if (!updateDirectory.isDirectory && !updateDirectory.mkdirs()) {
+            return InstallResult.Failed("无法写入更新目录，请重试或选择“下载安装包”手动安装。")
+        }
+        val marker = installFailedMarkerFile(updateDirectory)
+        marker.delete()
+        val script = File(updateDirectory, "install-$processId.ps1")
+        script.delete()
+        val request = InstallMonitorRequest(
+            parentProcessId = processId,
+            msi = installer.absoluteFile,
+            appExecutable = installed.executable.absoluteFile,
+            installDirectory = installed.installDirectory.absoluteFile,
+            failureMarker = marker.absoluteFile,
+            scriptPath = script.absoluteFile,
+            releaseTag = tag,
+        )
+        return try {
+            writePowerShellScript(script, buildInstallMonitorScript(request))
+            launchMonitorScript(script)
+            InstallResult.Started
+        } catch (_: Exception) {
+            script.delete()
+            InstallResult.Failed("无法启动安装程序，请重试或选择“下载安装包”手动安装。")
+        }
+    }
+
+    fun recordReadyInstaller(tag: String, source: UpdateSource): Boolean {
+        if (!tag.matches(RELEASE_TAG_PATTERN) || source == UpdateSource.AUTO) return false
+        File(updateDirectory, "ready").listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".msi", ignoreCase = true) && it.name != "$tag.msi" }
+            ?.forEach { it.delete() }
+        return writeReadyState(ReadyInstallerState(tag, source, currentVersion, currentBuild))
+    }
+
+    fun forgetReadyInstaller(tag: String? = null) {
+        if (tag != null && tag.matches(RELEASE_TAG_PATTERN)) readyFile(tag).delete()
+        stateFile().delete()
+    }
+
+    /**
+     * 启动时调用：读取并清除 `install-failed` 标记；当前版本/Build 已变更（或没有有效记录）时
+     * 删除旧 `ready/` 目录下的 MSI 与下载状态；仍匹配当前版本时保留可用的下载结果。
+     */
+    fun settleUpdateDownloads(): UpdateSettlement {
+        val failure = readInstallFailure(updateDirectory)
+        if (failure != null) installFailedMarkerFile(updateDirectory).delete()
+        cleanupStaleScripts()
+        val state = readReadyState()
+        val readyDirectory = File(updateDirectory, "ready")
+        val readyFiles = readyDirectory.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".msi", ignoreCase = true) }
+            .orEmpty()
+        if (state == null) {
+            readyFiles.forEach { it.delete() }
+            stateFile().delete()
+            return UpdateSettlement(failure, null)
+        }
+        val versionChanged = state.baseVersion != currentVersion || state.baseBuild != currentBuild
+        if (versionChanged || !state.tag.matches(RELEASE_TAG_PATTERN) || state.source == UpdateSource.AUTO) {
+            readyFiles.forEach { it.delete() }
+            stateFile().delete()
+            return UpdateSettlement(failure, null)
+        }
+        val expected = readyFile(state.tag)
+        if (!expected.isFile) {
+            stateFile().delete()
+            readyFiles.forEach { it.delete() }
+            return UpdateSettlement(failure, null)
+        }
+        readyFiles.filter { it.name != expected.name }.forEach { it.delete() }
+        return UpdateSettlement(failure, state)
+    }
+
+    private fun stateFile(): File = File(updateDirectory, "download-state.properties")
+
+    private fun readReadyState(): ReadyInstallerState? {
+        val file = stateFile()
+        if (!file.isFile) return null
+        return runCatching {
+            val properties = Properties()
+            file.reader(Charsets.UTF_8).use { properties.load(it) }
+            val tag = properties.getProperty("tag")?.trim().orEmpty()
+            val source = UpdateSource.fromSetting(properties.getProperty("source"))
+            val baseVersion = properties.getProperty("base-version")?.trim().orEmpty()
+            val baseBuild = properties.getProperty("base-build")?.trim()?.toIntOrNull()
+            if (tag.isEmpty() || baseVersion.isEmpty() || baseBuild == null) return@runCatching null
+            ReadyInstallerState(tag, source, baseVersion, baseBuild)
+        }.getOrNull()
+    }
+
+    private fun writeReadyState(state: ReadyInstallerState): Boolean {
+        if (!updateDirectory.isDirectory && !updateDirectory.mkdirs()) return false
+        return runCatching {
+            val properties = Properties()
+            properties.setProperty("tag", state.tag)
+            properties.setProperty("source", state.source.name)
+            properties.setProperty("base-version", state.baseVersion)
+            properties.setProperty("base-build", state.baseBuild.toString())
+            val temp = File(updateDirectory, "download-state.tmp")
+            temp.writer(Charsets.UTF_8).use { properties.store(it, null) }
+            Files.move(temp.toPath(), stateFile().toPath(), StandardCopyOption.REPLACE_EXISTING)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun cleanupStaleScripts() {
+        updateDirectory.listFiles()
+            ?.filter { it.isFile && STALE_SCRIPT_PATTERN.matches(it.name) }
+            ?.forEach { it.delete() }
+    }
+}

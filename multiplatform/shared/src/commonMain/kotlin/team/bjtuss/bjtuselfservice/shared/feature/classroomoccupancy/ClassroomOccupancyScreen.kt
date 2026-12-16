@@ -1,11 +1,23 @@
 package team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.common.LocalExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -28,15 +40,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +55,7 @@ import androidx.compose.material3.Text
 import team.bjtuss.bjtuselfservice.shared.domain.classroom.CLASSROOM_BUILDINGS
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.LaunchedEffect
@@ -57,14 +67,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,6 +83,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSemanticColors
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -151,6 +163,7 @@ fun ClassroomOccupancyWorkspace(
         ) {
             OccupancyBuildingList(
                 buildings = state.buildings,
+                selected = state.selectedBuilding,
                 showListHeading = true,
                 onSelect = { building -> model.selectBuilding(building) },
                 modifier = Modifier.weight(0.32f).fillMaxHeight(),
@@ -162,7 +175,7 @@ fun ClassroomOccupancyWorkspace(
                 showBuildingHeader = true,
                 emptyMessage = "从左侧选择教学楼",
                 emptyHint = "选择后显示该楼教室的排课/调课/考试占用。",
-                modifier = Modifier.weight(0.68f).fillMaxHeight(),
+                modifier = Modifier.weight(0.68f).fillMaxHeight().padding(top = LocalTopBarClearance.current),
             )
         }
     } else {
@@ -227,6 +240,7 @@ fun ClassroomOccupancyBuildingWorkspace(
 @Composable
 private fun OccupancyBuildingList(
     buildings: List<OccupancyBuilding>,
+    selected: OccupancyBuilding? = null,
     showListHeading: Boolean,
     onSelect: (OccupancyBuilding) -> Unit,
     modifier: Modifier,
@@ -247,7 +261,7 @@ private fun OccupancyBuildingList(
             top = 8.dp + topClearance,
             bottom = 16.dp + LocalBottomBarClearance.current,
         ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.Top,
     ) {
         if (showListHeading) {
             item(key = "list-heading") {
@@ -259,47 +273,24 @@ private fun OccupancyBuildingList(
                 )
             }
         }
-        item(key = "building-list") {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+        itemsIndexed(buildings, key = { _, building -> building.id }) { index, building ->
+            GroupedCardRow(
+                position = groupedCardPosition(index, buildings.size),
+                modifier = Modifier.padding(bottom = 2.dp),
+                selected = building == selected,
+                primarySelection = true,
+                onClick = { onSelect(building) },
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    buildings.forEachIndexed { index, building ->
-                        Surface(
-                            onClick = { onSelect(building) },
-                            color = Color.Transparent,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    building.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (building.name in CLASSROOM_BUILDINGS) {
-                                    PeopleTag(onClick = { onSelect(building) })
-                                    Spacer(Modifier.width(12.dp))
-                                }
-                                OccupancyEntryChevron()
-                            }
-                        }
-                        if (index < buildings.lastIndex) {
-                            Spacer(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp)
-                                    .height(0.5.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.accessibleAlpha(0.55f)),
-                            )
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(building.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    if (building.name in CLASSROOM_BUILDINGS) {
+                        PeopleTag(onClick = { onSelect(building) })
+                        Spacer(Modifier.width(12.dp))
                     }
+                    OccupancyEntryChevron()
                 }
             }
         }
@@ -360,28 +351,34 @@ private fun OccupancyDetail(
     emptyHint: String,
     modifier: Modifier,
 ) {
-    var showWeekPicker by remember { mutableStateOf(false) }
-    // 弹层选周必须挂这个 scope：弹层 dismiss 会销毁弹层自己的 scope，否则 selectWeek 被取消 → 「同步中」卡死。
-    val hostScope = rememberCoroutineScope()
-    val selected = state.selectedBuilding
-    if (selected == null) {
-        Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(emptyMessage, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    emptyHint,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+    if (showBuildingHeader) {
+        ExpressiveDetailPane(modifier) {
+            if (state.selectedBuilding == null) {
+                ExpressiveEmptyStateCard(emptyMessage, emptyHint, DetailPaneIcon.CLASSROOM)
+            } else {
+                OccupancyDetailContent(state, model, onRefresh, true, Modifier.fillMaxSize())
             }
         }
-        return
+    } else {
+        if (state.selectedBuilding == null) {
+            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(emptyMessage) }
+        } else {
+            OccupancyDetailContent(state, model, onRefresh, false, modifier)
+        }
     }
+}
 
+@Composable
+private fun OccupancyDetailContent(
+    state: ClassroomOccupancyUiState,
+    model: ClassroomOccupancyScreenModel,
+    onRefresh: () -> Unit,
+    showBuildingHeader: Boolean,
+    modifier: Modifier,
+) {
+    val selected = state.selectedBuilding ?: return
+    var showWeekPicker by remember { mutableStateOf(false) }
+    val hostScope = rememberCoroutineScope()
     LaunchedEffect(selected.id) { model.refreshPeople() }
     val nowLocal = rememberOccupancyNow()
     val selectedSchoolDate = model.weekDateOf(state.selectedWeek)?.startDate
@@ -396,6 +393,15 @@ private fun OccupancyDetail(
         null
     }
     val upcomingPeriod = currentPeriod != null && currentOccupancyPeriod(nowLocal.hour * 60 + nowLocal.minute) == null
+    // 列表级派生数据一次性在 LazyColumn 外算好并透传：
+    // 60+ 间教室 × 7 格若逐格现算（语义色 HCT 二分、时间格式化、房间名扫描），主线程会直接卡死。
+    val palette = rememberOccupancyPalette()
+    val slotStartTimes = remember(selectedSchoolDate) { occupancySlotStartTimes(selectedSchoolDate) }
+    val peopleIndex = remember(state.people) { RoomPeopleIndex(state.people) }
+    // 稳定实例：滚动期间不因为 lambda 变化让每行都重组。
+    val refreshPeople: () -> Unit = remember(hostScope, model) {
+        { hostScope.launch { model.refreshPeople() } }
+    }
     // 与其它页一致水平 16.dp；筛选与说明留给列表剩余高度。
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         Column(
@@ -436,9 +442,15 @@ private fun OccupancyDetail(
                 ClassroomOccupancyFilters(state, model, onOpenWeekPicker = { showWeekPicker = true })
             }
             var showSlotTimes by remember { mutableStateOf(false) }
-            Column(modifier = Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 只动画时段说明的纵向展开：外层不挂 animateContentSize，图例宽度始终直接跟随可用宽度，
+            // 侧栏收起/展开或拖窗口时不会晚一拍再插值。
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OccupancyLegendRow(showSlotTimes, onToggleSlotTimes = { showSlotTimes = !showSlotTimes })
-                AnimatedVisibility(visible = showSlotTimes, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(
+                    visible = showSlotTimes,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
                     SlotTimeRangesLegend(selectedSchoolDate)
                 }
             }
@@ -519,18 +531,21 @@ private fun OccupancyDetail(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.weight(1f, fill = true).desktopTouchScroll(listState),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                             contentPadding = PaddingValues(bottom = 8.dp + LocalBottomBarClearance.current),
                         ) {
-                            items(query.rooms, key = ClassroomOccupancy::room) { room ->
+                            itemsIndexed(query.rooms, key = { _, room -> room.room }) { index, room ->
                                 ClassroomOccupancyCard(
                                     room = room, weekday = state.selectedWeekday,
+                                    position = groupedCardPosition(index, query.rooms.size),
                                     schoolDate = selectedSchoolDate,
                                     currentPeriod = currentPeriod,
-                                    people = matchingRoomPeople(room.room, state.people),
+                                    people = peopleIndex.find(room.room),
                                     supportsPeople = selected.name in CLASSROOM_BUILDINGS,
                                     peopleLoading = state.peopleLoading,
-                                    onRefreshPeople = { hostScope.launch { model.refreshPeople() } },
+                                    onRefreshPeople = refreshPeople,
+                                    palette = palette,
+                                    slotStartTimes = slotStartTimes,
                                 )
                             }
                         }
@@ -836,8 +851,8 @@ private fun NonTeachingOccupancyState(
 ) {
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.48f),
-        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.contentCard,
+        shape = RoundedCornerShape(ExpressiveCorners.group),
     ) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -870,7 +885,7 @@ private fun OccupancyCompactDaySelector(
 ) {
     val labels = listOf("一", "二", "三", "四", "五", "六", "日")
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.48f),
+        color = MaterialTheme.colorScheme.controlSurface,
         shape = RoundedCornerShape(14.dp),
     ) {
         Row(
@@ -962,10 +977,11 @@ private fun SlotTimeRangesLegend(schoolDate: LocalDate) {
  */
 @Composable
 private fun OccupancyLegendRow(showSlotTimes: Boolean, onToggleSlotTimes: () -> Unit) {
+    val palette = rememberOccupancyPalette()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         legendEntries().forEach { (kind, label) ->
-            val (bg, _) = occupancyCellColors(kind)
+            val (bg, _) = palette.of(kind)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(Modifier.size(7.dp).background(bg, RoundedCornerShape(2.dp)))
                 Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -989,30 +1005,64 @@ private fun legendEntries(): List<Pair<OccupancyKind, String>> = listOf(
 )
 
 /**
- * 占用格配色（背景 to 文字）。
- * 空闲用明确的浅绿，和其他占用态拉开对比（原先 surfaceVariant 太接近「其他/未知」）。
- * 实验改用 secondary 偏蓝绿容器，避免与空闲纯绿撞色；其余仍对齐教务语义。
+ * 占用格配色表：一次算好 7 种状态，滚动时按枚举 O(1) 取用。
+ *
+ * 上一版是 `@Composable fun occupancyCellColors()` 逐格调用，空闲格每次都要现场跑
+ * `monetSemanticColors()` 的 HCT 二分对比度求解：一间教室 7 格、一屏 60+ 间就是几百次，
+ * 上下滑动直接卡死。现在整张表在列表外算一次并透传。
  */
-@Composable
-private fun occupancyCellColors(kind: OccupancyKind): Pair<Color, Color> = when (kind) {
-    // 空闲：固定软绿底 + 深绿字，亮/暗主题都比灰阶好认。
-    OccupancyKind.FREE ->
-        Color(0xFFD8F5E2) to Color(0xFF0D6B35)
-    OccupancyKind.SCHEDULED ->
-        MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-    OccupancyKind.RESCHEDULED ->
-        MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-    OccupancyKind.EXAM ->
-        MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-    // 实验：与空闲绿区分，用主题 secondary（偏蓝绿/紫绿，不跟 #D8F5E2 撞）。
-    OccupancyKind.EXPERIMENT ->
-        MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-    OccupancyKind.OTHER ->
-        MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-    OccupancyKind.UNKNOWN ->
-        MaterialTheme.colorScheme.surfaceVariant.accessibleAlpha(0.6f) to
-            MaterialTheme.colorScheme.onSurfaceVariant
+@Immutable
+internal class OccupancyPalette(private val entries: Map<OccupancyKind, Pair<Color, Color>>) {
+    fun of(kind: OccupancyKind): Pair<Color, Color> = entries.getValue(kind)
 }
+
+@Composable
+private fun rememberOccupancyPalette(): OccupancyPalette {
+    val colors = MaterialTheme.colorScheme
+    // 只解一次：整张表的语义色都以同一张表面为基准。
+    val semantic = monetSemanticColors(colors.surface)
+    return remember(colors, semantic) {
+        OccupancyPalette(
+            OccupancyKind.entries.associateWith { kind ->
+                when (kind) {
+                    // 空闲：语义绿（对比度按当前表面现场求解），亮/暗主题都比灰阶好认。
+                    OccupancyKind.FREE -> semantic.submitted.container to semantic.submitted.onContainer
+                    OccupancyKind.SCHEDULED -> colors.errorContainer to colors.onErrorContainer
+                    OccupancyKind.RESCHEDULED -> colors.tertiaryContainer to colors.onTertiaryContainer
+                    OccupancyKind.EXAM -> colors.primaryContainer to colors.onPrimaryContainer
+                    // 实验：与空闲绿区分，用主题 secondary（偏蓝绿/紫绿，不跟 #D8F5E2 撞）。
+                    OccupancyKind.EXPERIMENT -> colors.secondaryContainer to colors.onSecondaryContainer
+                    OccupancyKind.OTHER -> colors.controlSurface to colors.onSurfaceVariant
+                    OccupancyKind.UNKNOWN -> colors.nestedSurface to colors.onSurfaceVariant
+                }
+            },
+        )
+    }
+}
+
+/** 单元测试与渲染用的固定调色表（不依赖组合）。 */
+internal fun occupancyPaletteFor(
+    colors: androidx.compose.material3.ColorScheme,
+    semantic: team.bjtuss.bjtuselfservice.shared.feature.theme.MonetSemanticColors,
+): OccupancyPalette = OccupancyPalette(
+    OccupancyKind.entries.associateWith { kind ->
+        when (kind) {
+            OccupancyKind.FREE -> semantic.submitted.container to semantic.submitted.onContainer
+            OccupancyKind.SCHEDULED -> colors.errorContainer to colors.onErrorContainer
+            OccupancyKind.RESCHEDULED -> colors.tertiaryContainer to colors.onTertiaryContainer
+            OccupancyKind.EXAM -> colors.primaryContainer to colors.onPrimaryContainer
+            OccupancyKind.EXPERIMENT -> colors.secondaryContainer to colors.onSecondaryContainer
+            OccupancyKind.OTHER -> colors.controlSurface to colors.onSurfaceVariant
+            OccupancyKind.UNKNOWN -> colors.nestedSurface to colors.onSurfaceVariant
+        }
+    },
+)
+
+/** 7 节次开始时间（如「08:00」）按所选教学日一次性算好，格子里不再重复格式化。 */
+internal fun occupancySlotStartTimes(schoolDate: LocalDate): List<String> =
+    SLOT_TIME_RANGES.map { range ->
+        range.substringBefore('-').let { displaySchoolClockText(it, schoolDate) }
+    }
 
 /** 教室卡片：`SY101 · 90 座` + 所选星期的 7 节占用格（格内含节次号与开始时间）。 */
 @Composable
@@ -1025,13 +1075,17 @@ internal fun ClassroomOccupancyCard(
     currentPeriod: Int? = null,
     onRefreshPeople: () -> Unit = {},
     schoolDate: LocalDate = team.bjtuss.bjtuselfservice.shared.domain.time.schoolNow().date,
+    position: GroupedCardPosition = GroupedCardPosition.SINGLE,
+    /** 列表外一次性算好的配色表；独立使用（测试、探针）时留空即现场算一张。 */
+    palette: OccupancyPalette? = null,
+    /** 列表外一次性算好的 7 节开始时间。 */
+    slotStartTimes: List<String>? = null,
 ) {
-    ElevatedCard(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        modifier = Modifier.fillMaxWidth(),
+    val cells = palette ?: rememberOccupancyPalette()
+    val startTimes = slotStartTimes ?: remember(schoolDate) { occupancySlotStartTimes(schoolDate) }
+    GroupedCardRow(
+        position = position,
+        color = if (LocalExpressiveDetailPane.current) MaterialTheme.colorScheme.nestedSurface else MaterialTheme.colorScheme.contentCard,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1052,23 +1106,21 @@ internal fun ClassroomOccupancyCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     PeopleTag(onClick = onRefreshPeople, loading = peopleLoading)
                 }
-                currentPeriod?.let { period -> CurrentOccupancyTag(room.kindAt(weekday, period)) }
+                currentPeriod?.let { period -> CurrentOccupancyTag(room.kindAt(weekday, period), cells) }
             }
-            // 光晕直接画在当前格子上并盖住邻格，允许轻轻染到相邻格子。
             Box {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     (1..7).forEach { period ->
+                        val kind = room.kindAt(weekday, period)
+                        val emphasized = currentPeriod == period
                         OccupancyCell(
-                            kind = room.kindAt(weekday, period),
+                            kind = kind,
                             period = period,
-                            schoolDate = schoolDate,
-                            emphasized = currentPeriod == period,
+                            startTime = startTimes.getOrNull(period - 1).orEmpty(),
+                            emphasized = emphasized,
+                            palette = cells,
                             modifier = Modifier.weight(1f).then(
-                                if (currentPeriod == period) {
-                                    Modifier.zIndex(1f).currentPeriodGlow(room.kindAt(weekday, period))
-                                } else {
-                                    Modifier
-                                },
+                                if (emphasized) Modifier.zIndex(1f).currentPeriodHighlight(cells, kind) else Modifier,
                             ),
                         )
                     }
@@ -1078,12 +1130,12 @@ internal fun ClassroomOccupancyCard(
     }
 }
 
-/** 卡片右上角的当前节次状态：空闲 / 占用，配色取当前格子那一套，和发光的格子对得上。未知不标。 */
+/** 卡片右上角的当前节次状态：空闲 / 占用，配色取当前格子那一套，和高亮的格子对得上。未知不标。 */
 @Composable
-private fun CurrentOccupancyTag(kind: OccupancyKind) {
+private fun CurrentOccupancyTag(kind: OccupancyKind, palette: OccupancyPalette) {
     if (kind == OccupancyKind.UNKNOWN) return
     val free = kind == OccupancyKind.FREE
-    val (background, content) = occupancyCellColors(kind)
+    val (background, content) = palette.of(kind)
     Text(
         if (free) "空闲" else "占用",
         style = MaterialTheme.typography.labelSmall,
@@ -1103,14 +1155,14 @@ private fun CurrentOccupancyTag(kind: OccupancyKind) {
  */
 @Composable
 private fun OccupancyCell(
-    schoolDate: LocalDate,
     kind: OccupancyKind,
     period: Int,
+    startTime: String,
     emphasized: Boolean,
+    palette: OccupancyPalette,
     modifier: Modifier,
 ) {
-    val (background, content) = occupancyCellColors(kind)
-    val startTime = SLOT_TIME_RANGES.getOrNull(period - 1)?.substringBefore('-')?.let { displaySchoolClockText(it, schoolDate) } ?: ""
+    val (background, content) = palette.of(kind)
     Surface(
         color = background,
         contentColor = content,
@@ -1150,23 +1202,35 @@ private fun OccupancyCell(
 }
 
 /**
- * 当前节次的光晕：向四周均匀散开、不偏移、不描边，颜色取格子自身那一套；画在格子上方，会轻微染到邻格。
- * 浅色主题格子是浅粉/浅绿，同色光在白卡上看不出，改用同色系的深色（格子文字色）半透明发光。
- * 深色主题保留格子色相、拉高饱和度和亮度，外圈本色柔光，内圈一道偏白的细亮边，红格也能看清边缘。
+ * 当前节次的高亮：**零模糊**的高对比描边 + 顶部强调条 + 内圈提亮。
+ *
+ * 上一版给每一行叠 1–2 层 `Modifier.dropShadow(radius = 10–14.dp)` 做光晕：LazyColumn 每帧
+ * 要重绘十余层高斯模糊，滑一下就掉帧。现在只用清晰的描边与色条，浅色与纯黑 OLED 都一眼可辨。
  */
-@Composable
-private fun Modifier.currentPeriodGlow(kind: OccupancyKind): Modifier {
-    val (background, content) = occupancyCellColors(kind)
-    val shape = RoundedCornerShape(6.dp)
-    if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
-        return dropShadow(shape, Shadow(radius = 10.dp, color = content.copy(alpha = 0.42f), spread = 3.dp))
+private fun Modifier.currentPeriodHighlight(palette: OccupancyPalette, kind: OccupancyKind): Modifier =
+    drawWithContent {
+        drawContent()
+        val (background, content) = palette.of(kind)
+        val dark = surfaceIsDark(background)
+        val radius = CornerRadius(6.dp.toPx())
+        val border = if (dark) vividGlowColor(background, kind == OccupancyKind.OTHER || kind == OccupancyKind.UNKNOWN)
+        else content
+        drawRoundRect(
+            color = border.copy(alpha = if (dark) 0.95f else 0.9f),
+            cornerRadius = radius,
+            style = Stroke(width = 2.dp.toPx()),
+        )
+        // 顶部 2.5.dp 强调条：即使格子只有 36.dp 高，也能立刻指出「就是这一节」。
+        drawRoundRect(
+            color = if (dark) Color.White.copy(alpha = 0.55f) else content.copy(alpha = 0.75f),
+            topLeft = Offset(4.dp.toPx(), 2.5.dp.toPx()),
+            size = Size(size.width - 8.dp.toPx(), 2.5.dp.toPx()),
+            cornerRadius = CornerRadius(1.5.dp.toPx()),
+        )
     }
-    // 「其他」格是带一点蓝的灰，放大饱和度会变成明显的蓝光，只提亮不加色。
-    val neutral = kind == OccupancyKind.OTHER || kind == OccupancyKind.UNKNOWN
-    val vivid = vividGlowColor(background, neutral)
-    return dropShadow(shape, Shadow(radius = 14.dp, color = vivid.copy(alpha = 0.85f), spread = 2.dp))
-        .dropShadow(shape, Shadow(radius = 4.dp, color = lerp(vivid, Color.White, 0.45f), spread = 1.dp))
-}
+
+/** 背景偏暗时用提亮描边，偏亮时用格子文字色。 */
+private fun surfaceIsDark(color: Color): Boolean = color.luminance() < 0.5f
 
 /** 保留格子色相，把饱和度和亮度拉高，得到深色背景上“发光”的本色；灰色格子只提亮不加色。 */
 private fun vividGlowColor(base: Color, neutral: Boolean = false): Color {

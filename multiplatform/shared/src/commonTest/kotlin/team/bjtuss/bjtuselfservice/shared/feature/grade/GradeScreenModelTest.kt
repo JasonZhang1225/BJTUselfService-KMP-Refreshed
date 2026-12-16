@@ -78,6 +78,27 @@ class GradeScreenModelTest {
     }
 
     @Test
+    fun failedRefreshKeepsCachedCourseTypeMapping() = runBlocking {
+        val cached = GradeSnapshot(
+            grades = listOf(grade(1, name = "C312009B高级英语视听说[04]")),
+            selectedGradeIds = emptySet(),
+            courseTypesByCode = mapOf("C312009B" to CourseType.REQUIRED),
+        )
+        val model = GradeScreenModel(
+            FakeRepository(
+                loaded = cached,
+                refreshed = GradeRefreshResult.Failure(cached, GradeSyncFailure.NETWORK),
+            ),
+        )
+
+        model.initialize()
+
+        assertEquals(GradeSyncFailure.NETWORK, model.state.value.failure)
+        assertEquals(mapOf("C312009B" to CourseType.REQUIRED), model.state.value.courseTypesByCode)
+        assertEquals(CourseType.REQUIRED, model.state.value.courseTypeOf(cached.grades.single()))
+    }
+
+    @Test
     fun filteringSortingAndSelectionCalculationStayIndependent() = runBlocking {
         val first = grade(1, semester = "2025-2026-1", score = "A,95")
         val second = grade(2, semester = "2025-2026-2", score = "C,69")

@@ -46,6 +46,25 @@ class HomeworkRulesTest {
     }
 
     @Test
+    fun ascendingSortTieBreaksEqualDeadlineByCourseNameThenTitle() {
+        val items = listOf(
+            homework(1, "面向对象程序设计（C++）", "2026-12-28 00:00").copy(title = "10-2 异常"),
+            homework(2, "面向对象程序设计（C++）", "2026-12-28 00:00").copy(title = "10-1 异常"),
+            homework(3, "面向对象程序设计（C++）", "2026-12-28 00:00").copy(title = "09-3 模板"),
+            homework(4, "面向对象程序设计（C++）", "2026-12-28 00:00").copy(title = "09-2 模板"),
+            homework(5, "面向对象程序设计（C++）", "2026-12-28 00:00").copy(title = "09-1 模板"),
+            homework(6, "大学物理[本]", "2026-12-28 00:00").copy(title = "Chap31"),
+        )
+        assertEquals(
+            listOf(6, 5, 4, 3, 2, 1),
+            sortHomework(items, HomeworkSortOrder.ASCENDING).map { it.id },
+        )
+        // 原顺序与由远到近保持既有顺序，不做字典序二次重排。
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), sortHomework(items, HomeworkSortOrder.ORIGINAL).map { it.id })
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), sortHomework(items, HomeworkSortOrder.DESCENDING).map { it.id })
+    }
+
+    @Test
     fun hideSubmittedFiltersStatusAndRecordId() {
         val unsubmitted = homework(1, "课程", "2026-07-30 09:00")
         val submittedByStatus = homework(2, "课程", "2026-07-30 09:00", subStatus = "已提交")

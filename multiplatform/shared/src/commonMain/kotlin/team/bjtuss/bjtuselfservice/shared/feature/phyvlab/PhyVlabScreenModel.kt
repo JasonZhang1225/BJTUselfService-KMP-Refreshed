@@ -278,19 +278,22 @@ class PhyVlabScreenModel(
                 }
             }
             val selectedCourseId = mutableState.value.selectedCourse?.id
-            val fetchedActivitiesByCourse = linkedMapOf<Int, List<PhyVlabActivity>>()
+            val previousActivities = allActivities()
             val fetchedScheduleEvents = mutableListOf<PhyVlabEvent>()
-            var activityFetchFailed = false
+            val failedCourseIds = mutableSetOf<Int>()
 
-            // 课程页是服务端渲染的，作业的开放/到期时间比日历月视图更稳定；先在内存中
-            // 组成完整快照，成功后一次性替换，网络失败时才能继续可靠地显示旧缓存。
+            // 课程页是服务端渲染的，作业的开放/到期时间比日历月视图更稳定。
+            // 逐门课程拉取时，每成功一门就立刻把「已确认的完成状态」并进当前快照：
+            // 首页与作业列表不必等全部课程（实测要几十秒）都回来才看到“已完成”，
+            // 其中一门失败也不会把整批新增结果丢掉。
             courses.forEach { course ->
                 when (val result = repository.fetchCourseActivities(course)) {
                     is PhyVlabActivitiesResult.Success -> {
-                        fetchedActivitiesByCourse[course.id] = result.activities
-                        fetchedScheduleEvents += result.activities.flatMap { activity ->
+                        val courseEvents = result.activities.flatMap { activity ->
                             listOfNotNull(activity.toStartEvent(), activity.toDeadlineEvent())
                         }
+                        fetchedScheduleEvents += courseEvents
+                        publishPartialActivities(course.id, result.activities, courseEvents)
                         phyVlabDebug(
                             "course activities courseId=${course.id} count=${result.activities.size} " +
                                 "starts=${result.activities.count { it.openTimestamp != null }} " +
@@ -298,14 +301,16 @@ class PhyVlabScreenModel(
                         )
                     }
                     is PhyVlabActivitiesResult.Failure -> {
-                        activityFetchFailed = true
+                        failedCourseIds += course.id
                         phyVlabDebug("course activities failed courseId=${course.id} reason=${result.reason}")
                     }
                 }
             }
 
-            // 有旧内容时，任意一门课程读取失败都保留原快照；避免把“缓存”标签贴在半截新数据上。
-            if (activityFetchFailed && (
+            val activityFetchFailed = failedCourseIds.isNotEmpty()
+            // 一门都没成功且已有旧内容：保留原快照并把失败显示出来，不把“缓存”标签贴在半截新数据上。
+            // 只要有一门成功，就继续用已确认的结果更新（失败的那门保留上次的活动列表）。
+            if (activityFetchFailed && failedCourseIds.size == courses.size && (
                     mutableState.value.courses.isNotEmpty() ||
                         mutableState.value.contentSource == PhyVlabContentSource.CACHE
                     )
@@ -314,17 +319,16 @@ class PhyVlabScreenModel(
                 return
             }
 
-            val previousActivities = activitiesByCourse.values.flatten()
-                .distinctBy { it.courseId to it.id }
-            activitiesByCourse.clear()
-            activitiesByCourse.putAll(fetchedActivitiesByCourse)
             if (!activityFetchFailed) {
                 // 用同一 identity 去重后再 diff，避免同一活动在多门课缓存里重复计数。
-                val afterActivities = fetchedActivitiesByCourse.values.flatten()
+                val afterActivities = courses.flatMap { activitiesByCourse[it.id].orEmpty() }
                     .distinctBy { it.courseId to it.id }
                 changeRecorder.recordSafely(previousActivities, afterActivities)
             }
-            scheduleEvents = resolveEventSubmitted(fetchedScheduleEvents.distinctBy(PhyVlabEvent::id))
+            val failedCourseEvents = if (activityFetchFailed) {
+                scheduleEvents.filter { it.activityKey()?.courseId?.let(failedCourseIds::contains) == true }
+            } else emptyList()
+            scheduleEvents = resolveEventSubmitted((fetchedScheduleEvents + failedCourseEvents).distinctBy(PhyVlabEvent::id))
             assignmentDetailsByActivity.keys.retainAll(
                 activitiesByCourse.values.flatten().map { it.cacheKey() }.toSet(),
             )
@@ -342,18 +346,15 @@ class PhyVlabScreenModel(
                 assignmentDetail = null,
                 detailFailure = null,
                 submissionFeedback = null,
-                contentSource = if (activityFetchFailed) {
-                    PhyVlabContentSource.NONE
-                } else {
-                    PhyVlabContentSource.NETWORK
-                },
-                cachedAtEpochMillis = syncedAt.takeIf { !activityFetchFailed },
+                // 部分课程失败时仍算作网络数据，只是把失败就地标出来，页面上不会伪装成完整同步。
+                contentSource = PhyVlabContentSource.NETWORK,
+                cachedAtEpochMillis = syncedAt,
                 failure = PhyVlabSyncFailure.NETWORK.takeIf { activityFetchFailed },
                 failureDetail = null,
             )
             lastRequestedMonthSeconds = monthStart
+            persistCache(syncedAt)
             if (!activityFetchFailed) {
-                persistCache(syncedAt)
                 establishedLoginGeneration?.let { refreshedLoginGeneration = it }
             }
             phyVlabDebug(
@@ -520,7 +521,14 @@ class PhyVlabScreenModel(
                         detailFailure = null,
                     )
                     assignmentDetailsByActivity[activity.cacheKey()] = result.detail
-                    val completed = phyVlabAssignmentDetailHasSubmission(result.detail)
+                    // 与 submittedSignal 同一口径：草稿压过完成标记；非草稿的“未提交”不否决课程页的已完成。
+                    val completed = if (result.detail.isDraft || result.detail.canFinalize) {
+                        false
+                    } else {
+                        phyVlabAssignmentDetailHasSubmission(result.detail) ||
+                            (activitiesByCourse[activity.courseId].orEmpty()
+                                .firstOrNull { it.id == activity.id }?.completed == true)
+                    }
                     activitiesByCourse[activity.courseId] = activitiesByCourse[activity.courseId].orEmpty().map {
                         if (it.id == activity.id) it.copy(completed = completed) else it
                     }
@@ -822,6 +830,38 @@ class PhyVlabScreenModel(
         return beijingMonthStartSeconds(now.year, now.month.ordinal + 1)
     }
 
+    /**
+     * 逐门课程同步过程中的中间发布：把已经确认的完成状态立即并进快照，
+     * 让首页 48 小时提醒与作业列表不必等全部课程拉完。
+     *
+     * 只更新活动、事件与 agenda 相关字段；课程列表、加载态和缓存时间等
+     * 仍由整轮同步结束时统一写入，避免半途刷新出前后不一致的“已同步”状态。
+     */
+    private fun publishPartialActivities(
+        courseId: Int,
+        activities: List<PhyVlabActivity>,
+        courseEvents: List<PhyVlabEvent>,
+    ) {
+        activitiesByCourse.remove(courseId)
+        activitiesByCourse[courseId] = activities
+        val mergedEvents = resolveEventSubmitted(
+            mergeEvents(
+                scheduleEvents.filterNot { event -> event.id.startsWith("activity-$courseId-") },
+                courseEvents,
+            ).distinctBy(PhyVlabEvent::id),
+        )
+        if (mergedEvents != scheduleEvents) scheduleEvents = mergedEvents
+        val current = mutableState.value
+        val selected = current.selectedCourse
+        val month = lastRequestedMonthSeconds ?: currentBeijingMonthStartSeconds()
+        mutableState.value = current.copy(
+            allActivities = allActivities(),
+            activities = selected?.let { activitiesByCourse[it.id].orEmpty() } ?: current.activities,
+            events = eventsForSelectedCourse(selected, month),
+            agendaEvents = scheduleEvents,
+        )
+    }
+
     private fun clearLoading() {
         if (mutableState.value.isLoading) {
             mutableState.value = mutableState.value.copy(isLoading = false)
@@ -854,33 +894,35 @@ class PhyVlabScreenModel(
     private fun resolveEventSubmitted(events: List<PhyVlabEvent>): List<PhyVlabEvent> {
         val activities = activitiesByCourse.values.flatten()
         if (activities.isEmpty()) return events
-        val submittedByUrl = activities.associate { it.activityUrl to submittedSignal(it) }
+        val submittedByActivity = mutableMapOf<ActivityCacheKey, Boolean>()
+        val submittedByUrl = mutableMapOf<String, Boolean>()
+        for (activity in activities) {
+            val submitted = submittedSignal(activity)
+            submittedByActivity.getOrPut(activity.cacheKey()) { submitted }
+            submittedByUrl[activity.activityUrl] = submitted
+        }
         // 活动派生事件只带了课程页标记；详情有提交信息时也要补上，所以已标记的也要重算。
         return events.map { event ->
-            event.copy(submitted = findSubmittedActivity(event, activities, submittedByUrl))
+            val submitted = event.activityKey()?.let(submittedByActivity::get)
+                ?: event.eventUrl?.let(submittedByUrl::get) ?: false
+            if (submitted == event.submitted) event else event.copy(submitted = submitted)
         }
     }
 
-    private fun submittedSignal(activity: PhyVlabActivity): Boolean =
-        assignmentDetailsByActivity[activity.cacheKey()]?.let(::phyVlabAssignmentDetailHasSubmission) ?: activity.completed
-
-    private fun findSubmittedActivity(
-        event: PhyVlabEvent,
-        activities: List<PhyVlabActivity>,
-        submittedByUrl: Map<String, Boolean>,
-    ): Boolean {
-        // 活动派生事件 id 形如 activity-<courseId>-<activityId>-<due|start>。
-        val idParts = event.id.split("-")
-        if (idParts.size >= 4 && idParts[0] == "activity") {
-            val courseId = idParts[1].toIntOrNull()
-            val activityId = idParts[2].toIntOrNull()
-            if (courseId != null && activityId != null) {
-                activities.firstOrNull { it.courseId == courseId && it.id == activityId }
-                    ?.let { return submittedSignal(it) }
-            }
-        }
-        event.eventUrl?.let { url -> submittedByUrl[url]?.let { return it } }
-        return false
+    /**
+     * 已做信号：
+     * - 详情明确「已提交」（或带有已提交文件）→ 已做；
+     * - 详情是**草稿/待最终提交** → 未做，且压过课程页的完成标记（草稿意味着这次还没交上去）；
+     * - 其余情况（详情只是旧页面写着“未提交”，或没有详情）→ 以课程页的完成标记为准。
+     *
+     * 以前是「只要有详情就以详情为准」，而缓存里的详情可能是提交之前抓的，
+     * 结果课程页已经标成完成、首页却一直显示未完成，要清缓存或大退才恢复。
+     * 草稿仍然是唯一的否决来源，所以“草稿压过完成标记”的既有行为不变。
+     */
+    private fun submittedSignal(activity: PhyVlabActivity): Boolean {
+        val detail = assignmentDetailsByActivity[activity.cacheKey()]
+        if (detail != null && (detail.isDraft || detail.canFinalize)) return false
+        return activity.completed || detail?.let(::phyVlabAssignmentDetailSubmissionState) == true
     }
 
     private suspend fun ensureSessionForOperation(): Boolean = sessionFailureForOperation() == null
@@ -904,6 +946,15 @@ private data class ActivityCacheKey(
 )
 
 private fun PhyVlabActivity.cacheKey(): ActivityCacheKey = ActivityCacheKey(courseId, id)
+
+private fun PhyVlabEvent.activityKey(): ActivityCacheKey? {
+    if (!id.startsWith("activity-")) return null
+    val parts = id.split('-', limit = 4)
+    if (parts.size != 4) return null
+    val courseId = parts[1].toIntOrNull() ?: return null
+    val activityId = parts[2].toIntOrNull() ?: return null
+    return ActivityCacheKey(courseId, activityId)
+}
 
 private fun PhyVlabActivity.toStartEvent(): PhyVlabEvent? = openTimestamp?.let { timestamp ->
     PhyVlabEvent(

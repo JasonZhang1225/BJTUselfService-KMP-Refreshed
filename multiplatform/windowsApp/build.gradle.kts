@@ -200,8 +200,13 @@ apply(from = rootProject.file("gradle/desktop-native-filter.gradle.kts"))
 compose.desktop {
     application {
         mainClass = "team.bjtuss.bjtuselfservice.windows.MainKt"
-        // jpackage 只在完整 JDK 有，Android Studio/PyCharm JBR 没有；打包显式指向本机完整 JDK。
+        // 必须用 JBR SDK 打包：Windows 自定义标题栏依赖 JBR 的 WindowDecorations API，
+        // 普通 JDK（含 Android Studio 自带 JBR，它没有 jpackage）只会回退系统标题栏。
+        // 查找顺序：环境变量 → 用户级 gradle.properties 的 WINDOWS_PACKAGE_JAVA_HOME
+        //（本机固定位置见 ~/.gradle/gradle.properties，CI 由 kmp-package.yml 注入环境变量）→
+        // 兜底仍是完整 Temurin JDK（能构建安装包，但产物没有 JBR 标题栏）。
         javaHome = providers.environmentVariable("WINDOWS_PACKAGE_JAVA_HOME")
+            .orElse(providers.gradleProperty("WINDOWS_PACKAGE_JAVA_HOME"))
             .orElse("C:/Users/zjg/jdk21/jdk-21.0.8+9")
             .get()
         jvmArgs += listOf(
@@ -215,9 +220,9 @@ compose.desktop {
             // 打成 `?????` 并报 311；CI 用 -Duser.language=zh 让它选代码页 936 的中文 .wxl。
             // WINDOWS_PACKAGE_NAME/… 仍可手动传 ASCII 兜底。
             packageName = windowsPackageDisplayName
-            // jpackage 版本必须是三段数字。应用内显示版本为 2.0.3-KMP / Build 48；
-            // 安装器使用数值版本 2.0.3，靠 main.wxs IncludeMaximum=yes 覆盖同一大版本。
-            packageVersion = "2.0.3"
+            // jpackage 版本必须是三段数字。应用内显示版本为 2.0.4-Expressive / Build 49；
+            // 安装器使用数值版本 2.0.4，靠 main.wxs IncludeMaximum=yes 覆盖同一大版本。
+            packageVersion = "2.0.4"
             description = windowsPackageDescription
             vendor = "BJTUselfService Contributors"
             windows {
@@ -238,6 +243,7 @@ compose.desktop {
 }
 
 val realJavaHomePath = providers.environmentVariable("WINDOWS_PACKAGE_JAVA_HOME")
+    .orElse(providers.gradleProperty("WINDOWS_PACKAGE_JAVA_HOME"))
     .orElse("C:/Users/zjg/jdk21/jdk-21.0.8+9")
     .get()
     .trimEnd('/', '\\')

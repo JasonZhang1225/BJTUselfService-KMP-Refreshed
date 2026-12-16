@@ -1,16 +1,30 @@
 package team.bjtuss.bjtuselfservice.shared.cache
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
+import app.cash.sqldelight.Query
 import app.cash.sqldelight.db.SqlDriver
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import app.cash.sqldelight.db.QueryResult
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
+import team.bjtuss.bjtuselfservice.shared.cache.db.Manual_assignment
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
 import team.bjtuss.bjtuselfservice.shared.domain.grade.GradeSelectionRecord
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.HomeworkFilterPreferences
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentChange
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentUpload
+import kotlinx.serialization.json.Json
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignmentState
+import team.bjtuss.bjtuselfservice.shared.domain.homework.mergeManualAssignments
+import team.bjtuss.bjtuselfservice.shared.domain.homework.newManualAssignmentId
 import team.bjtuss.bjtuselfservice.shared.domain.homework.decodeHomeworkFilterCourses
 import team.bjtuss.bjtuselfservice.shared.domain.homework.decodeHomeworkSortOrder
 import team.bjtuss.bjtuselfservice.shared.domain.homework.encodeHomeworkFilterCourses
@@ -27,6 +41,14 @@ data class AppPreferences(
     val updateSource: UpdateSource = UpdateSource.AUTO,
     val updatePostponedUntilMillis: Long = 0L,
     val dynamicColor: Boolean = true,
+    /** 外观：选中的莫奈色卡 id；null = 平台默认配色（Android 上配合 [dynamicColor] 为壁纸取色）。 */
+    val paletteId: String? = null,
+    val paletteVariant: MonetVariant = MonetVariant.STANDARD,
+    /** 外观：深色下把页面底色压成纯黑（OLED）；浅色下不生效。 */
+    val pureBlack: Boolean = false,
+    val liquidGlassEnabled: Boolean = true,
+    /** 桌面端原生窗口材质：macOS 侧边栏背景模糊 / Windows 11 云母；默认开启。 */
+    val windowMaterialEnabled: Boolean = true,
     val theme: String = "System",
     val showPhyVlabInBottomNav: Boolean = true,
     val bottomNavigationItems: List<String>? = null,
@@ -47,6 +69,16 @@ data class AppPreferences(
     val aggregateAssignments: Boolean = true,
     /** 第二节在逸夫教学楼/思源西楼按 10:30–12:20 显示（错峰上课）。 */
     val staggeredSecondSlot: Boolean = true,
+    /** 首页小花是否随机展示趣味台词；关闭后只显示课表/截止事实。 */
+    val flowerQuotesEnabled: Boolean = true,
+    /** 小花自定义 AI（BYOK）：是否启用。API Key 不在这里，只存系统安全存储。 */
+    val flowerAiEnabled: Boolean = false,
+    /** DeepSeek / GEMINI / OPENROUTER / CUSTOM。 */
+    val flowerAiProvider: String = "DEEPSEEK",
+    val flowerAiBaseUrl: String = "https://api.deepseek.com/v1",
+    val flowerAiModel: String = "deepseek-chat",
+    /** 用户补充的风格偏好，拼在内置预设提示词之后。 */
+    val flowerAiUserPrompt: String = "",
     /** 是否允许本机 AI Agent 命令行读取成绩（默认否，其余数据由“AI 助手”安装后即可读）。 */
     val agentGradesAllowed: Boolean = false,
     /** “Agent 和 ChatGPT 插件”（手机端为“ChatGPT 插件”）功能开关；默认开，方便用户发现（不配对不会上传任何数据）。 */
@@ -80,6 +112,19 @@ data class CacheStoreHandle(
 class CacheDatabaseOpenException(cause: Throwable) :
     IllegalStateException("无法打开本地缓存数据库。", cause)
 
+data class CacheStorageAccount(
+    val accountScope: String,
+    val bytes: Long,
+    val clearableBytes: Long,
+    val assignmentDetailBytes: Long,
+)
+
+data class CacheStorageSnapshot(
+    val accounts: Map<String, CacheStorageAccount>,
+    val remoteAgentBytes: Long,
+    val remoteAgentEntries: Int,
+)
+
 /**
  * 普通业务缓存。不得向这里写入密码、Cookie、CSRF、CAPTCHA 或可复用会话。
  */
@@ -91,7 +136,7 @@ class CacheStore(
 ) {
     fun guardedBy(guard: CacheWriteGuard): CacheStore = CacheStore(driver, protector, guard, ownsDriver = false)
 
-    private fun <T> mutate(block: () -> T): T = if (writeGuard == null) block() else writeGuard.mutate(block)
+    internal fun <T> mutate(block: () -> T): T = if (writeGuard == null) block() else writeGuard.mutate(block)
 
     private val database = CacheDatabaseSql(driver)
     private val queries = database.cacheQueries
@@ -301,6 +346,131 @@ class CacheStore(
         }
     }
 
+    /** Default reads omit tombstones. Synchronization can inspect the per-row base revision. */
+    fun manualAssignments(accountScope: String): List<ManualAssignment> =
+        queries.selectManualAssignments(protectedAccountScope(accountScope), 0L).executeAsList().map { it.manualState().visibleItem }
+
+    /** Subscribe before the initial read so local edits and committed merges cannot be missed. */
+    internal fun manualAssignmentInvalidations(accountScope: String): Flow<Unit> = callbackFlow {
+        val query = queries.selectManualAssignments(protectedAccountScope(accountScope), 0L)
+        val listener = Query.Listener { trySend(Unit) }
+        query.addListener(listener)
+        trySend(Unit)
+        awaitClose { query.removeListener(listener) }
+    }.conflate()
+
+    fun manualAssignmentStates(accountScope: String): List<ManualAssignmentState> =
+        manualAssignmentStatesInScope(protectedAccountScope(accountScope))
+
+    private fun manualAssignmentStatesInScope(scope: String): List<ManualAssignmentState> =
+        queries.selectManualAssignments(scope, 1L).executeAsList().map { it.manualState() }
+
+    /** null expectedRevision means insert only. null result means the row changed or was deleted. */
+    fun saveManualAssignment(accountScope: String, item: ManualAssignment, expectedRevision: String?): ManualAssignmentChange? = mutate {
+        require(!item.deleted && item.revision != expectedRevision)
+        val scope = protectedAccountScope(accountScope)
+        queries.transactionWithResult {
+            val current = findManualAssignment(scope, item.id)
+            if (current?.item?.revision != expectedRevision || current?.item?.deleted == true) return@transactionWithResult null
+            require(current == null || item.createdAt == current.item.createdAt)
+            val displayTitle = current?.displayTitle?.takeIf { it == item.title }
+            val canonicalItem = if (displayTitle != null) item.copy(title = current.item.title) else item
+            writeManualAssignment(scope, ManualAssignmentState(canonicalItem, current?.baseRevision, displayTitle))
+            ManualAssignmentChange(current?.visibleItem, item)
+        }
+    }
+
+    fun deleteManualAssignment(accountScope: String, id: String, expectedRevision: String, now: Long): ManualAssignmentChange? = mutate {
+        val scope = protectedAccountScope(accountScope)
+        queries.transactionWithResult {
+            val current = findManualAssignment(scope, id) ?: return@transactionWithResult null
+            val item = current.item
+            if (item.deleted || item.revision != expectedRevision) return@transactionWithResult null
+            val deleted = item.copy(deleted = true, revision = newManualAssignmentId(), updatedAt = maxOf(now, item.updatedAt))
+            writeManualAssignment(scope, current.copy(item = deleted, displayTitle = null))
+            ManualAssignmentChange(current.visibleItem, null)
+        }
+    }
+
+    fun mergeRemoteManualAssignments(accountScope: String, incoming: List<ManualAssignment>, site: String? = null): List<ManualAssignmentChange> = mutate {
+        val scope = protectedAccountScope(accountScope)
+        queries.transactionWithResult {
+            if (site != null) {
+                val previous = metadata(accountScope, "manual_sync_site_v1")
+                if (previous != null && previous != site) {
+                    // Cloud revisions are comparable only inside the Site that assigned them.
+                    manualAssignmentStatesInScope(scope).filter { it.baseRevision != null }.forEach {
+                        writeManualAssignment(scope, it.copy(baseRevision = null))
+                    }
+                    deleteMetadata(accountScope, "manual_sync_upload_v1")
+                }
+                if (previous != site) putMetadataInAccount(accountScope, "manual_sync_site_v1", site)
+                val sent = metadata(accountScope, "manual_sync_upload_v1")?.let {
+                    Json.decodeFromString<ManualAssignmentUpload>(it)
+                }
+                if (sent != null) {
+                    incoming.firstOrNull(sent::matches)?.let {
+                        ackManualAssignment(scope, sent, it)
+                        deleteMetadata(accountScope, "manual_sync_upload_v1")
+                    }
+                }
+            }
+            val merged = mergeManualAssignments(manualAssignmentStatesInScope(scope), incoming)
+            merged.writes.forEach { writeManualAssignment(scope, it) }
+            merged.changes
+        }
+    }
+
+    internal fun stageManualAssignmentUpload(accountScope: String, sent: ManualAssignmentUpload): Boolean = mutate {
+        queries.transactionWithResult {
+            val current = findManualAssignment(protectedAccountScope(accountScope), sent.item.id)
+            if (current?.item != sent.item || current.baseRevision != sent.baseRevision) return@transactionWithResult false
+            putMetadataInAccount(accountScope, "manual_sync_upload_v1", Json.encodeToString(sent))
+            true
+        }
+    }
+
+    internal fun ackManualAssignmentUpload(accountScope: String, sent: ManualAssignmentUpload, received: ManualAssignment) = mutate {
+        queries.transaction {
+            val staged = metadata(accountScope, "manual_sync_upload_v1")?.let { Json.decodeFromString<ManualAssignmentUpload>(it) }
+            if (staged != sent) return@transaction
+            ackManualAssignment(protectedAccountScope(accountScope), sent, received)
+            deleteMetadata(accountScope, "manual_sync_upload_v1")
+        }
+    }
+
+    private fun ackManualAssignment(scope: String, sent: ManualAssignmentUpload, received: ManualAssignment) {
+        require(sent.matches(received))
+        val current = findManualAssignment(scope, sent.item.id) ?: return
+        if (current.baseRevision != sent.baseRevision) return
+        // A local edit during the request is still dirty, but now builds on the acknowledged revision.
+        val item = if (current.item == sent.item) received else current.item
+        writeManualAssignment(scope, current.copy(item = item, baseRevision = received.revision))
+    }
+
+    private fun findManualAssignment(scope: String, id: String): ManualAssignmentState? =
+        queries.selectManualAssignment(scope, protector.protectStable(id)).executeAsOneOrNull()?.manualState()
+
+    private fun Manual_assignment.manualState() = ManualAssignmentState(
+        item = ManualAssignment(
+            protector.unprotect(id), protector.unprotectNumber(course_id).toIntChecked(), protector.unprotect(course_name),
+            protector.unprotect(title), protector.unprotect(project), protector.unprotectNumber(due_epoch),
+            protector.unprotectNumber(created_at), protector.unprotectNumber(updated_at), protector.unprotect(revision), deleted == 1L,
+            completed = completed == 1L,
+        ),
+        baseRevision = base_revision?.let(protector::unprotect),
+        displayTitle = display_title?.let(protector::unprotect),
+    )
+
+    private fun writeManualAssignment(scope: String, state: ManualAssignmentState) = with(state.item) {
+        queries.upsertManualAssignment(
+            scope, protector.protectStable(id), protector.protectNumber(courseId.toLong()), protector.protect(courseName),
+            protector.protect(title), protector.protect(project), protector.protectNumber(dueEpoch), protector.protectNumber(createdAt),
+            protector.protectNumber(updatedAt), protector.protect(revision), if (deleted) 1L else 0L,
+            state.baseRevision?.let(protector::protect), state.displayTitle?.let(protector::protect), if (completed) 1L else 0L,
+        )
+    }
+
     fun gradeSelections(accountScope: String): List<GradeSelectionRecord> =
         queries.selectGradeSelectionsByAccount(
             account_scope = protectedAccountScope(accountScope),
@@ -463,6 +633,13 @@ class CacheStore(
         citelEnabled = setting(SettingKey.CITEL_ENABLED)?.toBooleanStrictOrNull(),
         aggregateAssignments = setting(SettingKey.AGGREGATE_ASSIGNMENTS)?.toBooleanStrictOrNull() ?: true,
         staggeredSecondSlot = booleanSetting(SettingKey.STAGGERED_SECOND_SLOT, true),
+        flowerQuotesEnabled = booleanSetting(SettingKey.FLOWER_QUOTES_ENABLED, true),
+        flowerAiEnabled = booleanSetting(SettingKey.FLOWER_AI_ENABLED, false),
+        flowerAiProvider = setting(SettingKey.FLOWER_AI_PROVIDER)?.takeIf(String::isNotBlank) ?: "DEEPSEEK",
+        flowerAiBaseUrl = setting(SettingKey.FLOWER_AI_BASE_URL)
+            ?.takeIf(String::isNotBlank) ?: "https://api.deepseek.com/v1",
+        flowerAiModel = setting(SettingKey.FLOWER_AI_MODEL) ?: "deepseek-chat",
+        flowerAiUserPrompt = setting(SettingKey.FLOWER_AI_USER_PROMPT).orEmpty(),
         agentGradesAllowed = booleanSetting(SettingKey.AGENT_GRADES_ALLOWED, false),
         agentPluginEnabled = setting(SettingKey.AGENT_PLUGIN_ENABLED)?.toBooleanStrictOrNull(),
         autoSyncPhyVlab = booleanSetting(SettingKey.AUTO_SYNC_PHYVLAB, true),
@@ -471,6 +648,11 @@ class CacheStore(
         updateSource = UpdateSource.fromSetting(setting(SettingKey.UPDATE_SOURCE)),
         updatePostponedUntilMillis = setting(SettingKey.UPDATE_POSTPONED_UNTIL)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
         dynamicColor = booleanSetting(SettingKey.DYNAMIC_COLOR, true),
+        paletteId = setting(SettingKey.PALETTE_ID)?.takeIf(String::isNotBlank),
+        paletteVariant = MonetVariant.fromSetting(setting(SettingKey.PALETTE_VARIANT)),
+        pureBlack = booleanSetting(SettingKey.PURE_BLACK, false),
+        liquidGlassEnabled = booleanSetting(SettingKey.LIQUID_GLASS_ENABLED, true),
+        windowMaterialEnabled = booleanSetting(SettingKey.WINDOW_MATERIAL_ENABLED, true),
         theme = setting(SettingKey.THEME)?.takeIf(String::isNotBlank) ?: "System",
         showPhyVlabInBottomNav = booleanSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, true),
         bottomNavigationItems = setting(SettingKey.BOTTOM_NAVIGATION_ITEMS)?.takeUnless { it == "*" }?.split(',')?.filter(String::isNotBlank),
@@ -495,6 +677,12 @@ class CacheStore(
             putSetting(SettingKey.CITEL_ENABLED, preferences.citelEnabled?.toString() ?: "legacy")
             putSetting(SettingKey.AGGREGATE_ASSIGNMENTS, preferences.aggregateAssignments.toString())
             putSetting(SettingKey.STAGGERED_SECOND_SLOT, preferences.staggeredSecondSlot.toString())
+            putSetting(SettingKey.FLOWER_QUOTES_ENABLED, preferences.flowerQuotesEnabled.toString())
+            putSetting(SettingKey.FLOWER_AI_ENABLED, preferences.flowerAiEnabled.toString())
+            putSetting(SettingKey.FLOWER_AI_PROVIDER, preferences.flowerAiProvider)
+            putSetting(SettingKey.FLOWER_AI_BASE_URL, preferences.flowerAiBaseUrl)
+            putSetting(SettingKey.FLOWER_AI_MODEL, preferences.flowerAiModel)
+            putSetting(SettingKey.FLOWER_AI_USER_PROMPT, preferences.flowerAiUserPrompt)
             putSetting(SettingKey.AGENT_GRADES_ALLOWED, preferences.agentGradesAllowed.toString())
             preferences.agentPluginEnabled?.let { putSetting(SettingKey.AGENT_PLUGIN_ENABLED, it.toString()) }
             putSetting(SettingKey.AUTO_SYNC_PHYVLAB, preferences.autoSyncPhyVlab.toString())
@@ -505,6 +693,11 @@ class CacheStore(
             deleteSetting("highest_known_release")
             putSetting(SettingKey.UPDATE_POSTPONED_UNTIL, preferences.updatePostponedUntilMillis.coerceAtLeast(0L).toString())
             putSetting(SettingKey.DYNAMIC_COLOR, preferences.dynamicColor.toString())
+            putSetting(SettingKey.PALETTE_ID, preferences.paletteId.orEmpty())
+            putSetting(SettingKey.PALETTE_VARIANT, preferences.paletteVariant.name)
+            putSetting(SettingKey.PURE_BLACK, preferences.pureBlack.toString())
+            putSetting(SettingKey.LIQUID_GLASS_ENABLED, preferences.liquidGlassEnabled.toString())
+            putSetting(SettingKey.WINDOW_MATERIAL_ENABLED, preferences.windowMaterialEnabled.toString())
             putSetting(SettingKey.THEME, preferences.theme.ifBlank { "System" })
             putSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, preferences.showPhyVlabInBottomNav.toString())
             putSetting(SettingKey.BOTTOM_NAVIGATION_ITEMS, preferences.bottomNavigationItems?.joinToString(",") ?: "*")
@@ -559,6 +752,7 @@ class CacheStore(
     fun clearAccountData(accountScope: String) = mutate {
         val scope = protectedAccountScope(accountScope)
         queries.transaction {
+            queries.deleteManualAssignmentsByAccount(scope)
             queries.deleteGradesByAccount(scope)
             queries.deleteCoursesByAccount(scope)
             queries.deleteExamsByAccount(scope)
@@ -571,6 +765,104 @@ class CacheStore(
 
     fun accountScopes(): Set<String> = queries.selectAllAccountScopes().executeAsList()
         .map(protector::unprotect).filter { it.isNotBlank() && it != "remote-agent" }.toSet()
+
+    /**
+     * 按账号统计数据库记录的逻辑字节数。SQLite 页、索引与空闲页由调用方单独展示，
+     * 避免把共享数据库文件大小重复计入每个账号。
+     */
+    fun storageSnapshot(): CacheStorageSnapshot {
+        data class MutableAccount(
+            var bytes: Long = 0L,
+            var clearableBytes: Long = 0L,
+            var assignmentDetailBytes: Long = 0L,
+        )
+        val accounts = mutableMapOf<String, MutableAccount>()
+        fun account(scope: String) = accounts.getOrPut(scope) { MutableAccount() }
+
+        fun sumTable(table: String, columns: List<String>, clearable: Boolean) {
+            val expression = columns.joinToString(" + ") { "COALESCE(length(CAST($it AS BLOB)), 0)" }
+            val sql = "SELECT account_scope, COALESCE(SUM($expression), 0) FROM $table GROUP BY account_scope"
+            driver.executeQuery(
+                identifier = null,
+                sql = sql,
+                mapper = { cursor ->
+                    val rows = buildList {
+                        while (cursor.next().value) {
+                            val scope = protector.unprotect(cursor.getString(0).orEmpty())
+                            val bytes = cursor.getLong(1) ?: 0L
+                            add(scope to bytes)
+                        }
+                    }
+                    QueryResult.Value(rows)
+                },
+                parameters = 0,
+                binders = null,
+            ).value.forEach { (storedScope, bytes) ->
+                val entry = account(storedScope)
+                entry.bytes += bytes
+                if (clearable) entry.clearableBytes += bytes
+            }
+        }
+
+        sumTable("grade_cache", listOf("course_name", "course_teacher", "course_score", "course_credits", "course_year", "semester", "detail"), true)
+        sumTable("course_cache", listOf("course_id", "course_name", "course_teacher", "course_location_index", "course_time", "course_place", "is_current_semester"), true)
+        sumTable("exam_cache", listOf("exam_type", "course_name", "exam_time_and_place", "exam_status", "detail"), true)
+        sumTable("homework_cache", listOf(
+            "up_id", "id_sn_id", "score", "user_id", "course_id", "course_name", "title", "content", "create_date",
+            "end_time", "open_date", "status", "submit_count", "all_count", "sub_status", "score_id", "homework_type",
+        ), true)
+        sumTable("grade_selection_cache", listOf(
+            "course_name", "course_teacher", "course_year", "semester", "last_known_score", "last_known_credits", "occurrence",
+        ), false)
+        sumTable("program_course_type_cache", listOf("course_id", "course_type"), true)
+        sumTable("manual_assignment", listOf("id", "course_id", "course_name", "title", "project", "due_epoch",
+            "created_at", "updated_at", "revision", "deleted", "base_revision", "display_title"), false)
+
+        var remoteBytes = 0L
+        var remoteEntries = 0
+        driver.executeQuery(
+            identifier = null,
+            sql = "SELECT account_scope, cache_key, length(CAST(value AS BLOB)) FROM cache_metadata",
+            mapper = { cursor ->
+                val rows = buildList {
+                    while (cursor.next().value) {
+                        add(Triple(cursor.getString(0).orEmpty(), cursor.getString(1).orEmpty(), cursor.getLong(2) ?: 0L))
+                    }
+                }
+                QueryResult.Value(rows)
+            },
+            parameters = 0,
+            binders = null,
+        ).value.forEach { (storedScope, storedKey, bytes) ->
+            val scope = protector.unprotect(storedScope)
+            val key = protector.unprotect(storedKey)
+            if (scope == "remote-agent") {
+                remoteBytes += bytes
+                remoteEntries++
+            } else if (isAssignmentDetailCacheMetadata(key)) {
+                account(scope).assignmentDetailBytes += bytes
+            } else {
+                val entry = account(scope)
+                entry.bytes += bytes
+                if (isRefetchableAccountMetadata(key)) entry.clearableBytes += bytes
+            }
+        }
+        return CacheStorageSnapshot(
+            accounts = accounts.mapValues { (scope, value) ->
+                CacheStorageAccount(scope, value.bytes, value.clearableBytes, value.assignmentDetailBytes)
+            },
+            remoteAgentBytes = remoteBytes,
+            remoteAgentEntries = remoteEntries,
+        )
+    }
+
+    /** 只清除作业详情与附件元数据，不触碰本地完成标记、筛选或其它账号。 */
+    fun clearAssignmentDetailCache(accountScope: String) = mutate {
+        val scope = protectedAccountScope(accountScope)
+        val keys = queries.selectMetadataKeysByAccount(scope).executeAsList()
+            .filter { isAssignmentDetailCacheMetadata(protector.unprotect(it)) }
+        queries.transaction { keys.forEach { key -> queries.deleteMetadata(scope, key) } }
+    }
 
     /** Legacy database-only exit cleanup; not the complete account cleanup contract. */
     fun clearAccount(accountScope: String) = mutate { clearAccountInAccount(accountScope = accountScope) }
@@ -604,6 +896,7 @@ class CacheStore(
             queries.deleteAllCourses()
             queries.deleteAllExams()
             queries.deleteAllHomework()
+            queries.deleteAllManualAssignments()
             queries.deleteAllGradeSelections()
             queries.deleteAllProgramCourseTypes()
             queries.deleteAllMetadata()
@@ -746,6 +1039,12 @@ private object SettingKey {
     const val CITEL_ENABLED = "citel_enabled"
     const val AGGREGATE_ASSIGNMENTS = "aggregate_assignments"
     const val STAGGERED_SECOND_SLOT = "staggered_second_slot"
+    const val FLOWER_QUOTES_ENABLED = "flower_quotes_enabled"
+    const val FLOWER_AI_ENABLED = "flower_ai_enabled"
+    const val FLOWER_AI_PROVIDER = "flower_ai_provider"
+    const val FLOWER_AI_BASE_URL = "flower_ai_base_url"
+    const val FLOWER_AI_MODEL = "flower_ai_model"
+    const val FLOWER_AI_USER_PROMPT = "flower_ai_user_prompt"
     const val AGENT_GRADES_ALLOWED = "agent_grades_allowed"
     const val AGENT_PLUGIN_ENABLED = "agent_plugin_enabled"
     const val AUTO_SYNC_PHYVLAB = "auto_sync_phyvlab"
@@ -754,6 +1053,11 @@ private object SettingKey {
     const val UPDATE_SOURCE = "update_source"
     const val UPDATE_POSTPONED_UNTIL = "update_postponed_until"
     const val DYNAMIC_COLOR = "dynamic_color"
+    const val PALETTE_ID = "palette_id"
+    const val PALETTE_VARIANT = "palette_variant"
+    const val PURE_BLACK = "pure_black"
+    const val LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
+    const val WINDOW_MATERIAL_ENABLED = "window_material_enabled"
     const val THEME = "theme"
     const val BOTTOM_NAVIGATION_ITEMS = "bottom_navigation_items"
     const val REDESIGN_NAVIGATION_MIGRATED = "redesign_navigation_migrated"
@@ -785,9 +1089,11 @@ private fun requireAccountScope(value: String): String = value.trim().also {
     require(it.length <= 128) { "accountScope 过长。" }
 }
 
+internal const val CACHE_METADATA_KEY_LIMIT = 128
+
 private fun requireKey(value: String): String = value.trim().also {
     require(it.isNotEmpty()) { "缓存键不能为空。" }
-    require(it.length <= 128) { "缓存键过长。" }
+    require(it.length <= CACHE_METADATA_KEY_LIMIT) { "缓存键过长。" }
 }
 
 private fun Long.toIntChecked(): Int {

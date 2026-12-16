@@ -35,6 +35,69 @@ class HostRequestGateTest {
         assertEquals(3, calls.get())
     }
 
+    @Test fun aaPolicyRetriesNotFoundOnIdempotentGets() {
+        val aa = defaultHostRequestPolicy(AA_HOST)
+        assertTrue(aa.notFoundRetryDelaysMillis.isNotEmpty(), "aa policy must configure 404 retries")
+        assertEquals(
+            emptyList(),
+            defaultHostRequestPolicy("mail.bjtu.edu.cn").notFoundRetryDelaysMillis,
+            "deterministic 404s on other hosts must not be retried",
+        )
+    }
+
+    @Test fun notFoundGetIsRetriedUntilNodeSucceeds() = runBlocking {
+        val gate = HostRequestGate(HostRequestPolicy(1, notFoundRetryDelaysMillis = listOf(5, 5, 5)))
+        val calls = AtomicInteger()
+        // 404 → 404 → 200：随机节点场景，第二次重试命中正常节点。
+        val result = gate.run(get) {
+            val call = calls.incrementAndGet()
+            response(if (call < 3) 404 else 200)
+        }
+        assertEquals(200, result.statusCode)
+        assertEquals(3, calls.get())
+    }
+
+    @Test fun notFoundGetKeepsFinal404AfterAllDelays() = runBlocking {
+        val gate = HostRequestGate(HostRequestPolicy(1, notFoundRetryDelaysMillis = listOf(5, 5)))
+        val calls = AtomicInteger()
+        val result = gate.run(get) { calls.incrementAndGet(); response(404) }
+        assertEquals(404, result.statusCode)
+        assertEquals(3, calls.get())
+    }
+
+    @Test fun notFoundLadderTakesOverAfterThrottleRetryTurns404() = runBlocking {
+        val gate = HostRequestGate(
+            HostRequestPolicy(1, throttleRetryDelaysMillis = listOf(5), notFoundRetryDelaysMillis = listOf(5)),
+        )
+        val calls = AtomicInteger()
+        // 503 →（限流梯子重试）→ 404 →（404 梯子接手）→ 200。
+        val result = gate.run(get) {
+            when (calls.incrementAndGet()) {
+                1 -> response(503)
+                2 -> response(404)
+                else -> response(200)
+            }
+        }
+        assertEquals(200, result.statusCode)
+        assertEquals(3, calls.get())
+    }
+
+    @Test fun notFoundRetryStopsOnOtherStatuses() = runBlocking {
+        val gate = HostRequestGate(HostRequestPolicy(1, notFoundRetryDelaysMillis = listOf(5, 5)))
+        val calls = AtomicInteger()
+        // 401（会话失效）不能被 404 梯子吞掉重试。
+        val result = gate.run(get) { calls.incrementAndGet(); response(401) }
+        assertEquals(401, result.statusCode)
+        assertEquals(1, calls.get())
+    }
+
+    @Test fun notFoundNeverReplaysPost() = runBlocking {
+        val gate = HostRequestGate(HostRequestPolicy(1, notFoundRetryDelaysMillis = listOf(5, 5)))
+        val calls = AtomicInteger()
+        assertEquals(404, gate.run(post) { calls.incrementAndGet(); response(404) }.statusCode)
+        assertEquals(1, calls.get())
+    }
+
     @Test fun throttledGetGivesUpAfterConfiguredRetries() = runBlocking {
         val gate = HostRequestGate(HostRequestPolicy(1, throttleRetryDelaysMillis = listOf(5, 5)))
         val calls = AtomicInteger()

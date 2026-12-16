@@ -49,6 +49,7 @@ class WindowsRemoteSiteLiveTest {
             val pair = assertIs<RemoteCall.Ok<RemotePairResponse>>(device.pair(RemotePairRequest(
                 pairingCode = code, deviceName = "Windows 虚构协议验证", accountBindingId = "bind_windowsProbe01",
                 scopes = RemoteScope.DEFAULT.map { it.wire },
+                schoolAccountHash = "a".repeat(64),
             ))).value
             pairedDevice = pair.deviceId
             println("REMOTE_PROBE_STEP: pairing")

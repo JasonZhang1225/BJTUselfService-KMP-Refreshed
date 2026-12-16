@@ -1,4 +1,4 @@
-# Agent 查询契约（数据集 schema 2）
+# Agent 查询契约（数据集 schema 3）
 
 本机 CLI（`bjtu <命令> --json`）、电脑即时查询（`request_live_query`）和私人 Site 的 MCP 工具使用**同一套查询参数、同一种返回结构**。
 这份文档是两端的约定；实现与测试位置：
@@ -16,7 +16,8 @@
 
 | CLI | MCP 工具 | 参数（CLI 写作 `--名字 值`，数组用逗号） |
 |---|---|---|
-| `homework` | `get_homework` | `status`、`sources`、`course`、`range`/`date`/`from`+`to`/`week`（按截止日）、`includeUnbooked`、`detail` |
+| `homework` | `get_homework` | `status`、`sources`、`course`、`range`/`date`/`from`+`to`/`week`（按截止日）、`includeUnbooked`、`detail`；Site 端另支持 `limit`/`keyword` 后置过滤 |
+| `homework show <id>` | `get_assignment` | `id`、`detail`（Site 端单条查询） |
 | `calendar` | `get_calendar` | `range`/`date`/`from`+`to`/`week`、`kinds`、`course` |
 | `courses` | —（即 `get_calendar` 的 `kinds: [class, lab]`，默认本周） | 同 calendar |
 | `exams` | `get_exams` | `status`（upcoming/all）、`course` |
@@ -56,9 +57,11 @@
 
 ### 作业（`homework`）
 
-一次返回课程平台、物理在线、CITEL 全部来源，默认不按提交状态筛选（`status: all`）。`summary` 给出 `total/pending/overdue/submitted/shown/hiddenUnbooked` 与 `bySource`（每个来源的 `enabled` 与各状态数量）。
+一次返回课程平台、物理在线、CITEL 全部来源，默认不按提交状态筛选（`status: all`）。`summary` 给出 `total/pending/overdue/ignored/submitted/shown/hiddenUnbooked` 与 `bySource`（每个来源的 `enabled` 与各状态数量）。
 
-每项：`id`（`course_platform:…`/`phyvlab:…`/`citel:…`）、`source`、`sourceLabel`、`course`、`title`、`status`（`pending` 未交未截止、`overdue` 已截止未交、`submitted`；查询参数 `status` 默认 `all`，全部列出）、`statusLabel`、`due`、`dueDate`、`remaining`（仅 pending），以及按来源出现的 `open`、`type`、`judgeStatus`、`score`、`discountFrom`、`discount`、`allowLate`、`submittedCount`、`totalCount`、`enrollment`、`matchedBooking`；`detail=true` 时附 `content`、`url` 及可选 `attachments`（元素含 `id`、`name`，可选 `sizeBytes`；未获取详情或无附件时不返回）。
+每项：`id`（`course_platform:…`/`phyvlab:…`/`citel:…`）、`source`、`sourceLabel`、`course`、`title`、`status`（`pending` 未交未截止、`overdue` 已截止未交、`ignored` 用户已忽略/标记完成、`submitted`；查询参数 `status` 默认 `all`，全部列出）、`statusLabel`、`due`、`dueDate`、`remaining`（仅 pending），以及按来源出现的 `open`、`type`、`judgeStatus`、`score`、`discountFrom`、`discount`、`allowLate`、`submittedCount`、`totalCount`、`enrollment`、`matchedBooking`；`detail=true` 时附 `content`、`url` 及可选 `attachments`（元素含 `id`、`name`，可选 `sizeBytes`；未获取详情或无附件时不返回）。
+
+`ignored` 不改变学校原始提交状态，只表示用户在本机或其他设备忽略/标记完成；`status=unsubmitted` 与 `pending` 都不返回它，未来 7 天 DDL 也不计入。
 
 ### 作业详情和附件的验证码反馈
 
@@ -75,6 +78,14 @@
 
 ## 远程快照
 
-快照 `schemaVersion: 2`，`data` 就是数据集 JSON，键为已授权的上云范围：`schedule`（课表、物理/演示实验，覆盖前 7 天到后 56 天）、`exams`、`assignments`、`grades`、`mail`（收件箱最近最多 99 封摘要）。
+快照 `schemaVersion: 2`，`data` 是数据集 schema 3 的 JSON，不含手动作业；Site 查询时另外读取 owner 资源与轻量用户态。快照键为已授权的上云范围：`schedule`（课表、物理/演示实验，覆盖前 7 天到后 56 天）、`exams`、`assignments`、`grades`、`mail`（收件箱最近最多 99 封摘要）。作业条目新增可选 `overrideKey`（来源+课程 ID+作业 ID，CITEL 含题型），Site 用它匹配用户覆盖；旧快照没有该字段时退回作业 `id`。
 超出课表覆盖范围的日期，`get_calendar` 会在 `notes` 说明，需要时用 `request_live_query`。
 旧版（schema 1）快照会被 Site 拒绝（`schema_mismatch`），电脑端和 Site 模板需要一起升级到模板 0.3.0。
+
+## Site 专属扩展（不改变 KMP 契约）
+
+- MCP `get_homework` 的 `limit`（默认 50，最大 200）与 `keyword`（标题/课程）只在 Site 端裁剪返回，不下传电脑；`request_live_query` 不接受这两个参数。
+- MCP `get_assignment` 按 `id` 读取单条作业。
+- `create_manual_assignment` / `update_manual_assignment` / `set_manual_assignment_completed` / `delete_manual_assignment` 只操作用户自己的手动作业，复用 owner manual API 的 revision CAS；学校数据仍严格只读。
+- `get_status` 额外返回 `version.templateVersion`、手动作业计数与当前有效的作业覆盖数 `ignored`。
+- `GET/PUT /api/v1/device/user-state` 与 `/api/v1/owner/user-state` 同步学校作业忽略/完成覆盖和回放续播；两者都按 key 的毫秒 `updatedAt` 做 LWW，`cleared`/`positionMs=0` 是删除墓碑。该资源不属于快照，也不向 MCP 增加写工具。

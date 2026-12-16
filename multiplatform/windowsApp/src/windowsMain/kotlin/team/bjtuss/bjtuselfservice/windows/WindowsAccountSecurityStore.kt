@@ -32,10 +32,11 @@ fun createWindowsAccountSecurityStore(): AccountSecurityStore = AccountSecurityS
     physicsDemoVault = { WindowsDpapiCredentialVault(service = "team.bjtuss.bjtuselfservice.kmp.phydemo", account = it) },
     citelVault = { WindowsDpapiCredentialVault(service = "team.bjtuss.bjtuselfservice.kmp.citel", account = it) },
     phyVlabVault = { WindowsDpapiCredentialVault(service = "team.bjtuss.bjtuselfservice.kmp.phyvlab", account = it) },
+    flowerAiVault = WindowsDpapiCredentialVault(service = "team.bjtuss.bjtuselfservice.kmp.flowerai", account = "primary"),
     clearAllServiceVaults = {
         val root = Preferences.userRoot().node("/team/bjtuss/bjtuselfservice/kmp/credentials")
         var ok = true
-        for (suffix in listOf("physicslab", "phydemo", "phyvlab", "citel")) {
+        for (suffix in listOf("physicslab", "phydemo", "phyvlab", "citel", "flowerai")) {
             val service = "team.bjtuss.bjtuselfservice.kmp.$suffix"
             if (runCatching { if (root.nodeExists(service)) root.node(service).removeNode() }.isFailure) ok = false
         }

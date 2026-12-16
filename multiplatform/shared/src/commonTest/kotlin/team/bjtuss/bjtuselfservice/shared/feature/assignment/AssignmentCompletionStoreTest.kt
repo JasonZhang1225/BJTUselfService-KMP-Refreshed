@@ -41,6 +41,33 @@ class AssignmentCompletionStoreTest {
             status = "AC: Accepted", submitted = true).completionKey())
     }
 
+    @Test fun remoteOverridesUseStableWireKeysAndPerKeyLww() = runBlocking {
+        var now = 1_000L
+        val persistence = MemoryPersistence()
+        val store = AssignmentCompletionStore(persistence, nowMillis = { now })
+        assertTrue(store.setCompleted(key, true))
+        val local = store.syncEntriesSnapshot().single()
+        assertEquals("course_platform:10:20", local.key.remoteKey)
+        assertEquals("ignored", local.state)
+        assertEquals(1_000, local.updatedAt)
+
+        now = 2_000
+        assertFalse(store.mergeRemote(listOf(AssignmentCompletionSyncEntry(key, "cleared", 999))))
+        assertTrue(store.state.value.completedKeys.contains(key), "更旧的清除墓碑不能覆盖本机忽略")
+        assertTrue(store.mergeRemote(listOf(AssignmentCompletionSyncEntry(key, "cleared", 2_001))))
+        assertTrue(store.state.value.completedKeys.isEmpty(), "更新的清除墓碑应删除本机忽略")
+        assertEquals("cleared", store.syncEntriesSnapshot().single().state)
+
+        val other = AssignmentCompletionKey(AssignmentSource.CITEL, 7, 99, programming = true)
+        assertTrue(store.mergeRemote(listOf(AssignmentCompletionSyncEntry(other, "ignored", 3_000))))
+        assertTrue(store.state.value.completedKeys.contains(other))
+        assertEquals("citel:7:99:p", store.syncEntriesSnapshot().single { it.key == other }.key.remoteKey)
+
+        val manual = AssignmentCompletionKey(AssignmentSource.MANUAL, 0, 0, manualId = "manual_01")
+        assertTrue(store.setCompleted(manual, true))
+        assertEquals(2, store.syncEntriesSnapshot().size, "手动作业由独立资源同步，不进入学校覆盖")
+    }
+
     @Test fun markingAndUndoPublishOnlyPersistedState() = runBlocking {
         val persistence = MemoryPersistence()
         val store = AssignmentCompletionStore(persistence)
@@ -177,6 +204,7 @@ class AssignmentCompletionStoreTest {
 
     private class MemoryPersistence(initial: Set<AssignmentCompletionKey> = emptySet()) : AssignmentCompletionPersistence {
         var saved = initial
+        var savedSync = emptyList<AssignmentCompletionSyncEntry>()
         var writes = 0
         var loadFailure: Exception? = null
         var saveFailure: Exception? = null
@@ -188,6 +216,11 @@ class AssignmentCompletionStoreTest {
             saveFailure?.let { throw it }
             saved = keys
             writes++
+        }
+        override fun loadSync(): List<AssignmentCompletionSyncEntry> = savedSync
+        override fun saveSync(entries: List<AssignmentCompletionSyncEntry>) {
+            saveFailure?.let { throw it }
+            savedSync = entries
         }
     }
 

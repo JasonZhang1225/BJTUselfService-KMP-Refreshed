@@ -12,6 +12,16 @@ data class NativeTabItem(
     val title: String,
 )
 
+/** 宿主导航栏更多选单条目（iOS 转 UIMenu UIAction）。 */
+data class NativeBarMenuItem(
+    val title: String,
+    val subtitle: String? = null,
+    /** "refresh" | "check" | "warning" | "info" | "add" | "search" */
+    val iconKey: String,
+    val enabled: Boolean = true,
+    val onClick: (() -> Unit)? = null,
+)
+
 /**
  * 宿主导航栏右侧的动作区，以及没有右侧动作时仍需同步给 UIKit 的滚动状态。
  *
@@ -50,6 +60,12 @@ class NativeBarAction(
     val onSearchOpen: (() -> Unit)? = null,
     val onSearchQueryChange: ((String) -> Unit)? = null,
     val onSearchClose: (() -> Unit)? = null,
+    /** 非空时在尾部展示原生 `UIMenu`（「…」更多选单），把次级动作与同步状态收进选单。 */
+    val overflowItems: List<NativeBarMenuItem> = emptyList(),
+    /** 无可见独立状态按钮时是否仍有同步失败提示。 */
+    val overflowAlert: Boolean = false,
+    /** 仅在有可点详情（或显式需要）时在导航栏画独立状态按钮；被动缓存状态不再占圆钮位。 */
+    val showStatusButton: Boolean = true,
 )
 
 /** 原生底栏实际承载的一级入口；物理在线开启后与主分支一样是一级 tab。 */
@@ -63,6 +79,11 @@ fun nativeTabItems(session: AuthenticatedSession): List<NativeTabItem> =
 /** 兼容旧调用方的默认底栏判断；会话内导航使用当前偏好生成的入口集合。 */
 fun isNativeTabRoute(routeId: String): Boolean =
     routeId.toAppRoute() in nativeTabSections()
+
+/** iOS 原生 Tab 保活切回首页（或从二级页退回首页根页）时通知刷新小花台词。 */
+fun notifyHomeTabVisible(session: AuthenticatedSession) {
+    session.homeModel.refreshQuotesIfDue()
+}
 
 /**
  * 目的地静态标题，供宿主在 push 动画开始时就放好标题栏（Compose 首帧回报有数百毫秒延迟）。
@@ -79,13 +100,19 @@ fun nativeRouteTitle(routeId: String): String {
         PhyVlabSettingsRoute -> "物理在线账号设置"
         // 原生二级页只出现在手机/平板上。
         AiAssistantSettingsRoute -> "ChatGPT 插件"
+        AppearanceRoute -> "外观"
+        FlowerQuotesSettingsRoute -> "小花台词"
+        StorageUsageRoute -> "空间占用"
         ClassroomDetailRoute -> AppSection.CLASSROOMS.title
         ClassroomOccupancyDetailRoute -> AppSection.CLASSROOM_OCCUPANCY.title
         HomeworkDetailRoute -> "作业详情"
+        AssignmentDetailRoute -> "作业详情"
+        ManualAssignmentDetailRoute -> "手动作业详情"
         ExamDetailRoute -> "考试详情"
         PhyVlabDetailRoute -> "物理作业详情"
         CitelDetailRoute -> "作业详情"
         PlaybackDetailRoute -> "回放播放与下载"
+        PlaybackPlayerRoute -> "课程回放"
         CitelSettingsRoute -> "CITEL 账号设置"
         CitelBatchCacheRoute -> "CITEL 题面缓存"
         MailboxDetailRoute -> "邮件详情"

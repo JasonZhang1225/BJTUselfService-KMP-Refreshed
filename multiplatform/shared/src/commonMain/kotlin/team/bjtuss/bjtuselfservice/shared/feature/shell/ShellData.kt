@@ -11,12 +11,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryReminder
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignment
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSourceSync
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentUiState
 import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelState
 import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomUiState
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyUiState
@@ -45,6 +47,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsUiState
 @Immutable
 internal data class ShellData(
     val settingsState: SettingsUiState,
+    val entryMode: EntryMode,
     val gradeState: GradeUiState,
     val courseState: CourseScheduleUiState,
     val examState: ExamScheduleUiState,
@@ -66,6 +69,7 @@ internal data class ShellData(
     val homeScheduleEvents: List<Course>,
     val citelEvents: List<PhyVlabEvent>,
     val aggregatedAssignments: List<AggregatedAssignment>,
+    val manualAssignmentState: ManualAssignmentUiState,
     val assignmentSync: List<AssignmentSourceSync>,
     val homeSyncItems: List<HomeSyncItem>,
     val homeSyncFailureItems: List<String>,
@@ -108,6 +112,7 @@ internal fun rememberShellData(
     val homeChanges = collectShellState(session.homeChangeFeed.records, (route == null && !overlays) || route in setOf(AppSection.HOME))
     return ShellData(
         settingsState = input.settingsState,
+        entryMode = input.entryMode,
         gradeState = input.gradeState,
         courseState = input.courseState,
         examState = input.examState,
@@ -129,6 +134,7 @@ internal fun rememberShellData(
         homeScheduleEvents = presentation.schedule.homeEvents,
         citelEvents = presentation.schedule.citelEvents,
         aggregatedAssignments = presentation.assignments.items,
+        manualAssignmentState = input.manualAssignmentState,
         assignmentSync = presentation.assignments.sync,
         homeSyncItems = presentation.home.syncItems,
         homeSyncFailureItems = presentation.home.failureItems,
@@ -144,9 +150,9 @@ private fun <T> collectShellState(state: StateFlow<T>, enabled: Boolean): T =
 
 internal fun shellPresentationKey(state: AccountPageState, route: AppRoute?, overlays: Boolean = false): Any {
     val input = state.inputs
-    if (overlays) return listOf(input.settingsState, input.gradeState.pendingChangeNotice, state.home,
-        input.citelState.message, input.citelState.fromCache)
-    val common = listOf(input.settingsState.preferences, input.entryLoggingIn, input.recoveryInProgress)
+    if (overlays) return listOf(input.settingsState, input.gradeState.pendingChangeNotice, input.entryMode,
+        state.home, input.citelState.message, input.citelState.fromCache)
+    val common = listOf(input.settingsState.preferences, input.entryLoggingIn, input.entryMode, input.recoveryInProgress)
     val selected: Any = when (route) {
         AppSection.SETTINGS -> listOf(input.settingsState, input.citelState, input.physicsLabState, input.physicsDemoState)
         AppSection.MORE -> input.physicsDemoState
@@ -154,8 +160,12 @@ internal fun shellPresentationKey(state: AccountPageState, route: AppRoute?, ove
         AppSection.SCHEDULE -> listOf(state.schedule.course, input.gradeState.courseTypesByCode,
             input.examState, input.physicsLabState, input.physicsDemoState)
         AppSection.EXAMS, ExamDetailRoute -> input.examState
-        AppSection.HOMEWORK, HomeworkDetailRoute -> input.homeworkState
-        AppSection.ASSIGNMENTS -> listOf(input.homeworkState, input.phyVlabState, input.citelState, state.assignments)
+        AppSection.HOMEWORK -> listOf(input.homeworkState, input.courseState.courses, input.manualAssignmentState)
+        AppSection.MANUAL_ASSIGNMENTS -> listOf(input.courseState.courses, input.manualAssignmentState)
+        HomeworkDetailRoute -> input.homeworkState
+        ManualAssignmentDetailRoute -> listOf(input.courseState.courses, input.manualAssignmentState)
+        AppSection.ASSIGNMENTS, AssignmentDetailRoute -> listOf(input.homeworkState, input.phyVlabState, input.citelState,
+            state.assignments, input.courseState.courses, input.manualAssignmentState)
         AppSection.PHYVLAB, PhyVlabDetailRoute, PhyVlabSettingsRoute -> input.phyVlabState
         AppSection.CITEL, CitelDetailRoute, CitelSettingsRoute, CitelBatchCacheRoute, AiAssistantSettingsRoute -> input.citelState
         AppSection.PHYSICS_LAB, PhysicsLabSettingsRoute -> input.physicsLabState

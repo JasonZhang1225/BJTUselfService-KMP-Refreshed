@@ -35,7 +35,13 @@ env:
   # Shell/ZIP timestamps and JVM packaging tools use Beijing time on every platform.
   TZ: Asia/Shanghai
   JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Shanghai
-  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  # daemon off：每个 job 只构建一次。仓库重试参数用于抵消托管 runner 的出网抖动
+  # （2026-12-05 iOS 任务出现过 dl.google.com「No route to host」、
+  # download.jetbrains.com UnknownHostException，默认只重试 3 次）。
+  GRADLE_OPTS: >-
+    -Dorg.gradle.daemon=false
+    -Dorg.gradle.internal.repository.max.retries=5
+    -Dorg.gradle.internal.repository.initial.backoff=500
   # The workflow run number increases on new runs; the attempt changes on reruns.
   BJTU_PACKAGE_BUILD_ID: ${{ github.run_number }}.${{ github.run_attempt }}
 
@@ -167,11 +173,36 @@ jobs:
           java-version: "21"
           cache: gradle
 
+      - name: Cache JetBrains Runtime for Windows packaging
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/jbrsdk-21.0.11-windows-x64-b1163.125
+          key: jbrsdk-21.0.11-windows-x64-b1163.125
+
+      - name: Set up JetBrains Runtime 21
+        shell: pwsh
+        run: |
+          # JBR 的 WindowDecorations API 才能接管 Windows 自定义标题栏；temurin 不含该 API。
+          # 缓存解压后的 SDK，避免每次打包都重下 283 MB。
+          $name = "jbrsdk-21.0.11-windows-x64-b1163.125"
+          $jbrHome = Join-Path $env:RUNNER_TEMP $name
+          if (-not (Test-Path (Join-Path $jbrHome "bin\jpackage.exe"))) {
+            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+            if (-not (Test-Path $zip)) {
+              Invoke-WebRequest -Uri "https://cache-redirector.jetbrains.com/intellij-jbr/$name.zip" -OutFile $zip
+            }
+            Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          }
+          $jpackage = Join-Path $jbrHome "bin\jpackage.exe"
+          if (-not (Test-Path $jpackage)) { throw "JBR jpackage missing: $jpackage" }
+          & $jpackage --version
+          "JBR_HOME=$jbrHome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Check jpackage
         env:
-          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JAVA_HOME }}
+          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
         run: |
-          $jp = Join-Path $env:JAVA_HOME "bin\jpackage.exe"
+          $jp = Join-Path $env:JBR_HOME "bin\jpackage.exe"
           if (-not (Test-Path $jp)) { throw "jpackage missing: $jp" }
           Write-Host "jpackage=$jp"
           & $jp --version
@@ -179,7 +210,7 @@ jobs:
 
       - name: Build MSI
         env:
-          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JAVA_HOME }}
+          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
           # jpackage 按 JVM 默认语言挑 WiX 本地化文件：英文 runner 用 en（代码页 1252），
           # 中文名会被打成 ??? 并报 LGHT0311。强制 zh_CN 让它改用代码页 936 的中文 .wxl，
           # 这样安装器、开始菜单和快捷方式都能用中文名「交大自由行 KMP」。
@@ -227,7 +258,8 @@ jobs:
     # 原生启动器需要 macOS 27 SDK 重编译（见 docs/build/macos-sdk-launcher.md），
     # 必须用 xcode-27 镜像；macos-15 默认 Xcode 的 SDK 低于 27，脚本会直接拒绝。
     runs-on: xcode-27
-    timeout-minutes: 60
+    # 冷缓存下 Kotlin/JVM 打包 8 分钟起，网络抖动时会更久；留足余量。
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: multiplatform
@@ -246,13 +278,41 @@ jobs:
           path: ~/.gradle/wrapper/dists
           key: gradle-dist-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
 
+      # setup-java 的内建 gradle 缓存键含全部构建脚本哈希，一改脚本就整盘冷启动；
+      # 这里改用显式缓存 + restore-keys 前缀兜底，脚本变了也能吃到上一份缓存。
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/transforms-*
+            ~/.gradle/caches/*/scripts
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('multiplatform/**/*.gradle.kts', 'multiplatform/**/gradle.properties', 'multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+
+      - name: Restore Gradle build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-${{ runner.os }}-${{ github.run_number }}.${{ github.run_attempt }}
+          restore-keys: |
+            gradle-build-cache-${{ runner.os }}-
+
+      - name: Restore Kotlin/Native dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan/dependencies
+          key: konan-deps-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            konan-deps-${{ runner.os }}-
+
       - name: Set up JDK 21
         id: jdk21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Set up JDK 25 for the launcher
         id: jdk25
@@ -283,6 +343,29 @@ jobs:
           xcodebuild -version
           echo "macosx SDK=$(xcrun --sdk macosx --show-sdk-version)"
 
+      # 托管 macOS 27 实例偶发整机出网故障，提前探测比几分钟后在 Gradle 里报
+      # 「No route to host」更容易定位；只要求 TCP/TLS 可达，不校验 HTTP 状态码。
+      - name: Check dependency endpoints
+        run: |
+          for url in \
+            https://dl.google.com/dl/android/maven2/ \
+            https://repo.maven.apache.org/maven2/ \
+            https://download.jetbrains.com/
+          do
+            for attempt in 1 2 3; do
+              code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$url" || echo 000)"
+              if [ "$code" != "000" ]; then
+                echo "$url -> $code"
+                break
+              fi
+              if [ "$attempt" = "3" ]; then
+                echo "无法访问 $url（runner 出网故障，重跑即可）"
+                exit 1
+              fi
+              sleep $((attempt * 5))
+            done
+          done
+
       - name: Rebuild launcher with macOS 27 SDK
         run: |
           python3 scripts/build-macos-sdk-launcher.py \
@@ -291,15 +374,41 @@ jobs:
           test -x "$RUNNER_TEMP/macos-sdk-launcher/jpackageapplauncher"
 
       - name: Build macOS DMG
+        timeout-minutes: 60
         env:
           # Gradle 仍用 JDK 21；jpackage 运行时与启动器源码都用 JDK 25，与文档一致。
           JAVA_HOME: ${{ steps.jdk21.outputs.path }}
           DESKTOP_PACKAGE_JAVA_HOME: ${{ steps.jdk25.outputs.path }}
         run: |
           chmod +x ./gradlew
-          ./gradlew :desktopApp:packageDmg \
-            -PmacosSdkLauncher="$RUNNER_TEMP/macos-sdk-launcher/jpackageapplauncher" \
-            --stacktrace
+          # macOS runner 上 jpackage 调用 hdiutil 打包偶发 Resource busy，失败时打印日志、清理残留挂载后重试。
+          for attempt in 1 2 3; do
+            if ./gradlew :desktopApp:packageDmg \
+              -PmacosSdkLauncher="$RUNNER_TEMP/macos-sdk-launcher/jpackageapplauncher" \
+              --stacktrace; then
+              exit 0
+            fi
+            echo "::warning::Build macOS DMG failed on attempt $attempt/3"
+            find desktopApp/build/compose/logs -type f \( -name '*.txt' -o -name '*.log' \) 2>/dev/null | sort | while IFS= read -r log; do
+              echo "===== $log ====="
+              cat "$log" || true
+            done
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            for vol in /Volumes/BJTUselfServiceKMP* /Volumes/交大自由行*; do
+              [ -e "$vol" ] && hdiutil detach -force "$vol" || true
+            done
+            sleep $((attempt * 10))
+          done
+
+      - name: Print jpackage logs
+        if: failure()
+        run: |
+          find desktopApp/build/compose/logs -type f \( -name '*.txt' -o -name '*.log' \) 2>/dev/null | sort | while IFS= read -r log; do
+            echo "===== $log ====="
+            cat "$log" || true
+          done
 
       - name: Verify launcher SDK in app bundle
         run: |
@@ -338,12 +447,20 @@ jobs:
       contents: read
     env:
       IOS_CONFIGURATION: ${{ github.event_name == 'pull_request' && 'Debug' || 'Release' }}
+      BJTU_BUILD_ID_IN_APP_BUNDLE: "true"
     # Duo / 系统栏用了 iOS 27.1 API（axisBehavior、verticalBarEdge、
     # navigationBarMinimization）。macos-26 默认 Xcode 26.6 / iPhoneOS 26.5，
     # `#available` 挡不住编译。必须用 xcode-27 镜像并选 27.1+ SDK。
     if: ${{ !inputs.mirror_tag }}
     runs-on: xcode-27
-    timeout-minutes: 90
+    # Kotlin/Native 冷编译单任务就要 ~37 分钟（见 history_full 2026-12-05 条目），
+    # 90 分钟在缓存未命中时不够，会把正常的慢构建误杀。
+    #
+    # 2026-12-06 起把「Kotlin 框架链接」和「xcodebuild」拆成两步分别限时（75 + 65）。
+    # 之前两段挤在一个 120 分钟的步骤里，连续三次失败只留下
+    # 「Build unsigned iOS app timed out after 120 minutes」，无法判断卡在哪一层。
+    # 总预算与之前相当，但超时时能直接指认是 K/N 链接还是 Xcode 阶段。
+    timeout-minutes: 170
     defaults:
       run:
         working-directory: multiplatform
@@ -362,12 +479,40 @@ jobs:
           path: ~/.gradle/wrapper/dists
           key: gradle-dist-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
 
+      # 同 macOS 任务：显式缓存 + 前缀兜底，避免构建脚本一变就冷启动。
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/transforms-*
+            ~/.gradle/caches/*/scripts
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('multiplatform/**/*.gradle.kts', 'multiplatform/**/gradle.properties', 'multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+
+      - name: Restore Gradle build cache
+        id: ios-build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-ios-arm64-${{ github.sha }}
+          restore-keys: |
+            gradle-build-cache-ios-arm64-
+
+      - name: Restore Kotlin/Native dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan/dependencies
+          key: konan-deps-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            konan-deps-${{ runner.os }}-
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Select Xcode 27.1+
         run: |
@@ -404,21 +549,85 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Build unsigned iOS app
+      # 托管 macOS 27 实例偶发整机出网故障，提前探测比 5 分钟后在 Gradle 里报
+      # 「No route to host」更容易定位；只要求 TCP/TLS 可达，不校验 HTTP 状态码。
+      - name: Check dependency endpoints
+        run: |
+          for url in \
+            https://dl.google.com/dl/android/maven2/ \
+            https://repo.maven.apache.org/maven2/ \
+            https://download.jetbrains.com/
+          do
+            for attempt in 1 2 3; do
+              code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$url" || echo 000)"
+              if [ "$code" != "000" ]; then
+                echo "$url -> $code"
+                break
+              fi
+              if [ "$attempt" = "3" ]; then
+                echo "无法访问 $url（runner 出网故障，重跑即可）"
+                exit 1
+              fi
+              sleep $((attempt * 5))
+            done
+          done
+
+      # 冷缓存和热缓存能差一小时以上，先记一行占用，失败时才能判断是不是没命中缓存。
+      - name: Report build caches
+        run: |
+          du -sh ~/.konan ~/.konan/dependencies ~/.gradle/caches 2>/dev/null || true
+          ls -d ~/.konan/kotlin-native-prebuilt-* 2>/dev/null || echo "no kotlin-native-prebuilt under ~/.konan"
+
+      - name: Configure Gradle memory for iOS packaging
+        run: |
+          echo "Runner memory (bytes): $(sysctl -n hw.memsize)"
+          # Kotlin/Native links in the Gradle JVM. Share this override with the
+          # Gradle invocation inside xcodebuild and limit concurrent workers on this runner.
+          printf 'GRADLE_OPTS=%s -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=1\n' \
+            "$GRADLE_OPTS" >> "$GITHUB_ENV"
+
+      # 单独跑一次框架链接：既让 xcodebuild 里的 embedAndSignAppleFrameworkForXcode
+      # 变成增量，又能在超时时明确区分「K/N 编译/链接慢」和「xcodebuild 阶段卡住」。
+      # 任务名随配置变化：linkDebugFrameworkIosArm64 / linkReleaseFrameworkIosArm64。
+      - name: Build Kotlin framework (iosArm64)
+        timeout-minutes: 75
         env:
           JAVA_HOME: ${{ env.JAVA_HOME }}
         run: |
           chmod +x ./gradlew
-          xcodebuild \
-            -project iosApp/iosApp.xcodeproj \
-            -scheme iosApp \
-            -configuration "$IOS_CONFIGURATION" \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath iosApp/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
+          cfg="${IOS_CONFIGURATION:-Release}"
+          task="link$(printf '%s' "${cfg:0:1}" | tr '[:lower:]' '[:upper:]')$(printf '%s' "${cfg:1}" | tr '[:upper:]' '[:lower:]')FrameworkIosArm64"
+          echo "linking :shared:$task (CONFIGURATION=$cfg)"
+          bash scripts/run-with-heartbeat.sh "gradle :shared:$task" \
+            ./gradlew ":shared:$task" --console=plain --no-configuration-cache --stacktrace
+
+      - name: Save iOS Gradle build cache
+        if: steps.ios-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: ${{ steps.ios-build-cache.outputs.cache-primary-key }}
+
+      - name: Build unsigned iOS app
+        timeout-minutes: 65
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+        run: |
+          chmod +x ./gradlew
+          # 框架已在上一步链接完成，这里只做 Xcode 侧编译。
+          # -showBuildTimingSummary 会按 target/阶段输出耗时，配合心跳定位具体阶段。
+          bash scripts/run-with-heartbeat.sh "xcodebuild iosApp" \
+            xcodebuild \
+              -project iosApp/iosApp.xcodeproj \
+              -scheme iosApp \
+              -configuration "$IOS_CONFIGURATION" \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath iosApp/DerivedData \
+              -showBuildTimingSummary \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
 
       - name: Package IPA
         id: artifact
@@ -438,6 +647,7 @@ jobs:
           cp -R "$APP" "ipa-stage/Payload/$APP_NAME"
           mv "ipa-stage/Payload/$APP_NAME/交大自由行 KMP" "ipa-stage/Payload/BJTUselfServiceKMP.app/BJTUselfServiceKMP"
           /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable BJTUselfServiceKMP' "ipa-stage/Payload/$APP_NAME/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :BJTUPackageBuildID string $BJTU_PACKAGE_BUILD_ID" "ipa-stage/Payload/$APP_NAME/Info.plist"
           # Ad-hoc signing preserves entitlements for SideStore to discover and re-sign.
           # This is not a provisioning profile or a device-installable Apple signature.
           bash scripts/sign-ios-sideload-app.sh "ipa-stage/Payload/$APP_NAME"

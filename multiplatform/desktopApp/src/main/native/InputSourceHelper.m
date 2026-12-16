@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #include <dispatch/dispatch.h>
+#include <objc/runtime.h>
 #include <pthread.h>
 
 typedef void (*BJTUCredentialCallback)(int32_t event, const char *value);
@@ -760,4 +762,205 @@ void bjtuDestroyCredentialFields(void *hostPointer) {
         [host removeFromSuperview];
         (void)host;
     });
+}
+
+// ---------------------------------------------------------------------------------------------
+// 窗口材质：侧边栏背景模糊（NSVisualEffectView）
+//
+// 只调整已创建 NSWindow 的透明背景与最底层材质视图，不重建窗口、不改 styleMask，
+// 因此原生阴影、红绿灯、双击顶部空白缩放全部保持不变。Swift/Kotlin 侧通过 JNA 调用。
+// ---------------------------------------------------------------------------------------------
+
+static char BJTUWindowMaterialEffectKey;
+
+/**
+ * 纯背景模糊层：不参与鼠标命中测试、不触发原生背景拖动。
+ * 必须挂在 contentView.superview（NSThemeFrame）中且位于 AWTView 下方；
+ * 若误挂为 AWTView 的 subview，其 backing layer 会盖在 Skiko 的 AWTMetalLayer 之上，
+ * 导致整个窗口内容被遮挡，且 mouseDownCanMoveWindow=YES 会干扰窗口拖动。
+ */
+@interface BJTUWindowMaterialView : NSVisualEffectView
+@end
+
+@implementation BJTUWindowMaterialView
+
+- (NSView *)hitTest:(NSPoint)point {
+    (void)point;
+    return nil;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+    return NO;
+}
+
+@end
+
+static NSWindow *BJTUWindowForHandle(uint64_t windowHandle) {
+    if (windowHandle == 0) return nil;
+    id nativeObject = (__bridge id)(void *)(uintptr_t)windowHandle;
+    if ([nativeObject isKindOfClass:NSWindow.class]) {
+        return (NSWindow *)nativeObject;
+    }
+    if ([nativeObject isKindOfClass:NSView.class]) {
+        return ((NSView *)nativeObject).window;
+    }
+    return nil;
+}
+
+/** Skiko 的 CAMetalLayer 默认不透明；材质开启时必须允许 alpha 清屏透出下层视图。 */
+static void BJTUConfigureMetalLayerTransparency(CALayer *layer, BOOL transparent) {
+    if (layer == nil) return;
+    if ([layer isKindOfClass:CAMetalLayer.class]) {
+        CAMetalLayer *metalLayer = (CAMetalLayer *)layer;
+        metalLayer.opaque = !transparent;
+        if (transparent) {
+            metalLayer.backgroundColor = NSColor.clearColor.CGColor;
+        }
+    }
+    for (CALayer *sublayer in layer.sublayers) {
+        BJTUConfigureMetalLayerTransparency(sublayer, transparent);
+    }
+}
+
+static NSColor *BJTUWindowMaterialColorFromRGB(uint32_t rgb) {
+    return [NSColor colorWithSRGBRed:((rgb >> 16) & 0xFF) / 255.0
+                               green:((rgb >> 8) & 0xFF) / 255.0
+                                blue:(rgb & 0xFF) / 255.0
+                               alpha:1.0];
+}
+
+static int32_t BJTUApplyWindowMaterialOnMainThread(
+    uint64_t windowHandle,
+    BOOL enabled,
+    BOOL dark,
+    uint32_t backgroundArgb
+) {
+    NSWindow *window = BJTUWindowForHandle(windowHandle);
+    NSView *content = window.contentView;
+    if (window == nil || content == nil) return 0;
+
+    BJTUWindowMaterialView *effect =
+        objc_getAssociatedObject(window, &BJTUWindowMaterialEffectKey);
+
+    if (enabled) {
+        NSView *host = content.superview;
+        if (host == nil) return 0;
+
+        if (effect == nil) {
+            effect = [[BJTUWindowMaterialView alloc] initWithFrame:content.frame];
+            // 规格要求的侧边栏材质：material 7 / behindWindow / followsWindowActiveState。
+            effect.material = NSVisualEffectMaterialSidebar;
+            effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            effect.state = NSVisualEffectStateFollowsWindowActiveState;
+            effect.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            objc_setAssociatedObject(
+                window,
+                &BJTUWindowMaterialEffectKey,
+                effect,
+                OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            );
+        }
+        effect.frame = content.frame;
+        effect.hidden = NO;
+        // 挂在 NSThemeFrame（content.superview）里且严格位于 AWTView 下方，
+        // 避免其 backing layer 盖住 AWTView.layer 里的 Skiko AWTMetalLayer。
+        if (effect.superview != host) {
+            [effect removeFromSuperview];
+            [host addSubview:effect positioned:NSWindowBelow relativeTo:content];
+        } else {
+            NSUInteger effectIndex = [host.subviews indexOfObjectIdenticalTo:effect];
+            NSUInteger contentIndex = [host.subviews indexOfObjectIdenticalTo:content];
+            if (effectIndex != NSNotFound && contentIndex != NSNotFound && effectIndex > contentIndex) {
+                [host addSubview:effect positioned:NSWindowBelow relativeTo:content];
+            }
+        }
+
+        // App 深色但系统浅色时，侧栏不能透出白底：按应用主题固定窗口外观。
+        window.appearance = [NSAppearance appearanceNamed:
+            dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        window.opaque = NO;
+        window.backgroundColor = NSColor.clearColor;
+
+        content.wantsLayer = YES;
+        content.layer.opaque = NO;
+        content.layer.backgroundColor = NSColor.clearColor.CGColor;
+        BJTUConfigureMetalLayerTransparency(content.layer, YES);
+        return 1;
+    }
+
+    if (effect != nil) {
+        [effect removeFromSuperview];
+        objc_setAssociatedObject(
+            window,
+            &BJTUWindowMaterialEffectKey,
+            nil,
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        );
+    }
+    // 关闭时恢复普通不透明窗口；深色标题栏/红绿灯仍由系统/Compose 决定。
+    window.appearance = nil;
+    window.opaque = YES;
+    window.backgroundColor = BJTUWindowMaterialColorFromRGB(backgroundArgb);
+    if (content.layer != nil) {
+        content.layer.opaque = YES;
+        BJTUConfigureMetalLayerTransparency(content.layer, NO);
+        content.layer.backgroundColor = BJTUWindowMaterialColorFromRGB(backgroundArgb).CGColor;
+    }
+    return 1;
+}
+
+__attribute__((visibility("default")))
+int32_t bjtuApplyWindowMaterial(
+    uint64_t windowHandle,
+    int32_t enabled,
+    int32_t dark,
+    uint32_t backgroundArgb
+) {
+    __block int32_t result = 0;
+    dispatch_block_t work = ^{
+        result = BJTUApplyWindowMaterialOnMainThread(
+            windowHandle,
+            enabled != 0,
+            dark != 0,
+            backgroundArgb
+        );
+    };
+    if (pthread_main_np() != 0) work(); else dispatch_sync(dispatch_get_main_queue(), work);
+    return result;
+}
+
+/**
+ * 触发 macOS 原生窗口拖动（AppKit `performWindowDragWithEvent:`）。
+ * 必须异步派发到主线程，避免在模态拖拽循环结束前阻塞 AWT EDT 导致死锁。
+ */
+__attribute__((visibility("default")))
+int32_t bjtuStartWindowDrag(uint64_t windowHandle) {
+    if (windowHandle == 0) return 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = BJTUWindowForHandle(windowHandle);
+        if (window == nil) return;
+        // 左键已松开时不启动拖动，防止松手后窗口黏住光标。
+        if ((NSEvent.pressedMouseButtons & 1) == 0) return;
+        NSEvent *event = NSApp.currentEvent;
+        if (
+            event == nil ||
+            (event.type != NSEventTypeLeftMouseDown && event.type != NSEventTypeLeftMouseDragged)
+        ) {
+            NSPoint screenPoint = NSEvent.mouseLocation;
+            NSPoint windowPoint = [window convertPointFromScreen:screenPoint];
+            event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                       location:windowPoint
+                                  modifierFlags:NSEvent.modifierFlags
+                                      timestamp:NSProcessInfo.processInfo.systemUptime
+                                   windowNumber:window.windowNumber
+                                        context:nil
+                                    eventNumber:0
+                                     clickCount:1
+                                       pressure:1.0f];
+        }
+        if (event != nil) {
+            [window performWindowDragWithEvent:event];
+        }
+    });
+    return 1;
 }

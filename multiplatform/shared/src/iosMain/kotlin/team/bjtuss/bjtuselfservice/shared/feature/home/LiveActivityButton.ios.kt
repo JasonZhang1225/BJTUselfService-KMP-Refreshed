@@ -1,16 +1,16 @@
 package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -109,8 +109,19 @@ private fun sendLiveActivityCommand(action: String, target: LiveActivityTarget) 
 
 @OptIn(ExperimentalForeignApi::class, ExperimentalComposeUiApi::class)
 @Composable
-internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Modifier) {
-    val status = rememberLiveActivityStatus() ?: return
+internal actual fun LiveActivityButton(
+    target: LiveActivityTarget,
+    modifier: Modifier,
+    onOpenCourse: () -> Unit,
+    nowMinute: Int?,
+    spinSignal: Int,
+) {
+    val status = rememberLiveActivityStatus()
+    if (status == null) {
+        // 宿主协调器没接入（旧构建/侧载缺 entitlements）：保留花瓣装饰，点击打开课程详情。
+        DecorativePetalButton(target, modifier, onOpenCourse, nowMinute, spinSignal)
+        return
+    }
     val active = status.activeId == target.id
     var pressed by remember { mutableStateOf(false) }
     val description = when {
@@ -118,55 +129,75 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
         active -> "实时活动，已开启"
         else -> "实时活动，未开启"
     }
+    // [LiveActivityPetalSlot] 槽位：花瓣四周留出余量，点按区域仍 ≥48.dp（DESIGN §6）。
     Box(
-        // 卡片整体可点并合并无障碍信息；这里单独成一个按钮节点。原生菜单对读屏不可达，
-        // 读屏双击直接开启或关闭（系统关闭时前往设置），提前时间以自定义操作提供。
-        modifier.semantics(mergeDescendants = true) {
-            role = Role.Button
-            contentDescription = description
-            if (!status.enabled) {
-                onClick(label = "前往设置开启") {
-                    openLiveActivitySettings()
-                    true
-                }
-            } else {
-                onClick(label = if (active) "关闭" else "开启") {
-                    sendLiveActivityCommand(if (active) "stop" else "start", target)
-                    true
-                }
-                customActions = LEAD_MINUTE_OPTIONS.map { minutes ->
-                    val selected = if (minutes == status.leadMinutes) "，已选中" else ""
-                    CustomAccessibilityAction(leadTitle(target, minutes) + selected) {
-                        chooseLeadMinutes(minutes, target, active)
+        modifier.size(LiveActivityPetalSlot),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            // 纸片本身挂无障碍与读屏动作；原生菜单对读屏不可达，所以读屏双击直接开关，
+            // 提前时间以自定义操作提供。
+            Modifier.matchParentSize().semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = description
+                if (!status.enabled) {
+                    onClick(label = "前往设置开启") {
+                        openLiveActivitySettings()
                         true
                     }
+                } else {
+                    onClick(label = if (active) "关闭" else "开启") {
+                        sendLiveActivityCommand(if (active) "stop" else "start", target)
+                        true
+                    }
+                    customActions = LEAD_MINUTE_OPTIONS.map { minutes ->
+                        val selected = if (minutes == status.leadMinutes) "，已选中" else ""
+                        CustomAccessibilityAction(leadTitle(target, minutes) + selected) {
+                            chooseLeadMinutes(minutes, target, active)
+                            true
+                        }
+                    }
                 }
-            }
-        },
-    ) {
-        LiveActivityChip(active, Color(0xFF000000 or target.color), pressed, Modifier.fillMaxWidth())
-        UIKitView(
-            factory = { LiveActivityMenuButton(onPressedChange = { pressed = it }) },
-            modifier = Modifier.matchParentSize(),
-            update = { view -> view.menu = buildMenu(target, active, status) },
-            onRelease = { view -> view.onPressedChange = {} },
-            properties = UIKitInteropProperties(
-                // 默认的协同模式会先扣住触摸约 150ms 判断是否滚动：快速点按弹不出菜单，
-                // 外层卡片还会同时出现按压态。按钮很小，触摸直接交给 UIKit。
-                interactionMode = UIKitInteropInteractionMode.NonCooperative,
-                // 胶囊由 Compose 画（与状态胶囊同主题、同字号缩放），原生按钮透明叠在上面只负责弹菜单。
-                placedAsOverlay = true,
-                isNativeAccessibilityEnabled = false,
-            ),
-        )
+            },
+        ) {
+            LiveActivityPetal(
+                mode = if (active) PetalMode.Active else PetalMode.Idle,
+                ongoing = false,
+                pressed = pressed,
+                focused = false,
+                spinSignal = spinSignal,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            UIKitView(
+                factory = { LiveActivityMenuButton(onPressedChange = { pressed = it }) },
+                modifier = Modifier.matchParentSize(),
+                update = { view -> view.menu = buildMenu(target, active, status) },
+                onRelease = { view -> view.onPressedChange = {} },
+                properties = UIKitInteropProperties(
+                    // 默认的协同模式会先扣住触摸约 150ms 判断是否滚动：快速点按弹不出菜单，
+                    // 外层卡片还会同时出现按压态。按钮很小，触摸直接交给 UIKit。
+                    interactionMode = UIKitInteropInteractionMode.NonCooperative,
+                    // 花瓣纸片由 Compose 画（随主题主色变色），原生按钮透明叠在上面只负责弹菜单。
+                    placedAsOverlay = true,
+                    isNativeAccessibilityEnabled = false,
+                ),
+            )
+        }
     }
 }
 
-/** 透明的原生按钮：原生 UIMenu 必须挂在真正的 UIButton 上；按下状态回传给 Compose 胶囊。 */
+/** 透明的原生按钮：原生 UIMenu 必须挂在真正的 UIButton 上；按下状态回传给 Compose 纸片。 */
 @OptIn(ExperimentalForeignApi::class)
 private class LiveActivityMenuButton(
     var onPressedChange: (Boolean) -> Unit,
-) : UIButton(frame = CGRectMake(0.0, 0.0, 44.0, 22.0)) {
+) : UIButton(
+    frame = CGRectMake(
+        0.0,
+        0.0,
+        LiveActivityPetalSlot.value.toDouble(),
+        LiveActivityPetalSlot.value.toDouble(),
+    ),
+) {
     init {
         showsMenuAsPrimaryAction = true
         backgroundColor = UIColor.clearColor

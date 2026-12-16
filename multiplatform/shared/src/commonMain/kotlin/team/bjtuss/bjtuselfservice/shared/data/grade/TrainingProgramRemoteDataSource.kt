@@ -45,6 +45,8 @@ class SchoolTrainingProgramRemoteDataSource(
                     }
             }
         }
+        // 有表头却没有一门可识别课程，说明页面结构已变；不能让空映射覆盖本地旧类别。
+        if (merged.isEmpty()) throw GradeRemoteException(GradeRemoteFailure.MALFORMED_RESPONSE)
         return merged
     }
 

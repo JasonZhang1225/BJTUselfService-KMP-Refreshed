@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,7 +47,6 @@ import team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteIntervals
 import team.bjtuss.bjtuselfservice.shared.agent.remote.RemotePhase
 import team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteScope
 import team.bjtuss.bjtuselfservice.shared.agent.remote.REMOTE_SETUP_PROMPT
-import team.bjtuss.bjtuselfservice.shared.agent.remote.REMOTE_TEMPLATE_RELEASE
 
 /** 只有提供了远程控制器的宿主才显示“远程查询”设置。 */
 val LocalRemoteAgentController = staticCompositionLocalOf<RemoteAgentController?> { null }
@@ -166,7 +165,7 @@ internal fun RemoteAgentCard(controller: RemoteAgentController, showStatus: Bool
 /** 一张设置卡片：标题、一句说明、内容，统一间距与字号。 */
 @Composable
 internal fun SettingsSection(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.contentCard, shape = MaterialTheme.shapes.large) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -189,21 +188,21 @@ private fun GroupLabel(text: String) {
 @Composable
 private fun SetupSteps(paired: Boolean, copied: Boolean, mobile: Boolean = false, onCopy: () -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.contentCard,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("设置方法", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            SetupStep(1, if (mobile) "已经在电脑上搭好 Site：登录 Site 为这台设备生成配对信息（Site 建议与当前 App 一致，使用模板 $REMOTE_TEMPLATE_RELEASE）。" +
-                "还没有 Site：复制搭建提示词发给 ChatGPT（Work 模式），由它搭建只有你能访问的私人 Site 和插件。"
-            else "复制搭建提示词，发给 ChatGPT（Work 模式）。它会用 Sites 为你搭建只有你能访问的私人 Site 和插件。") {
+            SetupStep(1, if (paired) "升级时，把提示词和原 Site 链接发给 ChatGPT（Work 模式），说明要在原站升级。"
+            else if (mobile) "已有 Site 可直接配对。需要新装或升级时，把提示词发给 ChatGPT（Work 模式），注明“新装”或附上原站链接。"
+            else "把提示词发给 ChatGPT（Work 模式）。首次搭建请注明“新装”，升级请附原 Site 链接。已有 Site 可直接配对。") {
                 FilledTonalButton(onClick = onCopy) { Text(if (copied) "已复制" else "复制提示词") }
             }
-            SetupStep(2, "打开助手提供的 Site 链接并登录，点击“生成配对信息”，把完整配对长码粘贴到下方，无需填写地址。过期可在 Site 重新生成，无需回到对话取码。")
-            SetupStep(3, "选择允许上云的数据，确认同意后点击“配对并开启”。")
+            SetupStep(2, "仅新设备需要配对。打开 Site 并登录，点击“生成配对信息”，把完整配对长码粘贴到下方，无需填写地址。过期可在 Site 重新生成，无需回到对话取码。")
+            SetupStep(3, "首次配对时，选择允许上云的数据，确认同意后点击“配对并开启”。")
             if (paired) {
-                Text("本机已配对。更新 Site 模板或换新 Site 时，可再次复制提示词。",
+                Text("本机已配对，原站升级后无需重新配对。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -250,6 +249,7 @@ internal fun remoteScopeDetail(scope: RemoteScope): String = when (scope) {
     RemoteScope.ASSIGNMENTS -> "课程平台、物理在线、CITEL 的作业与截止时间"
     RemoteScope.GRADES -> "全部成绩（默认关闭）"
     RemoteScope.MAIL -> "收件箱最近邮件的发件人、主题与摘要；可按需读取正文（默认关闭）"
+    RemoteScope.PLAYBACK -> "课程回放的课节标识与观看位置，用于跨设备续播（默认关闭）"
 }
 
 @Composable
@@ -265,6 +265,7 @@ private fun PairingForm(
         modifier = Modifier.fillMaxWidth())
     GroupLabel("允许上云的数据")
     ScopeChecklist(scopes) { scopes = it }
+    Text("配对时 Site 会保存学校账号摘要，用于校验其他设备是否登录同一账号。", style = MaterialTheme.typography.bodyMedium)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = consent, onCheckedChange = { consent = it })
         Text("我同意所选数据上传到我自己的 Site，并可被 Site 与 ChatGPT 读取。", style = MaterialTheme.typography.bodyMedium)

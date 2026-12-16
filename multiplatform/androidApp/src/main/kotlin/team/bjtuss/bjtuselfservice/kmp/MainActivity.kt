@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import team.bjtuss.bjtuselfservice.kmp.live.CourseLiveUpdates
 import team.bjtuss.bjtuselfservice.shared.App
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
+import team.bjtuss.bjtuselfservice.kmp.update.AndroidUpdateHost
+import team.bjtuss.bjtuselfservice.kmp.update.observeAndroidUpdateInstallation
 import team.bjtuss.bjtuselfservice.shared.logging.AppLog
 
 class MainActivity : ComponentActivity() {
@@ -43,23 +45,26 @@ class MainActivity : ComponentActivity() {
         refreshRate.start()
         runtimeOwner = ViewModelProvider(this)[AndroidAppRuntimeOwner::class.java]
         val fileGateway = AndroidFileGateway(this)
+        observeAndroidUpdateInstallation()
         setContent {
-            App(
-                appRuntime = runtimeOwner.runtime,
-                accountSecurityStore = runtimeOwner.securityStore,
-                cacheStoreHandle = runtimeOwner.cacheStore,
-                fileGateway = fileGateway,
-                playbackRecovery = runtimeOwner.playbackRecovery,
-                directoryGateway = fileGateway,
-                nativeNavigationEnabled = true,
-                nativeHostState = nativeHostState,
-                onOpenExternalUrl = ::openExternalUrl,
-                onOpenNativeRoute = { routeId ->
-                    if (BuildConfig.DEBUG) Log.d("NativeNavigation", "Root requested route=$routeId sessionReady=${AndroidAuthenticatedSessionRegistry.session != null}")
-                    startActivity(NativeDetailActivity.intentFor(this, routeId))
-                },
-                onAuthenticatedSessionChanged = publishSession,
-            )
+            AndroidUpdateHost {
+                App(
+                    appRuntime = runtimeOwner.runtime,
+                    accountSecurityStore = runtimeOwner.securityStore,
+                    cacheStoreHandle = runtimeOwner.cacheStore,
+                    fileGateway = fileGateway,
+                    playbackRecovery = runtimeOwner.playbackRecovery,
+                    directoryGateway = fileGateway,
+                    nativeNavigationEnabled = true,
+                    nativeHostState = nativeHostState,
+                    onOpenExternalUrl = ::openExternalUrl,
+                    onOpenNativeRoute = { routeId ->
+                        if (BuildConfig.DEBUG) Log.d("NativeNavigation", "Root requested route=$routeId sessionReady=${AndroidAuthenticatedSessionRegistry.session != null}")
+                        startActivity(NativeDetailActivity.intentFor(this, routeId))
+                    },
+                    onAuthenticatedSessionChanged = publishSession,
+                )
+            }
         }
     }
 

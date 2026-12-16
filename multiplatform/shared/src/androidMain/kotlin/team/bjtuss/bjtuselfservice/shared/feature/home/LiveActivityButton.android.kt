@@ -2,9 +2,11 @@ package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -16,15 +18,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.widget.widgetClock
 
 /** 宿主（androidApp 的 CourseLiveUpdateCoordinator）发布的状态。 */
@@ -86,25 +90,34 @@ internal actual fun rememberLiveActivityPermissionIntro(): LiveActivityPermissio
 }
 
 @Composable
-internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Modifier) {
-    val host = liveActivityHost ?: return
-    val status = host.status.collectAsState().value ?: return
+internal actual fun LiveActivityButton(
+    target: LiveActivityTarget,
+    modifier: Modifier,
+    onOpenCourse: () -> Unit,
+    nowMinute: Int?,
+    spinSignal: Int,
+) {
+    val host = liveActivityHost
+    val status = host?.status?.collectAsState()?.value
+    if (host == null || status == null) {
+        // 系统不支持实时动态（Android 16 以下）或宿主未接入：保留花瓣装饰，点击打开课程详情。
+        DecorativePetalButton(target, modifier, onOpenCourse, nowMinute, spinSignal)
+        return
+    }
     val active = status.activeId == target.id
     var expanded by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val focused by interaction.collectIsFocusedAsState()
     val description = when {
         !status.enabled -> "实时动态，通知未允许"
         active -> "实时动态，已开启"
         else -> "实时动态，未开启"
     }
-    Box(modifier) {
-        LiveActivityChip(
-            active = active,
-            accent = Color(0xFF000000 or target.color),
-            pressed = pressed || expanded,
-            modifier = Modifier
-                .fillMaxWidth()
+    Box(modifier.size(LiveActivityPetalSlot), contentAlignment = Alignment.Center) {
+        Box(
+            modifier
+                .size(LiveActivityPetalSlot)
                 // 卡片整体可点并合并无障碍信息；这里单独成一个按钮节点，点开菜单（读屏同样可达）。
                 .semantics { contentDescription = description }
                 .clickable(
@@ -113,11 +126,32 @@ internal actual fun LiveActivityButton(target: LiveActivityTarget, modifier: Mod
                     role = Role.Button,
                     onClickLabel = "打开实时动态菜单",
                 ) { expanded = true },
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            contentAlignment = Alignment.Center,
+        ) {
+            LiveActivityPetal(
+                mode = if (active) PetalMode.Active else PetalMode.Idle,
+                ongoing = false,
+                pressed = pressed || expanded,
+                focused = focused,
+                spinSignal = spinSignal,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = ExpressiveCorners.menuContainerShape,
+        ) {
             fun close(action: () -> Unit) {
                 expanded = false
                 action()
+            }
+            // 分组标题：点开即知道这组选项管的是实时活动提醒（用户 2026-12-07 要求）。
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    "实时活动提醒",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (!status.enabled) {
                 DropdownMenuItem(

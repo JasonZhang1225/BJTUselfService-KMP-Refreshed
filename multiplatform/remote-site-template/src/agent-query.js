@@ -1,9 +1,9 @@
 // Agent 查询引擎（JavaScript 版）。与 KMP 端 shared/.../agent/AgentQuery.kt 逐条对应：
 // 同样的参数、同样的返回结构、同样的文案。电脑上传的快照 data 就是 Agent 数据集（AgentDataset.kt），
-// 所有日期换算都已在电脑端做完，这里只做筛选、计算状态和组装返回。
+// 快照日期由设备预先换算；独立手动作业资源仅存 Unix 秒，由这里按相同规则投影。
 // 改任何参数、字段或文案都必须同时改两边，并更新 fixtures/agent-query/ 的契约样例（两端测试都读它）。
 
-export const DATASET_SCHEMA_VERSION = 2;
+export const DATASET_SCHEMA_VERSION = 3;
 export const COMMANDS = Object.freeze(["status", "calendar", "homework", "exams", "grades", "mail"]);
 export const QUERY_PARAMS = Object.freeze({
   status: [],
@@ -16,8 +16,8 @@ export const QUERY_PARAMS = Object.freeze({
 export const RANGES = Object.freeze(["today", "tomorrow", "this_week", "next_week", "next_7_days"]);
 export const CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open"]);
 export const DEFAULT_CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount"]);
-export const ASSIGNMENT_SOURCES = Object.freeze(["course_platform", "phyvlab", "citel"]);
-export const HOMEWORK_STATUSES = Object.freeze(["pending", "unsubmitted", "overdue", "submitted", "all"]);
+export const ASSIGNMENT_SOURCES = Object.freeze(["course_platform", "phyvlab", "citel", "manual"]);
+export const HOMEWORK_STATUSES = Object.freeze(["pending", "unsubmitted", "overdue", "ignored", "submitted", "all"]);
 export const EXAM_STATUSES = Object.freeze(["upcoming", "all"]);
 export const MAX_RANGE_DAYS = 120;
 export const STALE_AFTER_HOURS = 4;
@@ -37,7 +37,7 @@ const COMMAND_SOURCES = Object.freeze({
 });
 
 export const DUE_NOTE = "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。";
-export const SOURCES_NOTE = "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。";
+export const SOURCES_NOTE = "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。";
 
 export class AgentQueryError extends Error {
   constructor(code, message) {
@@ -62,7 +62,8 @@ function localParts(epoch) {
   return { date: d.toISOString().slice(0, 10), hour: d.getUTCHours(), minute: d.getUTCMinutes() };
 }
 function todayOf(now) { return localParts(now).date; }
-function clockText(epoch) {
+/** 展示层（数据总览页面）复用：北京时间日期时间文案。 */
+export function clockText(epoch) {
   const t = localParts(epoch);
   return `${t.date}（${weekdayName(t.date)}）${pad2(t.hour)}:${pad2(t.minute)}`;
 }
@@ -81,7 +82,8 @@ export function remainingText(seconds) {
   return `还剩 ${minutes} 分钟`;
 }
 
-function ageText(seconds) {
+/** 展示层（数据总览页面）复用：相对时间文案。 */
+export function ageText(seconds) {
   const minutes = Math.trunc(seconds / 60);
   if (minutes < 1) return "刚刚";
   if (minutes < 60) return `${minutes} 分钟前`;
@@ -253,13 +255,74 @@ function freshnessJson(sources, command, now) {
 
 // region homework
 
+const manualDeadlineFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+/** Merge only data from the owner resource; a snapshot may not supply a manual assignment. */
+export function withManualAssignments(dataset, manualItems) {
+  const previous = dataset.assignments;
+  const isManual = item => item?.source === "manual" || (typeof item?.id === "string" && item.id.startsWith("manual:"));
+  const items = (previous?.items ?? []).filter(item => !isManual(item));
+  const sources = (previous?.sources ?? []).filter(source => !isManual(source));
+  sources.push({ source: "manual", label: "手动", enabled: true });
+  for (const item of manualItems) {
+    if (item.deleted) continue;
+    const epoch = item.dueEpoch;
+    const t = Object.fromEntries(manualDeadlineFormatter.formatToParts(new Date(epoch * 1000)).map(({ type, value }) => [type, value]));
+    const localDate = `${t.year}-${t.month}-${t.day}`;
+    const midnight = t.hour === "00" && t.minute === "00" && t.second === "00";
+    const date = midnight ? addDays(localDate, -1) : localDate;
+    const time = midnight ? "24:00" : `${t.hour}:${t.minute}`;
+    items.push({ id: `manual:${item.id}`, source: "manual", sourceLabel: "手动", course: item.courseName.trim(),
+      title: item.title.trim(), submitted: item.completed === true, due: { date, time, text: `${date}（${weekdayName(date)}）${time}`, epoch },
+      project: item.project.trim() || null });
+  }
+  return { ...dataset, assignments: { items, sources } };
+}
+
+/**
+ * 把 Site 上按 key 合并后的学校作业覆盖叠加到数据集。
+ * 只改 ignored/manualCompleted 标记，不改学校原始提交状态；手动作业由独立资源表达完成。
+ */
+export function withAssignmentOverrides(dataset, overrides, allowSnapshotOverrides = true) {
+  if (!dataset.assignments) return dataset;
+  const states = new Map();
+  const byShortKey = new Map();
+  for (const { assignmentKey, state } of overrides ?? []) {
+    states.set(assignmentKey, state);
+    const [source, course, id, type] = assignmentKey.split(":");
+    if ((source === "citel" && type) || (source !== "citel" && id)) {
+      const shortKey = source + ":" + id;
+      byShortKey.set(shortKey, byShortKey.has(shortKey) ? null : state);
+    } else if (source === "citel" && (id === "p" || id === "w")) {
+      const shortKey = source + ":" + course;
+      byShortKey.set(shortKey, byShortKey.has(shortKey) ? null : state);
+    }
+  }
+  const items = (dataset.assignments.items ?? []).map((item) => {
+    const state = states.get(item.overrideKey) ?? states.get(item.id)
+      ?? (item.overrideKey == null ? byShortKey.get(item.id) : null);
+    if (!state && (allowSnapshotOverrides || item.ignored !== true)) return item;
+    return { ...item, ignored: Boolean(state && state !== "cleared"), manualCompleted: state === "completed" };
+  });
+  return { ...dataset, assignments: { ...dataset.assignments, items } };
+}
+
 function homeworkStatus(item, now) {
+  // 用户在本机或另一台设备忽略/标记完成的学校作业：既不是未交，也不能挤占 DDL。
+  if (item.ignored === true) return "ignored";
   if (item.submitted) return "submitted";
   if (item.due && item.due.epoch <= now) return "overdue";
   return "pending";
 }
 
 function homeworkStatusLabel(item, status) {
+  if (status === "ignored") return item.manualCompleted === true ? "已标记完成" : "已忽略";
+  if (item.source === "manual") {
+    if (status === "submitted") return "已完成";
+    return status === "overdue" ? "已截止未完成" : "未完成";
+  }
   if (status === "submitted") return "已提交";
   if (status === "overdue") return item.allowLate === true ? "已截止（允许补交）" : "已截止未提交";
   return "未提交";
@@ -277,12 +340,14 @@ function homeworkBody(dataset, query, now) {
   const hiddenUnbooked = query.includeUnbooked ? 0 : inScope.filter((it) => it.enrollment === "not_booked").length;
   const considered = inScope.filter((it) => query.includeUnbooked || it.enrollment !== "not_booked");
   const withStatus = considered.map((it) => [it, homeworkStatus(it, now)]);
-  const shown = withStatus.filter(([, s]) => status === "all" ? true : status === "unsubmitted" ? s !== "submitted" : s === status)
+  const shown = withStatus.filter(([, s]) => status === "all" ? true
+    : status === "unsubmitted" ? (s === "pending" || s === "overdue") : s === status)
     .sort((a, b) => ((a[0].due?.epoch ?? Infinity) - (b[0].due?.epoch ?? Infinity)) || cmp(a[0].title, b[0].title) || cmp(a[0].id, b[0].id));
   const counts = (list) => ({
     total: list.length,
     pending: list.filter(([, s]) => s === "pending").length,
     overdue: list.filter(([, s]) => s === "overdue").length,
+    ignored: list.filter(([, s]) => s === "ignored").length,
     submitted: list.filter(([, s]) => s === "submitted").length,
   });
   const summary = {
@@ -306,7 +371,7 @@ function homeworkBody(dataset, query, now) {
       out.due = "无截止时间";
     }
     if (item.open) out.open = item.open.text;
-    for (const key of ["type", "judgeStatus", "score"]) if (item[key] != null) out[key] = item[key];
+    for (const key of ["type", "judgeStatus", "score", "project"]) if (item[key] != null) out[key] = item[key];
     if (item.discountFrom) out.discountFrom = item.discountFrom.text;
     for (const key of ["discount", "allowLate", "submittedCount", "totalCount", "enrollment", "matchedBooking"]) if (item[key] != null) out[key] = item[key];
     if (query.detail) {
@@ -367,6 +432,7 @@ function calendarBody(dataset, query, now) {
     const add = (kind, point, label) => {
       if (!point || !kinds.includes(kind) || !inRange(point.date)) return;
       if (kind === "assignment_due") {
+        if (status === "ignored") return;
         deadlines += 1;
         if (status === "pending") deadlinesPending += 1;
       }
@@ -498,9 +564,11 @@ function statusBody(dataset) {
       schedule,
       assignments: {
         available: !!dataset.assignments,
+        ignored: (dataset.assignments?.items ?? []).filter((it) => it.ignored === true).length,
         bySource: (dataset.assignments?.sources ?? []).map((info) => ({
           source: info.source, label: info.label, enabled: info.enabled,
           total: dataset.assignments.items.filter((it) => it.source === info.source).length,
+          ignored: dataset.assignments.items.filter((it) => it.source === info.source && it.ignored === true).length,
         })),
       },
       exams: { available: !!dataset.exams, total: dataset.exams?.items?.length ?? 0 },

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import team.bjtuss.bjtuselfservice.shared.accessibleAlpha
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 
 /** 下拉选单里的一项。[key] 用于回调与标记选中；[subtitle] 在 iOS 显示为选项下方的灰色小字。 */
 internal data class AppleMenuOption(
@@ -172,7 +173,12 @@ internal fun MaterialMenuAnchor(
 ) {
     val colors = MaterialTheme.colorScheme
     Box(modifier) {
-        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        // Android/桌面的菜单容器统一圆角（默认 4.dp 近直角观感），与顶栏玻璃选单一致。
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            shape = ExpressiveCorners.menuContainerShape,
+        ) {
             options.forEach { option ->
                 val current = option.key == selectedKey
                 DropdownMenuItem(

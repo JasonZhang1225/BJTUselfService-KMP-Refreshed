@@ -99,15 +99,19 @@ internal class PresentationComposer {
             if (citelEnabled) citelAgendaEvents(citelState.tasks) else emptyList()
         val nextAssignmentKey = listOf(homeworkState.homework,
             if (phyVlabEnabled) phyVlabState.allActivities else emptyList(),
-            if (citelEnabled) citelState.tasks else emptyList())
+            if (citelEnabled) citelState.tasks else emptyList(), input.manualAssignmentState.items)
         val assignments = if (before != null && assignmentKey == nextAssignmentKey) before.assignments.items else
-            composeAggregatedAssignments(homeworkState, phyVlabState.allActivities, citelState, phyVlabEnabled, citelEnabled)
+            composeAggregatedAssignments(homeworkState, phyVlabState.allActivities, citelState, phyVlabEnabled, citelEnabled,
+                input.manualAssignmentState.items)
         val assignmentSync = retain(composeAssignmentSync(homeworkState, phyVlabState, citelState, phyVlabEnabled, citelEnabled), before?.assignments?.sync)
         val isLoggingIn = input.entryLoggingIn
         val sessionRecoveryInProgress = input.recoveryInProgress
         val homeSyncItems = composeHomeSyncItems(input)
         val failures = retain(homeSyncItems.filter { it.state == HomeSyncItemState.FAILED }.map(HomeSyncItem::title), before?.home?.failureItems)
-        val busy = isLoggingIn || sessionRecoveryInProgress || homeSyncItems.any { it.state == HomeSyncItemState.SYNCING }
+        // 顶栏只在「主干」来源同步时转圈：物理在线/CITEL 是可选、校园网限定且经常几十秒的来源，
+        // 让它们把首页一直标成同步中，会显得首屏永远加载不完。它们仍出现在同步明细里。
+        val busy = isLoggingIn || sessionRecoveryInProgress ||
+            homeSyncItems.any { it.primary && it.state == HomeSyncItemState.SYNCING }
         if (reminderLoans != libraryState.loans) {
             reminder = libraryReminderNow(libraryState.loans)
             reminderLoans = libraryState.loans

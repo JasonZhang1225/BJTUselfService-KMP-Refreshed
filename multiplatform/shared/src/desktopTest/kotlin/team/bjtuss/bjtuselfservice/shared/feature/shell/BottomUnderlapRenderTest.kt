@@ -17,6 +17,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -28,6 +31,7 @@ import javax.swing.SwingUtilities
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.feature.classroom.*
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.*
 import team.bjtuss.bjtuselfservice.shared.data.classroomoccupancy.*
@@ -99,6 +103,75 @@ class BottomUnderlapRenderTest {
         }
     }
 
+    @Test fun frostedBarReportsRealOcclusionAndKeepsTheLastRowReachable() {
+        SwingUtilities.invokeAndWait {
+            for (font in listOf(1f, 1.5f)) {
+                val barInset = mutableStateOf(0.dp)
+                var lastTop = 0f
+                var lastBottom = 0f
+                var lastHeight = 0f
+                val sections = listOf(
+                    AppSection.HOME, AppSection.SCHEDULE, AppSection.ASSIGNMENTS, AppSection.GRADES, AppSection.MORE,
+                )
+                val scene = ImageComposeScene(390, 640, Density(1f, font), coroutineContext = Dispatchers.Unconfined) {
+                    PlatformAppTheme(false, false) {
+                        Box(Modifier.fillMaxSize()) {
+                            CompositionLocalProvider(LocalBottomBarClearance provides barInset.value) {
+                                val state = rememberLazyListState()
+                                // 实测净空回来后再滚到末尾，等价于用户真的滑到底。
+                                LaunchedEffect(state, barInset.value) { state.scrollToItem(39) }
+                                LazyColumn(
+                                    Modifier.fillMaxSize(),
+                                    state = state,
+                                    contentPadding = PaddingValues(bottom = 12.dp + barInset.value),
+                                ) {
+                                    items(40) { index ->
+                                        Box(
+                                            Modifier.fillMaxWidth().height(48.dp).background(Color.Green)
+                                                .onGloballyPositioned {
+                                                    if (index == 39) {
+                                                        val rect = it.boundsInRoot()
+                                                        lastTop = rect.top; lastBottom = rect.bottom; lastHeight = rect.height
+                                                    }
+                                                },
+                                        )
+                                    }
+                                }
+                            }
+                            Box(Modifier.align(Alignment.BottomCenter)) {
+                                CompactBottomNavigation(
+                                    section = AppSection.HOME,
+                                    sections = sections,
+                                    onSectionSelected = {},
+                                    onMeasuredHeight = { barInset.value = it },
+                                )
+                            }
+                        }
+                    }
+                }
+                try {
+                    repeat(12) { scene.render(1_000_000_000L + it * 16_000_000L).close() }
+                    assertEquals(
+                        CompactBottomBarContentHeight + CompactBottomBarBottomGap,
+                        barInset.value,
+                        "底栏净空必须等于实测完整遮挡高度（font=$font）",
+                    )
+                    assertEquals(640f - barInset.value.value - 12f, lastBottom, 0.5f, "末项完整露在底栏上方并留 12.dp 内容间隙（font=$font）")
+                    assertTrue(lastTop >= 0f && lastHeight >= 47f, "末项没有被硬切（font=$font）")
+                    for (node in scene.nodes()) {
+                        if (node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Role) !=
+                            androidx.compose.ui.semantics.Role.Tab
+                        ) continue
+                        assertTrue(node.boundsInRoot.height >= 48f, "入口触区 ≥48.dp（font=$font）")
+                        assertTrue(node.boundsInRoot.width >= 48f, "窄屏 5 入口仍留出 ≥48.dp 宽（font=$font）")
+                    }
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
+
     @Test fun renderActualMailboxAndClassroomsAtEndOfList() {
         val mailbox = MailboxScreenModel(object : SchoolHttpTransport {
             override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse = error("No network in preview")
@@ -161,5 +234,10 @@ class BottomUnderlapRenderTest {
                 } finally { scene.close() }
             }
         }
+    }
+
+    private fun ImageComposeScene.nodes(): List<SemanticsNode> {
+        fun collect(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::collect)
+        return semanticsOwners.flatMap { collect(it.unmergedRootSemanticsNode) }
     }
 }

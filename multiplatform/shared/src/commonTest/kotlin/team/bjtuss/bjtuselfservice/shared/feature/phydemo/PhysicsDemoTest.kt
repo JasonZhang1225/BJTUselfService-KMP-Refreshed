@@ -111,6 +111,10 @@ class PhysicsDemoTest {
         val sameDayEarlier = PhysicsDemoBooking("光学", kotlinx.datetime.LocalDate(2026, 10, 28), 1)
         assertEquals(listOf(sameDayEarlier, modern, optics), sortedPhysicsDemoBookings(listOf(optics, modern, sameDayEarlier)))
     }
+
+    @Test fun schoolSyncTimeUsesShanghaiClockAndReadablePrecision() {
+        assertEquals("2026-10-21 12:34:56", team.bjtuss.bjtuselfservice.shared.feature.experiment.formatExperimentSyncTime(1792557296L))
+    }
     @Test fun sharedNativeRouteHasAQueryTitleAndDoesNotAddABottomTab() {
         assertEquals("演示实验查询",nativeRouteTitle(PHYSICS_DEMO_ROUTE_ID))
         assertFalse(isNativeTabRoute(PHYSICS_DEMO_ROUTE_ID))

@@ -64,6 +64,13 @@ internal actual fun writeCourseWidgetSnapshot(json: String?) {
     }
 }
 
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+internal actual fun readCourseWidgetSnapshotJson(): String? {
+    val path = iosCourseWidgetSnapshotPath() ?: return null
+    val data = NSData.dataWithContentsOfFile(path) ?: return null
+    return NSString.create(data = data, encoding = NSUTF8StringEncoding)?.toString()
+}
+
 /** 依次尝试描述文件里以原名开头的 App Group 和原名本身，返回第一个可访问的共享容器。 */
 @OptIn(ExperimentalForeignApi::class)
 private fun resolveCourseWidgetContainer(): NSURL? {
@@ -94,6 +101,12 @@ internal fun courseWidgetGroupsFromProfile(bundlePath: String): List<String> {
     return groups.filterIsInstance<String>().filter {
         it == COURSE_WIDGET_APP_GROUP || it.startsWith("$COURSE_WIDGET_APP_GROUP.")
     }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+internal fun iosCourseWidgetSnapshotPath(): String? {
+    val container = cachedContainer ?: resolveCourseWidgetContainer()?.also { cachedContainer = it } ?: return null
+    return container.URLByAppendingPathComponent(COURSE_WIDGET_FILE_NAME)?.path
 }
 
 @OptIn(ExperimentalForeignApi::class)

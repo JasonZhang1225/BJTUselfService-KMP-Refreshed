@@ -70,11 +70,14 @@ class HomeScheduleTest {
         assertEquals(listOf(lab), homePhysicsLabsOnDate(schedule, date))
     }
 
-    @Test fun placeSplitsIntoWrappingSegmentsInsteadOfOneCrammedLine() {
-        assertEquals(
-            "SX501 · 思源西楼 · 海淀西校区",
-            wrapFriendlyPlace("海淀西校区,思源西楼,SX501"),
-        )
-        assertEquals("实验楼", wrapFriendlyPlace("实验楼"))
+    @Test fun placeReducesToClassroomOnly() {
+        // 学校地点按“校区,楼宇,教室”返回；首页卡片只显示教室（用户反馈：教学楼与校区是冗余层级）。
+        assertEquals("SX501", briefCoursePlace("海淀西校区,思源西楼,SX501"))
+        assertEquals("实验楼", briefCoursePlace("实验楼"))
+        // “-”占位段丢弃；教室缺失时退回上一段有内容的地点。
+        assertEquals("网络课", briefCoursePlace("海淀西校区,-,网络课"))
+        assertEquals("思源西楼", briefCoursePlace("海淀主校区,思源西楼,-"))
+        // 全是占位段则整行不显示。
+        assertEquals("", briefCoursePlace("-"))
     }
 }

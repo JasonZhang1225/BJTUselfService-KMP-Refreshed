@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.auth
 
+import kotlin.concurrent.Volatile
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
@@ -17,9 +18,18 @@ class SchoolSessionRecovery(
     private val credentialsProvider: () -> Credentials?,
     private val accountWork: AccountWork? = null,
 ) {
+    /**
+     * 最近一次恢复失败的原因；成功或未尝试时为 null。
+     * 让前台/手动刷新能区分“网络仍不可达”和“密码被改/需要验证码”，后者应转入待登录态。
+     */
+    @Volatile
+    var lastFailure: LoginFailure? = null
+        private set
+
     suspend fun attempt(): Boolean = accountWork.inAccount { attemptInAccount() }
 
     private suspend fun attemptInAccount(): Boolean {
+        lastFailure = null
         val credentials = credentialsProvider()?.takeIf { it.isValid } ?: return false
         val gateway = object : LoginAutomationGateway {
             override suspend fun requestCaptchaChallenge(studentId: String): ChallengeResult =
@@ -45,7 +55,10 @@ class SchoolSessionRecovery(
             is AutomaticLoginResult.SessionActive,
             is AutomaticLoginResult.Authenticated,
             -> protocol.linkAcademicSystem()
-            is AutomaticLoginResult.ManualRequired -> false
+            is AutomaticLoginResult.ManualRequired -> {
+                lastFailure = result.reason
+                false
+            }
         }
     }
 }

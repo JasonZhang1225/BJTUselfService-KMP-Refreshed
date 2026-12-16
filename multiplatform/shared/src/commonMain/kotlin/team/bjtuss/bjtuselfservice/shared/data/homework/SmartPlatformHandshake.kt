@@ -22,10 +22,12 @@ internal suspend fun SmartPlatformEndpoint.openSmartPlatform(
 ): SchoolHttpResponse {
     val primaryFailure = try {
         val module = execute(get(SchoolEndpoints.SMART_MODULE_URL, "https://mis.bjtu.edu.cn/home/"))
-        if (module.looksLikeSessionExpired()) fail(SmartHandshakeFailure.SESSION_EXPIRED)
+        if (parseOffMain { module.looksLikeSessionExpired() }) fail(SmartHandshakeFailure.SESSION_EXPIRED)
         var settled = followSmartHandshakeRedirects(module, SchoolEndpoints.SMART_MODULE_URL, execute = execute)
         if (settled === module && !acceptsHandshakeUrl(settled.finalUrl) && settled.statusCode in 200..299) {
-            val redirect = (parseAcademicRedirectUrl(module.bodyText()) as? ParseResult.Success)?.value
+            val redirect = parseOffMain {
+                (parseAcademicRedirectUrl(module.bodyText()) as? ParseResult.Success)?.value
+            }
             // 当前周查询原本允许 MIS 无跳转的 200，随后独立探测 getTimeList。
             if (redirect == null && allowUnparsedModulePage && module.finalUrl == SchoolEndpoints.SMART_MODULE_URL) return module
             if (redirect == null) fail(SmartHandshakeFailure.SECURE_CHANNEL_UNAVAILABLE)
@@ -47,7 +49,7 @@ internal suspend fun SmartPlatformEndpoint.openSmartPlatform(
     if (!isLegacyInsecure) throw primaryFailure
     try {
         val portal = followPortal(execute(get(PORTAL_MODULE, "https://mis.bjtu.edu.cn/home/")), execute)
-        if (portal.looksLikeSessionExpired()) fail(SmartHandshakeFailure.SESSION_EXPIRED)
+        if (parseOffMain { portal.looksLikeSessionExpired() }) fail(SmartHandshakeFailure.SESSION_EXPIRED)
         if (portal.statusCode !in 200..299) fail(SmartHandshakeFailure.NETWORK)
         if (portal.finalUrl != PORTAL_HOME) fail(SmartHandshakeFailure.SECURE_CHANNEL_UNAVAILABLE)
         var landing = followPortal(execute(get(PORTAL_BRIDGE, PORTAL_HOME)), execute)
@@ -68,11 +70,11 @@ internal suspend fun SmartPlatformEndpoint.openSmartPlatform(
     }
 }
 
-private fun SmartPlatformEndpoint.validateLanding(response: SchoolHttpResponse) {
+private suspend fun SmartPlatformEndpoint.validateLanding(response: SchoolHttpResponse) {
     if (response.statusCode in 300..399) fail(SmartHandshakeFailure.SECURE_CHANNEL_UNAVAILABLE)
     if (response.statusCode !in 200..299) fail(SmartHandshakeFailure.NETWORK)
     if (!acceptsHandshakeUrl(response.finalUrl)) fail(SmartHandshakeFailure.SECURE_CHANNEL_UNAVAILABLE)
-    if (response.looksLikeSessionExpired()) fail(SmartHandshakeFailure.SESSION_EXPIRED)
+    if (parseOffMain { response.looksLikeSessionExpired() }) fail(SmartHandshakeFailure.SESSION_EXPIRED)
 }
 
 private suspend fun SmartPlatformEndpoint.followPortal(

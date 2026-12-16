@@ -18,7 +18,7 @@ import javax.inject.Inject
 
 /** jpackage 的 --name / .app 文件名必须是 ASCII；用户看见的名字用这个中文。 */
 val desktopPackageName = "BJTUselfServiceKMP"
-val desktopPackageVersion = "2.0.3"
+val desktopPackageVersion = "2.0.4"
 val macDisplayName = "交大自由行 KMP"
 
 fun resolveDesktopPackageJavaHome(): String {
@@ -121,6 +121,8 @@ abstract class CompileMacInputSourceHelper : DefaultTask() {
                 "AppKit",
                 "-framework",
                 "Foundation",
+                "-framework",
+                "QuartzCore",
                 source.get().asFile.absolutePath,
                 "-o",
                 output.absolutePath,
@@ -480,14 +482,15 @@ abstract class FinalizeMacDmg : DefaultTask() {
                 "convert",
                 rwDmg.absolutePath,
                 "-format",
-                "UDZO",
-                "-imagekey",
-                "zlib-level=9",
+                "ULMO",
                 "-o",
                 convertedDmg.absolutePath,
             )
         }.assertNormalExitValue()
 
+        execOperations.exec {
+            commandLine("hdiutil", "verify", convertedDmg.absolutePath)
+        }.assertNormalExitValue()
         convertedDmg.copyTo(sourceDmg, overwrite = true)
         applyFinderIcon(sourceDmg, volumeIcon.get().asFile)
     }
@@ -577,7 +580,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg)
             modules("java.sql", "jdk.httpserver")
             packageName = desktopPackageName
-            // Compose Desktop 的 packageVersion 仅允许 MAJOR.MINOR.PATCH；应用内版本 2.0.3-KMP / Build 48。
+            // Compose Desktop 的 packageVersion 仅允许 MAJOR.MINOR.PATCH；应用内版本 2.0.4-Expressive / Build 49。
             packageVersion = desktopPackageVersion
             description = "交大自由行 Kotlin Multiplatform macOS 应用"
             vendor = "BJTUselfService Contributors"
@@ -588,7 +591,7 @@ compose.desktop {
                 dockName = macDisplayName
                 appCategory = "public.app-category.education"
                 minimumSystemVersion = "12.0"
-                packageBuildVersion = "48"
+                packageBuildVersion = "49"
             }
         }
     }

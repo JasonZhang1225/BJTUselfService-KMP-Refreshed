@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 import team.bjtuss.bjtuselfservice.shared.agent.AGENT_SETUP_PROMPT
 import team.bjtuss.bjtuselfservice.shared.agent.AgentInstallResult
 import team.bjtuss.bjtuselfservice.shared.agent.AgentIntegration
@@ -118,7 +119,7 @@ internal fun AgentAssistantCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.nestedSurface,
                 modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(AGENT_SETUP_PROMPT, style = MaterialTheme.typography.bodyMedium,

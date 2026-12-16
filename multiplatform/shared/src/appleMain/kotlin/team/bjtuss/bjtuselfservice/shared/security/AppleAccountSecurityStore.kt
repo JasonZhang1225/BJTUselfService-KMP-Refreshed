@@ -26,9 +26,14 @@ fun createAppleAccountSecurityStore(
     citelVault = { AppleKeychainCredentialVault(service = "$credentialService.citel", account = it, accessibleAfterFirstUnlock = accessibleAfterFirstUnlock) },
     phyVlabVault = { AppleKeychainCredentialVault(service = "$credentialService.phyvlab", account = it, accessibleAfterFirstUnlock = accessibleAfterFirstUnlock) },
     remoteVault = { AppleKeychainCredentialVault(service = "$credentialService.remote", account = it, accessibleAfterFirstUnlock = accessibleAfterFirstUnlock) },
+    flowerAiVault = AppleKeychainCredentialVault(
+        service = "$credentialService.flowerai",
+        account = "default",
+        accessibleAfterFirstUnlock = accessibleAfterFirstUnlock,
+    ),
     clearAllServiceVaults = {
         var ok = true
-        for (suffix in listOf("physicslab", "phydemo", "phyvlab", "citel", "remote")) {
+        for (suffix in listOf("physicslab", "phydemo", "phyvlab", "citel", "remote", "flowerai")) {
             if (runCatching { AppleKeychainCredentialVault(service = "$credentialService.$suffix", account = "", accessibleAfterFirstUnlock = accessibleAfterFirstUnlock).clearService() }.isFailure) ok = false
         }
         check(ok) { "Unable to clear application service credentials" }

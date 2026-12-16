@@ -1,14 +1,26 @@
 package team.bjtuss.bjtuselfservice.shared.agent.remote
 
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
+import kotlin.time.Instant
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import team.bjtuss.bjtuselfservice.shared.agent.AgentDatasetPart
+import team.bjtuss.bjtuselfservice.shared.agent.agentDatasetFromJson
+import team.bjtuss.bjtuselfservice.shared.agent.buildAgentDataset
+import team.bjtuss.bjtuselfservice.shared.agent.loadAgentSnapshot
+import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
+import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.sync.RefreshSource
 import team.bjtuss.bjtuselfservice.shared.sync.RefreshStatus
 
@@ -41,13 +53,80 @@ class RemoteProtocolContractTest {
             .forEach { assertTrue("\"$it\"" in protocol) }
         assertTrue("PROTOCOL_VERSION = $REMOTE_PROTOCOL_VERSION;" in protocol)
         assertTrue("SNAPSHOT_SCHEMA_VERSION = $REMOTE_SNAPSHOT_SCHEMA_VERSION;" in protocol)
+        assertTrue("MANUAL_ASSIGNMENT_SCHEMA_VERSION = $REMOTE_MANUAL_ASSIGNMENT_SCHEMA_VERSION;" in protocol)
+        assertTrue("USER_STATE_SCHEMA_VERSION = $REMOTE_USER_STATE_SCHEMA_VERSION;" in protocol)
         assertEquals(setOf("schedule", "exams", "assignments"), RemoteScope.DEFAULT.map { it.wire }.toSet())
+    }
+
+    @Test
+    fun userStateRoundTripsWithTheSiteFieldNames() {
+        val state = RemoteUserState(
+            assignmentOverrides = listOf(RemoteAssignmentOverride("course_platform:10:20", "ignored", 1_792_540_800_000)),
+            playbackProgress = listOf(RemotePlaybackProgress("playback:12:34", 120_000, 300_000, 1_792_540_800_001)),
+        )
+        val encoded = remoteJson.encodeToJsonElement(RemoteUserState.serializer(), state).jsonObject
+        assertEquals(setOf("protocolVersion", "schemaVersion", "assignmentOverrides", "playbackProgress"), encoded.keys)
+        val override = encoded.getValue("assignmentOverrides").jsonArray.single().jsonObject
+        assertEquals(setOf("assignmentKey", "state", "updatedAt"), override.keys)
+        val progress = encoded.getValue("playbackProgress").jsonArray.single().jsonObject
+        assertEquals(setOf("lessonKey", "positionMs", "durationMs", "updatedAt"), progress.keys)
+        assertEquals(state, remoteJson.decodeFromJsonElement(RemoteUserState.serializer(), encoded))
+    }
+
+    @Test
+    fun manualAssignmentsFixtureRoundTripsAndVersionMismatchRequestsServerUpdate() {
+        val data = remoteJson.parseToJsonElement(fixture("manual-assignments-v2.json")).jsonObject
+        val put = remoteJson.decodeFromJsonElement(RemoteManualAssignmentPut.serializer(), data.getValue("put"))
+        val delete = remoteJson.decodeFromJsonElement(RemoteManualAssignmentDelete.serializer(), data.getValue("delete"))
+        val payload = data.getValue("list").jsonObject
+        val list = assertIs<RemoteCall.Ok<RemoteManualAssignmentList>>(decodeRemoteManualAssignments(payload)).value
+        assertNull(put.baseRevision)
+        assertEquals(put.item.id, delete.id)
+        assertEquals(put.item.revision, delete.baseRevision)
+        assertEquals(put.item.copy(deleted = true, revision = delete.revision, updatedAt = 1792540920L), list.items.single())
+        assertEquals(data.getValue("put"), remoteJson.encodeToJsonElement(RemoteManualAssignmentPut.serializer(), put))
+        assertEquals(data.getValue("delete"), remoteJson.encodeToJsonElement(RemoteManualAssignmentDelete.serializer(), delete))
+        assertEquals(payload, remoteJson.encodeToJsonElement(RemoteManualAssignmentList.serializer(), list))
+        val mismatch = assertIs<RemoteCall.Failure>(decodeRemoteManualAssignments(JsonObject(payload + ("schemaVersion" to JsonPrimitive(1)))))
+        assertEquals(RemoteFailureKind.PROTOCOL_MISMATCH, mismatch.kind)
+        assertEquals("请更新服务端", mismatch.message)
+        val duplicate = JsonObject(payload + ("items" to kotlinx.serialization.json.JsonArray(payload.getValue("items").jsonArray.let { it + it })))
+        assertEquals("bad_response", assertIs<RemoteCall.Failure>(decodeRemoteManualAssignments(duplicate)).code)
+        val incomplete = JsonObject(payload + ("items" to kotlinx.serialization.json.JsonArray(
+            payload.getValue("items").jsonArray.map { JsonObject(it.jsonObject - "completed") },
+        )))
+        assertEquals("bad_response", assertIs<RemoteCall.Failure>(decodeRemoteManualAssignments(incomplete)).code)
+    }
+
+    @Test
+    fun manualProjectionMatchesSharedAgentFixtureWithoutChangingSchemaTwoSnapshot() {
+        val input = remoteJson.parseToJsonElement(fixture("manual-assignments-v2.json")).jsonObject.getValue("put")
+        val item = remoteJson.decodeFromJsonElement(RemoteManualAssignmentPut.serializer(), input).item
+        val fixture = agentDatasetFromJson(remoteJson.parseToJsonElement(fixture("agent-query/dataset.json")).jsonObject.getValue("data").jsonObject)
+        val expected = fixture.assignments!!.items.single { it.source == "manual" }
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver)
+        val cache = CacheStore(driver)
+        try {
+            val date = LocalDate(2026, 10, 22)
+            val now = Instant.fromEpochSeconds(item.createdAt)
+            val before = loadAgentSnapshot(cache, "fixture-account", date)
+            cache.saveManualAssignment("fixture-account", item, null)
+            val snapshot = loadAgentSnapshot(cache, "fixture-account", date)
+            val local = buildAgentDataset(snapshot, setOf(AgentDatasetPart.ASSIGNMENTS), date, date, now)
+            assertEquals(expected, local.assignments!!.items.single())
+            fun remoteSnapshotContent(input: team.bjtuss.bjtuselfservice.shared.agent.AgentSnapshot) =
+                buildRemoteSnapshotContent(input, setOf(RemoteScope.ASSIGNMENTS), emptyMap(), { null }, now)
+            assertEquals(remoteSnapshotContent(before), remoteSnapshotContent(snapshot))
+            assertFalse("manual" in remoteSnapshotContent(snapshot).data.toString())
+        } finally { cache.close() }
     }
 
     @Test
     fun pairRequestAndTaskResultFixturesDecode() {
         val pair = remoteJson.decodeFromString(RemotePairRequest.serializer(), fixture("pair-request-v1.json"))
         assertEquals(REMOTE_PROTOCOL_VERSION, pair.protocolVersion)
+        assertEquals(remoteSchoolAccountHash("https://site.example", "20990001"), pair.schoolAccountHash)
         assertEquals(RemoteScope.DEFAULT.map { it.wire }, pair.scopes)
         val result = remoteJson.decodeFromString(RemoteTaskResult.serializer(), fixture("task-result-v1.json"))
         assertEquals(RemoteTaskStatus.PARTIAL, result.status)

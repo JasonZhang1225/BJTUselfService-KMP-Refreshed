@@ -3,26 +3,33 @@ package team.bjtuss.bjtuselfservice.shared.data.library
 /**
  * 图书馆（opac.bjtu.edu.cn）协议常量。
  *
- * 登录不是普通的账号密码表单：图书馆把 SSO 授权码交给一个服务端渲染的回调页，
- * 回调页再用页面内生成的 `data/time/enc` 调 `/OAuth2/bjtu/login` 建立会话。
+ * 登录不是普通的账号密码表单：图书馆的 CAS 接入页先在服务端记下 `refer` 并回一份
+ * 只含 `window.location` 的跳转页，带着 `service` 去统一身份认证登录；SSO 认证成功后
+ * 回到图书馆的回调页，回调页再用页面内生成的 `data/time/enc` 调
+ * `/OAuth2/bjtu/cas/login` 建立会话，最后才跳回收尾页下发 `SESSION`。
  * 详见 [LibraryLoginProtocol]。
+ *
+ * 2026-12 之前这里用的是 SSO OAuth2 授权链（`/o/authorize/` + `/OAuth2/bjtu/index`），
+ * 学校下线该客户端后 SSO 在授权页直接返回 `40000 服务未授权`，图书馆改走 CAS 接入。
  */
 object LibraryEndpoints {
     const val ORIGIN = "https://opac.bjtu.edu.cn"
     const val SSO_ORIGIN = "https://sso.bjtu.edu.cn"
 
-    /** SSO 授权链入口：图书馆自己的 init 页会再跳一次到 SSO。 */
-    const val OAUTH_INIT = "$ORIGIN/OAuth2/bjtu/init"
-    const val OAUTH_CALLBACK = "$ORIGIN/OAuth2/bjtu/index"
-    const val OAUTH_LOGIN = "$ORIGIN/OAuth2/bjtu/login"
-    const val OAUTH_CLIENT_ID = "sAoCCq6lsYshsK4q6seRUymPdWEFMqQ6lE3ASwel"
+    /** CAS 接入起点：服务端记录 refer 并返回跳 SSO 的页面。 */
+    const val CAS_INIT = "$ORIGIN/OAuth2/bjtu/cas/init"
+    /** SSO 认证成功后回到这里，页面内嵌一次性 `data/time/enc/firstReferer`。 */
+    const val CAS_CALLBACK = "$ORIGIN/OAuth2/bjtu/cas/index"
+    /** 回调页用它换图书馆会话，成功返回 `{"status":true}`。 */
+    const val CAS_LOGIN = "$ORIGIN/OAuth2/bjtu/cas/login"
 
-    /** 登录完成后回调页会把浏览器带回这个地址（附带 data/time/enc）。 */
+    /** CAS 接入页记录的收尾地址；登录完成后会带回 data/time/enc 并下发 SESSION。 */
     const val LOGIN_REFER = "$ORIGIN/find/sso/login/bjtu/0"
-    val OAUTH_INIT_URL: String = "$OAUTH_INIT?refer=$LOGIN_REFER"
-    val SSO_AUTHORIZE_URL: String =
-        "$SSO_ORIGIN/o/authorize/?response_type=code&client_id=$OAUTH_CLIENT_ID&redirect_uri=$OAUTH_CALLBACK"
-    const val SSO_LOGIN_URL = "$SSO_ORIGIN/sso/login"
+
+    val CAS_INIT_URL: String = "$CAS_INIT?isLogout=0&refer=$LOGIN_REFER"
+
+    /** SSO 的 CAS 登录页；`service` 必须是图书馆回调页，跳转目标实际从 init 页面读取。 */
+    const val SSO_LOGIN = "$SSO_ORIGIN/sso/login"
 
     const val USER_INFO = "$ORIGIN/find/userInfo/getUserInfo"
     const val LOAN_LIST = "$ORIGIN/find/loanInfo/loanList"

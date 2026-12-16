@@ -32,7 +32,8 @@ class RemotePairingAccessTest {
             assertEquals("fixture-access", secrets.access)
             assertTrue(message.contains("重新生成完整配对信息"))
             assertFalse(message.contains("撤销"))
-            controller.pair(pairingFixture("https://other.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, true)
+            client.pairResponse = RemoteCall.Ok(RemotePairResponse(1, "dev_testDevice01", "bjtud_fixture", "bind_x", listOf("schedule")))
+            assertNull(controller.pair(pairingFixture("https://other.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, true))
             assertEquals("fixture-access", secrets.access, "只使用新长码的授权")
             assertEquals("https://other.example", secrets.site)
             controller.pair(pairingFixture("https://other.example", "ABCD2345", "replacement"), RemoteScope.DEFAULT, true)
@@ -42,6 +43,7 @@ class RemotePairingAccessTest {
             val accessError = controller.pair(pairingFixture("https://other.example", "ABCD2345", "fixture-access"), RemoteScope.DEFAULT, true)!!
             assertTrue(accessError.contains("登录 Site"))
             assertTrue(accessError.contains("完整配对信息"))
+            assertEquals("replacement", secrets.access, "失败的配对保留原站点授权")
         } finally {
             controller.close(); cache.close(); directory.deleteRecursively()
         }

@@ -161,7 +161,8 @@ class AgentHomeworkExecutor(
     private fun stop(code: String, message: String): Nothing = throw StepFailure(AgentHomeworkOutcome.Failed(code, message))
 
     private fun find(id: Int): Homework? {
-        val matches = repository.load().homework.filter { it.id == id }
+        // 作业列表与 Agent 数据集使用学校 upId；兼容旧命令行输入的本地 id。
+        val matches = coursePlatformMatches(repository.load().homework, id)
         if (matches.size > 1) stop(AgentHomeworkFailureCode.NOT_FOUND, "有多门课程的作业使用这个 id，无法确定是哪一项，请在 App 里提交。")
         return matches.singleOrNull()
     }
@@ -252,7 +253,7 @@ class AgentHomeworkExecutor(
         val dueEpoch = parseSchoolLocalDateTime(homework.endTime)?.schoolEpochSeconds()
         val openEpoch = parseSchoolLocalDateTime(homework.openDate)?.schoolEpochSeconds()
         return AgentHomeworkResult(
-            id = "$COURSE_PLATFORM_PREFIX${homework.id}",
+            id = "$COURSE_PLATFORM_PREFIX${homework.upId}",
             course = homework.courseName.trim(),
             title = homework.title.trim(),
             type = homework.typeLabel(),

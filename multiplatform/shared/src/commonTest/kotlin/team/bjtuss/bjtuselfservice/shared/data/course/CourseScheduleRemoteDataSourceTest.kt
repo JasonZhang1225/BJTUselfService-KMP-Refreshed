@@ -59,6 +59,55 @@ class CourseScheduleRemoteDataSourceTest {
     }
 
     @Test
+    fun teacherPage404DegradesToEmbeddedTeachersInsteadOfFailing() = runBlocking {
+        // 2026-12-14 aa 节点 404：教师页挂了不能拖垮课表快照（格子内嵌教师仍在）。
+        val transport = QueueTransport(
+            mutableListOf(
+                SchoolHttpResponse(
+                    statusCode = 404,
+                    finalUrl = "https://aa.bjtu.edu.cn/course_selection/courseselectabsent/absent_list/",
+                    headers = emptyMap(),
+                    body = ByteArray(0),
+                ),
+                response(scheduleTable(0, 0, currentCourseChild())),
+                response(scheduleTable(1, 1, selectionCourseChild())),
+            ),
+        )
+
+        val snapshot = SchoolCourseScheduleRemoteDataSource(
+            transport,
+            requestDelayMillis = 0,
+        ).fetchSchedule()
+
+        assertEquals(2, snapshot.courses.size)
+        // 教师映射缺失：内嵌教师（张老师）仍可用；选课课表格子无内嵌教师，回退占位符。
+        assertTrue(snapshot.courses.any { it.courseTeacher == "张老师" })
+        assertTrue(snapshot.courses.any { it.courseTeacher == "?" })
+        // 4 个请求：教师页 + 本学期 + 选课课表 + room_view 周数回退。
+        assertEquals(4, transport.requests.size)
+    }
+
+    @Test
+    fun teacherPageSessionExpiryStillFailsWholeSnapshot() = runBlocking {
+        // 降级只针对 404/解析失败；会话失效必须原样上抛，否则用户看不到“重新登录”提示。
+        val error = assertFailsWith<CourseScheduleRemoteException> {
+            runBlocking {
+                SchoolCourseScheduleRemoteDataSource(
+                    QueueTransport(
+                        mutableListOf(
+                            response(teacherTable()).copy(
+                                finalUrl = "https://aa.bjtu.edu.cn/client/login/",
+                            ),
+                        ),
+                    ),
+                    requestDelayMillis = 0,
+                ).fetchSchedule()
+            }
+        }
+        assertEquals(CourseScheduleRemoteFailure.SESSION_EXPIRED, error.reason)
+    }
+
+    @Test
     fun prefersTimeListWeekCodeAndSkipsRoomView() = runBlocking {
         val transport = QueueTransport(
             mutableListOf(

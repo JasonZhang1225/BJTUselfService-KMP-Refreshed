@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeChangeFeedRepository
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyScreenModel
@@ -28,6 +29,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AI_ASSISTANT_SETTINGS_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.CITEL_BATCH_CACHE_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYSICS_DEMO_ROUTE_ID
+import team.bjtuss.bjtuselfservice.shared.feature.shell.APPEARANCE_ROUTE_ID
+import team.bjtuss.bjtuselfservice.shared.feature.shell.STORAGE_USAGE_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYSICS_DEMO_SETTINGS_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYVLAB_SETTINGS_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
@@ -87,7 +90,30 @@ class AuthenticatedSession(
     val assignmentCompletionStore: team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore? = null,
     val accountWork: team.bjtuss.bjtuselfservice.shared.runtime.AccountWork? = null,
 ) {
+    internal var manualAssignmentModel: team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel? = null
+    /**
+     * 聚合作业详情的选中项。放会话上而不是页面里：iPhone 玻璃壳的每个一级 Tab 是独立
+     * Compose 根，首页与「作业」Tab 只能通过会话共享同一个选择。
+     */
+    internal val assignmentNavigation = team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentNavigationState()
+    /**
+     * 紧凑原生壳（iPhone 玻璃 TabBar / Android 单页）从首页跳到某个一级入口的详情时，
+     * 详情必须由该入口自己的导航栈 push——首页所在栈不是它的栈。这里存一个待消费的路由 id，
+     * 由归属页面在组合时消费一次，返回列表后不会重复打开。
+     */
+    internal var pendingNativeDetailRouteId: String? by mutableStateOf(null)
     internal val entryLoginState = MutableStateFlow(entryLoggingIn)
+    /**
+     * 静默入场的连接/鉴权状态。由登录页在自动登录失败后更新；
+     * 启动网络同步、顶栏状态与离线重连都以它为准。
+     */
+    internal val entryModeState = MutableStateFlow(EntryMode.ONLINE)
+    var entryMode: EntryMode
+        get() = entryModeState.value
+        internal set(value) { entryModeState.value = value }
+    /** 宿主壳层请求回到登录页（离线态同步详情里的“前往登录页”）。 */
+    internal var returnToLogin: (() -> Unit)? = null
+    internal var accountGuide: team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuide? = null
     internal val pageStateModel: team.bjtuss.bjtuselfservice.shared.feature.presentation.AccountPageStateModel? by lazy {
         accountWork?.let { createPageStateModel(it.scope(kotlinx.coroutines.Dispatchers.Default)) }
     }
@@ -102,7 +128,9 @@ class AuthenticatedSession(
                 physicsLab = physicsLabModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabState()),
                 physicsDemo = physicsDemoModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoState()),
                 entryLoggingIn = entryLoginState,
+                entryMode = entryModeState,
                 recoveryInProgress = refreshCoordinator?.recoveryInProgress ?: MutableStateFlow(false),
+                manualAssignments = manualAssignmentModel?.state ?: MutableStateFlow(team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentUiState()),
             ), scope, accountWork,
         )
 
@@ -113,6 +141,8 @@ class AuthenticatedSession(
 
     internal var refreshService: team.bjtuss.bjtuselfservice.shared.runtime.AccountRefresher? = null
     internal var syncTasks: team.bjtuss.bjtuselfservice.shared.runtime.AccountSyncTasks? = null
+    /** 桌面/Windows 宿主通过 [AppRuntime.bindRemoteAgent] 绑定的常驻控制器；移动端使用构造注入的 [remoteAgent]。 */
+    internal var hostRemoteAgent: team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteAgentController? = null
     internal var activeSyncRoute: team.bjtuss.bjtuselfservice.shared.feature.shell.AppRoute =
         team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.HOME
         private set
@@ -133,6 +163,9 @@ class AuthenticatedSession(
 
     private val appResumeGenerationState = MutableStateFlow(0L)
     private val appForegroundGenerationState = MutableStateFlow(0L)
+    /** 轻量用户态（忽略/回放）的拉取信号：进入前台或页面激活时递增，不触发学校刷新。 */
+    private val lightSyncGenerationState = MutableStateFlow(0L)
+    val lightSyncGeneration: StateFlow<Long> = lightSyncGenerationState.asStateFlow()
     private val appResumeMutex = Mutex()
     private var claimedAppResumeGeneration = 0L
     private var claimedAppForegroundGeneration = 0L
@@ -146,8 +179,14 @@ class AuthenticatedSession(
     /** iOS／桌面后台满阈值的全局刷新事件；不是每次聚焦事件。 */
     val appForegroundGeneration: StateFlow<Long> = appForegroundGenerationState.asStateFlow()
 
+    /** 轻量用户态（手动作业、忽略与回放进度）同步信号；不触发学校全量刷新。 */
+    fun notifyLightSync() {
+        lightSyncGenerationState.update { it + 1L }
+    }
+
     /** 短暂切换窗口不访问网络；后台满 15 分钟后，回前台全局刷新一次。 */
     fun notifyAppBecameActive() {
+        notifyLightSync()
         if (foregroundRefreshPolicy.foreground()) appForegroundGenerationState.update { it + 1L }
     }
 
@@ -174,6 +213,7 @@ class AuthenticatedSession(
 
     /** Page navigation may recover expired school requests without triggering a full CITEL sync. */
     fun notifyPageBecameActive() {
+        notifyLightSync()
         appResumeGenerationState.update { it + 1L }
     }
 
@@ -185,13 +225,6 @@ class AuthenticatedSession(
             true
         }
     }
-
-    /**
-     * 智慧教学明文 HTTP 风险提示是否已在本登录态关闭。
-     * 必须挂在 session 上：原生 push 的二级页会新建 Compose 树，
-     * 若只用 remember，每次进课件/作业都会再弹一次。
-     */
-    var legacyHttpWarningDismissed: Boolean = false
 
     /**
      * 教室人数估计首页引导 Banner（请选择教学楼 / 人数仅供参考）
@@ -221,6 +254,8 @@ fun isNativeDetailRoute(routeId: String): Boolean =
     } || routeId == "CLASSROOM_DETAIL" ||
         routeId == "CLASSROOM_OCCUPANCY_DETAIL" ||
         routeId == "HOMEWORK_DETAIL" ||
+        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.ASSIGNMENT_DETAIL_ROUTE_ID ||
+        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID ||
         routeId == "EXAM_DETAIL" ||
         routeId == "MAILBOX_DETAIL" ||
         routeId == "MAILBOX_COMPOSE" ||
@@ -228,8 +263,12 @@ fun isNativeDetailRoute(routeId: String): Boolean =
         routeId == "CITEL_SETTINGS" ||
         routeId == CITEL_BATCH_CACHE_ROUTE_ID ||
         routeId == AI_ASSISTANT_SETTINGS_ROUTE_ID ||
+        routeId == APPEARANCE_ROUTE_ID ||
+        routeId == STORAGE_USAGE_ROUTE_ID ||
         routeId == "PHYVLAB_DETAIL" ||
         routeId == PHYVLAB_SETTINGS_ROUTE_ID ||
         routeId == PHYSICS_DEMO_SETTINGS_ROUTE_ID ||
         routeId == PHYSICS_DEMO_ROUTE_ID ||
-        routeId == "PHYSICS_LAB_SETTINGS"
+        routeId == "PHYSICS_LAB_SETTINGS" ||
+        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_DETAIL_ROUTE_ID ||
+        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_PLAYER_ROUTE_ID

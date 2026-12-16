@@ -1,10 +1,14 @@
 package team.bjtuss.bjtuselfservice.shared.feature.assignment
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -35,6 +39,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
+import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
 import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
@@ -81,33 +86,40 @@ internal fun AssignmentDeadlineFilter(
     // 切走再切回“指定日期”时沿用上次的日期，而不是每次重置。
     var lastUntil by remember { mutableStateOf(cutoff?.date ?: today.plus(DEFAULT_UNTIL_DAYS, DateTimeUnit.DAY)) }
     if (cutoff != null && cutoff.date != lastUntil) lastUntil = cutoff.date
-    // 展开日期行时整体高度平滑变化。
-    Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val untilDate = scope == DeadlineScope.UNTIL_DATE
+    val stale = untilEpoch != null && untilEpoch <= nowEpoch
+    // 展开日期行时只有纵向高度变化：不挂 animateContentSize，弹层宽度始终直接跟随屏幕。
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle("截止日期")
-        AppleSegmentedControl(
-            options = listOf("全部", "未过期", "指定日期"),
-            selectedIndex = scope.ordinal,
-            onSelect = { index ->
-                when (DeadlineScope.entries[index]) {
+        // 2–3 项互斥切换用连接式选择行：按压只变轮廓，测高 sheet 的外高不抖动。
+        ConnectedChoiceRow(
+            options = DeadlineScope.entries.toList(),
+            selected = scope,
+            label = { deadlineScopeLabel(it) },
+            onSelect = { picked ->
+                when (picked) {
                     DeadlineScope.ALL -> onChange(false, null)
                     DeadlineScope.UPCOMING -> onChange(true, null)
                     DeadlineScope.UNTIL_DATE -> onChange(true, endOfDayEpochSeconds(lastUntil, zone))
                 }
             },
         )
-        if (scope == DeadlineScope.UNTIL_DATE) {
-            UntilDateRow(date = cutoff?.date ?: lastUntil, today = today, onPick = { picked ->
-                lastUntil = picked
-                onChange(true, endOfDayEpochSeconds(picked, zone))
-            })
-        }
-        val stale = untilEpoch != null && untilEpoch <= nowEpoch
-        if (scope == DeadlineScope.UNTIL_DATE) {
-            FilterFootnote(
-                if (stale) "所选日期已经过去，请重新选择。"
-                else "显示现在到 ${cutoff?.let { shortDateText(it.date, today) + " " + it.clock }.orEmpty()} 之间截止的作业。",
-                isError = stale,
-            )
+        AnimatedVisibility(
+            visible = untilDate,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UntilDateRow(date = cutoff?.date ?: lastUntil, today = today, onPick = { picked ->
+                    lastUntil = picked
+                    onChange(true, endOfDayEpochSeconds(picked, zone))
+                })
+                FilterFootnote(
+                    if (stale) "所选日期已经过去，请重新选择。"
+                    else "显示现在到 ${cutoff?.let { shortDateText(it.date, today) + " " + it.clock }.orEmpty()} 之间截止的作业。",
+                    isError = stale,
+                )
+            }
         }
     }
 }
@@ -120,10 +132,11 @@ internal fun AssignmentDeadlineFilter(
 internal fun AssignmentSubmissionFilter(hideSubmitted: Boolean, ignoredCount: Int, onChange: (hideSubmitted: Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle("提交状态")
-        AppleSegmentedControl(
-            options = listOf("全部", "未提交"),
-            selectedIndex = if (hideSubmitted) 1 else 0,
-            onSelect = { onChange(it == 1) },
+        ConnectedChoiceRow(
+            options = listOf(false, true),
+            selected = hideSubmitted,
+            label = { if (it) "未提交" else "全部" },
+            onSelect = onChange,
         )
         if (ignoredCount > 0) {
             Text(
@@ -292,6 +305,13 @@ internal fun AppleSegmentedControl(
             }
         }
     }
+}
+
+/** 截止范围三档的中文标签。 */
+internal fun deadlineScopeLabel(scope: DeadlineScope): String = when (scope) {
+    DeadlineScope.ALL -> "全部"
+    DeadlineScope.UPCOMING -> "未过期"
+    DeadlineScope.UNTIL_DATE -> "指定日期"
 }
 
 private fun weekdayText(day: DayOfWeek): String = when (day) {

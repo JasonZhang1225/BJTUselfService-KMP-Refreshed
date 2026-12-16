@@ -54,4 +54,11 @@ internal actual fun writeCourseWidgetSnapshot(json: String?) {
     runCatching { onWidgetSnapshotChanged?.invoke(context) }
 }
 
+internal actual fun readCourseWidgetSnapshotJson(): String? {
+    val context = widgetContext ?: return null
+    val file = androidCourseWidgetSnapshotFile(context)
+    if (!file.isFile) return null
+    return runCatching { file.readText() }.getOrNull()
+}
+
 internal fun androidWidgetCleanupContext(): Context? = widgetContext

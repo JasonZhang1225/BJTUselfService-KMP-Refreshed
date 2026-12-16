@@ -18,3 +18,11 @@ internal actual fun IosCompactDatePicker(
     onDateSelected: (LocalDate) -> Unit,
     modifier: Modifier,
 ) = Unit
+
+@Composable
+internal actual fun IosCompactSchoolDateTimePicker(
+    selectedEpoch: Long,
+    enabled: Boolean,
+    onDeadlineSelected: (Long) -> Unit,
+    modifier: Modifier,
+) = Unit

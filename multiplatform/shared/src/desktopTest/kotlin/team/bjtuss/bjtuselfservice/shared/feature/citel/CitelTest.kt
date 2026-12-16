@@ -152,6 +152,34 @@ class CitelTest {
         } finally { cache.close() }
     }
 
+    @Test fun guideCanRetryWithoutPersistingRejectedCredentials() = runBlocking<Unit> {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver)
+        val cache = CacheStore(driver)
+        try {
+            val vault = MemoryVault()
+            var calls = 0
+            val model = CitelModel("guide", cache, vault, object : CitelDataSource {
+                override suspend fun fetch(credentials: Credentials): List<CitelTask> {
+                    if (++calls == 1) throw CitelFailure("登录失败")
+                    return emptyList()
+                }
+            })
+            val account = Credentials("fixture", "fixture")
+            assertFalse(model.configureFromGuide(account))
+            assertNull(vault.value)
+            assertFalse(model.state.value.configured)
+            assertTrue(model.configureFromGuide(account))
+            assertEquals(account, vault.value)
+            model.setEnabled(true)
+            model.refreshForAppEntry(0)
+            assertFalse(model.configureFromGuide(Credentials("other", "other")))
+            assertEquals(2, calls)
+            model.refreshForAppEntry(1)
+            assertEquals(3, calls)
+        } finally { cache.close() }
+    }
+
     @Test fun saveAndSyncReportsFailureAndKeepsFeatureSwitchOff() = runBlocking {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         CacheDatabaseSql.Schema.create(driver)
@@ -213,6 +241,12 @@ class CitelTest {
         assertEquals(listOf(4, 2), filteredCitelTasks(tasks, true, true, 1, 1, 100).map { it.id })
         assertEquals(listOf(3, 4, 1, 2), filteredCitelTasks(tasks, false, false, null, 2, 100).map { it.id })
         assertEquals(listOf(1, 2, 3, 4), filteredCitelTasks(tasks, false, false, null, 0, 100).map { it.id })
+        val tied = listOf(
+            CitelTask(10, 2, "数据结构", "第10章-实验报告", "", false, dueTime = 200),
+            CitelTask(11, 2, "数据结构", "第10章-书面作业", "", false, dueTime = 200),
+            CitelTask(12, 1, "大学物理", "Chap31", "", false, dueTime = 200),
+        )
+        assertEquals(listOf(12, 11, 10), filteredCitelTasks(tied, false, false, null, 1, 100).map { it.id })
     }
     @Test fun accountSettingsDoNotEnableTheFeatureAndMasterPreferenceSurvivesRestart() = runBlocking {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)

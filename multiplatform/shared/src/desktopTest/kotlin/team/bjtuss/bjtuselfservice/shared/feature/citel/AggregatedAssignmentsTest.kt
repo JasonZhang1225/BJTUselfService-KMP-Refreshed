@@ -14,6 +14,10 @@ class AggregatedAssignmentsTest {
         val merged = prefs.copy(aggregateAssignments = true)
         assertEquals(listOf(AppSection.HOME, AppSection.ASSIGNMENTS, AppSection.MORE), bottomNavSections(merged))
         assertTrue(applicationSections(merged).none { it in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL) })
+        // 聚合开启时手动作业在「作业」内；关闭后才作为「应用」里的独立入口出现。
+        assertTrue(applicationSections(merged).none { it == AppSection.MANUAL_ASSIGNMENTS })
+        assertTrue(applicationSections(merged.copy(aggregateAssignments = false)).contains(AppSection.MANUAL_ASSIGNMENTS))
+        assertTrue(applicationSections(merged.copy(aggregateAssignments = false)).none { it == AppSection.ASSIGNMENTS })
         assertEquals(listOf(AppSection.HOME, AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL, AppSection.MORE), bottomNavSections(merged.copy(aggregateAssignments = false)))
         assertEquals("课程平台作业", AppSection.HOMEWORK.title)
         assertEquals("作业", AppSection.ASSIGNMENTS.title)
@@ -98,5 +102,26 @@ class AggregatedAssignmentsTest {
         val merged = aggregateAssignments(emptyList(), listOf(physical), listOf(citel))
         assertEquals(2, merged.map { it.key }.distinct().size)
         assertEquals(listOf(AssignmentSource.PHYVLAB, AssignmentSource.CITEL), merged.map { it.source })
+    }
+
+    @Test fun ascendingSortTieBreaksEqualDeadlineAcrossPlatformsByCourseNameThenTitle() {
+        val hw = listOf("10-2", "10-1", "09-2", "09-1").mapIndexed { index, title ->
+            team.bjtuss.bjtuselfservice.shared.domain.homework.Homework(
+                id = index + 1, upId = index + 1, idSnId = null, score = "", userId = 0, courseId = 1,
+                courseName = "面向对象程序设计（C++）", title = title, content = "", createDate = "",
+                endTime = "2026-12-28 00:00", openDate = "", status = 0, submitCount = 0, allCount = 1,
+                subStatus = "未提交", scoreId = 0, homeworkType = 2,
+            )
+        }
+        val midnight = 1_798_387_200L
+        val earlierByOneMinute = PhyVlabActivity(2, 9, "面向对象程序设计（C++）", "ZZ-9 提前1分钟", "测验", "", dueTimestamp = midnight - 60)
+        val physical = PhyVlabActivity(1, 2, "大学物理", "Chap31", "测验", "", dueTimestamp = midnight)
+        val citel = CitelTask(1, 3, "数据结构", "第10章", "", false, dueTime = midnight)
+        val merged = aggregateAssignments(hw, listOf(physical, earlierByOneMinute), listOf(citel))
+        val sorted = filterAggregateAssignments(merged, AggregateAssignmentFilters(sortOrder = 1), 0)
+        assertEquals(
+            listOf("ZZ-9 提前1分钟", "Chap31", "第10章", "09-1", "09-2", "10-1", "10-2"),
+            sorted.map { it.homework?.title ?: it.physical?.title ?: it.citel?.title },
+        )
     }
 }

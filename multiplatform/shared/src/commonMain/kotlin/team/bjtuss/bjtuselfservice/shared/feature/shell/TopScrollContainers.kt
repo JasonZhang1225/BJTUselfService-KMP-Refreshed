@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -95,6 +96,7 @@ internal fun TopScrollColumn(
     enabled: Boolean = true,
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val nativeReporter = LocalNativeScrollControllerReporter.current.takeIf { enabled }
@@ -116,7 +118,7 @@ internal fun TopScrollColumn(
             Column(
                 // enabled 只控制是否向壳层上报顶栏浓度；内嵌（宽屏详情窗格）时仍须响应滚轮/触控板，
                 // 与 TopScrollLazyColumn 的 userScrollEnabled 一致，只在原生代理接管时关闭。
-                modifier = viewportModifier.verticalScroll(state, enabled = nativeReporter == null, overscrollEffect = effect).then(contentModifier),
+                modifier = viewportModifier.verticalScroll(state, enabled = nativeReporter == null, overscrollEffect = effect).then(contentModifier).padding(contentPadding),
                 verticalArrangement = verticalArrangement,
                 horizontalAlignment = horizontalAlignment,
                 content = content,
@@ -134,29 +136,31 @@ private fun VisualTopScrollContainer(
     content: @Composable (Modifier, OverscrollEffect?) -> Unit,
 ) {
     val effect = if (LocalNativeScrollControllerReporter.current == null) rememberOverscrollEffect() else null
-    val report = LocalReportTopScroll.current
+    val report = LocalReportTopScroll.current.takeIf { enabled }
     val currentOffset by rememberUpdatedState(logicalOffset)
-    val tracksPlacement = enabled && LocalTopBarClearance.current > 0.dp
+    val wrapsOverscroll = enabled && LocalTopBarClearance.current > 0.dp
     var viewportTop by remember { mutableStateOf<Float?>(null) }
     var contentTop by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(report, enabled, tracksPlacement) {
-        if (enabled) {
+    if (report != null) {
+        LaunchedEffect(report, wrapsOverscroll) {
             snapshotFlow {
                 resolveVisualTopScrollOffset(
                     currentOffset(),
-                    viewportTop.takeIf { tracksPlacement },
-                    contentTop.takeIf { tracksPlacement },
+                    viewportTop.takeIf { wrapsOverscroll },
+                    contentTop.takeIf { wrapsOverscroll },
                 )
             }.collect { report(it) }
         }
     }
-    if (tracksPlacement) {
-        Box(modifier.onGloballyPositioned { viewportTop = it.positionInRoot().y }) {
-            content(
-                Modifier.fillMaxSize().overscroll(effect)
-                    .onGloballyPositioned { contentTop = it.positionInRoot().y },
-                effect?.withoutVisualEffect(),
-            )
+    if (wrapsOverscroll) {
+        // Preserve the viewport layout and overscroll layer even when no host reads offsets.
+        val viewport = if (report != null) modifier.onGloballyPositioned { viewportTop = it.positionInRoot().y } else modifier
+        val scrollContent = Modifier.fillMaxSize().overscroll(effect)
+        val measuredContent = if (report != null) {
+            scrollContent.onGloballyPositioned { contentTop = it.positionInRoot().y }
+        } else scrollContent
+        Box(viewport) {
+            content(measuredContent, effect?.withoutVisualEffect())
         }
     } else {
         content(modifier, effect)

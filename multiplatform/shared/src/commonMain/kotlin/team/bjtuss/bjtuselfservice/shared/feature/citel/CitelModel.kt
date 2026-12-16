@@ -193,23 +193,7 @@ class CitelModel(
                 val next = if (password.isNotEmpty()) Credentials(account, password)
                     else credentials?.takeIf { it.username == account }
                 if (next == null || !next.isValid) throw CitelFailure("请填写 CITEL 账号和密码。")
-                if (remember && next != null) (vault ?: throw CitelFailure("当前平台安全存储不可用，请取消记住密码。" )).save(next)
-                else vault?.clear()
-                val changed = account != mutableState.value.username
-                if (changed) {
-                    resetChangeBaseline = true
-                    cache.putMetadata(scope, "citel.tasks", "[]")
-                    cache.putMetadata(scope, "citel.lastSync", "")
-                }
-                cache.putMetadata(scope, "citel.username", account)
-                cache.putMetadata(scope, "citel.remember", remember.toString())
-                cache.putMetadata(scope, "citel.enabled", enabled.toString())
-                credentials = next
-                mutableState.value = mutableState.value.copy(username = account, remember = remember, enabled = enabled,
-                    tasks = if (changed) emptyList() else mutableState.value.tasks,
-                    fromCache = if (changed) false else mutableState.value.fromCache,
-                    lastSync = if (changed) null else mutableState.value.lastSync, failed = false, message = null,
-                    configured = next.isValid, problems = if (changed) emptyMap() else mutableState.value.problems)
+                storeAccount(next, enabled, remember)
                 true
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 mutableState.value = mutableState.value.copy(message = (e as? CitelFailure)?.userMessage ?: "CITEL 配置保存失败，请重试。", failed = true)
@@ -253,12 +237,48 @@ class CitelModel(
         }
     }
 
-    private suspend fun fetchAssignments() {
+    private suspend fun storeAccount(next: Credentials, enabled: Boolean, remember: Boolean) {
+        val account = next.username
+        if (remember) (vault ?: throw CitelFailure("当前平台安全存储不可用，请取消记住密码。" )).save(next)
+        else vault?.clear()
+        val changed = account != mutableState.value.username
+        if (changed) {
+            resetChangeBaseline = true
+            cache.putMetadata(scope, "citel.tasks", "[]")
+            cache.putMetadata(scope, "citel.lastSync", "")
+        }
+        cache.putMetadata(scope, "citel.username", account)
+        cache.putMetadata(scope, "citel.remember", remember.toString())
+        cache.putMetadata(scope, "citel.enabled", enabled.toString())
+        credentials = next
+        mutableState.value = mutableState.value.copy(username = account, remember = remember, enabled = enabled,
+            tasks = if (changed) emptyList() else mutableState.value.tasks,
+            fromCache = if (changed) false else mutableState.value.fromCache,
+            lastSync = if (changed) null else mutableState.value.lastSync, failed = false, message = null,
+            configured = next.isValid, problems = if (changed) emptyMap() else mutableState.value.problems)
+    }
+
+    /** 引导只接收新账号。先验证再保存，失败后重启仍能重新填写。 */
+    internal suspend fun configureFromGuide(candidate: Credentials): Boolean = accountWork.inAccount {
+        initialize()
+        mutex.withLock {
+            if (!candidate.isValid || state.value.configured) return@withLock false
+            fetchAssignments(candidate)
+            if (state.value.failed || !state.value.configured) return@withLock false
+            // 启用开关会触发 refreshForAppEntry(0)，本次验证已取回同一批作业。
+            appSyncStarted = true
+            lastAppEntryGeneration = maxOf(0L, lastAppEntryGeneration)
+            true
+        }
+    }
+
+    private suspend fun fetchAssignments(candidate: Credentials? = null) {
         team.bjtuss.bjtuselfservice.shared.logging.AppLog.d("CitelSync", "refresh started")
         mutableState.value = mutableState.value.copy(refreshing = true, message = null, failed = false)
         try {
-            val login = credentials ?: throw CitelFailure("请在应用设置的 CITEL 账号设置中输入密码；未记住密码时，重启后需要重新输入。")
+            val login = candidate ?: credentials ?: throw CitelFailure("请在应用设置的 CITEL 账号设置中输入密码；未记住密码时，重启后需要重新输入。")
             val tasks = withTimeout(90_000) { remote.fetch(login) }
+            if (candidate != null) storeAccount(candidate, enabled = false, remember = true)
             val time = Clock.System.now().epochSeconds
             cache.putMetadata(scope, "citel.tasks", json.encodeToString(tasks))
             cache.putMetadata(scope, "citel.lastSync", time.toString())

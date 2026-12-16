@@ -7,6 +7,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.unit.dp
@@ -18,10 +20,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import team.bjtuss.bjtuselfservice.desktop.update.MacosAppUpdateDownloads
+import team.bjtuss.bjtuselfservice.desktop.update.desktopMacosAppUpdater
 import team.bjtuss.bjtuselfservice.shared.agent.remote.*
+import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAppUpdateDownloadHost
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController
 import java.awt.Dimension
 import java.awt.Desktop
+import java.awt.MouseInfo
 import java.awt.desktop.AppReopenedListener
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
@@ -38,6 +44,13 @@ import team.bjtuss.bjtuselfservice.shared.system.MacLaunchAgentStartupHost
 import team.bjtuss.bjtuselfservice.shared.system.shouldStartHidden
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAppStartupHost
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.roundToInt
+import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
 import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowLifecycle
 import team.bjtuss.bjtuselfservice.shared.DesktopSyncStatusSmoke
 
@@ -47,6 +60,8 @@ private const val SYNC_STATUS_SMOKE_ARGUMENT = "--sync-status-smoke"
 private var appRunningLock: AutoCloseable? = null
 
 fun main(args: Array<String>) {
+    // 必须早于任何 AWT/Swing 类加载：缩放窗口时不再用默认白底擦除背景。
+    System.setProperty("sun.awt.noerasebackground", "true")
     if (args.firstOrNull() == "agent") {
         // AI Agent 命令行：在任何 AWT 类加载前切到 headless，不出现 Dock 图标、不打开窗口。
         System.setProperty("java.awt.headless", "true")
@@ -103,6 +118,7 @@ fun main(args: Array<String>) {
     // 关闭“后台定时同步”时，像手机端一样在每次 App 内刷新完成后上传。
     appRuntime.bindRemoteAgent(remoteController)
     remoteController.followAppRefreshes(appRuntime.session)
+    remoteController.followLocalState(appRuntime.session)
 
     // 开机登录项带 --background 启动：用户开了静默启动就不弹窗口，点程序坞图标再打开（同一个窗口）。
     val startupHost = MacLaunchAgentStartupHost()
@@ -111,6 +127,33 @@ fun main(args: Array<String>) {
 
     try {
         application {
+            val updateScope = rememberCoroutineScope()
+            val updateDownloads = remember(updateScope) {
+                val supportDirectory = File(
+                    System.getProperty("user.home"),
+                    "Library/Application Support/BJTUselfServiceKMP",
+                )
+                MacosAppUpdateDownloads(
+                    updater = desktopMacosAppUpdater(),
+                    updateDirectory = File(supportDirectory, "updates"),
+                    scope = updateScope,
+                    onExitRequested = {
+                        // 换包脚本要等本进程退出后才替换 .app：先停远程代理与后台 IPC 并释放运行锁，
+                        // 再走正常退出流程让 Main 的 finally 收尾。
+                        remoteController.close()
+                        remoteScope.cancel()
+                        appRunningLock?.let { lock -> runCatching { lock.close() } }
+                        appRunningLock = null
+                        exitApplication()
+                    },
+                )
+            }
+            DisposableEffect(updateDownloads) {
+                onDispose { updateDownloads.close() }
+            }
+            LaunchedEffect(updateDownloads) {
+                updateDownloads.settleUpdateDownloads()
+            }
             val state = rememberWindowState(width = 1080.dp, height = 720.dp)
             val appCommandBus = remember { AppCommandBus() }
             val lifecycle = remember { DesktopWindowLifecycle() }
@@ -121,6 +164,8 @@ fun main(args: Array<String>) {
             }
             val authenticatedSession = remember { mutableStateOf<AuthenticatedSession?>(null) }
             val windowVisible = remember { mutableStateOf(!startHidden) }
+            // 透明标题栏装好之前不显示窗口，避免先闪一帧系统纯白标题条。
+            var chromeReady by remember { mutableStateOf(false) }
             val reopenListener = remember(lifecycle) {
                 AppReopenedListener {
                     // 静默启动时窗口内容可能尚未挂上生命周期句柄：改由 Compose 的可见状态显示同一个窗口。
@@ -139,8 +184,48 @@ fun main(args: Array<String>) {
                 title = "交大自由行 KMP",
                 state = state,
                 // 只决定首次是否显示；之后的隐藏/显示仍由 DesktopWindowLifecycle 直接操作这一个窗口。
-                visible = windowVisible.value,
+                visible = windowVisible.value && chromeReady,
             ) {
+                val desktopChrome = remember { DesktopWindowChromeState() }
+                // macOS：全窗口内容 + 透明标题栏，红黄绿灯直接压在侧栏/页面画布上。
+                // 透明标题条不再可靠地把拖动/双击交给 AppKit，宿主补一套等价动作：
+                // 顶部空白拖动窗口，左键双击在浮动与原生缩放（MAXIMIZED_BOTH）之间切换。
+                LaunchedEffect(window) {
+                    val nativeChrome = DesktopWindowAppearance.prepare(window)
+                    if (nativeChrome) {
+                        desktopChrome.startNativeWindowDrag = {
+                            DesktopWindowAppearance.startMacWindowDrag(window)
+                        }
+                        desktopChrome.dragWindowBy = { dx, dy ->
+                            window.setLocation(
+                                window.x + dx.roundToInt(),
+                                window.y + dy.roundToInt(),
+                            )
+                        }
+                        desktopChrome.toggleMaximize = {
+                            DesktopWindowAppearance.toggleMacZoom(window)
+                        }
+                        // Skiko 在 macOS 上可能不给拖拽 Move 事件附带 AWT MouseEvent，
+                        // 用当前指针的屏幕坐标兜底，窗口才能跟手移动。
+                        desktopChrome.pointerScreenPositionFallback = {
+                            MouseInfo.getPointerInfo()?.location?.let {
+                                Offset(it.x.toFloat(), it.y.toFloat())
+                            }
+                        }
+                    }
+                    desktopChrome.nativeTitleBarActive = nativeChrome
+                    chromeReady = true
+                }
+                LaunchedEffect(window) {
+                    while (isActive) {
+                        val fullscreen = DesktopWindowAppearance.isFullscreen(window)
+                        if (desktopChrome.fullscreen != fullscreen) desktopChrome.fullscreen = fullscreen
+                        delay(250)
+                    }
+                }
+                DisposableEffect(window) {
+                    onDispose { DesktopWindowAppearance.unregister(window) }
+                }
                 val windowHandle = remember(window, desktop) {
                     object : DesktopWindowHandle {
                         override fun hide() {
@@ -211,13 +296,19 @@ fun main(args: Array<String>) {
                         }
                     }
                     LaunchedEffect(Unit) {
-                        window.minimumSize = Dimension(720, 520)
+                        // 宽度需低于 600.dp 才能触发紧凑端标题栏（无侧栏 / 底栏），最小高度不变。
+                        window.minimumSize = Dimension(480, 520)
                     }
                     val fileGateway = remember(window) {
                         DesktopFileGateway { window }
                     }
                     val systemCalendarGateway = remember { DesktopSystemCalendarGateway() }
-                    CompositionLocalProvider(LocalAppStartupHost provides startupHost, LocalRemoteAgentController provides remoteController) {
+                    CompositionLocalProvider(
+                        LocalDesktopWindowChromeState provides desktopChrome,
+                        LocalAppStartupHost provides startupHost,
+                        LocalRemoteAgentController provides remoteController,
+                        LocalAppUpdateDownloadHost provides updateDownloads,
+                    ) {
                     App(
                         appRuntime = appRuntime,
                         accountSecurityStore = accountSecurityStore,

@@ -20,6 +20,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
 import team.bjtuss.bjtuselfservice.shared.domain.grade.GradeSelectionRecord
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 
 class CacheStoreTest {
     @Test fun legacyHighestVersionIsIgnoredAndRetiredWithoutChangingOtherPreferences() {
@@ -158,6 +159,18 @@ class CacheStoreTest {
     }
 
     @Test
+    fun windowMaterialDefaultsOnAndPersistsOff() {
+        val store = inMemoryStore()
+        try {
+            assertTrue(store.preferences().windowMaterialEnabled)
+            store.savePreferences(store.preferences().copy(windowMaterialEnabled = false))
+            assertFalse(store.preferences().windowMaterialEnabled)
+            store.savePreferences(store.preferences().copy(windowMaterialEnabled = true))
+            assertTrue(store.preferences().windowMaterialEnabled)
+        } finally { store.close() }
+    }
+
+    @Test
     fun navigationSelectionPreservesExplicitEmptyAndCanReturnToDefaults() {
         val store = inMemoryStore()
         try {
@@ -174,6 +187,7 @@ class CacheStoreTest {
     fun roundTripIsAccountScopedAndClearAccountKeepsGlobalPreferences() {
         val store = inMemoryStore()
         try {
+            assertTrue(store.preferences().liquidGlassEnabled)
             store.replaceGrades("student-a", listOf(sampleGrade("A")))
             store.replaceCourses("student-a", listOf(sampleCourse("A")))
             store.replaceExams("student-a", listOf(sampleExam("A")))
@@ -191,6 +205,7 @@ class CacheStoreTest {
                     checkUpdate = false,
                     updatePostponedUntilMillis = 123456789L,
                     dynamicColor = false,
+                    liquidGlassEnabled = false,
                     theme = "Dark",
                 ),
             )
@@ -211,6 +226,7 @@ class CacheStoreTest {
             assertFalse(preferences.checkUpdate)
             assertEquals(123456789L, preferences.updatePostponedUntilMillis)
             assertFalse(preferences.dynamicColor)
+            assertFalse(preferences.liquidGlassEnabled)
             assertEquals("Dark", preferences.theme)
 
             store.clearAccount("student-a")
@@ -297,7 +313,7 @@ class CacheStoreTest {
                 migrated.store.claimLegacyAccountData("student-a")
 
                 assertEquals("旧课程", migrated.store.grades("student-a").single().courseName)
-                assertEquals(CacheDatabaseSql.Schema.version, 3L)
+                assertEquals(5L, CacheDatabaseSql.Schema.version)
             } finally {
                 migrated.store.close()
             }
@@ -336,11 +352,76 @@ class CacheStoreTest {
                     mapOf("C312009B" to "必修"),
                     migrated.store.programCourseTypes("student-a"),
                 )
-                assertEquals(CacheDatabaseSql.Schema.version, 3L)
+                assertEquals(5L, CacheDatabaseSql.Schema.version)
             } finally {
                 migrated.store.close()
             }
         }
+
+    @Test
+    fun versionThreeDatabasePreservesRecordsAndAddsAccountScopedManualAssignments() = withTemporaryDirectory { directory ->
+        val legacy = JdbcSqliteDriver("jdbc:sqlite:${File(directory, "bjtuselfservice_cache.db").absolutePath}")
+        createVersionTwoSchema(legacy)
+        CacheDatabaseSql.Schema.migrate(legacy, 2L, 3L).value
+        legacy.execute(null, "PRAGMA user_version = 3", 0).value
+        legacy.execute(null, "INSERT INTO program_course_type_cache (account_scope, course_id, course_type) VALUES ('student-a', '101', '必修')", 0).value
+        legacy.execute(null, "INSERT INTO app_setting (setting_key, value) VALUES ('old-setting', 'keep')", 0).value
+        legacy.close()
+        val item = ManualAssignment("manual_migration_01", 101, "虚构课", "读书笔记", "项目甲", 2000, 1000, 1000, "manual_rev_01", false)
+        val handle = openDesktopCacheStore(directory, PlaintextCacheValueProtector)
+        assertEquals(CacheOpenState.OPENED, handle.state)
+        handle.store.useCache { store ->
+            assertEquals("keep", store.setting("old-setting"))
+            assertEquals(mapOf("101" to "必修"), store.programCourseTypes("student-a"))
+            assertTrue(store.manualAssignments("student-a").isEmpty())
+            assertNotNull(store.saveManualAssignment("student-a", item, null))
+            assertNotNull(store.saveManualAssignment("student-b", item.copy(title = "其他账号"), null))
+        }
+        openDesktopCacheStore(directory, PlaintextCacheValueProtector).store.useCache { store ->
+            assertEquals(listOf(item), store.manualAssignments("student-a"))
+            assertEquals("其他账号", store.manualAssignments("student-b").single().title)
+            store.clearAccountCache("student-a")
+            assertEquals(listOf(item), store.manualAssignments("student-a"))
+            assertEquals(0L, store.storageSnapshot().accounts.getValue("student-a").clearableBytes)
+            store.clearAccountData("student-a")
+            assertTrue(store.manualAssignmentStates("student-a").isEmpty())
+            assertEquals(setOf("student-b"), store.accountScopes())
+        }
+    }
+
+    @Test
+    fun versionFourManualRowsAndTombstonesSurviveCompletionMigration() = withTemporaryDirectory { directory ->
+        val legacy = JdbcSqliteDriver("jdbc:sqlite:${File(directory, "bjtuselfservice_cache.db").absolutePath}")
+        createVersionTwoSchema(legacy)
+        CacheDatabaseSql.Schema.migrate(legacy, 2L, 4L).value
+        legacy.execute(null, "PRAGMA user_version = 4", 0).value
+        legacy.execute(null, """INSERT INTO manual_assignment VALUES
+            ('student-a', 'manual_old_01', 101, '虚构课', '标题', '正文', 2000, 1000, 1001, 'manual_rev_01', 0, 'manual_base01', '显示名'),
+            ('student-a', 'manual_old_02', -1, '', '已删', '', 2000, 1000, 1002, 'manual_rev_02', 1, 'manual_base02', NULL)""", 0).value
+        legacy.close()
+        val opened = openDesktopCacheStore(directory, PlaintextCacheValueProtector)
+        assertEquals(CacheOpenState.OPENED, opened.state)
+        opened.store.useCache { store ->
+            val rows = store.manualAssignmentStates("student-a").associateBy { it.item.id }
+            val active = rows.getValue("manual_old_01")
+            assertEquals("显示名", active.visibleItem.title)
+            assertEquals("正文", active.item.project)
+            assertEquals("manual_base01", active.baseRevision)
+            assertEquals("manual_rev_01", active.item.revision)
+            assertTrue(rows.getValue("manual_old_02").item.deleted)
+            assertTrue(rows.values.none { it.item.completed })
+            assertNotNull(store.saveManualAssignment("student-a",
+                active.visibleItem.copy(completed = true, revision = "manual_rev_03"), active.item.revision))
+        }
+        openDesktopCacheStore(directory, PlaintextCacheValueProtector).store.useCache { store ->
+            assertTrue(store.manualAssignments("student-a").single().completed)
+            assertEquals(2, store.manualAssignmentStates("student-a").size)
+        }
+    }
+
+    private inline fun CacheStore.useCache(action: (CacheStore) -> Unit) {
+        try { action(this) } finally { close() }
+    }
 
     @Test
     fun programCourseTypesRoundTripAndAccountCleanup() {

@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -40,8 +42,11 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import team.bjtuss.bjtuselfservice.shared.LocalReduceMotion
+import team.bjtuss.bjtuselfservice.shared.LocalReduceTransparency
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
@@ -55,7 +60,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
  * interactive dismissal. Compose's Material sheet is only the non-iOS
  * fallback (and remains useful in previews/tests without a host controller).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppleSheet(
     onDismissRequest: () -> Unit,
@@ -87,31 +92,32 @@ fun AppleSheet(
     val presenter = remember(hostPresenter) { hostPresenter?.createPresentation() }
 
     if (presenter != null) {
-        // The UIKit sheet is a separate Compose root, so inherited MaterialTheme
-        // locals do not cross the UIViewController boundary automatically. Capture
-        // the current app scheme here; otherwise a dark-mode sheet falls back to
-        // Compose's default light colors and looks unlike the system sheet.
+        // The native controller starts a separate composition. Capture the calling tree's tokens.
         val appColorScheme = MaterialTheme.colorScheme
         val appTypography = MaterialTheme.typography
         val appShapes = MaterialTheme.shapes
+        val appMotionScheme = MaterialTheme.motionScheme
+        val appContentColor = LocalContentColor.current
+        val appFontScale = LocalDensity.current.fontScale
+        val reduceMotion = LocalReduceMotion.current
+        val reduceTransparency = LocalReduceTransparency.current
         // iOS 默认按正文测高；只有正文自己滚动（懒加载列表、整页工作区）时才用全高 detent。
         val measuresContent = !scrollableBody
         val currentContent = @Composable {
-            MaterialTheme(
+            MaterialExpressiveTheme(
                 colorScheme = appColorScheme,
+                motionScheme = appMotionScheme,
                 typography = appTypography,
                 shapes = appShapes,
             ) {
-                // ComposeUIViewController is a separate root from the app shell.
-                // MaterialTheme carries the palette, but it does not provide a
-                // LocalContentColor by itself. Without this provider, Text with
-                // an unspecified color falls back to black over the native dark
-                // glass surface.
+                val density = Density(LocalDensity.current.density, appFontScale)
                 CompositionLocalProvider(
-                    LocalContentColor provides appColorScheme.onSurface,
+                    LocalContentColor provides appContentColor,
+                    LocalDensity provides density,
+                    LocalReduceMotion provides reduceMotion,
+                    LocalReduceTransparency provides reduceTransparency,
                     LocalDismissNativeSheet provides presenter::dismiss,
                 ) {
-                    val density = LocalDensity.current
                     val horizontalBounds = if (LocalNativeSheetContentBoundsHandled.current) Modifier else
                         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     if (measuresContent) {

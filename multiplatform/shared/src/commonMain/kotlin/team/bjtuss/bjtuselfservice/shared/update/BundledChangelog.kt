@@ -8,6 +8,26 @@ internal data class ChangelogRelease(val tag: String, val label: String, val sec
 
 internal object BundledChangelog {
     val entries: List<ChangelogRelease> = listOf(
+        ChangelogRelease("v2.0.4-Expressive", "2.0.4-Expressive", listOf(
+            ChangelogSection("新增", listOf(
+                ChangelogItem("全新的外观设计与 App 形象", "引入 Material 3 Expressive 设计，在「设置 → 外观」里提供壁纸取色与 15 组精美的配色及边栏背景模糊、按钮液态玻璃等效果，视设备支持情况默认使用「交大蓝」或者壁纸取色主题。"),
+                ChangelogItem("首页小花", "小花会在课前、上课和空闲时用一句话陪伴你，轻点就能换一句，辅以可交互动画，共享台词由 AI 模型结合当天的日期、气温等生成，离线时也可使用缓存或内置台词。在「设置 → 课程体验」里可以关闭该功能，你也可以接入自己的 AI 服务、撰写自己的提示词生成台词。"),
+                ChangelogItem("手动添加作业功能", "老师在课堂或群里布置的作业，也能和平台作业放在一起。填写课程、内容和截止时间后，可随时编辑或标记完成。关闭作业聚合后，可从「应用 → 手动作业」管理。"),
+                ChangelogItem("跨设备同步", "配对 ChatGPT Site 并开启相应权限后，设备之间可同步手动作业、学校作业的完成与忽略标记，以及课程回放进度。另外，Site 的数据总览页可查看各设备的同步时间和失败原因。注：当前版本仅支持 Sites 作为同步服务器，其本质是 Cloudflare Worker。"),
+                ChangelogItem("空间管理", "在「应用占用空间」里分别查看应用本体、数据和缓存占用，按需清理缓存。"),
+                ChangelogItem("登录时账号配置引导", "在登录时引导配置 CIEL 和物理平台的账号。"),
+                ChangelogItem("测试性支持应用内更新", "Android、Windows 与 macOS 安装版支持应用内双源下载、校验并调起系统安装或重启更新，仍保留跳转发布页手动下载。"),
+            )),
+            ChangelogSection("优化", listOf(
+                ChangelogItem("B 站风格课程回放", "再次打开可从上次进度继续，手机上支持横滑定位、长按加速和全屏调节亮度与音量，电脑上支持长按方向键快进，助力期末补课。"),
+                ChangelogItem("离线查看", "启动时先显示本机保存的课表、作业、考试和成绩，再联网更新。离线或登录失效时仍可自动检查更新，并继续同步独立校园平台、小花台词与跨设备轻量数据。"),
+                ChangelogItem("日程与作业排序", "首页当日日程将未完成项排在已完成项之前，并去掉 CITEL 与物理在线条目的多余前缀；首页截止项及作业列表按由近到远排序时，同一截止时刻按课程名与作业标题字典序排列。"),
+            )),
+            ChangelogSection("修复", listOf(
+                ChangelogItem("图书馆", "修复登录失效导致无法查看当前借阅和续借的问题。"),
+                ChangelogItem("物理在线", "修复已完成的作业在首页仍显示为未完成的问题。最终提交时，确认框会分段显示声明正文，去掉干扰阅读的字符边框。"),
+            )),
+        )),
         ChangelogRelease("v2.0.3-KMP", "2.0.3-KMP", listOf(
             ChangelogSection("新增", listOf(
                 ChangelogItem(null, "无。"),

@@ -1,12 +1,14 @@
 package team.bjtuss.bjtuselfservice.shared.feature.otherfunction
 
+import androidx.compose.ui.semantics.Role
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +61,7 @@ fun SchoolCalendarArticleWorkspace(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.contentCard),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         ) {
             Column(
@@ -133,7 +135,7 @@ private fun OtherFunctionPageScaffold(
         state = rememberScrollState(),
         modifier = modifier,
         contentModifier = (if (expanded) {
-            Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp).padding(top = LocalTopBarClearance.current)
         } else {
             // 短页也支持滚动，首项留在原生栏下（老起笔 14.dp + 栏高，其余平台恒 0 不变）。
             Modifier.padding(horizontal = 16.dp).padding(top = 14.dp + LocalTopBarClearance.current)
@@ -151,7 +153,7 @@ private fun ReportCardLanguageSelector(english: Boolean, onSelect: (Boolean) -> 
             .fillMaxWidth()
             .padding(top = 8.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.controlSurface),
     ) {
         LanguageSegment(
             label = "中文版",
@@ -177,9 +179,8 @@ private fun LanguageSegment(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-            .clickable(onClick = onClick)
+            .expressiveToggle(selected, RoundedCornerShape(12.dp), Role.RadioButton) { onClick() }
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -212,7 +213,7 @@ private fun OtherFunctionCard(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.contentCard,
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {

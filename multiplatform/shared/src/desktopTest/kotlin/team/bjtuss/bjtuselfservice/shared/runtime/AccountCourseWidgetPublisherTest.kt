@@ -20,6 +20,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkUiState
 import team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLab
 import team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabState
 import team.bjtuss.bjtuselfservice.shared.feature.presentation.*
+import team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory
+import team.bjtuss.bjtuselfservice.shared.presentation.course.tones
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsUiState
 import team.bjtuss.bjtuselfservice.shared.feature.widget.*
 
@@ -131,6 +133,36 @@ class AccountCourseWidgetPublisherTest {
         } finally { f.close() }
     }
 
+    @Test fun missingCourseTypesDoesNotDowngradeExistingColoredSnapshot() = runBlocking<Unit> {
+        val f = Fixture()
+        try {
+            f.grades.value = GradeUiState(
+                courseTypesByCode = mapOf("C312009B" to CourseType.REQUIRED),
+            )
+            f.publisher.start()
+            val colored = f.next()
+            val coloredSession = colored.days.flatMap { it.sessions }.first { it.name == "课程" }
+            assertEquals(CourseColorCategory.REQUIRED.widgetKind, coloredSession.kind)
+            assertEquals(CourseColorCategory.REQUIRED.tones.accent, coloredSession.color)
+
+            // 同步失败后类别映射变回 null；课程内容没变，发布器必须保留旧的带色快照。
+            f.grades.value = GradeUiState()
+            delay(COURSE_WIDGET_WRITE_DEBOUNCE_MILLIS + 300)
+            assertEquals(1, f.writeCount.get())
+
+            // 空映射同样视为“类别未就绪”，不能覆盖带色快照。
+            f.grades.value = GradeUiState(courseTypesByCode = emptyMap())
+            delay(COURSE_WIDGET_WRITE_DEBOUNCE_MILLIS + 300)
+            assertEquals(1, f.writeCount.get())
+
+            // 真正的新课表仍要允许发布，避免新学期一直停留在旧课表。
+            f.courses.value = f.courses.value.copy(courses = listOf(course("新课程")))
+            val updated = f.next()
+            assertTrue(updated.days.flatMap { it.sessions }.any { it.name == "新课程" })
+            assertEquals(2, f.writeCount.get())
+        } finally { f.close() }
+    }
+
     private class Fixture(empty: Boolean = false, instant: Instant = Instant.parse("2026-10-12T00:00:00Z")) {
         val owner = AccountWork()
         val courses = MutableStateFlow(CourseScheduleUiState(
@@ -147,11 +179,19 @@ class AccountCourseWidgetPublisherTest {
             homework = homework, settings = settings, physicsLab = labs), owner.scope(Dispatchers.Default), owner)
         val writes = Channel<CourseWidgetSnapshot>(Channel.UNLIMITED)
         val writeCount = AtomicInteger()
-        val publisher = AccountCourseWidgetPublisher({ model.state }, owner, owner.scope(Dispatchers.Unconfined)) { json ->
-            val snapshot = assertNotNull(decodeCourseWidgetSnapshot(json))
-            writeCount.incrementAndGet()
-            check(writes.trySend(snapshot).isSuccess)
-        }
+        var existingJson: String? = null
+        val publisher = AccountCourseWidgetPublisher(
+            presentationState = { model.state },
+            accountWork = owner,
+            scope = owner.scope(Dispatchers.Unconfined),
+            readSnapshot = { existingJson },
+            writeSnapshot = { json ->
+                val snapshot = assertNotNull(decodeCourseWidgetSnapshot(json))
+                writeCount.incrementAndGet()
+                existingJson = json
+                check(writes.trySend(snapshot).isSuccess)
+            },
+        )
         suspend fun next(): CourseWidgetSnapshot = withTimeout(5000) { writes.receive() }
         suspend fun close() { owner.stop(); owner.join() }
         fun assertOriginalContent(snapshot: CourseWidgetSnapshot) {
@@ -174,7 +214,7 @@ class AccountCourseWidgetPublisherTest {
             OccupancyWeekDate(4, "10/12", "10/18", LocalDate(2026, 10, 12)),
             OccupancyWeekDate(5, "10/19", "10/25", LocalDate(2026, 10, 19)),
         )
-        fun course(name: String) = Course(courseId = "fixture-course", courseName = name, courseTeacher = "教师",
+        fun course(name: String) = Course(courseId = "C312009B", courseName = name, courseTeacher = "教师",
             courseLocationIndex = 1, courseTime = "第1-5周", coursePlace = "教室", isCurrentSemester = false)
     }
 }

@@ -23,7 +23,7 @@ val LocalTopBarClearance = staticCompositionLocalOf { 0.dp }
  * （fling、跳转、回顶都对不上），表现为玻璃早退——内容还在栏后，玻璃已经没了。
  * 短列表的逻辑偏移可能为 0，仍需测量回弹后的内容位置；首项之后视为完全盖住。
  */
-val LocalReportTopScroll = staticCompositionLocalOf<(Float) -> Unit> { {} }
+val LocalReportTopScroll = staticCompositionLocalOf<((Float) -> Unit)?> { null }
 
 /** Include real elastic placement: a short iOS page can move without logical list scrolling. */
 internal fun resolveVisualTopScrollOffset(

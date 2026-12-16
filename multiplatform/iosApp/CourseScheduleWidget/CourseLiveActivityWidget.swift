@@ -379,7 +379,10 @@ private struct LiveMinuteCountdown: View {
     }
 }
 
-/// 类别色图标外加环形进度（收起态左侧、最小态共用）：开课前圆环逐渐填满；上课后从空开始，走过的部分填色，与进度条同向。
+/// 类别色图标外加环形进度（收起态左侧、最小态、手表共用），与首页花瓣环同一套语义：
+/// - 课前「距开始」是消耗语义：窗口开始时满圈，越临近上课越短，开课时为空；
+/// - 课中「距下课」是累积语义：从 12 点顺时针填满，与展开态横条同向；
+/// - 圆环由系统计时自己走，不做水平镜像，保持 `ProgressView(timerInterval:countsDown:)` 的原生视觉。
 private struct LiveRing: View {
     let state: CourseLiveActivityAttributes.ContentState
     let now: Date
@@ -393,25 +396,42 @@ private struct LiveRing: View {
         switch phase {
         case .upcoming:
             let from = min(state.start.addingTimeInterval(-state.leadTime), now)
-            ProgressView(timerInterval: from...state.start, countsDown: false) {
-                EmptyView()
-            } currentValueLabel: {
+            if let interval = ringInterval(from, state.start) {
+                ringView(timerInterval: interval, countsDown: true, icon: icon, accent: accent)
+            } else {
                 icon
             }
-            .progressViewStyle(.circular)
-            .tint(accent)
         case .ongoing:
-            ProgressView(timerInterval: state.start...state.end, countsDown: false) {
-                EmptyView()
-            } currentValueLabel: {
+            if let interval = ringInterval(state.start, state.end) {
+                ringView(timerInterval: interval, countsDown: false, icon: icon, accent: accent)
+            } else {
                 icon
             }
-            .progressViewStyle(.circular)
-            .tint(accent)
         case .finished:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(accent)
         }
+    }
+
+    /// 系统计时视图要求下界早于上界；内容来自宿主与旧版本，异常时退回静态图标而不是崩溃。
+    private func ringInterval(_ lower: Date, _ upper: Date) -> ClosedRange<Date>? {
+        lower < upper ? lower...upper : nil
+    }
+
+    private func ringView<Icon: View>(
+        timerInterval: ClosedRange<Date>,
+        countsDown: Bool,
+        icon: Icon,
+        accent: Color
+    ) -> some View {
+        ProgressView(timerInterval: timerInterval, countsDown: countsDown) {
+            EmptyView()
+        } currentValueLabel: {
+            EmptyView()
+        }
+        .progressViewStyle(.circular)
+        .tint(accent)
+        .overlay(icon)
     }
 }
 

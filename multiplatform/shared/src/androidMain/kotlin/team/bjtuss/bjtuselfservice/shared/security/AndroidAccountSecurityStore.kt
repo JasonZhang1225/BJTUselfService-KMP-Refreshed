@@ -20,6 +20,7 @@ fun createAndroidAccountSecurityStore(context: Context): AccountSecurityStore = 
     citelVault = { AndroidKeystoreCredentialVault(context.applicationContext, "team.bjtuss.bjtuselfservice.kmp.citel.$it", "secure_citel_$it") },
     phyVlabVault = { AndroidKeystoreCredentialVault(context.applicationContext, "team.bjtuss.bjtuselfservice.kmp.phyvlab.$it", "secure_phyvlab_$it") },
     remoteVault = { AndroidKeystoreCredentialVault(context.applicationContext, "team.bjtuss.bjtuselfservice.kmp.remote.$it", "secure_remote_$it") },
+    flowerAiVault = AndroidKeystoreCredentialVault(context.applicationContext, "team.bjtuss.bjtuselfservice.kmp.flowerai.v1", "secure_flowerai_default"),
     clearAllServiceVaults = { clearAllAndroidServiceVaults(context.applicationContext) },
     cleanupJournalVault = AndroidKeystoreCredentialVault(context.applicationContext, "team.bjtuss.bjtuselfservice.kmp.cleanup.v1", "secure_cleanup_journal"),
 )
@@ -134,7 +135,7 @@ private class AndroidAccountPreferences(context: Context) : AccountPreferences {
 }
 
 private fun clearAllAndroidServiceVaults(app: Context) {
-    val services = listOf("physicslab", "phydemo", "phyvlab", "citel", "remote")
+    val services = listOf("physicslab", "phydemo", "phyvlab", "citel", "remote", "flowerai")
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     var ok = true
     val aliases = store.aliases().toList().filter { alias -> services.any { alias.startsWith("team.bjtuss.bjtuselfservice.kmp.$it.") } }

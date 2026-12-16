@@ -20,6 +20,9 @@ import team.bjtuss.bjtuselfservice.shared.feature.course.*
 import team.bjtuss.bjtuselfservice.shared.data.course.*
 import team.bjtuss.bjtuselfservice.shared.calendar.UnavailableSystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.files.UnavailableFileGateway
+import team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoBooking
+import team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoResults
+import team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoState
 
 /** Real components with synthetic data; never installs or launches the simulator app. */
 class TwoWeekLabRenderTest {
@@ -32,15 +35,19 @@ class TwoWeekLabRenderTest {
         )
         val courses = scheduleEventCourses(emptyList(), labs, weeks)
         SwingUtilities.invokeAndWait {
-            for (page in listOf("overview", "specialty-detail", "design-detail", "duration-options")) {
+            for (dark in listOf(false, true)) for (page in listOf("overview", "specialty-detail", "design-detail", "duration-options", "demo-results")) {
                 val scene = ImageComposeScene(width = 390, height = if (page == "duration-options") 1160 else 844,
                     density = Density(1f), coroutineContext = Dispatchers.Unconfined) {
-                    PlatformAppTheme(useDarkTheme = true, dynamicColorEnabled = false) {
+                    PlatformAppTheme(useDarkTheme = dark, dynamicColorEnabled = false) {
                         Surface(Modifier.fillMaxSize()) {
                             when (page) {
                                 "duration-options" -> PhysicsLabSettingsForm(
-                                    PhysicsLabState(enabled = true, labs = labs, message = "已同步 3 个实验。"),
+                                    PhysicsLabState(enabled = true, labs = labs, message = "已同步 3 个实验。", syncedAtEpochSeconds = 1792557296L),
                                     "示例账号", "", true, {}, {}, {},
+                                )
+                                "demo-results" -> PhysicsDemoResults(
+                                    PhysicsDemoState(bookings = listOf(PhysicsDemoBooking("光学", LocalDate(2026, 10, 21), 3, teacher = "助教甲")),
+                                        fromCache = true, failed = true, message = "连接超时，继续使用缓存。", syncedAtEpochSeconds = 1792557296L),
                                 )
                                 "overview" -> {
                                     val model = remember { CourseScheduleScreenModel(object : CourseScheduleRepository {
@@ -63,7 +70,7 @@ class TwoWeekLabRenderTest {
                     val image = scene.render(1_200_000_000L)
                     try {
                         val data = image.encodeToData(EncodedImageFormat.PNG)!!
-                        val file = File("build/reports/two-week-labs/$page.png")
+                        val file = File("build/reports/two-week-labs/$page-${if (dark) "dark" else "light"}.png")
                         file.parentFile.mkdirs(); file.writeBytes(data.bytes); data.close()
                         assertTrue(file.length() > 1000)
                     } finally { image.close() }

@@ -39,6 +39,11 @@ final class NativeNavigationBarGlassView: UIVisualEffectView {
         isHidden = !hasVisibleMaterial
     }
 
+    /// 换色卡后重新取色调：效果对象在创建时就固定了 tintColor，需要整块重建。
+    func refreshGlass() {
+        effect = Self.barGlassEffect()
+    }
+
     private static func barGlassEffect() -> UIVisualEffect {
         if #available(iOS 26.0, *) {
             let glass = UIGlassEffect(style: .regular)

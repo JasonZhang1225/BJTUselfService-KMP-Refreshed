@@ -36,6 +36,8 @@ import kotlinx.serialization.json.Json
 import org.jetbrains.skia.EncodedImageFormat
 import kotlin.test.*
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
+import team.bjtuss.bjtuselfservice.shared.WindowClass
+import team.bjtuss.bjtuselfservice.shared.adaptiveWindowClassFor
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
@@ -67,9 +69,9 @@ class IndependentAssignmentScrollToTopTest {
                 assertEquals(48f, bounds.width, 0.1f, "放大视觉后仍保留 48.dp 点击区域")
                 assertEquals(48f, bounds.height, 0.1f)
                 assertTrue(bounds.left >= 0f && bounds.top >= 0f)
-                assertTrue(bounds.right <= layout.width && bounds.bottom <= layout.height - 84f - 12f + 1f,
+                assertTrue(bounds.right <= layout.width && bounds.bottom <= layout.height - layout.bottomClearance.value - 12f + 1f,
                     "按钮位于视口内并避开底栏：$source $layout $bounds")
-                if (source == "homework" && layout.width >= 600) {
+                if (source == "homework" && layout.expanded) {
                     assertTrue(bounds.right < layout.width * 0.45f, "宽屏按钮仅控制左侧作业列表")
                 }
                 fixture.capture("$source-${layout.width}x${layout.height}-${if (layout.dark) "dark" else "light"}-s${layout.scale}")
@@ -106,7 +108,7 @@ class IndependentAssignmentScrollToTopTest {
                     val lastTask = assertNotNull(fixture.nodeWithText("课后练习 60"))
                     assertTrue(lastTask.boundsInRoot.bottom <= button.boundsInRoot.top)
                     assertTrue(button.boundsInRoot.bottom <= progress.boundsInRoot.top)
-                    assertTrue(progress.boundsInRoot.bottom <= layout.height - 84f - 10f)
+                    assertTrue(progress.boundsInRoot.bottom <= layout.height - layout.bottomClearance.value - 10f)
                     fixture.capture("citel-cache-${layout.width}x${layout.height}-busy")
 
                     fixture.scene.sendPointerEvent(PointerEventType.Press, button.boundsInRoot.center)
@@ -174,7 +176,11 @@ class IndependentAssignmentScrollToTopTest {
         }
     }
 
-    private data class Layout(val width: Int, val height: Int, val dark: Boolean, val scale: Float)
+    private data class Layout(val width: Int, val height: Int, val dark: Boolean, val scale: Float) {
+        // 与 ShellLayout 保持一致，避免同时模拟双栏和紧凑底栏。
+        val expanded = adaptiveWindowClassFor(width, scale) == WindowClass.Expanded
+        val bottomClearance = destinationBottomClearance(expanded, !expanded, 76.dp, 0.dp)
+    }
 
     private class Fixture(
         val source: String,
@@ -238,7 +244,7 @@ class IndependentAssignmentScrollToTopTest {
             scene = ImageComposeScene(layout.width, layout.height, density = density, coroutineContext = Dispatchers.Unconfined) {
                 PlatformAppTheme(layout.dark, false) {
                     CompositionLocalProvider(LocalDensity provides density,
-                        LocalTopBarClearance provides 112.dp, LocalBottomBarClearance provides 84.dp,
+                        LocalTopBarClearance provides 112.dp, LocalBottomBarClearance provides layout.bottomClearance,
                         LocalNativeScrollControllerReporter provides { controller = it }) {
                         Surface(Modifier.fillMaxSize()) { if (navigate) navigation() else content() }
                     }
@@ -273,7 +279,7 @@ class IndependentAssignmentScrollToTopTest {
             when (source) {
                 "homework" -> {
                     val state by homeworkModel.state.collectAsState()
-                    HomeworkWorkspace(state, layout.width >= 600, model = homeworkModel,
+                    HomeworkWorkspace(state, layout.expanded, model = homeworkModel,
                         fileGateway = UnavailableFileGateway, onRefresh = {},
                         onOpenDetail = { if (navigate) routes.add("detail") }, modifier = Modifier.fillMaxSize(), search = search)
                 }

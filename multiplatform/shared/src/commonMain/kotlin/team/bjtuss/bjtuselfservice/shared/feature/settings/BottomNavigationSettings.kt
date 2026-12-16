@@ -1,9 +1,11 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
+import androidx.compose.foundation.layout.heightIn
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -130,10 +132,12 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
     candidates.filter { it !in selected }.forEach { section ->
         BottomNavigationSettingRow(
             section,
-            modifier = Modifier.clickable(enabled = dragged == null) {
+            modifier = Modifier.semantics { contentDescription = "添加到底栏：${section.title}" },
+            enabled = dragged == null,
+            onClick = {
                 if (selected.size >= 4) limitAttempted = true
                 else model.setBottomNavigationItem(section.name, true)
-            }.semantics { contentDescription = "添加到底栏：${section.title}" },
+            },
         ) {
             Text(
                 "+", style = MaterialTheme.typography.titleLarge,
@@ -153,12 +157,16 @@ private fun BottomNavigationSettingRow(
     section: AppSection,
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit,
 ) {
+    val shape = MaterialTheme.shapes.medium
     Surface(
-        color = if (highlighted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.medium,
-        modifier = modifier.fillMaxWidth().height(56.dp),
+        color = if (highlighted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.contentCard,
+        shape = shape,
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .then(if (onClick == null) Modifier else Modifier.expressiveClick(shape, onClick, enabled)),
     ) {
         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             CompactTabIcon(section)

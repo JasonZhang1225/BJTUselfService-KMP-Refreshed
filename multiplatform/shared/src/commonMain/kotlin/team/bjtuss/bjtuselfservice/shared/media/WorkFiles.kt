@@ -38,6 +38,9 @@ class MediaWorkDirectory(val path: Path) {
         /** 本进程正在使用的任务目录；清理时必须保留。 */
         private val liveTasks = mutableSetOf<String>()
 
+        /** 只读快照：空间扫描与清理用它跳过正在执行的任务。 */
+        suspend fun liveTaskIds(): Set<String> = rootMutex.withLock { liveTasks.toSet() }
+
         /** 任务开始前登记，保证清理目录时不会误删。 */
         suspend fun markLive(id: String, workRoot: Path = root) = withContext(Dispatchers.IO) {
             rootMutex.withLock {

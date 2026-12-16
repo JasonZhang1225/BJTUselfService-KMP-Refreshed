@@ -12,10 +12,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
+import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +51,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
@@ -54,10 +68,12 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.platformSupportsDynamicColor
+import team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.ReleaseNoteBlock
 import team.bjtuss.bjtuselfservice.shared.update.annotatedInlineMarkdown
@@ -74,7 +90,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertRole
 internal fun AssignmentAggregationCard(
     enabled: Boolean,
     onEnabled: (Boolean) -> Unit,
-) = SettingSwitchCard("作业聚合", "聚合课程平台、CITEL和物理在线作业", enabled, onEnabled)
+) = SettingSwitchCard("作业聚合", "聚合课程平台、CITEL、物理在线和手动作业", enabled, onEnabled)
 
 @Composable
 internal fun StaggeredClassTimeCard(
@@ -87,6 +103,7 @@ internal fun StaggeredClassTimeCard(
     onEnabled,
 )
 
+/** 单项开关卡：明亮 [contentCard] 纸面 + 与卡片同形的整行按压反馈。 */
 @Composable
 private fun SettingSwitchCard(
     title: String,
@@ -94,22 +111,123 @@ private fun SettingSwitchCard(
     enabled: Boolean,
     onEnabled: (Boolean) -> Unit,
 ) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    GroupedCardRow(GroupedCardPosition.SINGLE, color = MaterialTheme.colorScheme.contentCard) {
+        SettingsSwitchContent(
+            position = GroupedCardPosition.SINGLE,
+            title = title,
+            detail = detail,
+            checked = enabled,
+            onCheckedChange = onEnabled,
+        )
+    }
+}
+
+/** 功能开关行：标题 + 配置状态 + 独立的账号设置入口 + 开关。 */
+@Composable
+private fun FeatureSwitchRowContent(
+    position: GroupedCardPosition,
+    name: String,
+    enabled: Boolean,
+    configured: Boolean,
+    onEnabled: (Boolean) -> Unit,
+    onSettings: (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .heightIn(min = ExpressiveSpacing.touchTarget)
+            .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, style = MaterialTheme.typography.titleSmall)
+            if (onSettings != null && !configured) {
                 Text(
-                    detail,
+                    "请先配置账号和密码",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                 )
             }
-            Switch(checked = enabled, onCheckedChange = onEnabled)
         }
+        if (configured) {
+            Surface(
+                shape = ExpressiveCorners.capsule,
+                color = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+            ) {
+                Text(
+                    "已配置",
+                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (onSettings != null) {
+            TextButton(
+                onClick = onSettings,
+                modifier = Modifier.semantics { contentDescription = "${name.removePrefix("启用").trim()}账号设置" },
+            ) { Text("设置") }
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onEnabled,
+            enabled = onSettings == null || configured || enabled,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+}
+
+/**
+ * 「小花会说台词」行：左侧标题 + 说明，右侧可选「自定义 AI」状态标签、
+ * 「配置」入口与开关；布局与下方「启用物理在线」保持一致。
+ */
+@Composable
+private fun FlowerQuotesRowContent(
+    enabled: Boolean,
+    configured: Boolean,
+    onEnabled: (Boolean) -> Unit,
+    onSettings: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .heightIn(min = ExpressiveSpacing.touchTarget)
+            .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("小花会说台词", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "开启后首页小花会结合课表与作业随机展示趣味台词；关闭后仅显示简洁状态说明",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        if (configured) {
+            Surface(
+                shape = ExpressiveCorners.capsule,
+                color = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+            ) {
+                Text(
+                    "自定义 AI",
+                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            }
+        }
+        TextButton(
+            onClick = onSettings,
+            modifier = Modifier.semantics { contentDescription = "小花会说台词配置" },
+        ) { Text("配置") }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onEnabled,
+            modifier = Modifier.padding(start = 4.dp)
+                .semantics { contentDescription = "小花会说台词开关" },
+        )
     }
 }
 
@@ -124,39 +242,81 @@ internal fun FeatureSwitchesCard(
     phyVlabConfigured: Boolean = false, onPhyVlabSettings: () -> Unit = {},
     agentPluginTitle: String? = null, agentPluginEnabled: Boolean = false, onAgentPluginEnabled: (Boolean) -> Unit = {},
 ) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("功能开关", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            agentPluginTitle?.let { FeatureSwitchRow("启用 $it", agentPluginEnabled, configured = false, onEnabled = onAgentPluginEnabled) }
-            FeatureSwitchRow("启用物理在线", phyVlabEnabled, phyVlabConfigured, onPhyVlabEnabled, onPhyVlabSettings)
-            FeatureSwitchRow("启用物理实验", physicsLabEnabled, physicsLabConfigured, onPhysicsLabEnabled, onPhysicsLabSettings)
-            FeatureSwitchRow("启用演示实验", physicsDemoEnabled, physicsDemoConfigured, onPhysicsDemoEnabled, onPhysicsDemoSettings)
-            FeatureSwitchRow("启用 CITEL", citelEnabled, citelConfigured, onCitelEnabled, onCitelSettings)
+    val rows = buildFeatureSwitchRows(
+        phyVlabEnabled = phyVlabEnabled,
+        physicsLabEnabled = physicsLabEnabled,
+        citelEnabled = citelEnabled,
+        physicsLabConfigured = physicsLabConfigured,
+        citelConfigured = citelConfigured,
+        onPhyVlabEnabled = onPhyVlabEnabled,
+        onPhysicsLabEnabled = onPhysicsLabEnabled,
+        onCitelEnabled = onCitelEnabled,
+        onPhysicsLabSettings = onPhysicsLabSettings,
+        onCitelSettings = onCitelSettings,
+        physicsDemoEnabled = physicsDemoEnabled,
+        physicsDemoConfigured = physicsDemoConfigured,
+        onPhysicsDemoEnabled = onPhysicsDemoEnabled,
+        onPhysicsDemoSettings = onPhysicsDemoSettings,
+        phyVlabConfigured = phyVlabConfigured,
+        onPhyVlabSettings = onPhyVlabSettings,
+        agentPluginTitle = agentPluginTitle,
+        agentPluginEnabled = agentPluginEnabled,
+        onAgentPluginEnabled = onAgentPluginEnabled,
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection),
+    ) {
+        rows.forEachIndexed { index, row ->
+            key(row.key) {
+                GroupedCardRow(
+                    position = groupedCardPosition(index, rows.size),
+                    color = MaterialTheme.colorScheme.contentCard,
+                ) { row.content(groupedCardPosition(index, rows.size)) }
+            }
         }
     }
 }
 
-@Composable
-private fun FeatureSwitchRow(name: String, enabled: Boolean, configured: Boolean,
-    onEnabled: (Boolean) -> Unit, onSettings: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column {
-                Text(name)
-                if (onSettings != null && !configured) Text("请先配置账号和密码", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (configured) Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
-                Text("已配置", Modifier.padding(horizontal = 6.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1)
-            }
-        }
-        if (onSettings != null) TextButton(onClick = onSettings,
-            modifier = Modifier.semantics { contentDescription = "${name.removePrefix("启用").trim()}账号设置" }) { Text("设置") }
-        Switch(checked = enabled, onCheckedChange = onEnabled, enabled = onSettings == null || configured || enabled)
+/** 一行功能开关的数据描述：内容按组内位置取连接形状。 */
+private class FeatureSwitchSpec(
+    val key: String,
+    val content: @Composable (GroupedCardPosition) -> Unit,
+)
+
+private fun buildFeatureSwitchRows(
+    phyVlabEnabled: Boolean, physicsLabEnabled: Boolean, citelEnabled: Boolean,
+    physicsLabConfigured: Boolean, citelConfigured: Boolean,
+    onPhyVlabEnabled: (Boolean) -> Unit, onPhysicsLabEnabled: (Boolean) -> Unit, onCitelEnabled: (Boolean) -> Unit,
+    onPhysicsLabSettings: () -> Unit, onCitelSettings: () -> Unit,
+    physicsDemoEnabled: Boolean, physicsDemoConfigured: Boolean,
+    onPhysicsDemoEnabled: (Boolean) -> Unit, onPhysicsDemoSettings: () -> Unit,
+    phyVlabConfigured: Boolean, onPhyVlabSettings: () -> Unit,
+    agentPluginTitle: String?, agentPluginEnabled: Boolean, onAgentPluginEnabled: (Boolean) -> Unit,
+): List<FeatureSwitchSpec> = buildList {
+    agentPluginTitle?.let { title ->
+        add(FeatureSwitchSpec("settings-agent-plugin") { position ->
+            SettingsSwitchContent(
+                position = position,
+                title = "启用 $title",
+                detail = null,
+                checked = agentPluginEnabled,
+                onCheckedChange = onAgentPluginEnabled,
+            )
+        })
     }
+    add(FeatureSwitchSpec("settings-phyvlab") { position ->
+        FeatureSwitchRowContent(position, "启用物理在线", phyVlabEnabled, phyVlabConfigured, onPhyVlabEnabled, onPhyVlabSettings)
+    })
+    add(FeatureSwitchSpec("settings-physics-lab") { position ->
+        FeatureSwitchRowContent(position, "启用物理实验", physicsLabEnabled, physicsLabConfigured, onPhysicsLabEnabled, onPhysicsLabSettings)
+    })
+    add(FeatureSwitchSpec("settings-physics-demo") { position ->
+        FeatureSwitchRowContent(position, "启用演示实验", physicsDemoEnabled, physicsDemoConfigured, onPhysicsDemoEnabled, onPhysicsDemoSettings)
+    })
+    add(FeatureSwitchSpec("settings-citel") { position ->
+        FeatureSwitchRowContent(position, "启用 CITEL", citelEnabled, citelConfigured, onCitelEnabled, onCitelSettings)
+    })
 }
 
 @Composable
@@ -177,7 +337,12 @@ fun SettingsWorkspace(
     onPhysicsDemoSettings: () -> Unit = {},
     phyVlabConfigured: Boolean = false,
     onPhyVlabSettings: () -> Unit = {},
+    flowerAiConfigured: Boolean = false,
+    onOpenFlowerQuotesSettings: () -> Unit = {},
     onAgentPluginEnabled: (Boolean) -> Unit = model::setAgentPluginEnabled,
+    onOpenAppearance: () -> Unit = {},
+    onOpenChangelog: () -> Unit = {},
+    onOpenStorageUsage: () -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -247,146 +412,281 @@ fun SettingsWorkspace(
             .padding(top = LocalTopBarClearance.current, bottom = LocalBottomBarClearance.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SettingCard("账户", accountName.ifBlank { "未登录" })
-
-        AssignmentAggregationCard(state.preferences.aggregateAssignments, model::setAggregateAssignments)
-        StaggeredClassTimeCard(state.preferences.staggeredSecondSlot, model::setStaggeredSecondSlot)
-        FeatureSwitchesCard(state.preferences.isPhyVlabEnabled, state.preferences.isPhysicsLabEnabled,
-            state.preferences.isCitelEnabled, physicsLabConfigured, citelConfigured,
-            model::setPhyVlabEnabled, model::setPhysicsLabEnabled, model::setCitelEnabled,
-            onPhysicsLabSettings, onCitelSettings, physicsDemoEnabled, physicsDemoConfigured, onPhysicsDemoEnabled, onPhysicsDemoSettings,
-            phyVlabConfigured, onPhyVlabSettings,
-            agentPluginTitle = agentPluginTitle(platform), agentPluginEnabled = state.preferences.isAgentPluginEnabled,
-            onAgentPluginEnabled = onAgentPluginEnabled)
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("底栏显示", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                BottomNavigationSettings(state.preferences, model)
-            }
+        // 首项：当前外观总览（明亮纸面 + 当前色卡几何纸片 + 主题模式/配色摘要）。
+        AppearanceEntryCard(
+            paletteId = state.preferences.paletteId,
+            paletteVariant = state.preferences.paletteVariant,
+            dynamicColorEnabled = state.preferences.dynamicColor,
+            wallpaperColorAvailable = platformSupportsDynamicColor(),
+            theme = state.preferences.theme,
+            pureBlack = state.preferences.pureBlack,
+            onClick = onOpenAppearance,
+        )
+        if (state.saveFailed) {
+            Feedback("设置保存失败，请重试。", true, model::dismissFeedback)
         }
-        // 电脑端的开机启动、静默启动与托盘：属于 App 本身的设置，不放在插件页里。
-        LocalAppStartupHost.current?.let { StartupSection(it, LocalRemoteAgentController.current) }
 
-        // 动态取色设置仅用于支持此能力的平台。
-        if (platformSupportsDynamicColor()) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("动态取色", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "打开后使用系统壁纸颜色（Material You）；关闭则使用应用默认配色。浅色/深色仍跟随系统。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        SettingsGroupLabel("账号与登录")
+        SettingsGroup(
+            listOf(
+                SettingsRow("settings-account") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            "动态取色",
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
+                            "当前账号",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Switch(
-                            checked = state.preferences.dynamicColor,
-                            onCheckedChange = model::setDynamicColor,
+                        Text(
+                            accountName.ifBlank { "未登录" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    if (state.saveFailed) {
-                        Feedback("设置保存失败，请重试。", true, model::dismissFeedback)
-                    }
-                }
-            }
-        }
-
-        VersionAndProjectCard(
-            systemVersion = platform.displayName,
-            updateSource = state.preferences.updateSource,
-            checking = state.updateCheck is UpdateCheckState.Checking,
-            onUpdateSource = model::setUpdateSource,
-            onCheckUpdate = { scope.launch { model.checkForUpdate() } },
-            onOpenUri = uriHandler::openUri,
+                },
+            ),
         )
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("本地数据与会话", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                when (state.cacheAction) {
-                    OfflineCacheActionState.Clearing -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    OfflineCacheActionState.Cleared ->
-                        Feedback("离线缓存已清除；账号仍保留。", false, model::dismissFeedback)
-                    OfflineCacheActionState.Failed ->
-                        Feedback("离线缓存清除失败，请稍后重试。", true, model::dismissFeedback)
-                    OfflineCacheActionState.Idle -> Unit
+        SettingsGroupLabel("课程体验")
+        SettingsGroup(
+            buildList {
+                add(SettingsRow("settings-flower-quotes") {
+                    FlowerQuotesRowContent(
+                        enabled = state.preferences.flowerQuotesEnabled,
+                        configured = flowerAiConfigured,
+                        onEnabled = model::setFlowerQuotesEnabled,
+                        onSettings = onOpenFlowerQuotesSettings,
+                    )
+                })
+                add(SettingsRow("settings-aggregate") { position ->
+                    SettingsSwitchContent(
+                        position = position,
+                        title = "作业聚合",
+                        detail = "聚合课程平台、CITEL、物理在线和手动作业",
+                        checked = state.preferences.aggregateAssignments,
+                        onCheckedChange = model::setAggregateAssignments,
+                    )
+                })
+                add(SettingsRow("settings-staggered") { position ->
+                    SettingsSwitchContent(
+                        position = position,
+                        title = "错峰上课时间",
+                        detail = "第二节在逸夫教学楼（YF）、思源西楼（SX）上课时，按 10:30–12:20 显示",
+                        checked = state.preferences.staggeredSecondSlot,
+                        onCheckedChange = model::setStaggeredSecondSlot,
+                    )
+                })
+                val featureRows = buildFeatureSwitchRows(
+                    phyVlabEnabled = state.preferences.isPhyVlabEnabled,
+                    physicsLabEnabled = state.preferences.isPhysicsLabEnabled,
+                    citelEnabled = state.preferences.isCitelEnabled,
+                    physicsLabConfigured = physicsLabConfigured,
+                    citelConfigured = citelConfigured,
+                    onPhyVlabEnabled = model::setPhyVlabEnabled,
+                    onPhysicsLabEnabled = model::setPhysicsLabEnabled,
+                    onCitelEnabled = model::setCitelEnabled,
+                    onPhysicsLabSettings = onPhysicsLabSettings,
+                    onCitelSettings = onCitelSettings,
+                    physicsDemoEnabled = physicsDemoEnabled,
+                    physicsDemoConfigured = physicsDemoConfigured,
+                    onPhysicsDemoEnabled = onPhysicsDemoEnabled,
+                    onPhysicsDemoSettings = onPhysicsDemoSettings,
+                    phyVlabConfigured = phyVlabConfigured,
+                    onPhyVlabSettings = onPhyVlabSettings,
+                    agentPluginTitle = null,
+                    agentPluginEnabled = false,
+                    onAgentPluginEnabled = onAgentPluginEnabled,
+                )
+                // 前两行已固定，功能开关依次接在后面，整组共用一套连接形状。
+                featureRows.forEach { row -> add(SettingsRow(row.key) { position -> row.content(position) }) }
+            },
+        )
+
+        SettingsGroupLabel("导航与本机行为")
+        SettingsGroup(
+            buildList {
+                add(SettingsRow("settings-bottom-nav") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("底栏显示", style = MaterialTheme.typography.titleSmall)
+                        BottomNavigationSettings(state.preferences, model)
+                    }
+                })
+                // 电脑端的开机启动、静默启动与托盘：属于本机行为，不放在插件页里。
+                LocalAppStartupHost.current?.let { host ->
+                    add(SettingsRow("settings-startup") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StartupSection(host, LocalRemoteAgentController.current)
+                        }
+                    })
                 }
-                when (state.dataWipeAction) {
-                    OfflineCacheActionState.Clearing -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    OfflineCacheActionState.Cleared ->
-                        Feedback("本地数据已全部清除；下次启动需重新登录。", false, model::dismissFeedback)
-                    OfflineCacheActionState.Failed ->
-                        Feedback("本地数据清除失败，请重试或参考卸载清理指引。", true, model::dismissFeedback)
-                    OfflineCacheActionState.Idle -> Unit
+            },
+        )
+
+        SettingsGroupLabel("更新与关于")
+        SettingsGroup(
+            buildList {
+                agentPluginTitle(platform)?.let { title ->
+                    add(SettingsRow("settings-agent-plugin") { position ->
+                        SettingsSwitchContent(
+                            position = position,
+                            title = "启用 $title",
+                            detail = null,
+                            checked = state.preferences.isAgentPluginEnabled,
+                            onCheckedChange = onAgentPluginEnabled,
+                        )
+                    })
                 }
+                add(SettingsRow("settings-update-source") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("更新源", style = MaterialTheme.typography.titleSmall)
+                        UpdateSourceSelector(
+                            selected = state.preferences.updateSource,
+                            enabled = state.updateCheck !is UpdateCheckState.Checking,
+                            onSelect = model::setUpdateSource,
+                        )
+                        Text(
+                            updateSourceDescription(state.preferences.updateSource),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                })
+                add(SettingsRow("settings-check-update", onClick = {
+                    scope.launch { model.checkForUpdate() }
+                }) {
+                    SettingsActionContent(
+                        title = if (state.updateCheck is UpdateCheckState.Checking) "正在检查更新…" else "检查更新",
+                        detail = "当前 v${AppUpdateChecker.CURRENT_VERSION} · ${state.preferences.updateSource.label}",
+                        showChevron = false,
+                    )
+                })
+                add(SettingsRow("settings-changelog", onClick = onOpenChangelog) {
+                    SettingsActionContent(title = "更新日志", detail = "按版本查看改动说明")
+                })
+                add(SettingsRow("settings-version") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("版本与项目", style = MaterialTheme.typography.titleSmall)
+                        VersionInfoRow("系统版本", platform.displayName)
+                        VersionInfoRow("App 版本", AppUpdateChecker.CURRENT_VERSION)
+                        VersionInfoRow("构建号", AppUpdateChecker.CURRENT_BUILD.toString())
+                        VersionInfoRow("打包标识", team.bjtuss.bjtuselfservice.shared.update.PACKAGE_BUILD_ID)
+                    }
+                })
+                add(SettingsRow("settings-repos") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("项目仓库", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RepositoryLinkButton(RepositoryBrandIcons.GitHub, "GitHub 仓库") {
+                                uriHandler.openUri("https://github.com/${AppUpdateChecker.REPO}")
+                            }
+                            RepositoryLinkButton(RepositoryBrandIcons.Gitee, "Gitee 镜像") {
+                                uriHandler.openUri("https://gitee.com/${AppUpdateChecker.GITEE_REPO}")
+                            }
+                        }
+                        Text("相关仓库", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RepositoryLinkButton(RepositoryBrandIcons.GitHub, "NEO（原版）") {
+                                uriHandler.openUri("https://github.com/HFDLYS/BJTUselfService")
+                            }
+                            RepositoryLinkButton(RepositoryBrandIcons.GitHub, "AIO（跨平台）") {
+                                uriHandler.openUri("https://github.com/optsimauth/BJTUselfServiceAIO")
+                            }
+                        }
+                    }
+                })
+            },
+        )
+
+        SettingsGroupLabel("本地数据与会话")
+        SettingsGroup(
+            buildList {
+                if (model.storageMaintenanceAvailable) {
+                    add(SettingsRow("settings-storage-usage", onClick = onOpenStorageUsage) {
+                        SettingsActionContent(
+                            title = "空间占用",
+                            detail = "查看应用本体、数据与缓存的实际占用，并按分类清理。",
+                        )
+                    })
+                }
+                add(SettingsRow("settings-clear-cache", onClick = { confirmClear = true }) {
+                    SettingsActionContent(
+                        title = "清除离线缓存",
+                        detail = "删除当前账号的成绩、课表、考试和作业离线副本；不会退出账号。",
+                        showChevron = false,
+                    )
+                })
                 // macOS/Windows 删除应用本体不会清 Application Support/注册表/Keychain，
                 // 提供卸载前的应用内全量清理入口；移动端系统卸载本身即彻底清除。
                 if (platform.family == PlatformFamily.MacOS) {
-                    OutlinedButton(
-                        onClick = { confirmWipe = true },
-                        enabled = state.dataWipeAction != OfflineCacheActionState.Clearing,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("清除全部本地数据")
-                    }
-                    OutlinedButton(onClick = { confirmUninstall = true },
-                        enabled = state.dataWipeAction != OfflineCacheActionState.Clearing, modifier = Modifier.fillMaxWidth()) {
-                        Text("卸载前清理（含移除 AI 助手）")
-                    }
-                }
-                if (expanded) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CacheClearButton(
-                            onClick = { confirmClear = true },
-                            enabled = state.cacheAction != OfflineCacheActionState.Clearing,
-                            modifier = Modifier.weight(1f),
+                    add(SettingsRow("settings-wipe", onClick = { confirmWipe = true }) {
+                        SettingsActionContent(
+                            title = "清除全部本地数据",
+                            detail = "所有账号的离线缓存、应用设置与安全存储里的登录信息都会被删除。",
+                            destructive = true,
+                            showChevron = false,
                         )
-                        LogoutButton(onClick = onLogout, modifier = Modifier.weight(1f))
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CacheClearButton(
-                            onClick = { confirmClear = true },
-                            enabled = state.cacheAction != OfflineCacheActionState.Clearing,
-                            modifier = Modifier.fillMaxWidth(),
+                    })
+                    add(SettingsRow("settings-uninstall", onClick = { confirmUninstall = true }) {
+                        SettingsActionContent(
+                            title = "卸载前清理（含移除 AI 助手）",
+                            destructive = true,
+                            showChevron = false,
                         )
-                        LogoutButton(onClick = onLogout, modifier = Modifier.fillMaxWidth())
-                    }
+                    })
                 }
-                // 仅桌面宽屏布局提示窗口行为；手机设置页不提 macOS。
-                if (expanded && platform.family == PlatformFamily.MacOS) {
-                    Text(
-                        "关闭窗口只关闭窗口，不退出账号、不清除会话。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                add(SettingsRow("settings-logout", onClick = onLogout) {
+                    SettingsActionContent(
+                        title = "退出并清除登录信息",
+                        destructive = true,
+                        showChevron = false,
                     )
-                }
-            }
-        }
-    }
-}
+                })
+            },
+        )
 
-@Composable
-private fun CacheClearButton(onClick: () -> Unit, enabled: Boolean, modifier: Modifier) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) {
-        Text("清除离线缓存")
+        // 动作进度与结果就地反馈，不塞进分组卡里。
+        when (state.cacheAction) {
+            OfflineCacheActionState.Clearing -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            OfflineCacheActionState.Cleared ->
+                Feedback("离线缓存已清除；账号仍保留。", false, model::dismissFeedback)
+            OfflineCacheActionState.Failed ->
+                Feedback("离线缓存清除失败，请稍后重试。", true, model::dismissFeedback)
+            OfflineCacheActionState.Idle -> Unit
+        }
+        when (state.dataWipeAction) {
+            OfflineCacheActionState.Clearing -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            OfflineCacheActionState.Cleared ->
+                Feedback("本地数据已全部清除；下次启动需重新登录。", false, model::dismissFeedback)
+            OfflineCacheActionState.Failed ->
+                Feedback("本地数据清除失败，请重试或参考卸载清理指引。", true, model::dismissFeedback)
+            OfflineCacheActionState.Idle -> Unit
+        }
+        // 仅桌面宽屏布局提示窗口行为；手机设置页不提 macOS。
+        if (expanded && platform.family == PlatformFamily.MacOS) {
+            Text(
+                "关闭窗口只关闭窗口，不退出账号、不清除会话。",
+                Modifier.padding(start = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -394,35 +694,122 @@ private fun CacheClearButton(onClick: () -> Unit, enabled: Boolean, modifier: Mo
 private fun formatPublishedAt(iso: String): String =
     if (iso.length >= 10 && iso[4] == '-' && iso[7] == '-') iso.substring(0, 10) else iso
 
+sealed interface AppUpdateDownloadUi {
+    data class Available(val onStart: () -> Unit) : AppUpdateDownloadUi
+
+    data class Downloading(
+        val source: UpdateSource,
+        val fraction: Float?,
+        val switchedSource: Boolean = false,
+        val onCancel: () -> Unit,
+    ) : AppUpdateDownloadUi
+
+    data class Failed(val detail: String, val onRetry: () -> Unit, val onClose: () -> Unit) : AppUpdateDownloadUi
+
+    data class Complete(
+        val source: UpdateSource,
+        val onInstall: (() -> Unit)? = null,
+        val detail: String = "安装包已下载",
+        val onClose: () -> Unit,
+    ) : AppUpdateDownloadUi
+}
+
+data class AppUpdateDownloadPrompt(val release: AppUpdateChecker.Release, val ui: AppUpdateDownloadUi)
+
+fun interface AppUpdateDownloadHost {
+    @Composable
+    fun promptFor(release: AppUpdateChecker.Release?): AppUpdateDownloadPrompt?
+}
+
+val LocalAppUpdateDownloadHost = staticCompositionLocalOf<AppUpdateDownloadHost?> { null }
+
+// 旧名称保留为类型别名；Kotlin 类型别名不能展开嵌套类型，使用 AndroidUpdateDownloadUi.Available
+// 等嵌套构造函数的旧调用点需改用 AppUpdateDownloadUi.*，仅作类型标注的调用点无需改动。
+typealias AndroidUpdateDownloadUi = AppUpdateDownloadUi
+typealias AndroidUpdateDownloadPrompt = AppUpdateDownloadPrompt
+typealias AndroidUpdateDownloadHost = AppUpdateDownloadHost
+val LocalAndroidUpdateDownloadHost = LocalAppUpdateDownloadHost
+
 /**
  * 更新检测结果弹窗。应用壳（AuthenticatedAppShell）在 SettingsWorkspace 外层渲染它，
  * 因此自动/手动检查出的新版本提示不依赖用户停留在设置页。
  * 新版本 → 下载当前平台安装包直链；历史发行版没有附件时回到发布页；已最新/失败 → 轻量提示；Idle/Checking 不渲染。
  */
 @Composable
-fun AppUpdateResultDialog(check: UpdateCheckState, onDismiss: () -> Unit, onPostpone: () -> Unit = onDismiss) {
+fun AppUpdateResultDialog(
+    check: UpdateCheckState,
+    onDismiss: () -> Unit,
+    onPostpone: () -> Unit = onDismiss,
+    androidDownload: AppUpdateDownloadUi? = null,
+) {
     val uriHandler = LocalUriHandler.current
     val releaseNotesScrollState = rememberScrollState()
-    when (check) {
+    val releaseToOffer = (check as? UpdateCheckState.Done)?.takeIf { it.hasUpdate }?.release
+    val prompt = LocalAppUpdateDownloadHost.current?.promptFor(releaseToOffer)
+    val download = androidDownload ?: prompt?.ui
+    when (val shown = prompt?.let { UpdateCheckState.Done(it.release, hasUpdate = true) } ?: check) {
         is UpdateCheckState.Done -> {
-            if (check.hasUpdate) {
-                val installerUrl = AppUpdateChecker.installerDownloadUrl(check.release, currentPlatform())
+            if (shown.hasUpdate) {
+                val platform = currentPlatform()
+                val installerUrl = AppUpdateChecker.installerDownloadUrl(shown.release, platform)
+                val failed = download as? AppUpdateDownloadUi.Failed
+                val complete = download as? AppUpdateDownloadUi.Complete
+                val startDownload = failed?.onRetry ?: (download as? AppUpdateDownloadUi.Available)?.onStart
+                val downloading = download as? AppUpdateDownloadUi.Downloading
                 AppleSheetOrAlert(
-                    onDismissRequest = onPostpone,
-                    title = "发现新版本",
-                    confirmLabel = if (installerUrl != null) "下载安装包" else "前往发布页",
-                    onConfirm = {
-                        onDismiss()
-                        uriHandler.openUri(installerUrl ?: check.release.htmlUrl)
+                    onDismissRequest = downloading?.onCancel ?: {
+                        failed?.onClose?.invoke()
+                        if (complete == null) onPostpone() else {
+                            complete.onClose()
+                            onDismiss()
+                        }
                     },
-                    dismissLabel = "暂不更新",
+                    title = when {
+                        downloading != null -> "正在下载更新"
+                        complete != null -> "下载完成"
+                        else -> "发现新版本"
+                    },
+                    confirmLabel = when {
+                        downloading != null -> null
+                        complete != null -> complete.onInstall?.let { "安装更新" }
+                        installerUrl != null -> "下载安装包"
+                        else -> "前往发布页"
+                    },
+                    onConfirm = complete?.onInstall ?: {
+                        failed?.onClose?.invoke()
+                        onDismiss()
+                        uriHandler.openUri(installerUrl ?: shown.release.htmlUrl)
+                    },
+                    dismissLabel = when {
+                        downloading != null -> "取消下载"
+                        complete != null -> "关闭"
+                        else -> "暂不更新"
+                    },
+                    showDismissButton = downloading == null && complete == null,
+                    dismissible = downloading == null,
                     needsFullHeight = true,
                     scrollableBody = true,
                 ) {
+                    if (downloading != null) {
+                        AppUpdateDownloadProgress(shown.release.tagName, downloading)
+                    } else if (complete != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(shown.release.tagName, style = MaterialTheme.typography.titleMedium)
+                            Text("下载来源：${complete.source.label}", style = MaterialTheme.typography.bodyMedium)
+                            Text(complete.detail, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } else {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (currentPlatform().family == PlatformFamily.IOS) Modifier.weight(1f) else Modifier.heightIn(max = 560.dp))
+                                .then(when {
+                                    platform.family == PlatformFamily.IOS -> Modifier.weight(1f)
+                                    startDownload != null -> Modifier.weight(1f, fill = false).heightIn(max = 560.dp)
+                                    else -> Modifier.heightIn(max = 560.dp)
+                                })
                                 .verticalScroll(releaseNotesScrollState)
                                 .desktopTouchScroll(releaseNotesScrollState)
                                 .padding(horizontal = 20.dp, vertical = 16.dp)
@@ -430,23 +817,37 @@ fun AppUpdateResultDialog(check: UpdateCheckState, onDismiss: () -> Unit, onPost
                                 .padding(bottom = LocalBottomBarClearance.current),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(check.release.tagName, style = MaterialTheme.typography.titleMedium)
-                            Text("下载来源：${check.release.source.label}", style = MaterialTheme.typography.bodyMedium)
-                            check.release.publishedAt?.let { publishedAt ->
+                            Text(shown.release.tagName, style = MaterialTheme.typography.titleMedium)
+                            Text("下载来源：${shown.release.source.label}", style = MaterialTheme.typography.bodyMedium)
+                            shown.release.publishedAt?.let { publishedAt ->
                                 Text(
                                     "发布时间：${formatPublishedAt(publishedAt)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
-                            check.release.body?.takeIf { it.isNotBlank() }?.let { body ->
+                            shown.release.body?.takeIf { it.isNotBlank() }?.let { body ->
                                 ReleaseNotesBody(body)
                             }
                         }
+                        if (failed != null) {
+                            Text(
+                                failed.detail,
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (startDownload != null) {
+                            Button(
+                                onClick = startDownload,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            ) { Text(if (failed == null) "开始更新" else "重试") }
+                        }
+                    }
                 }
             } else {
                 AppleAlert(
                     title = "已是最新版本",
-                    message = "当前 v${AppUpdateChecker.CURRENT_VERSION} 无需更新。${check.release.source.label} 当前可用版本为 ${check.release.tagName}。",
+                    message = "当前 v${AppUpdateChecker.CURRENT_VERSION} 无需更新。${shown.release.source.label} 当前可用版本为 ${shown.release.tagName}。",
                     actions = listOf(AppleAlertAction("好", onClick = onDismiss)),
                     onDismissRequest = onDismiss,
                 )
@@ -461,6 +862,31 @@ fun AppUpdateResultDialog(check: UpdateCheckState, onDismiss: () -> Unit, onPost
             )
         }
         UpdateCheckState.Idle, UpdateCheckState.Checking -> Unit
+    }
+}
+
+@Composable
+private fun AppUpdateDownloadProgress(tagName: String, download: AppUpdateDownloadUi.Downloading) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(tagName, style = MaterialTheme.typography.titleMedium)
+        Text("下载来源：${download.source.label}", style = MaterialTheme.typography.bodyMedium)
+        if (download.switchedSource) {
+            Text("原下载源不可用，已切换下载源。", style = MaterialTheme.typography.bodyMedium)
+        }
+        val fraction = download.fraction
+        if (fraction == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "${(fraction * 100).roundToInt()}%",
+                modifier = Modifier.align(Alignment.End),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 
@@ -531,7 +957,7 @@ private fun ReleaseNotesTable(table: ReleaseNoteBlock.Table) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.nestedSurface,
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -579,15 +1005,8 @@ private fun InlineMarkdownText(
 }
 
 @Composable
-private fun LogoutButton(onClick: () -> Unit, modifier: Modifier) {
-    Button(onClick = onClick, modifier = modifier) {
-        Text("退出并清除登录信息")
-    }
-}
-
-@Composable
 private fun SettingCard(title: String, value: String) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.contentCard)) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -637,57 +1056,31 @@ private fun updateSourceDescription(source: UpdateSource): String = when (source
     UpdateSource.GITEE -> "只从 Gitee 镜像检查更新，国内网络更稳定；只提供同步完成的版本，可能稍晚。"
 }
 
-/** 更新源三段滑块：左 Gitee、中自动选择、右 GitHub，样式与成绩单中/英文版选择一致。 */
+/** 更新源三段选择：Gitee / 自动 / GitHub，复用连接式选择行（按压轻退让、减少动效瞬切）。 */
 @Composable
 private fun UpdateSourceSelector(
     selected: UpdateSource,
     enabled: Boolean,
     onSelect: (UpdateSource) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .selectableGroup(),
-    ) {
-        listOf(UpdateSource.GITEE, UpdateSource.AUTO, UpdateSource.GITHUB).forEach { source ->
-            val isSelected = source == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .selectable(
-                        selected = isSelected,
-                        enabled = enabled,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(source) },
-                    )
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = source.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = when {
-                        isSelected -> MaterialTheme.colorScheme.onPrimary
-                        enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                    },
-                )
-            }
-        }
-    }
+    ConnectedChoiceRow(
+        options = listOf(UpdateSource.GITEE, UpdateSource.AUTO, UpdateSource.GITHUB),
+        selected = selected,
+        label = { it.label },
+        onSelect = onSelect,
+        enabled = enabled,
+    )
 }
 
 @Composable
 private fun RepositoryLinkButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label)
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -701,7 +1094,7 @@ internal fun VersionAndProjectCard(
     onCheckUpdate: () -> Unit,
     onOpenUri: (String) -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.contentCard)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

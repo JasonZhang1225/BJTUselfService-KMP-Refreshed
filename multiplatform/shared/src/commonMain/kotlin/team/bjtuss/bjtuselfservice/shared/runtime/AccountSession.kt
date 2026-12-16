@@ -7,6 +7,8 @@ import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.auth.CaptchaRecognizer
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
+import team.bjtuss.bjtuselfservice.shared.auth.isEntryConnectivityFailure
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.SessionProbeResult
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
@@ -17,7 +19,9 @@ import team.bjtuss.bjtuselfservice.shared.data.library.DefaultLibraryRepository
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.data.library.SchoolLibraryRemoteDataSource
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregateAssignmentFilterStore
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryModel
+import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuide
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MobileSessionHolder
 import team.bjtuss.bjtuselfservice.shared.feature.shell.createMobileRemoteAgent
 import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
@@ -144,10 +148,14 @@ internal fun AppRuntime.obtainAccountSession(
     refreshDispatcher: CoroutineDispatcher = Dispatchers.Main,
     playbackRecovery: PlaybackRecoveryAccess? = null,
     initialAutomaticUpdateChecked: Boolean = false,
+    flowerQuoteHttpClient: io.ktor.client.HttpClient? = null,
+    flowerQuoteRemoteUrls: List<String>? = null,
+    flowerQuoteNowMillis: (() -> Long)? = null,
 ): AccountSession = obtainAccount(profile.studentId) { id ->
     val bindings = AccountSessionBindings(credentials, onPreferencesChanged, onLogout, onPurgeLogout)
     val graphWork = AccountWork()
     lateinit var account: AccountSession
+    var presentationRef: AuthenticatedSession? = null
     val graph = AppDataGraph(
         profile = profile,
         transport = transport,
@@ -167,10 +175,16 @@ internal fun AppRuntime.obtainAccountSession(
         entryWork = entryAuthenticationWork,
         onCleanup = { operation -> cleanup(account, operation) },
         initialAutomaticUpdateChecked = initialAutomaticUpdateChecked,
+        onSessionRecovered = { presentationRef?.entryMode = EntryMode.ONLINE },
+        onSessionLoginRequired = { presentationRef?.entryMode = EntryMode.LOGIN_REQUIRED },
+        flowerQuoteClient = flowerQuoteHttpClient,
+        flowerQuoteRemoteUrls = flowerQuoteRemoteUrls,
+        flowerQuoteNowMillis = flowerQuoteNowMillis,
     )
     val holder = MobileSessionHolder()
     val mobileRemote = createMobileRemoteAgent(platform, graph.cacheStore, securityCoordinator, graph.refreshCoordinator, holder, graphWork)
     mobileRemote?.controller?.cleanupCoordinator = cleanupCoordinator
+    mobileRemote?.controller?.followLocalState(session)
     try {
         // 图书馆保留独立登录链路和仅内存的数据策略，凭据随本账号会话更新。
         val libraryProtocol = LibraryLoginProtocol(
@@ -210,14 +224,39 @@ internal fun AppRuntime.obtainAccountSession(
             directoryGateway = directoryGateway,
             systemCalendarGateway = systemCalendarGateway,
             onLogout = { requestLogout(account) },
-            reauthenticateSession = { isCurrent(account) && graphWork.isActive && graph.sessionRecovery.attempt() },
-            probeSession = { isCurrent(account) && graphWork.isActive && graphWork.run { loginProtocol.checkSession() is SessionProbeResult.Active } },
+            reauthenticateSession = {
+                val attempted = isCurrent(account) && graphWork.isActive
+                val recovered = attempted && graph.sessionRecovery.attempt()
+                if (recovered) {
+                    holder.session?.entryMode = EntryMode.ONLINE
+                } else if (attempted) {
+                    // 网络仍不可达保持离线；学校明确拒绝凭据/要求验证码时转待登录，给出手动登录出口。
+                    val failure = graph.sessionRecovery.lastFailure
+                    if (failure != null && !failure.isEntryConnectivityFailure) {
+                        holder.session?.entryMode = EntryMode.LOGIN_REQUIRED
+                    }
+                }
+                recovered
+            },
+            probeSession = {
+                val active = isCurrent(account) && graphWork.isActive &&
+                    graphWork.run { loginProtocol.checkSession() is SessionProbeResult.Active }
+                if (active) holder.session?.entryMode = EntryMode.ONLINE
+                active
+            },
             refreshCoordinator = graph.refreshCoordinator,
             homeworkRepository = graph.homeworkRepository,
             assignmentDetails = graph.assignmentDetails,
             remoteAgent = mobileRemote?.controller,
             accountWork = graphWork,
-        )
+        ).also {
+            it.manualAssignmentModel = ManualAssignmentModel(
+                graph.cacheStore, profile.studentId, graph.homeChangeFeed, graphWork.scope(Dispatchers.Default),
+            )
+            it.hostRemoteAgent = this@obtainAccountSession.boundRemoteAgent()
+        }
+        presentationRef = presentation
+        presentation.accountGuide = IndependentAccountGuide(graph.cacheStore, graph.accountScope)
         account = AccountSession(id, profile.studentId.trim(), graph, presentation, bindings, taskDispatcher) {
             holder.session = null
             mobileRemote?.close()

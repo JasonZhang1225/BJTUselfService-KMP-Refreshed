@@ -1,15 +1,27 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
+import team.bjtuss.bjtuselfservice.shared.cleanup.StorageCategory
+import team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenance
+import team.bjtuss.bjtuselfservice.shared.cleanup.StorageScanResult
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 
 sealed interface OfflineCacheActionState {
@@ -32,17 +44,27 @@ sealed interface UpdateCheckState {
     data object Failed : UpdateCheckState
 }
 
+data class StorageMaintenanceState(
+    val scanning: Boolean = false,
+    val progress: Float = 0f,
+    val scan: StorageScanResult? = null,
+    val cleaning: Boolean = false,
+    val message: String? = null,
+    val error: Boolean = false,
+)
+
 data class SettingsUiState(
     val preferences: AppPreferences,
     val cacheAction: OfflineCacheActionState = OfflineCacheActionState.Idle,
     val dataWipeAction: OfflineCacheActionState = OfflineCacheActionState.Idle,
     val saveFailed: Boolean = false,
     val updateCheck: UpdateCheckState = UpdateCheckState.Idle,
+    val storage: StorageMaintenanceState = StorageMaintenanceState(),
 )
 
 /**
  * 设置状态只保存普通偏好；凭据与 Cookie 仍由现有安全退出路径管理。
- * 浅深色始终跟随系统；[AppPreferences.dynamicColor] 仅 Android 设置页暴露开关。
+ * 浅深色始终跟随系统；[AppPreferences.dynamicColor] 只在 Android 生效，设置页已并入「外观」卡片。
  */
 class SettingsScreenModel(
     initialPreferences: AppPreferences,
@@ -55,27 +77,20 @@ class SettingsScreenModel(
     private val checkReleaseFromSource: (suspend (UpdateSource) -> AppUpdateChecker.Result)? = null,
     private val accountWork: AccountWork? = null,
     initialAutomaticUpdateChecked: Boolean = false,
+    private val storageMaintenance: StorageMaintenance? = null,
 ) {
     private val mutableState = MutableStateFlow(SettingsUiState(initialPreferences.copy(
         autoSyncGrades = true, autoSyncHomework = true, autoSyncSchedule = true, autoSyncExams = true,
     )))
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
+    @Volatile
     private var automaticUpdateChecked = initialAutomaticUpdateChecked
     private var postponedUntilMillis = initialPreferences.updatePostponedUntilMillis
-
-    /** 1.8.3 合并弹窗覆盖新版导航、CITEL、作业聚合三项，确认一次即全部记为已读。 */
-    /** 1.8.6 合并说明确认后，旧的四个启动弹窗一并视为已读，不会再补弹。 */
-    fun acknowledgeRelease186Guide() = updatePreferences {
-        copy(
-            release186GuideAcknowledged = true,
-            redesignGuideAcknowledged = true,
-            citelGuideAcknowledged = true,
-            assignmentAggregateGuideAcknowledged = true,
-            release184GuideAcknowledged = true,
-            emergencyFix185NoticeAcknowledged = true,
-            phyVlabAccountNoticePending = false,
-        )
-    }
+    private val storageScope = if (storageMaintenance == null) null else
+        accountWork?.scope(Dispatchers.Default) ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var storageScanJob: Job? = null
+    private var storageScanGeneration = 0L
+    val storageMaintenanceAvailable: Boolean get() = storageMaintenance != null
 
     fun setBottomNavigationItem(routeId: String, enabled: Boolean) {
         val current = mutableState.value.preferences
@@ -125,6 +140,27 @@ class SettingsScreenModel(
     fun setAggregateAssignments(enabled: Boolean) = updatePreferences { copy(aggregateAssignments = enabled) }
     fun setCitelEnabled(enabled: Boolean) = updatePreferences { copy(citelEnabled = enabled) }
     fun setStaggeredSecondSlot(enabled: Boolean) = updatePreferences { copy(staggeredSecondSlot = enabled) }
+    fun setFlowerQuotesEnabled(enabled: Boolean) = updatePreferences { copy(flowerQuotesEnabled = enabled) }
+    fun setFlowerAiEnabled(enabled: Boolean) = updatePreferences { copy(flowerAiEnabled = enabled) }
+    fun setFlowerAiProvider(provider: String) = updatePreferences { copy(flowerAiProvider = provider) }
+    fun setFlowerAiBaseUrl(baseUrl: String) = updatePreferences { copy(flowerAiBaseUrl = baseUrl) }
+    fun setFlowerAiModel(model: String) = updatePreferences { copy(flowerAiModel = model) }
+    fun setFlowerAiUserPrompt(prompt: String) = updatePreferences { copy(flowerAiUserPrompt = prompt) }
+
+    /** 配置页一次性保存服务商、地址、模型与补充偏好，避免多次落盘造成中间态。 */
+    fun updateFlowerAiConfig(
+        provider: String,
+        baseUrl: String,
+        model: String,
+        userPrompt: String,
+    ) = updatePreferences {
+        copy(
+            flowerAiProvider = provider,
+            flowerAiBaseUrl = baseUrl,
+            flowerAiModel = model,
+            flowerAiUserPrompt = userPrompt,
+        )
+    }
 
     fun setAgentGradesAllowed(allowed: Boolean) = updatePreferences { copy(agentGradesAllowed = allowed) }
 
@@ -143,10 +179,32 @@ class SettingsScreenModel(
         if (!mutableState.value.saveFailed) dismissUpdateCheck()
     }
 
-    /** Android Material You 动态取色；其它平台设置页不展示，即使写入也无视觉效果。 */
+    /** Android Material You 动态取色；设置页已并入「外观」的「壁纸取色」档，保留给底层偏好与测试。 */
     fun setDynamicColor(enabled: Boolean) = updatePreferences {
         copy(dynamicColor = enabled)
     }
+
+    /** 选中一组色卡；同时关掉壁纸取色，避免两个开关互相矛盾。 */
+    fun setPalette(paletteId: String) = updatePreferences {
+        copy(paletteId = paletteId, dynamicColor = false)
+    }
+
+    fun setPaletteVariant(variant: MonetVariant) = updatePreferences { copy(paletteVariant = variant) }
+    fun setLiquidGlassEnabled(enabled: Boolean) = updatePreferences { copy(liquidGlassEnabled = enabled) }
+
+    /** 桌面端原生窗口材质（macOS 侧边栏模糊 / Windows 11 云母）。 */
+    fun setWindowMaterialEnabled(enabled: Boolean) = updatePreferences { copy(windowMaterialEnabled = enabled) }
+
+    /** Android「壁纸取色」：回到平台默认配色并开启动态取色；其它平台设置页不展示这一档。 */
+    fun setWallpaperColor() = updatePreferences {
+        copy(paletteId = null, dynamicColor = true)
+    }
+
+    /** 主题模式：跟随系统 / 浅色 / 深色。 */
+    fun setThemeMode(mode: ThemeMode) = updatePreferences { copy(theme = mode.setting) }
+
+    /** 纯黑（OLED）：只影响深色。 */
+    fun setPureBlack(enabled: Boolean) = updatePreferences { copy(pureBlack = enabled) }
 
     suspend fun clearOfflineCache() = accountWork.inAccount { clearOfflineCacheInAccount() }
 
@@ -193,6 +251,94 @@ class SettingsScreenModel(
         )
     }
 
+    /** 进入「空间占用」二级页：没有结果时自动开扫，已有结果保留不重扫。 */
+    fun enterStorageUsage() {
+        if (mutableState.value.storage.scan == null && !mutableState.value.storage.scanning) scanStorageMaintenance()
+    }
+
+    /** 离开页面：只取消正在跑的扫描，已得到的结果与提示保留给下次进入。 */
+    fun leaveStorageUsage() {
+        storageScanGeneration++
+        storageScanJob?.cancel()
+        storageScanJob = null
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(scanning = false, progress = 0f),
+        )
+    }
+
+    fun scanStorageMaintenance(clearMessage: Boolean = true) {
+        val maintenance = storageMaintenance ?: return
+        val generation = ++storageScanGeneration
+        storageScanJob?.cancel()
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(
+                scanning = true,
+                progress = 0f,
+                error = false,
+                message = if (clearMessage) null else mutableState.value.storage.message,
+            ),
+        )
+        storageScanJob = storageScope?.launch {
+            try {
+                val result = maintenance.scan { progress ->
+                    if (generation == storageScanGeneration) {
+                        mutableState.value = mutableState.value.copy(
+                            storage = mutableState.value.storage.copy(progress = progress.coerceIn(0f, 1f)),
+                        )
+                    }
+                }
+                if (generation == storageScanGeneration) {
+                    mutableState.value = mutableState.value.copy(
+                        storage = mutableState.value.storage.copy(scanning = false, progress = 1f, scan = result),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                if (generation == storageScanGeneration) {
+                    mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(scanning = false))
+                }
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation == storageScanGeneration) {
+                    mutableState.value = mutableState.value.copy(
+                        storage = mutableState.value.storage.copy(scanning = false, error = true, message = "扫描失败，请稍后重试。"),
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun clearStorageMaintenance(categories: Set<StorageCategory>) = accountWork.inAccount {
+        val maintenance = storageMaintenance ?: return@inAccount
+        if (mutableState.value.storage.cleaning || categories.isEmpty()) return@inAccount
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(cleaning = true, message = null, error = false),
+        )
+        val result = try {
+            maintenance.clear(categories)
+        } catch (cancelled: CancellationException) {
+            mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(cleaning = false))
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val message = when {
+            result == null -> "清理失败，请稍后重试。"
+            result.succeeded -> buildString {
+                append("已清理所选项目。")
+                if (result.skippedLiveTaskCount > 0) append("已跳过 ${result.skippedLiveTaskCount} 个运行中的回放任务。")
+            }
+            else -> "部分项目清理失败，请查看刷新后的列表并重试。"
+        }
+        mutableState.value = mutableState.value.copy(
+            storage = mutableState.value.storage.copy(cleaning = false, message = message, error = result?.succeeded != true),
+        )
+        scanStorageMaintenance(clearMessage = false)
+    }
+
+    fun dismissStorageMessage() {
+        mutableState.value = mutableState.value.copy(storage = mutableState.value.storage.copy(message = null, error = false))
+    }
+
     /**
      * 触发更新检测；进行中不重复发起。结果写入 [SettingsUiState.updateCheck]。
      *
@@ -217,19 +363,22 @@ class SettingsScreenModel(
         } catch (_: Exception) {
             AppUpdateChecker.Result.Unavailable
         }
-        mutableState.value = mutableState.value.copy(
-            updateCheck = when (result) {
-                is AppUpdateChecker.Result.Success -> {
-                    val hasUpdate = AppUpdateChecker.isNewer(result.release)
-                    if ((!silentOnMiss || nowMillis() >= postponedUntilMillis) && (hasUpdate || !silentOnMiss)) {
-                        UpdateCheckState.Done(release = result.release, hasUpdate = hasUpdate)
-                    } else {
-                        UpdateCheckState.Idle
-                    }
+        val nextUpdateCheck = when (result) {
+            is AppUpdateChecker.Result.Success -> {
+                val hasUpdate = AppUpdateChecker.isNewer(result.release)
+                if ((!silentOnMiss || nowMillis() >= postponedUntilMillis) && (hasUpdate || !silentOnMiss)) {
+                    UpdateCheckState.Done(release = result.release, hasUpdate = hasUpdate)
+                } else {
+                    UpdateCheckState.Idle
                 }
-                else -> if (silentOnMiss) UpdateCheckState.Idle else UpdateCheckState.Failed
-            },
-        )
+            }
+            else -> {
+                // 静默自动检查因无网/超时失败时不永久锁死，允许恢复在线或回到前台后补查一次。
+                if (silentOnMiss) automaticUpdateChecked = false
+                if (silentOnMiss) UpdateCheckState.Idle else UpdateCheckState.Failed
+            }
+        }
+        mutableState.value = mutableState.value.copy(updateCheck = nextUpdateCheck)
     }
 
     fun postponeUpdate() {
@@ -253,4 +402,22 @@ class SettingsScreenModel(
             saveFailed = !saved,
         )
     }
+}
+
+/**
+ * 与系统显示一致按 1000 进位、固定一位小数（`1.0 KB`、`54.4 MB`）。
+ * 系统「应用存储」用十进制单位，旧的 1024 进位会让同字节数偏大约 4.9%。
+ */
+internal fun formatStorageBytes(bytes: Long): String {
+    if (bytes < 1000L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble() / 1000.0
+    var unit = 0
+    // 进位前先按四舍五入判断，避免出现「1000.0 KB」这种该升单位的写法。
+    while (unit < units.lastIndex && value >= 999.95) {
+        value /= 1000.0
+        unit++
+    }
+    val tenths = (value * 10.0).roundToInt()
+    return "${tenths / 10}.${tenths % 10} ${units[unit]}"
 }

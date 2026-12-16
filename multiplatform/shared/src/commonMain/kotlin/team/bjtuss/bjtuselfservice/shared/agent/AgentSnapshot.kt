@@ -11,6 +11,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregateAssignmentFilters
 import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelTask
 import team.bjtuss.bjtuselfservice.shared.feature.citel.citelProblem
@@ -50,6 +51,7 @@ data class AgentSnapshot(
     val syncedAt: Map<String, Long?> = emptyMap(),
     /** 收件箱最近邮件摘要（邮箱刷新时写入）；没有同步过为空。 */
     val mailInbox: List<AgentMailItem> = emptyList(),
+    val manualAssignments: List<ManualAssignment> = emptyList(),
 ) {
     val citelEnabled: Boolean get() = preferences.isCitelEnabled
     val phyVlabEnabled: Boolean get() = preferences.isPhyVlabEnabled
@@ -126,6 +128,7 @@ fun loadAgentSnapshot(cache: CacheStore, studentId: String, today: LocalDate): A
             }
         }.associate { it.wire to cachedSourceSyncTime(cache, studentId, it) },
         mailInbox = loadAgentMailInbox(cache, studentId),
+        manualAssignments = cache.manualAssignments(studentId),
     )
 }
 

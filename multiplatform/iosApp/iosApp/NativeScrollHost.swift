@@ -80,7 +80,7 @@ final class SafeAreaComposeHost: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = appBackgroundUIColor
+        applyHostBackground(view)
         addChild(content)
         content.view.translatesAutoresizingMaskIntoConstraints = false
         // Establish the final viewport before Compose's first action report. Never
@@ -97,7 +97,7 @@ final class SafeAreaComposeHost: UIViewController, UIScrollViewDelegate {
         scroller.isScrollEnabled = false
         scroller.delegate = self
         scroller.panGestureRecognizer.delegate = scroller
-        scroller.backgroundColor = appBackgroundUIColor
+        applyHostBackground(scroller)
         if #available(iOS 26.0, *) { scroller.topEdgeEffect.isHidden = true }
         nativeScrollView = scroller
         view.addSubview(scroller)

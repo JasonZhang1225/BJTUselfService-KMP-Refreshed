@@ -3,6 +3,8 @@ package team.bjtuss.bjtuselfservice.shared
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
  * 学号输入框的键盘选项。各平台在 commonMain 之外给出真正的平台语义：
@@ -26,6 +28,10 @@ expect fun ProvideNativeTextContextMenu(content: @Composable () -> Unit)
 /**
  * 账号和密码必须作为一个平台表单存在：iOS/macOS 使用同时存在的原生字段，
  * 让系统能把用户名与密码识别为同一组凭据；Android 保持 Compose 输入框。
+ *
+ * [fieldHeight] / [fieldSpacing] 供矮屏紧凑登录页收窄输入框；默认值保持原 56.dp + 16.dp。
+ * 实现不得用固定高度裁切文字：Compose 端用 `BasicTextField` + 自定义垂直内边距，
+ * 原生端让 `UITextField` 在较小的高度内垂直居中。
  */
 @Composable
 expect fun PlatformCredentialFields(
@@ -36,6 +42,8 @@ expect fun PlatformCredentialFields(
     onPasswordChange: (String) -> Unit,
     onPasswordImeAction: () -> Unit,
     modifier: Modifier = Modifier,
+    fieldHeight: Dp = 56.dp,
+    fieldSpacing: Dp = 16.dp,
 )
 
 /** 收起当前平台正在显示的软键盘；非 Apple Compose 输入框由 FocusManager 同步处理。 */

@@ -34,7 +34,7 @@ import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import java.awt.Dimension
 import java.awt.Image
 import java.awt.Toolkit
@@ -49,12 +49,20 @@ import team.bjtuss.bjtuselfservice.shared.App
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
 import team.bjtuss.bjtuselfservice.shared.auth.UnavailableCaptchaRecognizer
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
+import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
+import team.bjtuss.bjtuselfservice.windows.update.WindowsAppUpdateDownloads
+import team.bjtuss.bjtuselfservice.windows.update.WindowsUpdateHost
 
 
 /** 进程级持有，防止锁对象被回收；进程退出时系统释放。 */
 private var appRunningLock: AutoCloseable? = null
 
 fun main(args: Array<String>) {
+    // 必须早于任何 AWT/Swing 类加载：缩放窗口时 Win32 WM_ERASEBKGND 不再用默认白底擦除，
+    // 避免 Swapchain 重建间隙露白/闪烁。
+    System.setProperty("sun.awt.noerasebackground", "true")
     if (args.firstOrNull() == "agent") {
         // AI Agent 命令行：在任何 AWT 类加载前切到 headless，不打开窗口。
         System.setProperty("java.awt.headless", "true")
@@ -99,6 +107,7 @@ fun main(args: Array<String>) {
     // 关闭“后台定时同步”时，像手机端一样在每次 App 内刷新完成后上传。
     appRuntime.bindRemoteAgent(remoteController)
     remoteController.followAppRefreshes(appRuntime.session)
+    remoteController.followLocalState(appRuntime.session)
     // 开机启动时按“静默启动”决定是否只留在托盘；没有托盘时总是显示窗口，不留无窗口进程。
     val startupHost = WindowsStartupHost()
     appRuntime.bindDeviceCleanup { startupHost.clearLocalSettings() }
@@ -117,6 +126,19 @@ fun main(args: Array<String>) {
             val trayTooltip = if (remoteConfig.runnable) "交大自由行 KMP（远程查询运行中）" else "交大自由行 KMP"
             val trayIconImage = remember { appTrayImage() }
             val tray = remember { mutableStateOf<WindowsTray?>(null) }
+            // 安装更新前先关托盘并优雅退出；退出后由 finally 释放 AppRefreshHost 文件锁并关闭存储。
+            val appUpdates = remember {
+                WindowsAppUpdateDownloads(
+                    onBeforeExit = {
+                        tray.value?.close()
+                        tray.value = null
+                        exitApplication()
+                    },
+                )
+            }
+            DisposableEffect(appUpdates) {
+                onDispose { appUpdates.close() }
+            }
             DisposableEffect(showTray, trayIconImage) {
                 if (showTray && trayIconImage != null) {
                     tray.value = runCatching {
@@ -132,6 +154,9 @@ fun main(args: Array<String>) {
             val appCommandBus = remember { AppCommandBus() }
             val shellSubscribers by appCommandBus.subscriptionCount.collectAsState()
             val authenticatedSession = remember { mutableStateOf<AuthenticatedSession?>(null) }
+            val desktopChrome = remember { DesktopWindowChromeState() }
+            // 自定义标题栏装好之前不显示窗口，避免先闪一帧系统标题条。
+            var chromeReady by remember { mutableStateOf(false) }
 
             Window(
                 // 最小化按钮照常最小化到任务栏；只有点关闭按钮才按偏好收进托盘。
@@ -139,11 +164,40 @@ fun main(args: Array<String>) {
                 onCloseRequest = {
                     if (remoteConfig.minimizeToTray && traySupported) windowVisible = false else exitApplication()
                 },
-                visible = windowVisible,
+                visible = windowVisible && chromeReady,
                 title = "交大自由行 KMP",
                 state = state,
                 icon = appWindowIcon(),
             ) {
+                // JBR 自定义标题栏必须在窗口 realized 之前安装：先隐藏原生标题栏，
+                // 再由 Compose 从 y=0 铺满内容，避免先出现一帧系统标题条。
+                LaunchedEffect(window) {
+                    DesktopWindowAppearance.prepare(window)
+                    desktopChrome.nativeTitleBarActive =
+                        DesktopWindowAppearance.installNativeTitleBar(window, isWindowsAppsUseDarkTheme())
+                    if (desktopChrome.nativeTitleBarActive) {
+                        desktopChrome.dragWindowBy = { dx, dy ->
+                            window.setLocation(
+                                window.x + dx.roundToInt(),
+                                window.y + dy.roundToInt(),
+                            )
+                        }
+                        desktopChrome.toggleMaximize = {
+                            DesktopWindowAppearance.toggleMaximize(window)
+                        }
+                    }
+                    chromeReady = true
+                }
+                LaunchedEffect(window) {
+                    while (isActive) {
+                        val fullscreen = DesktopWindowAppearance.isFullscreen(window)
+                        if (desktopChrome.fullscreen != fullscreen) desktopChrome.fullscreen = fullscreen
+                        delay(250)
+                    }
+                }
+                DisposableEffect(window) {
+                    onDispose { DesktopWindowAppearance.unregister(window) }
+                }
                 LaunchedEffect(windowVisible) {
                     if (windowVisible) {
                         window.toFront()
@@ -151,22 +205,11 @@ fun main(args: Array<String>) {
                     }
                 }
                 LaunchedEffect(window) {
-                    window.minimumSize = Dimension(720, 520)
+                    // 宽度需低于 600.dp 才能触发紧凑端标题栏（无侧栏 / 底栏），最小高度不变。
+                    window.minimumSize = Dimension(480, 520)
                     // 多尺寸图标列表：Windows 按当前 DPI 选最合适尺寸，避免缩放模糊。
                     appWindowIconImages()?.let { images ->
                         window.iconImages = images
-                    }
-                    // 标题栏跟随系统浅/深色：轮询注册表以支持运行中切换 Windows 主题。
-                    // 实测单次 JNA 读注册表约 40µs（20k 次平均），2s 一次的任务周期占用
-                    // ≈0.002% CPU；注册表读取放到 IO 线程，避免占用 Compose 主线程。
-                    var appliedDark: Boolean? = null
-                    while (isActive) {
-                        val dark = withContext(Dispatchers.IO) { isWindowsAppsUseDarkTheme() }
-                        if (dark != appliedDark) {
-                            applyWindowsTitleBarTheme(window.windowHandle, dark)
-                            appliedDark = dark
-                        }
-                        delay(2_000)
                     }
                 }
                 // Count completed content clicks only. Focus, mouse movement, wheel
@@ -186,20 +229,26 @@ fun main(args: Array<String>) {
                     onDispose { toolkit.removeAWTEventListener(clickListener) }
                 }
                 val fileGateway = remember(window) { WindowsFileGateway(owner = { window }) }
-                CompositionLocalProvider(LocalRemoteAgentController provides remoteController, LocalAppStartupHost provides startupHost) {
-                App(
-                    appRuntime = appRuntime,
-                    accountSecurityStore = accountSecurityStore,
-                    cacheStoreHandle = cacheStoreHandle,
-                    fileGateway = fileGateway,
-                    playbackRecovery = playbackRecovery,
-                    directoryGateway = fileGateway,
-                    appCommandBus = appCommandBus,
-                    captchaRecognizer = captchaRecognizer,
-                    onAuthenticatedSessionChanged = {
-                            authenticatedSession.value = it
-                        },
-                )
+                CompositionLocalProvider(
+                    LocalDesktopWindowChromeState provides desktopChrome,
+                    LocalRemoteAgentController provides remoteController,
+                    LocalAppStartupHost provides startupHost,
+                ) {
+                WindowsUpdateHost(appUpdates) {
+                    App(
+                        appRuntime = appRuntime,
+                        accountSecurityStore = accountSecurityStore,
+                        cacheStoreHandle = cacheStoreHandle,
+                        fileGateway = fileGateway,
+                        playbackRecovery = playbackRecovery,
+                        directoryGateway = fileGateway,
+                        appCommandBus = appCommandBus,
+                        captchaRecognizer = captchaRecognizer,
+                        onAuthenticatedSessionChanged = {
+                                authenticatedSession.value = it
+                            },
+                    )
+                }
                 }
             }
         }
@@ -242,27 +291,12 @@ private fun appWindowIconResource(): java.io.InputStream? =
     Thread.currentThread().contextClassLoader.getResourceAsStream("app-icon.png")
 
 /**
- * Windows 10/11 标题栏跟随**系统**浅色/深色主题（DWM 的 DWMWA_USE_IMMERSIVE_DARK_MODE，
- * 属性 20，Windows 10 1809+）。
+ * 系统“应用模式”是否为深色；读不到时按浅色处理（与 Windows 默认一致）。
  *
- * 注意：Java/AWT 窗口不会自动跟随系统深色，所以必须显式设置；但以前这里无条件写 1，
- * 导致系统浅色时应用内容是浅色、标题栏却是纯黑。现在由调用方按注册表 AppsUseLightTheme
- * 决定深浅，并在窗口生命周期内轮询以跟随系统主题切换。
+ * 只在窗口首次创建时决定 JBR 标题栏按钮的初始深浅；之后由 Compose 主题
+ * （`ApplyPlatformSystemBarAppearance` → `DesktopWindowAppearance`）实时接管，
+ * 不再轮询系统主题，避免应用内主题与系统主题互相覆盖。
  */
-private fun applyWindowsTitleBarTheme(windowHandle: Long, dark: Boolean) {
-    if (windowHandle == 0L) return
-    val darkMode = intArrayOf(if (dark) 1 else 0)
-    runCatching {
-        Dwmapi.INSTANCE.DwmSetWindowAttribute(
-            windowHandle,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            darkMode,
-            Int.SIZE_BYTES,
-        )
-    }
-}
-
-/** 系统“应用模式”是否为深色；读不到时按浅色处理（与 Windows 默认一致）。 */
 private fun isWindowsAppsUseDarkTheme(): Boolean = runCatching {
     val lightTheme = Advapi32Util.registryGetIntValue(
         WinReg.HKEY_CURRENT_USER,
@@ -271,20 +305,3 @@ private fun isWindowsAppsUseDarkTheme(): Boolean = runCatching {
     )
     lightTheme == 0
 }.getOrDefault(false)
-
-private interface Dwmapi : Library {
-    fun DwmSetWindowAttribute(
-        hwnd: Long,
-        attribute: Int,
-        pvAttribute: IntArray,
-        cbAttribute: Int,
-    ): Int
-
-    companion object {
-        val INSTANCE: Dwmapi by lazy {
-            Native.load("Dwmapi", Dwmapi::class.java)
-        }
-    }
-}
-
-private const val DWMWA_USE_IMMERSIVE_DARK_MODE = 20

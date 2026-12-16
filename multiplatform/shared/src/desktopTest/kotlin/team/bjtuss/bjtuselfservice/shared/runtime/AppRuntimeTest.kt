@@ -2,9 +2,13 @@ package team.bjtuss.bjtuselfservice.shared.runtime
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import java.nio.file.Files
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.async
@@ -19,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlin.test.Test
@@ -31,6 +36,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.minus
+import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.App
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStoreHandle
 import team.bjtuss.bjtuselfservice.shared.cache.CacheOpenState
@@ -38,7 +49,11 @@ import team.bjtuss.bjtuselfservice.shared.auth.LoginState
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
+import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
+import team.bjtuss.bjtuselfservice.shared.auth.MIS_HOME_FIXTURE
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
 import team.bjtuss.bjtuselfservice.shared.auth.UnavailableCaptchaRecognizer
@@ -47,6 +62,14 @@ import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.calendar.UnavailableSystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.data.courseware.HlsRecordingDownloader
+import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
+import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
+import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
+import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
+import team.bjtuss.bjtuselfservice.shared.feature.course.saveAcademicWeeksIfChanged
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTaskManager
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackTaskStore
@@ -54,9 +77,17 @@ import team.bjtuss.bjtuselfservice.shared.feature.courseware.StoredPlaybackTask
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import team.bjtuss.bjtuselfservice.shared.feature.shell.rememberShellData
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AuthenticatedAppShell
+import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
+import team.bjtuss.bjtuselfservice.shared.feature.shell.SidebarExpandedWidth
 import team.bjtuss.bjtuselfservice.shared.feature.shell.ShellData
+import team.bjtuss.bjtuselfservice.shared.feature.settings.GuideSite
+import team.bjtuss.bjtuselfservice.shared.feature.settings.configuredGuideSites
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import team.bjtuss.bjtuselfservice.shared.feature.settings.UpdateCheckState
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.files.FileGatewayFailure
 import team.bjtuss.bjtuselfservice.shared.files.StreamingDestinationResult
@@ -74,6 +105,28 @@ import team.bjtuss.bjtuselfservice.shared.cleanup.*
 import team.bjtuss.bjtuselfservice.shared.agent.remote.*
 
 class AppRuntimeTest {
+    @Test
+    fun accountGuideFollowsSessionWithoutTriggeringNetworkOnRestore() = withFixture { runBlocking {
+        val first = bind("fixture-a").presentation
+        val guide = assertNotNull(first.accountGuide)
+        guide.initialize(first::configuredGuideSites)
+        assertEquals(GuideSite.ONLINE, guide.current)
+        assertTrue(guide.advance(GuideSite.ONLINE, neverShow = true))
+        guide.skipAll(GuideSite.LAB)
+        assertSame(guide, bind("fixture-a").presentation.accountGuide)
+        assertNull(guide.current)
+
+        val second = bind("fixture-b").presentation
+        val other = assertNotNull(second.accountGuide)
+        other.initialize(second::configuredGuideSites)
+        assertEquals(GuideSite.ONLINE, other.current)
+        val back = bind("fixture-a").presentation
+        val restored = assertNotNull(back.accountGuide)
+        restored.initialize(back::configuredGuideSites)
+        assertEquals(GuideSite.LAB, restored.current)
+        assertEquals(0, networkCalls)
+    } }
+
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
     fun removingAndRemountingLoginBindingKeepsTheRuntimeAccountAlive() = SwingUtilities.invokeAndWait {
@@ -97,8 +150,9 @@ class AppRuntimeTest {
                 val presentation = published!!
                 assertTrue(presentation.entryLoggingIn)
 
+                val workStarted = CompletableDeferred<Unit>()
+                requestHandler = { workStarted.complete(Unit); awaitCancellation() }
                 entryLoggingIn.value = false
-                requestHandler = { awaitCancellation() }
                 preferences.value = AppPreferences(dynamicColor = false)
                 profile.value = profile.value.copy(name = "恢复后的测试名称")
                 settle()
@@ -118,7 +172,7 @@ class AppRuntimeTest {
                 settle()
                 assertSame(presentation, published)
                 assertSame(account, runtime.currentAccount)
-                assertTrue(networkCalls > 0, "Login completion starts account work without a page host")
+                runBlocking { withTimeout(5_000) { workStarted.await() } }
             } finally { scene.close() }
 
             val account = runtime.currentAccount!!
@@ -131,8 +185,10 @@ class AppRuntimeTest {
 
     @Test
     fun sameAccountRetainsGraphAndPresentationWhileBindingsUpdate() = withFixture {
-        requestHandler = { awaitCancellation() }
+        val batchStarted = CompletableDeferred<Unit>()
+        requestHandler = { batchStarted.complete(Unit); awaitCancellation() }
         val first = bind("fixture-a", entryLoggingIn = true)
+        runBlocking { withTimeout(5000) { first.syncTasks.homeCacheReady.first { it } } }
         val presentation = first.presentation
         presentation.classroomIntroBannerDismissed = true
         var savedByLatestBinding = false
@@ -153,7 +209,7 @@ class AppRuntimeTest {
         assertTrue(presentation.classroomIntroBannerDismissed)
         presentation.settingsModel.setDynamicColor(false)
         assertTrue(savedByLatestBinding)
-        assertTrue(networkCalls > 0, "Completed login starts its automatic batch")
+        runBlocking { withTimeout(5000) { batchStarted.await() } }
     }
 
     @Test
@@ -1013,6 +1069,18 @@ class AppRuntimeTest {
 
     @Test
     fun automaticStartupWaitsForLoginAndRunsWithoutAnyPageHost() = withFixture { runBlocking {
+        cache.replaceCourseSnapshot("fixture-a", listOf(Course(
+            courseId = "cached-course", courseName = "Cached course", courseTeacher = "",
+            courseLocationIndex = 0, courseTime = "第1周", coursePlace = "", isCurrentSemester = true,
+        )), currentWeek = 1)
+        cache.replaceExams("fixture-a", listOf(ExamSchedule(
+            examType = "期末", courseName = "Cached exam", examTimeAndPlace = "", examStatus = "", detail = "",
+        )))
+        cache.replaceHomework("fixture-a", listOf(Homework(
+            upId = 1, idSnId = null, score = "", userId = 1, courseId = 1, courseName = "Cached course",
+            title = "Cached homework", content = "", createDate = "", endTime = "", openDate = "",
+            status = 0, submitCount = 0, allCount = 0, subStatus = "", scoreId = 0, homeworkType = 0,
+        )))
         val requested = CompletableDeferred<Unit>()
         var calls = 0
         var cancelled = 0
@@ -1022,8 +1090,16 @@ class AppRuntimeTest {
             try { awaitCancellation() } finally { cancelled++ }
         }
         val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) {
+            account.syncTasks.homeCacheReady.first { it }
+        }
+        assertEquals("cached-course", session.courseScheduleModel.state.value.courses.single().courseId)
+        assertEquals("Cached exam", session.examScheduleModel.state.value.exams.single().courseName)
+        assertEquals("Cached homework", session.homeworkModel.state.value.homework.single().title)
+        assertTrue(session.entryLoggingIn)
         assertEquals(0, calls)
-        account.presentation.entryLoggingIn = false
+        session.entryLoggingIn = false
         withTimeout(5000) { requested.await() }
         val before = calls
         account.syncTasks.start()
@@ -1035,6 +1111,358 @@ class AppRuntimeTest {
         account.graph.stopAndJoin()
         assertEquals(calls, cancelled)
     } }
+
+    @Test
+    fun offlineColdStartRestoresCachedCoursesAndCourseTypesBeforeHomeIsReady() = withFixture { runBlocking {
+        cache.replaceCourseSnapshot("fixture-a", listOf(Course(
+            courseId = "C312009B",
+            courseName = "高级英语视听说",
+            courseTeacher = "教师",
+            courseLocationIndex = 0,
+            courseTime = "第1周",
+            coursePlace = "教室",
+            isCurrentSemester = true,
+        )), currentWeek = 1)
+        cache.replaceProgramCourseTypes("fixture-a", mapOf("C312009B" to "必修"))
+
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 静默入场还没有登录成功；课表与课程性质必须已经从缓存恢复，且不能访问网络。
+        assertTrue(session.entryLoggingIn)
+        assertEquals(
+            mapOf("C312009B" to CourseType.REQUIRED),
+            session.gradeModel.state.value.courseTypesByCode,
+        )
+        assertEquals("C312009B", session.courseScheduleModel.state.value.courses.single().courseId)
+        val presentation = session.pageStateModel!!.state.value
+        assertEquals(
+            mapOf("C312009B" to CourseType.REQUIRED),
+            presentation.inputs.gradeState.courseTypesByCode,
+        )
+        assertEquals(0, networkCalls)
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    private fun isPublicUpdateUrl(url: String): Boolean =
+        url.startsWith("https://api.github.com/repos/${AppUpdateChecker.REPO}/releases") ||
+            url.startsWith("https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases")
+
+    /** 四个独立校园账号来源不依赖 MIS 会话，允许在离线/待登录模式下自动刷新。 */
+    private fun isIndependentSchoolUrl(url: String): Boolean =
+        url.startsWith("https://citel.bjtu.edu.cn/mlsv3/") ||
+            url.startsWith("http://wlsy.bjtu.edu.cn/") ||
+            url.startsWith("http://59.64.5.228/") ||
+            url.startsWith("https://physpace.bjtu.edu.cn:8089/phydemo/") ||
+            url.startsWith("https://phyvlab.bjtu.edu.cn/")
+
+    private fun isMisDependentSchoolUrl(url: String): Boolean =
+        !isPublicUpdateUrl(url) && !isIndependentSchoolUrl(url)
+
+    private fun newerUpdateTag(): String {
+        val major = AppUpdateChecker.CURRENT_VERSION.substringBefore('.').toInt()
+        return "v${major + 1}.0.0-KMP"
+    }
+
+    private fun githubReleaseResponse(tag: String): SchoolHttpResponse = SchoolHttpResponse(
+        statusCode = 200,
+        finalUrl = "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases",
+        body = """[{"tag_name":"$tag","html_url":"https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag","draft":false,"prerelease":false,"assets":[]}]"""
+            .encodeToByteArray(),
+    )
+
+    @Test
+    fun offlineEntrySkipsStartupNetworkAndReconnectingOnlineStartsCatchUpRefresh() = withFixture { runBlocking {
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 模拟自动登录失败后的离线入场：先写 EntryMode，再放开 entryLoggingIn。
+        // 离线入场不应访问任何 MIS 依赖接口（允许公开更新检查与独立校园账号来源）。
+        session.entryMode = EntryMode.OFFLINE
+        session.entryLoggingIn = false
+        delay(500)
+        assertTrue(requestedUrls.none(::isMisDependentSchoolUrl), "Expected no MIS requests in offline mode, got: $requestedUrls")
+
+        // 恢复在线（手动/前台恢复里 probe 成功后）应触发一轮学校补齐刷新。
+        session.entryMode = EntryMode.ONLINE
+        withTimeout(5000) { while (requestedUrls.none(::isMisDependentSchoolUrl)) delay(10) }
+        assertTrue(requestedUrls.any(::isMisDependentSchoolUrl))
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun offlineEntryAutomaticallyChecksPublicUpdateWithoutTouchingSchoolEndpoints() = withFixture { runBlocking {
+        val nextTag = newerUpdateTag()
+        requestHandler = { request ->
+            when {
+                isPublicUpdateUrl(request.url) -> githubReleaseResponse(nextTag)
+                isIndependentSchoolUrl(request.url) -> SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+                else -> error("MIS endpoint must not be called in offline mode: ${request.url}")
+            }
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        session.entryMode = EntryMode.OFFLINE
+        session.entryLoggingIn = false
+
+        val state = withTimeout(5000) {
+            session.settingsModel.state.first { it.updateCheck is UpdateCheckState.Done }
+        }
+        val done = assertIs<UpdateCheckState.Done>(state.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
+        assertTrue(requestedUrls.any(::isPublicUpdateUrl))
+        assertTrue(requestedUrls.none(::isMisDependentSchoolUrl))
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun loginRequiredOfflineEntryAutomaticallyChecksPublicUpdate() = withFixture { runBlocking {
+        val nextTag = newerUpdateTag()
+        requestHandler = { request ->
+            when {
+                isPublicUpdateUrl(request.url) -> githubReleaseResponse(nextTag)
+                isIndependentSchoolUrl(request.url) -> SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+                else -> error("MIS endpoint must not be called in LOGIN_REQUIRED mode: ${request.url}")
+            }
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 模拟密码/验证码失败后用户点击「先看离线数据」留在首页。
+        session.entryMode = EntryMode.LOGIN_REQUIRED
+        session.entryLoggingIn = false
+
+        val state = withTimeout(5000) {
+            session.settingsModel.state.first { it.updateCheck is UpdateCheckState.Done }
+        }
+        val done = assertIs<UpdateCheckState.Done>(state.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
+        assertTrue(requestedUrls.none(::isMisDependentSchoolUrl))
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun failedOfflineUpdateCheckRetriesAutomaticallyWhenReconnectingOnline() = withFixture { runBlocking {
+        val nextTag = newerUpdateTag()
+        var allowPublicUpdate = false
+        requestHandler = { request ->
+            if (isPublicUpdateUrl(request.url)) {
+                if (allowPublicUpdate) githubReleaseResponse(nextTag)
+                else SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+            } else {
+                SchoolHttpResponse(statusCode = 503, finalUrl = request.url)
+            }
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+
+        // 启动时设备彻底断网：离线入场后的首次静默检查失败，静默回到 Idle。
+        session.entryMode = EntryMode.OFFLINE
+        session.entryLoggingIn = false
+        withTimeout(5000) {
+            while (requestedUrls.none(::isPublicUpdateUrl) ||
+                session.settingsModel.state.value.updateCheck != UpdateCheckState.Idle
+            ) {
+                delay(10)
+            }
+        }
+        assertIs<UpdateCheckState.Idle>(session.settingsModel.state.value.updateCheck)
+
+        // 网络恢复并切回在线后，自动补查一次并弹出新版本。
+        allowPublicUpdate = true
+        session.entryMode = EntryMode.ONLINE
+        val state = withTimeout(5000) {
+            session.settingsModel.state.first { it.updateCheck is UpdateCheckState.Done }
+        }
+        val done = assertIs<UpdateCheckState.Done>(state.updateCheck)
+        assertTrue(done.hasUpdate)
+        assertEquals(nextTag, done.release.tagName)
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @Test
+    fun successfulSessionProbeLeavesOfflineMode() = withFixture { runBlocking {
+        requestHandler = {
+            SchoolHttpResponse(
+                statusCode = 200,
+                finalUrl = "https://mis.bjtu.edu.cn/home/",
+                body = MIS_HOME_FIXTURE.encodeToByteArray(),
+            )
+        }
+        val account = bind("fixture-a", entryLoggingIn = true)
+        val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
+        session.entryMode = EntryMode.OFFLINE
+
+        assertTrue(requireNotNull(session.probeSession).invoke())
+        assertEquals(EntryMode.ONLINE, session.entryMode)
+
+        runtime.endAccount(account)
+        account.graph.stopAndJoin()
+    } }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun homeShowsTheSyncBarAtTheTopInEveryLayout() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val account = bind("fixture-a", entryLoggingIn = true)
+            runBlocking { withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } } }
+            fun linearProgress(node: SemanticsNode): List<SemanticsNode> {
+                val bounds = node.boundsInRoot
+                val isHorizontal = node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null &&
+                    bounds.height > 0 && bounds.width > bounds.height * 4
+                return listOfNotNull(node.takeIf { isHorizontal }) + node.children.flatMap(::linearProgress)
+            }
+            val layouts = listOf(
+                PlatformFamily.Android to WindowClass.Expanded,
+                PlatformFamily.Android to WindowClass.Medium,
+                PlatformFamily.Android to WindowClass.Compact,
+                PlatformFamily.IOS to WindowClass.Compact,
+                PlatformFamily.IOS to WindowClass.Expanded,
+                PlatformFamily.MacOS to WindowClass.Expanded,
+                PlatformFamily.MacOS to WindowClass.Compact,
+            )
+            for ((family, window) in layouts) {
+                val width = when (window) {
+                    WindowClass.Compact -> 432
+                    WindowClass.Medium -> 720
+                    WindowClass.Expanded -> 1040
+                }
+                val scene = ImageComposeScene(width, 800, coroutineContext = Dispatchers.Unconfined) {
+                    PlatformAppTheme(false, false) {
+                        AuthenticatedAppShell(
+                            account.presentation,
+                            PlatformInfo(family, "Fixture"),
+                            window,
+                            useNativeTitleBar = family == PlatformFamily.IOS && window == WindowClass.Compact,
+                        )
+                    }
+                }
+                try {
+                    repeat(4) { scene.render(System.nanoTime()).close() }
+                    val bars = scene.semanticsOwners.flatMap { linearProgress(it.unmergedRootSemanticsNode) }
+                    assertEquals(1, bars.size, "$family $window")
+                    // Material 3 的 LinearProgressIndicator 会给语义边界额外加 10.dp 竖直内扩
+                    // （AccessibilityUtilKt.VerticalSemanticsBoundsPadding），贴顶的横条语义矩形落在
+                    // top = -10dp。这里只要求横条贴顶、整条都在窗口内，不断言被放大的语义边界。
+                    val bar = bars.single().boundsInRoot
+                    assertEquals(0f, bar.top.coerceAtLeast(0f), "$family $window")
+                    assertTrue(bar.bottom > 0f, "$family $window")
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun macSidebarDragBandLeavesRoomForTheMainPage() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val session = bind("fixture-a", entryLoggingIn = true).presentation
+            val platform = PlatformInfo(PlatformFamily.MacOS, "Fixture")
+            val chrome = DesktopWindowChromeState().apply { nativeTitleBarActive = true }
+            val scene = ImageComposeScene(1080, 720, coroutineContext = Dispatchers.Unconfined) {
+                PlatformAppTheme(false, false) {
+                    CompositionLocalProvider(LocalDesktopWindowChromeState provides chrome) {
+                        AuthenticatedAppShell(session, platform, WindowClass.Expanded)
+                    }
+                }
+            }
+            fun homeLabels(node: SemanticsNode): List<SemanticsNode> {
+                val matches = node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "首页" } == true
+                return listOfNotNull(node.takeIf { matches }) + node.children.flatMap(::homeLabels)
+            }
+            try {
+                repeat(4) { scene.render(System.nanoTime()).close() }
+                val labels = scene.semanticsOwners.flatMap { homeLabels(it.unmergedRootSemanticsNode) }
+                assertTrue(labels.any { node ->
+                    val bounds = node.boundsInRoot
+                    bounds.left >= SidebarExpandedWidth.value && bounds.width > 0f &&
+                        bounds.top < 30f && bounds.height > 0f
+                }, "右侧顶栏标题应有可见尺寸，实际首页节点：${labels.map { it.boundsInRoot }}")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun firstHomeFrameShowsCachedWeekAndDeadlinesWhileLoginIsWaiting() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val scope = "fixture-a"
+            val now = Clock.System.now()
+            val deadline = now + 6.hours
+            val today = now.toLocalDateTime(SchoolTimeZone).date
+            val monday = today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
+            cache.saveCachedProfile(profile(scope))
+            cache.saveAcademicWeeksIfChanged(scope, listOf(OccupancyWeekDate(7, "", "", monday)))
+            cache.replaceHomework(scope, listOf(Homework(
+                upId = 1, idSnId = null, score = "", userId = 1, courseId = 1, courseName = "测试课程",
+                title = "缓存的作业", content = "", createDate = "",
+                endTime = deadline.toLocalDateTime(SchoolTimeZone).toString(), openDate = "",
+                status = 0, submitCount = 0, allCount = 0, subStatus = "", scoreId = 0, homeworkType = 0,
+            )))
+            cache.saveManualAssignment(scope, ManualAssignment(
+                id = "fixture-manual", courseId = 1, courseName = "测试课程", title = "缓存的手动作业",
+                project = "", dueEpoch = deadline.epochSeconds, createdAt = now.epochSeconds,
+                updatedAt = now.epochSeconds, revision = "fixture-revision", deleted = false,
+            ), expectedRevision = null)
+            requestHandler = { awaitCancellation() }
+            val restoreStore = securityStore.copy(credentialVault = object : CredentialVault {
+                override suspend fun load() = Credentials(scope, "fixture-password")
+                override suspend fun save(credentials: Credentials) = Unit
+                override suspend fun clear() = Unit
+            }, preferences = object : AccountPreferences {
+                override suspend fun shouldRememberCredentials() = true
+                override suspend fun setShouldRememberCredentials(enabled: Boolean) = Unit
+                override suspend fun clearRememberCredentialsSetting() = Unit
+            })
+            val scene = ImageComposeScene(540, 1120, coroutineContext = Dispatchers.Unconfined) {
+                App(appRuntime = runtime, accountSecurityStore = restoreStore,
+                    cacheStoreHandle = CacheStoreHandle(cache, CacheOpenState.OPENED),
+                    fileGateway = fileGatewayForCleanupTest(), playbackRecovery = playbackRecovery)
+            }
+            fun texts(node: SemanticsNode): List<String> =
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                    node.children.flatMap(::texts)
+            try {
+                val end = System.nanoTime() + 5_000_000_000L
+                val firstHomeTexts = generateSequence {
+                    if (System.nanoTime() >= end) null else {
+                        scene.render(System.nanoTime()).close()
+                        scene.semanticsOwners.flatMap { texts(it.unmergedRootSemanticsNode) }
+                            .also { Thread.sleep(10) }
+                    }
+                }.firstOrNull { "首页" in it }.orEmpty()
+                assertTrue("第 7 教学周" in firstHomeTexts, firstHomeTexts.toString())
+                assertTrue("48 小时内截止" in firstHomeTexts, firstHomeTexts.toString())
+                assertTrue("2 项待完成" in firstHomeTexts, firstHomeTexts.toString())
+                assertTrue(runtime.currentAccount!!.presentation.entryLoggingIn)
+            } finally {
+                scene.close()
+            }
+        }
+    }
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
@@ -1050,6 +1478,7 @@ class AppRuntimeTest {
                 try { awaitCancellation() } finally { cancelled++ }
             }
             val account = bind("fixture-a", entryLoggingIn = true)
+            runBlocking { withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } } }
             val scene = ImageComposeScene(100, 100, coroutineContext = Dispatchers.Unconfined) {
                 if (visible.value) bindPresentation(profile("fixture-a"), AppPreferences(), false)
             }
@@ -1135,6 +1564,7 @@ class AppRuntimeTest {
         }
         val account = bind("fixture-a", entryLoggingIn = true)
         val session = account.presentation
+        withTimeout(5000) { account.syncTasks.homeCacheReady.first { it } }
         session.gradeModel.initialize(refreshFromNetwork = true)
         assertEquals(team.bjtuss.bjtuselfservice.shared.data.grade.GradeSyncFailure.SESSION_EXPIRED,
             session.gradeModel.state.value.failure)
@@ -1289,10 +1719,12 @@ class AppRuntimeTest {
         private val workRoot = Files.createTempDirectory("account-runtime-fixture-")
         var transportCloses = 0
         var networkCalls = 0
+        val requestedUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
         var requestHandler: (suspend (SchoolHttpRequest) -> SchoolHttpResponse)? = null
         private val transport = object : SchoolHttpTransport {
             override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
                 networkCalls++
+                requestedUrls += request.url
                 requestHandler?.let { return it(request) }
                 error("Runtime lifecycle fixtures must not access the network")
             }
@@ -1366,6 +1798,7 @@ class AppRuntimeTest {
             systemCalendarGateway = UnavailableSystemCalendarGateway, onLogout = onLogout, onPurgeLogout = {},
             refreshDispatcher = Dispatchers.Unconfined,
             playbackRecovery = playbackRecovery,
+            flowerQuoteRemoteUrls = emptyList(),
         )
 
         @Composable

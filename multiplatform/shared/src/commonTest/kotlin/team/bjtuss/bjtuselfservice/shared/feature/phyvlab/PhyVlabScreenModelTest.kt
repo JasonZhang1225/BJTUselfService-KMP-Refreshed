@@ -39,6 +39,47 @@ import team.bjtuss.bjtuselfservice.shared.network.SchoolSessionCookie
 import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 
 class PhyVlabScreenModelTest {
+    @Test fun partialRefreshPublishesNewAndCompletedWorkWithoutDroppingAnotherCoursesCache() = runBlocking {
+        val first = PhyVlabCourse(72, "课程一", "", 0, "https://phyvlab.bjtu.edu.cn/course/view.php?id=72")
+        val second = first.copy(id = 73, name = "课程二")
+        val old = activity(first, 7)
+        val retained = activity(second, 8)
+        val added = activity(first, 9)
+        val secondRequested = CompletableDeferred<Unit>()
+        val failSecond = CompletableDeferred<Unit>()
+        val repository = object : PhyVlabRepository by FailingRepository {
+            override suspend fun fetchCourses() = PhyVlabCoursesResult.Success(listOf(first, second))
+            override suspend fun fetchCourseActivities(course: PhyVlabCourse): PhyVlabActivitiesResult {
+                if (course.id == first.id) {
+                    return PhyVlabActivitiesResult.Success(listOf(old.copy(completed = true), added))
+                }
+                secondRequested.complete(Unit)
+                failSecond.await()
+                return PhyVlabActivitiesResult.Failure(PhyVlabSyncFailure.NETWORK)
+            }
+        }
+        val local = MemoryLocalDataSource(PhyVlabCacheSnapshot(
+            listOf(first, second), listOf(old, retained), emptyList(), emptyList(), 1L,
+        ))
+        val model = PhyVlabScreenModel(
+            repository, PhyVlabSessionProtocol(AuthenticatedTransport), localDataSource = local, accountScope = "fixture",
+        )
+        model.initialize(refreshFromNetwork = false)
+        val refresh = async { model.refresh() }
+        withTimeout(5_000) { secondRequested.await() }
+        val expected = mapOf("activity-72-7-due" to true, "activity-72-9-due" to false, "activity-73-8-due" to false)
+        fun deadlineStates() = model.state.value.agendaEvents
+            .filter { it.id.endsWith("-due") }.associate { it.id to it.submitted }
+        try {
+            assertEquals(expected, deadlineStates())
+        } finally {
+            failSecond.complete(Unit)
+        }
+        refresh.await()
+        assertEquals(expected, deadlineStates())
+        assertEquals(PhyVlabSyncFailure.NETWORK, model.state.value.failure)
+    }
+
     @Test fun finalSubmissionRequiresPreparedFilesAndExplicitConfirmation() = runBlocking {
         val course = PhyVlabCourse(72, "测试课程", "", 0, "https://phyvlab.bjtu.edu.cn/course/view.php?id=72")
         val activity = activity(course, 7)

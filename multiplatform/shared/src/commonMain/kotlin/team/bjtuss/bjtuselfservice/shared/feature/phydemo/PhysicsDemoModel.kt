@@ -21,10 +21,14 @@ import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeRecorder
 import team.bjtuss.bjtuselfservice.shared.domain.change.recordSafely
 import team.bjtuss.bjtuselfservice.shared.feature.physicslab.ExperimentRefresh
+import team.bjtuss.bjtuselfservice.shared.sync.RefreshSource
+import team.bjtuss.bjtuselfservice.shared.sync.cachedSourceSyncTime
+import team.bjtuss.bjtuselfservice.shared.sync.recordSyncTime
 
 data class PhysicsDemoState(val username: String = "", val configured: Boolean = false, val enabled: Boolean = false,
     val bookings: List<PhysicsDemoBooking> = emptyList(), val refreshing: Boolean = false, val fromCache: Boolean = false,
-    val failed: Boolean = false, val message: String? = null, val synced: Boolean = false, val lastSync: String? = null)
+    val failed: Boolean = false, val message: String? = null, val synced: Boolean = false, val lastSync: String? = null,
+    val syncedAtEpochSeconds: Long? = null)
 
 class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
     private val vault: CredentialVault?, private val remote: PhysicsDemoRemote,
@@ -58,7 +62,8 @@ class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
         mutableState.value = PhysicsDemoState(username = creds?.username ?: cache.metadata(scope,"phydemo.username") ?: scope,
             configured = creds?.isValid == true, enabled = creds?.isValid == true && cache.metadata(scope,"phydemo.enabled") == "true",
             bookings = bookings, fromCache = creds?.isValid == true && cachedResults != null,
-            lastSync = cache.metadata(scope,"phydemo.lastSync"))
+            lastSync = cache.metadata(scope,"phydemo.lastSync"),
+            syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO))
         initialized = true
     }
 
@@ -83,7 +88,9 @@ class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
                 cache.putMetadata(scope,"phydemo.results",json.encodeToString(bookings))
                 val updated = Clock.System.now().toLocalDateTime(TimeZone.of("Asia/Shanghai")).toString()
                 cache.putMetadata(scope,"phydemo.lastSync",updated)
-                mutableState.value = PhysicsDemoState(creds.username,true,true,bookings,message = "已查询 ${bookings.size} 个预约。", synced = true, lastSync = updated)
+                recordSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO, Clock.System.now().epochSeconds)
+                mutableState.value = PhysicsDemoState(creds.username,true,true,bookings,message = "已查询 ${bookings.size} 个预约。", synced = true, lastSync = updated,
+                    syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO))
                 changeRecorder.recordSafely(before, bookings)
                 true
             } catch (e: TimeoutCancellationException) {
@@ -116,7 +123,9 @@ class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
             cache.putMetadata(scope,"phydemo.results",json.encodeToString(bookings))
             val updated = Clock.System.now().toLocalDateTime(TimeZone.of("Asia/Shanghai")).toString()
             cache.putMetadata(scope,"phydemo.lastSync",updated)
-            mutableState.value = state.value.copy(bookings = bookings,fromCache = false,synced = true,lastSync = updated,message = "已查询 ${bookings.size} 个预约。")
+            recordSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO, Clock.System.now().epochSeconds)
+            mutableState.value = state.value.copy(bookings = bookings,fromCache = false,synced = true,lastSync = updated,
+                syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO),message = "已查询 ${bookings.size} 个预约。")
             changeRecorder.recordSafely(before, bookings)
         } catch (e: TimeoutCancellationException) {
             mutableState.value = state.value.copy(fromCache = true, failed = true,message = "连接超时，显示上次查询结果。")

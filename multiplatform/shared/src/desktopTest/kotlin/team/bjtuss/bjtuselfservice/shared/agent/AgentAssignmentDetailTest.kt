@@ -40,12 +40,19 @@ class AgentAssignmentDetailTest {
     private var detailFailure: PhyVlabSyncFailure? = null
     private var attachmentFailure: PhyVlabSyncFailure? = null
 
+    private val baseHomework = Homework(id = 7, upId = 107, idSnId = null, score = "", userId = 1, courseId = 2, courseName = "课",
+        title = "题", content = "", createDate = "", endTime = "", openDate = "", status = 1, submitCount = 0, allCount = 1, subStatus = "", scoreId = 0, homeworkType = 0)
+    private var homeworkItems = listOf(baseHomework)
+    private var selectedHomework: Homework? = null
+
     private val repository = object : HomeworkRepository {
-        override fun load() = HomeworkSnapshot(listOf(Homework(id = 7, upId = 107, idSnId = null, score = "", userId = 1, courseId = 2, courseName = "课",
-            title = "题", content = "", createDate = "", endTime = "", openDate = "", status = 1, submitCount = 0, allCount = 1, subStatus = "", scoreId = 0, homeworkType = 0)))
+        override fun load() = HomeworkSnapshot(homeworkItems)
         override suspend fun refresh(): HomeworkRefreshResult = error("unused")
-        override suspend fun loadDetail(homework: Homework) = HomeworkDetailResult.Success(
-            HomeworkDetail("<p>习题 3.1、3.2</p>", listOf(HomeworkAttachment(501, "要求.pdf", 2048, "/x"))))
+        override suspend fun loadDetail(homework: Homework): HomeworkDetailResult {
+            selectedHomework = homework
+            return HomeworkDetailResult.Success(
+                HomeworkDetail("<p>习题 3.1、3.2</p>", listOf(HomeworkAttachment(501, "要求.pdf", 2048, "/x"))))
+        }
         override suspend fun loadSubmittedAttachments(homework: Homework) = HomeworkOperationResult.Success(emptyList<SubmittedHomeworkAttachment>())
         override suspend fun downloadTeacherAttachment(homeworkId: Int, attachment: HomeworkAttachment) =
             HomeworkOperationResult.Success(FileContent(attachment.fileName, "application/pdf", byteArrayOf(homeworkId.toByte())))
@@ -100,6 +107,22 @@ class AgentAssignmentDetailTest {
         assertEquals("题面 5 live=false", service.cached()["citel:5"]!!.content)
         assertEquals("题面 5 live=true", service.refresh("citel:5").content)
         assertEquals("not_cached", assertFailsWith<AgentDetailException> { service.refresh("citel:6") }.code)
+    }
+
+    @Test
+    fun detailsAndAttachmentsMatchUpIdFirstAndRefuseAmbiguity() = runBlocking {
+        val legacyCollision = baseHomework.copy(id = 107, upId = 98, courseId = 10)
+        homeworkItems = listOf(legacyCollision, baseHomework)
+        service.refresh("course_platform:107")
+        assertEquals(baseHomework, selectedHomework)
+        assertEquals(107, service.attachment("course_platform:107", "501").bytes.single().toInt())
+        service.refresh("course_platform:7")
+        assertEquals(baseHomework, selectedHomework)
+        homeworkItems += baseHomework.copy(id = 8, courseId = 3)
+        assertEquals("ambiguous_assignment",
+            assertFailsWith<AgentDetailException> { service.refresh("course_platform:107") }.code)
+        assertEquals("ambiguous_assignment",
+            assertFailsWith<AgentDetailException> { service.attachment("course_platform:107", "501") }.code)
     }
 
     @Test

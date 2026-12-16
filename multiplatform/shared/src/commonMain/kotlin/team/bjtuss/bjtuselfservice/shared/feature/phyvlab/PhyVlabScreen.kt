@@ -1,5 +1,11 @@
 package team.bjtuss.bjtuselfservice.shared.feature.phyvlab
 
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentDetailHeroCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.domain.assignment.assignmentGradeText
 import team.bjtuss.bjtuselfservice.shared.domain.time.assignmentDeadlineText
 import team.bjtuss.bjtuselfservice.shared.domain.time.assignmentStartText
@@ -27,9 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LocalContentColor
@@ -42,7 +46,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ModalBottomSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheetOrAlert
+import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalSheetMeasuresContent
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
+import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
 import androidx.compose.runtime.Composable
@@ -62,9 +68,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticTone
+import team.bjtuss.bjtuselfservice.shared.feature.theme.monetSemanticColors
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -367,7 +376,7 @@ fun PhyVlabDetailWorkspace(
 private fun PhyVlabCourseRow(course: PhyVlabCourse, selected: Boolean, onSelect: () -> Unit) {
     Surface(
         onClick = onSelect,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.contentCard,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -390,15 +399,19 @@ internal fun filterPhyVlabActivities(activities: List<PhyVlabActivity>, filters:
         (!filters.hideSubmitted || !it.completed) &&
         deadlineInScope(it.dueTimestamp, now, filters.hideExpired, filters.untilEpoch) }
     return when (filters.sortOrder) {
-        1 -> visible.sortedBy { it.dueTimestamp ?: Long.MAX_VALUE }
+        1 -> visible.sortedWith(
+            compareBy<PhyVlabActivity> { it.dueTimestamp ?: Long.MAX_VALUE }
+                .thenBy { team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName(it.courseName).trim() }
+                .thenBy { it.title.trim() },
+        )
         2 -> visible.sortedByDescending { it.dueTimestamp ?: Long.MIN_VALUE }
         else -> visible
     }
 }
 
 @Composable
-internal fun PhyVlabActivityRow(activity: PhyVlabActivity, nowEpochSeconds: Long, onOpen: () -> Unit, source: AssignmentSource? = null) {
-    AssignmentCard(activity.completionKey(), activity.title, activity.completed, onOpen) {
+internal fun PhyVlabActivityRow(activity: PhyVlabActivity, nowEpochSeconds: Long, onOpen: () -> Unit, source: AssignmentSource? = null, selected: Boolean = false) {
+    AssignmentCard(activity.completionKey(), activity.title, activity.completed, onOpen, selected = selected) {
         AssignmentCardHeader(activity.courseName, activity.title, activity.completed, source, completionKey = activity.completionKey())
         Text("类型 · ${activity.activityType}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("开始 · ${assignmentStartText(activity.openText)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -416,30 +429,22 @@ private data class PhyVlabStatusPalette(
 private fun phyVlabActivityStatusPalette(
     state: PhyVlabActivityDeadlineState,
 ): PhyVlabStatusPalette {
-    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // 状态色统一走语义色：对比度按当前表面现场求解，换色卡 / 纯黑都不会撞色。
+    val semantics = monetSemanticColors()
     return when (state) {
-        PhyVlabActivityDeadlineState.SUBMITTED -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF174D2A) else Color(0xFFD9F2DF),
-            content = if (darkTheme) Color(0xFF9BE7AA) else Color(0xFF1C6B35),
-        )
-        PhyVlabActivityDeadlineState.LATE_SUBMITTED -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF690005) else Color(0xFFFFDAD6),
-            content = if (darkTheme) Color(0xFFFFB4AB) else Color(0xFF8C1D18),
-        )
-        PhyVlabActivityDeadlineState.DUE_SOON -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF5B4500) else Color(0xFFFFEFC2),
-            content = if (darkTheme) Color(0xFFFFD66B) else Color(0xFF7A4F00),
-        )
-        PhyVlabActivityDeadlineState.OVERDUE -> PhyVlabStatusPalette(
-            container = if (darkTheme) Color(0xFF690005) else Color(0xFFFFDAD6),
-            content = if (darkTheme) Color(0xFFFFB4AB) else Color(0xFF8C1D18),
-        )
+        PhyVlabActivityDeadlineState.SUBMITTED -> semantics.submitted.toStatusPalette()
+        PhyVlabActivityDeadlineState.LATE_SUBMITTED -> semantics.deadline.toStatusPalette()
+        PhyVlabActivityDeadlineState.DUE_SOON -> semantics.starting.toStatusPalette()
+        PhyVlabActivityDeadlineState.OVERDUE -> semantics.deadline.toStatusPalette()
         PhyVlabActivityDeadlineState.UNKNOWN -> PhyVlabStatusPalette(
-            container = MaterialTheme.colorScheme.surfaceVariant,
+            container = MaterialTheme.colorScheme.controlSurface,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
+
+private fun SemanticTone.toStatusPalette(): PhyVlabStatusPalette =
+    PhyVlabStatusPalette(container = container, content = onContainer)
 
 private fun phyVlabActivityStatusLabel(state: PhyVlabActivityDeadlineState): String = when (state) {
     PhyVlabActivityDeadlineState.SUBMITTED -> "已完成"
@@ -582,8 +587,15 @@ private fun PhyVlabAssignmentDetailContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         headerContent?.invoke()
-        Text(activity.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text(activity.courseName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        // 与其余三类作业详情页齐平：顶部摘要 Hero 卡（来源/状态胶囊 + 截止时间）。
+        AssignmentDetailHeroCard(
+            courseLabel = activity.courseName,
+            title = activity.title,
+            sourceLabel = "物理在线",
+            statusLabel = if (submitted) "已提交" else phyVlabActivityStatusLabel(deadlineState),
+            statusRole = if (submitted) SemanticRole.SUBMITTED else SemanticRole.DEADLINE,
+            deadlineLabel = dueAt ?: "未提供",
+        )
         if (openedAt != null || dueAt != null || submittedAt != null || detail != null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 // macOS 的 ModalBottomSheet 有约 640dp 的最大内容宽度；扣除 sheet 内边距后，
@@ -676,8 +688,6 @@ private fun PhyVlabAssignmentDetailContent(
             if (page.description.isNotBlank()) {
                 PhyVlabDetailSection(
                     title = "作业要求",
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 ) {
                     Text(team.bjtuss.bjtuselfservice.shared.util.schoolRichTextToAnnotated(page.descriptionHtml.ifBlank { page.description }), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -685,26 +695,27 @@ private fun PhyVlabAssignmentDetailContent(
             if (page.submittedFiles.isNotEmpty()) {
                 PhyVlabDetailSection(
                     title = if (page.isDraft || page.canFinalize) "已保存文件（草稿，尚未最终提交）" else "已提交文件",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ) {
                     page.submittedFiles.forEach { file ->
                         Text("• " + file.fileName, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
-            if (page.canSubmit) {
+        }
+        AssignmentDetailSectionCard(title = "操作") {
+            val page = detail
+            if (page?.canSubmit == true) {
                 Button(onClick = { showFileEditor = true }, enabled = fileGatewayAvailable && !isSubmitting,
                     modifier = Modifier.fillMaxWidth()) {
                     Text(if (fileGatewayAvailable) "上传作业" else "当前平台未接入文件选择器")
                 }
             }
-            if (page.canFinalize) {
+            if (page?.canFinalize == true) {
                 FilledTonalButton(onClick = { scope.launch { if (onPrepareFinalization()) { confirmFinal = true } } }, enabled = !isSubmitting, modifier = Modifier.fillMaxWidth()) { Text("最终提交") }
             }
-        }
-        FilledTonalButton(onClick = onOpenWeb, modifier = Modifier.fillMaxWidth()) {
-            Text("在网页中打开")
+            FilledTonalButton(onClick = onOpenWeb, modifier = Modifier.fillMaxWidth()) {
+                Text("在网页中打开")
+            }
         }
     }
     LaunchedEffect(submissionRevision) { showFileEditor = false }
@@ -758,12 +769,43 @@ internal fun PhyVlabFinalizationDialog(title: String, fileNames: List<String>, s
                 Text("我已核对全部文件，确认提交后不能再修改")
             }
             statement?.let {
-                Text(it)
+                SubmissionStatementCard(it)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Checkbox(statementAccepted, { statementAccepted = it }, enabled = !isSubmitting)
                     Text("我已阅读并同意上述声明")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SubmissionStatementCard(statement: String) {
+    val scrollState = rememberScrollState()
+    // iOS 测高 sheet 由外层统一滚动，卡片内不能再套纵向滚动（测量时会崩溃）；
+    // 其余端把声明限制在可内部滚动的卡片里，避免长声明把下方勾选项和按钮挤出屏幕。
+    val scrollableInsideCard = !LocalSheetMeasuresContent.current
+    val colors = MaterialTheme.colorScheme
+    // 浅色用柔和浅灰（nestedSurface），深色用比弹窗底更深的 contentCard，两种主题都能看清卡片层级。
+    val cardColor = if (colors.isDarkSurface) colors.contentCard else colors.nestedSurface
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = cardColor,
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (scrollableInsideCard) Modifier.heightIn(max = 200.dp) else Modifier)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = statement,
+                modifier = if (scrollableInsideCard) Modifier.sheetBodyScroll(scrollState) else Modifier,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Start,
+            )
         }
     }
 }
@@ -782,8 +824,6 @@ private fun PhyVlabTimeDetailSection(
     PhyVlabDetailSection(
         modifier = modifier,
         title = "时间",
-        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         openedAt?.let { PhyVlabDetailLine("开放", it) }
         dueAt?.let {
@@ -831,8 +871,6 @@ private fun PhyVlabSubmissionDetailSection(
     PhyVlabDetailSection(
         modifier = modifier,
         title = "提交与批改",
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         PhyVlabDetailLine("提交状态", phyVlabSubmissionStatusLabel(page))
         page.gradingStatus?.let { PhyVlabDetailLine("批改状态", it) }
@@ -847,13 +885,13 @@ private fun PhyVlabSubmissionDetailSection(
 private fun PhyVlabDetailSection(
     modifier: Modifier = Modifier,
     title: String,
-    containerColor: Color,
-    contentColor: Color,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // 统一四类作业详情的分段白卡：不再用彩色容器区分区块层级。
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = containerColor,
+        color = MaterialTheme.colorScheme.contentCard,
         contentColor = contentColor,
         shape = RoundedCornerShape(16.dp),
     ) {
@@ -861,7 +899,8 @@ private fun PhyVlabDetailSection(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 content()
             },
         )

@@ -17,6 +17,10 @@ import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeRecorder
 import team.bjtuss.bjtuselfservice.shared.domain.change.recordSafely
+import team.bjtuss.bjtuselfservice.shared.sync.RefreshSource
+import team.bjtuss.bjtuselfservice.shared.sync.cachedSourceSyncTime
+import team.bjtuss.bjtuselfservice.shared.sync.recordSyncTime
+import kotlin.time.Clock
 
 data class PhysicsLabState(
     val enabled: Boolean = false,
@@ -28,6 +32,7 @@ data class PhysicsLabState(
     val failed: Boolean = false,
     val synced: Boolean = false,
     val configured: Boolean = false,
+    val syncedAtEpochSeconds: Long? = null,
 )
 
 class PhysicsLabModel(
@@ -47,6 +52,7 @@ class PhysicsLabModel(
         if (state.value.enabled) fetchLabs()
     }
     private var initialized = false
+    private var syncedBeforeActivation = false
     private var resetChangeBaseline = false
     private var twoWeekOverrides: Map<String, Boolean> = emptyMap()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -69,7 +75,8 @@ class PhysicsLabModel(
         val labs = applyWeekOverrides(runCatching { json.decodeFromString<List<PhysicsLab>>(cache.metadata(scope, "physicslab.results").orEmpty()) }.getOrDefault(emptyList()))
         val username = credentials?.username ?: cache.metadata(scope, "physicslab.username")?.takeIf { it.isNotBlank() } ?: scope
         mutableState.value = PhysicsLabState(enabled && credentials?.isValid == true, username, labs, fromCache = labs.isNotEmpty(),
-            configured = credentials?.isValid == true)
+            configured = credentials?.isValid == true,
+            syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_LAB))
         initialized = true
     }
     /** Separate lab credentials must be configured before activation. */
@@ -94,24 +101,7 @@ class PhysicsLabModel(
                 val next = if (password.isNotBlank()) Credentials(username.trim(), password)
                     else existing?.takeIf { it.username == username.trim() }
                 if (next == null || !next.isValid) throw PhysicsLabFailure("请填写实验系统账号和密码。")
-                if (username.isNotBlank() && password.isNotBlank()) {
-                    val storage = vault ?: throw PhysicsLabFailure("当前平台安全存储不可用。")
-                    storage.save(Credentials(username.trim(), password))
-                }
-                val changedAccount = username.trim() != mutableState.value.username && username.isNotBlank()
-                if (changedAccount) {
-                    resetChangeBaseline = true
-                    cache.putMetadata(scope, "physicslab.changeBaselinePending", "true")
-                    cache.putMetadata(scope, "physicslab.results", "[]")
-                    cache.putMetadata(scope, "physicslab.twoWeekOverrides", "{}")
-                    twoWeekOverrides = emptyMap()
-                }
-                cache.putMetadata(scope, "physicslab.enabled", enabled.toString())
-                cache.putMetadata(scope, "physicslab.username", username.trim())
-                cache.putMetadata(scope, "physicslab.configured", "true")
-                mutableState.value = mutableState.value.copy(enabled = enabled, username = username.trim(),
-                    labs = if (changedAccount) emptyList() else mutableState.value.labs, failed = false,
-                    message = if (enabled) null else "已保存，物理实验同步已关闭。", configured = next.isValid)
+                storeAccount(next, enabled, savePassword = password.isNotBlank())
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
                 mutableState.value = mutableState.value.copy(failed = true, message = (e as? PhysicsLabFailure)?.userMessage ?: "安全保存失败，请重试。")
@@ -161,15 +151,59 @@ class PhysicsLabModel(
         }
     }
 
-    private suspend fun fetchLabs() {
+    private suspend fun storeAccount(next: Credentials, enabled: Boolean, savePassword: Boolean) {
+        syncedBeforeActivation = false
+        if (savePassword) {
+            val storage = vault ?: throw PhysicsLabFailure("当前平台安全存储不可用。")
+            storage.save(next)
+        }
+        val changedAccount = next.username != mutableState.value.username && next.username.isNotBlank()
+        if (changedAccount) {
+            resetChangeBaseline = true
+            cache.putMetadata(scope, "physicslab.changeBaselinePending", "true")
+            cache.putMetadata(scope, "physicslab.results", "[]")
+            cache.putMetadata(scope, "physicslab.twoWeekOverrides", "{}")
+            cache.putMetadata(scope, "refresh_synced_at_v1.${RefreshSource.PHYSICS_LAB.wire}", "")
+            twoWeekOverrides = emptyMap()
+        }
+        cache.putMetadata(scope, "physicslab.enabled", enabled.toString())
+        cache.putMetadata(scope, "physicslab.username", next.username)
+        cache.putMetadata(scope, "physicslab.configured", "true")
+        mutableState.value = mutableState.value.copy(enabled = enabled, username = next.username,
+            labs = if (changedAccount) emptyList() else mutableState.value.labs, failed = false,
+            message = if (enabled) null else "已保存，物理实验同步已关闭。", configured = next.isValid)
+    }
+
+    /** 引导只接收新账号。先验证再保存，失败后重启仍能重新填写。 */
+    internal suspend fun configureFromGuide(candidate: Credentials): Boolean = accountWork.inAccount {
+        initialize()
+        mutex.withLock {
+            if (!candidate.isValid || state.value.configured) return@withLock false
+            fetchLabs(candidate)
+            syncedBeforeActivation = !state.value.failed && state.value.configured
+            syncedBeforeActivation
+        }
+    }
+
+    /** 引导成功后的首次启用复用刚取回的实验，手动刷新不受影响。 */
+    internal suspend fun refreshForAppEntry() = accountWork.inAccount {
+        val alreadySynced = mutex.withLock { syncedBeforeActivation.also { syncedBeforeActivation = false } }
+        if (!alreadySynced) refresh()
+    }
+
+    private suspend fun fetchLabs(candidate: Credentials? = null) {
         mutableState.value = mutableState.value.copy(refreshing = true, message = null, failed = false)
         try {
-            val credentials = vault?.load() ?: throw PhysicsLabFailure("请在应用设置中配置物理实验账号和密码。")
-            val labs = applyWeekOverrides(withTimeout(25_000) { remote.fetch(credentials) })
+            val credentials = candidate ?: vault?.load() ?: throw PhysicsLabFailure("请在应用设置中配置物理实验账号和密码。")
+            val fetched = withTimeout(25_000) { remote.fetch(credentials) }
+            if (candidate != null) storeAccount(candidate, enabled = false, savePassword = true)
+            val labs = applyWeekOverrides(fetched)
             val before = mutableState.value.labs
             cache.putMetadata(scope, "physicslab.results", json.encodeToString(labs))
+            recordSyncTime(cache, scope, RefreshSource.PHYSICS_LAB, Clock.System.now().epochSeconds)
             if (resetChangeBaseline) cache.putMetadata(scope, "physicslab.changeBaselinePending", "false")
-            mutableState.value = mutableState.value.copy(labs = labs, username = credentials.username, fromCache = false, failed = false, synced = true, message = "已同步 ${labs.size} 个实验。")
+            mutableState.value = mutableState.value.copy(labs = labs, username = credentials.username, fromCache = false, failed = false, synced = true,
+                syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_LAB), message = "已同步 ${labs.size} 个实验。")
             changeRecorder.recordSafely(if (resetChangeBaseline) labs else before, labs)
             resetChangeBaseline = false
         } catch (e: TimeoutCancellationException) {

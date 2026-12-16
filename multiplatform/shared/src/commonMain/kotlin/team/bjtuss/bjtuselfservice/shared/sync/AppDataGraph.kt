@@ -12,6 +12,7 @@ import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolSessionRecovery
 import team.bjtuss.bjtuselfservice.shared.auth.SessionProbeResult
 import team.bjtuss.bjtuselfservice.shared.auth.StudentProfile
+import team.bjtuss.bjtuselfservice.shared.auth.isEntryConnectivityFailure
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.SyncSource
@@ -62,10 +63,12 @@ import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.course.saveAcademicWeeksIfChanged
+import team.bjtuss.bjtuselfservice.shared.feature.course.cachedAcademicWeeks
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeScreenModel
+import team.bjtuss.bjtuselfservice.shared.feature.home.FlowerQuoteRepository
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.OtherFunctionScreenModel
@@ -108,6 +111,14 @@ class AppDataGraph(
     private val onCleanup: (suspend (team.bjtuss.bjtuselfservice.shared.cleanup.CleanupOperation) -> team.bjtuss.bjtuselfservice.shared.cleanup.CleanupReport)? = null,
     private val playbackRecovery: team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess? = null,
     initialAutomaticUpdateChecked: Boolean = false,
+    /** 会话探测/恢复成功时通知宿主退出离线态；构造时账号会话可能还没创建。 */
+    private val onSessionRecovered: () -> Unit = {},
+    /** 恢复时学校明确拒绝凭据/要求验证码，通知宿主转入待登录态。 */
+    private val onSessionLoginRequired: () -> Unit = {},
+    /** 测试可注入小花词库客户端、地址与时钟；生产使用共享客户端、Worker 地址与系统时钟。 */
+    flowerQuoteClient: io.ktor.client.HttpClient? = null,
+    flowerQuoteRemoteUrls: List<String>? = null,
+    flowerQuoteNowMillis: (() -> Long)? = null,
 ) {
     private val appCacheStore = cacheStore
     internal val cleanupCache get() = appCacheStore
@@ -150,6 +161,7 @@ class AppDataGraph(
             this.cacheStore.saveAcademicWeeksIfChanged(accountScope, weeks)
         },
         accountWork = accountWork,
+        loadCachedAcademicWeeks = { this.cacheStore.cachedAcademicWeeks(accountScope) },
     )
     val examScheduleRepository = DefaultExamScheduleRepository(
         accountScope = accountScope,
@@ -214,6 +226,15 @@ class AppDataGraph(
         accountWork = accountWork,
         refreshScope = accountWork.scope(refreshDispatcher),
     )
+    private val storageMaintenance = team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenanceService(
+        cache = cacheStore,
+        currentAccountScope = accountScope,
+        playbackRecovery = playbackRecovery,
+        playbackTaskManager = { playbackTaskManager },
+        clearCurrentAccountCache = {
+            assignmentCompletionStore.clearWith { cacheStore.clearAccountCache(accountScope) }
+        },
+    )
     val settingsModel = SettingsScreenModel(
         initialPreferences = appPreferences.copy(
             physicsLabEnabled = appPreferences.physicsLabEnabled
@@ -238,6 +259,7 @@ class AppDataGraph(
         checkReleaseFromSource = { source -> AppUpdateChecker.fetchLatest(this.transport, source) },
         accountWork = accountWork,
         initialAutomaticUpdateChecked = initialAutomaticUpdateChecked,
+        storageMaintenance = storageMaintenance,
     )
     val mailboxModel = MailboxScreenModel(
         transport = this.transport,
@@ -280,6 +302,7 @@ class AppDataGraph(
         repository = coursewareRepository,
         taskManager = playbackTaskManager,
         scope = playbackScope,
+        positions = team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackPositionStore(this.cacheStore, accountScope),
         reauthenticate = sessionRecovery::attempt,
         accountWork = accountWork,
     )
@@ -331,8 +354,18 @@ class AppDataGraph(
         local = CacheStoreHomeStatusLocalDataSource(this.cacheStore),
         remote = SchoolHomeStatusRemoteDataSource(this.transport),
     )
+    /** 小花台词三级数据源；本地缓存同步读，远端/BYOK 只在后台静默补齐。 */
+    internal val flowerQuoteRepository = FlowerQuoteRepository(
+        cache = appCacheStore,
+        apiKeyVault = securityCoordinator.flowerAiVault,
+        client = flowerQuoteClient ?: team.bjtuss.bjtuselfservice.shared.feature.home.sharedFlowerQuoteHttpClient,
+        remoteUrls = flowerQuoteRemoteUrls ?: team.bjtuss.bjtuselfservice.shared.feature.home.FLOWER_QUOTES_REMOTE_URLS,
+        nowMillis = flowerQuoteNowMillis ?: { kotlin.time.Clock.System.now().toEpochMilliseconds() },
+    )
     val homeModel = HomeScreenModel(homeStatusRepository,
         accountWork = accountWork,
+        flowerQuotes = flowerQuoteRepository,
+        preferencesProvider = { settingsModel.state.value.preferences },
     )
     val citelModel = team.bjtuss.bjtuselfservice.shared.feature.citel.CitelModel(accountScope, this.cacheStore,
         securityCoordinator.citelVault(accountScope), team.bjtuss.bjtuselfservice.shared.feature.citel.CitelRemote(this.transport),
@@ -387,8 +420,21 @@ class AppDataGraph(
             ),
         ),
         scope = refreshScope,
-        reauthenticate = sessionRecovery::attempt,
-        probeSession = { loginProtocol.checkSession() is SessionProbeResult.Active },
+        reauthenticate = {
+            val recovered = sessionRecovery.attempt()
+            if (recovered) {
+                onSessionRecovered()
+            } else {
+                val failure = sessionRecovery.lastFailure
+                if (failure != null && !failure.isEntryConnectivityFailure) onSessionLoginRequired()
+            }
+            recovered
+        },
+        probeSession = {
+            val active = loginProtocol.checkSession() is SessionProbeResult.Active
+            if (active) onSessionRecovered()
+            active
+        },
         nowEpochSeconds = nowEpochSeconds,
     )
 

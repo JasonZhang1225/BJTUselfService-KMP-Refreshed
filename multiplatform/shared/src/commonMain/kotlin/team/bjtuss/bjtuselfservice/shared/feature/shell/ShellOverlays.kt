@@ -4,7 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import kotlinx.coroutines.launch
+import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeChangeNoticeDialog
 import team.bjtuss.bjtuselfservice.shared.feature.home.LiveActivityPermissionIntroDialog
@@ -12,6 +15,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.homeSyncDialogTitle
 import team.bjtuss.bjtuselfservice.shared.feature.home.rememberLiveActivityPermissionIntro
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabCaptchaSheet
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateResultDialog
+import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuideSheet
+import team.bjtuss.bjtuselfservice.shared.feature.settings.configuredGuideSites
 
 @Composable
 internal fun ShellOverlays(
@@ -43,7 +48,16 @@ internal fun ShellOverlays(
     var homeSyncDialogVisible by ui.view.homeSyncDialogVisible
     var partialSyncFailureDialogItems by ui.view.partialSyncFailureDialogItems
 
-    if (citelSyncDialogVisible) AppleAlert(
+    val showGuideOnThisHost = !entryLoggingIn &&
+        (forcedRouteId == null || forcedRouteId == AppSection.HOME.name)
+    // 离线和需要重新登录时不询问独立账号。在线后先完成引导，再显示通知权限和更新提示。
+    val guide = session.accountGuide?.takeIf { showGuideOnThisHost && data.entryMode == EntryMode.ONLINE }
+    if (guide != null) LaunchedEffect(guide) {
+        guide.initialize(session::configuredGuideSites)
+    }
+    val blockingGuideVisible = guide != null && (!guide.initialized || guide.current != null)
+
+    if (citelSyncDialogVisible && !blockingGuideVisible) AppleAlert(
         title = "CITEL 同步状态",
         message = citelState.message ?: if (citelState.fromCache) "本轮尚未同步，当前显示上次同步的缓存。" else "尚未同步 CITEL 作业。",
         actions = listOf(
@@ -58,24 +72,15 @@ internal fun ShellOverlays(
 
     // 检查结果弹窗放在整个壳内容之后渲染：发现新版本时无论当前在哪个页面都能看到
     // 「前往下载」，不依赖用户停留在设置页（设置页内按钮触发的结果也走同一弹窗）。
-    val showGuideOnThisHost = !entryLoggingIn &&
-        (forcedRouteId == null || forcedRouteId == AppSection.HOME.name)
-    // 启动弹窗最多两个：1.8.6 版本说明（新装与升级都只看一次）→ Android 通知权限说明，
-    // 之后才是发现新版本时的更新提示。旧的 1.8.3/1.8.4/1.8.5/物理在线说明已并入 1.8.6 说明。
-    val showRelease186Guide = showGuideOnThisHost && !settingsState.preferences.release186GuideAcknowledged
-    val blockingGuideVisible = showRelease186Guide
-    // 实时活动的通知权限说明（只有 Android 有）：版本说明都确认后再问，排在更新提示前，一次只弹一个。
     val liveActivityPermissionIntro = if (showGuideOnThisHost && !blockingGuideVisible) {
         rememberLiveActivityPermissionIntro()
     } else {
         null
     }
     when {
-        showRelease186Guide -> Release186GuideDialog(
-            phyVlabDisabledOnUpgrade = settingsState.preferences.phyVlabAccountNoticePending,
-            saveFailed = settingsState.saveFailed,
-            onConfirm = settingsModel::acknowledgeRelease186Guide,
-        )
+        guide != null && blockingGuideVisible -> guide.current?.let { site ->
+            key(guide, site) { IndependentAccountGuideSheet(session, guide, site) }
+        }
         liveActivityPermissionIntro != null -> LiveActivityPermissionIntroDialog(liveActivityPermissionIntro)
         else -> AppUpdateResultDialog(settingsState.updateCheck, settingsModel::dismissUpdateCheck, settingsModel::postponeUpdate)
     }
@@ -95,6 +100,7 @@ internal fun ShellOverlays(
                 isLoggingIn = entryLoggingIn,
                 isSyncing = homeSyncInProgress,
                 hasFailures = homeSyncFailureItems.isNotEmpty(),
+                entryMode = data.entryMode,
             ),
             items = homeSyncItems,
             canRetry = !entryLoggingIn && homeSyncFailureItems.isNotEmpty() && !homeSyncInProgress,
@@ -104,6 +110,14 @@ internal fun ShellOverlays(
             },
             onDismiss = { homeSyncDialogVisible = false },
             onEnterCaptcha = { openPhyVlabCaptcha(false) },
+            onOpenLogin = if (data.entryMode == EntryMode.LOGIN_REQUIRED) {
+                {
+                    homeSyncDialogVisible = false
+                    session.returnToLogin?.invoke()
+                }
+            } else {
+                null
+            },
         )
     }
     if (!blockingGuideVisible) phyVlabCaptchaAccount?.let { account ->

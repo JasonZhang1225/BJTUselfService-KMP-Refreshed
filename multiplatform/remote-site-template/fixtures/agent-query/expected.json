@@ -2,7 +2,7 @@
   {
     "name": "作业默认：全部来源、全部状态",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "homework",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -14,7 +14,8 @@
         "sources": [
           "course_platform",
           "phyvlab",
-          "citel"
+          "citel",
+          "manual"
         ],
         "includeUnbooked": false,
         "detail": false
@@ -63,11 +64,12 @@
       },
       "summary": {
         "available": true,
-        "total": 7,
-        "pending": 5,
+        "total": 8,
+        "pending": 6,
         "overdue": 1,
+        "ignored": 0,
         "submitted": 1,
-        "shown": 7,
+        "shown": 8,
         "hiddenUnbooked": 1,
         "bySource": [
           {
@@ -77,6 +79,7 @@
             "total": 3,
             "pending": 1,
             "overdue": 1,
+            "ignored": 0,
             "submitted": 1,
             "shown": 3
           },
@@ -87,6 +90,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -97,8 +101,20 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
+          },
+          {
+            "source": "manual",
+            "label": "手动",
+            "enabled": true,
+            "total": 1,
+            "pending": 1,
+            "overdue": 0,
+            "ignored": 0,
+            "submitted": 0,
+            "shown": 1
           }
         ]
       },
@@ -164,6 +180,19 @@
           "allowLate": true
         },
         {
+          "id": "manual:manual_demo_01",
+          "source": "manual",
+          "sourceLabel": "手动",
+          "course": "虚构课程",
+          "title": "阅读笔记",
+          "status": "pending",
+          "statusLabel": "未完成",
+          "due": "2026-10-25（周日）24:00",
+          "dueDate": "2026-10-25",
+          "remaining": "还剩 4 天 1 小时",
+          "project": "小组项目"
+        },
+        {
           "id": "phyvlab:502",
           "source": "phyvlab",
           "sourceLabel": "物理在线",
@@ -206,7 +235,7 @@
       ],
       "notes": [
         "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。",
-        "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
+        "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
         "已隐藏 1 个没有预约的物理实验作业（includeUnbooked=true 可查看）。",
         "CITEL 编程题只有判题 AC 才算已提交；有 judgeStatus 但未提交表示交过但没有全部通过。"
       ]
@@ -215,7 +244,7 @@
   {
     "name": "只看未交且未截止",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "homework",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -227,7 +256,8 @@
         "sources": [
           "course_platform",
           "phyvlab",
-          "citel"
+          "citel",
+          "manual"
         ],
         "includeUnbooked": false,
         "detail": false
@@ -276,11 +306,12 @@
       },
       "summary": {
         "available": true,
-        "total": 7,
-        "pending": 5,
+        "total": 8,
+        "pending": 6,
         "overdue": 1,
+        "ignored": 0,
         "submitted": 1,
-        "shown": 5,
+        "shown": 6,
         "hiddenUnbooked": 1,
         "bySource": [
           {
@@ -290,6 +321,7 @@
             "total": 3,
             "pending": 1,
             "overdue": 1,
+            "ignored": 0,
             "submitted": 1,
             "shown": 1
           },
@@ -300,6 +332,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -310,8 +343,20 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
+          },
+          {
+            "source": "manual",
+            "label": "手动",
+            "enabled": true,
+            "total": 1,
+            "pending": 1,
+            "overdue": 0,
+            "ignored": 0,
+            "submitted": 0,
+            "shown": 1
           }
         ]
       },
@@ -345,6 +390,19 @@
           "discountFrom": "2026-10-24（周六）12:00",
           "discount": "0.8",
           "allowLate": true
+        },
+        {
+          "id": "manual:manual_demo_01",
+          "source": "manual",
+          "sourceLabel": "手动",
+          "course": "虚构课程",
+          "title": "阅读笔记",
+          "status": "pending",
+          "statusLabel": "未完成",
+          "due": "2026-10-25（周日）24:00",
+          "dueDate": "2026-10-25",
+          "remaining": "还剩 4 天 1 小时",
+          "project": "小组项目"
         },
         {
           "id": "phyvlab:502",
@@ -389,7 +447,7 @@
       ],
       "notes": [
         "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。",
-        "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
+        "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
         "已隐藏 1 个没有预约的物理实验作业（includeUnbooked=true 可查看）。",
         "CITEL 编程题只有判题 AC 才算已提交；有 judgeStatus 但未提交表示交过但没有全部通过。"
       ]
@@ -398,7 +456,7 @@
   {
     "name": "作业全部状态，含未约实验与详情",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "homework",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -410,7 +468,8 @@
         "sources": [
           "course_platform",
           "phyvlab",
-          "citel"
+          "citel",
+          "manual"
         ],
         "includeUnbooked": true,
         "detail": true
@@ -459,11 +518,12 @@
       },
       "summary": {
         "available": true,
-        "total": 8,
-        "pending": 6,
+        "total": 9,
+        "pending": 7,
         "overdue": 1,
+        "ignored": 0,
         "submitted": 1,
-        "shown": 8,
+        "shown": 9,
         "hiddenUnbooked": 0,
         "bySource": [
           {
@@ -473,6 +533,7 @@
             "total": 3,
             "pending": 1,
             "overdue": 1,
+            "ignored": 0,
             "submitted": 1,
             "shown": 3
           },
@@ -483,6 +544,7 @@
             "total": 3,
             "pending": 3,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 3
           },
@@ -493,8 +555,20 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
+          },
+          {
+            "source": "manual",
+            "label": "手动",
+            "enabled": true,
+            "total": 1,
+            "pending": 1,
+            "overdue": 0,
+            "ignored": 0,
+            "submitted": 0,
+            "shown": 1
           }
         ]
       },
@@ -560,6 +634,19 @@
           "discount": "0.8",
           "allowLate": true,
           "url": "https://citel.example/mod/9265"
+        },
+        {
+          "id": "manual:manual_demo_01",
+          "source": "manual",
+          "sourceLabel": "手动",
+          "course": "虚构课程",
+          "title": "阅读笔记",
+          "status": "pending",
+          "statusLabel": "未完成",
+          "due": "2026-10-25（周日）24:00",
+          "dueDate": "2026-10-25",
+          "remaining": "还剩 4 天 1 小时",
+          "project": "小组项目"
         },
         {
           "id": "phyvlab:502",
@@ -630,7 +717,7 @@
       ],
       "notes": [
         "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。",
-        "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
+        "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
         "CITEL 编程题只有判题 AC 才算已提交；有 judgeStatus 但未提交表示交过但没有全部通过。"
       ]
     }
@@ -638,7 +725,7 @@
   {
     "name": "本周截止的全部作业（含已交，00:00 截止归前一天 24:00）",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "homework",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -650,7 +737,8 @@
         "sources": [
           "course_platform",
           "phyvlab",
-          "citel"
+          "citel",
+          "manual"
         ],
         "dueFrom": "2026-10-19",
         "dueTo": "2026-10-25",
@@ -702,11 +790,12 @@
       },
       "summary": {
         "available": true,
-        "total": 3,
-        "pending": 2,
+        "total": 4,
+        "pending": 3,
         "overdue": 0,
+        "ignored": 0,
         "submitted": 1,
-        "shown": 3,
+        "shown": 4,
         "hiddenUnbooked": 0,
         "bySource": [
           {
@@ -716,6 +805,7 @@
             "total": 1,
             "pending": 0,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 1,
             "shown": 1
           },
@@ -726,6 +816,7 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           },
@@ -736,6 +827,18 @@
             "total": 1,
             "pending": 1,
             "overdue": 0,
+            "ignored": 0,
+            "submitted": 0,
+            "shown": 1
+          },
+          {
+            "source": "manual",
+            "label": "手动",
+            "enabled": true,
+            "total": 1,
+            "pending": 1,
+            "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 1
           }
@@ -786,11 +889,24 @@
           "discountFrom": "2026-10-24（周六）12:00",
           "discount": "0.8",
           "allowLate": true
+        },
+        {
+          "id": "manual:manual_demo_01",
+          "source": "manual",
+          "sourceLabel": "手动",
+          "course": "虚构课程",
+          "title": "阅读笔记",
+          "status": "pending",
+          "statusLabel": "未完成",
+          "due": "2026-10-25（周日）24:00",
+          "dueDate": "2026-10-25",
+          "remaining": "还剩 4 天 1 小时",
+          "project": "小组项目"
         }
       ],
       "notes": [
         "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。",
-        "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
+        "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
         "CITEL 编程题只有判题 AC 才算已提交；有 judgeStatus 但未提交表示交过但没有全部通过。"
       ]
     }
@@ -798,7 +914,7 @@
   {
     "name": "只看 CITEL 所有未交",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "homework",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -860,6 +976,7 @@
         "total": 2,
         "pending": 2,
         "overdue": 0,
+        "ignored": 0,
         "submitted": 0,
         "shown": 2,
         "hiddenUnbooked": 0,
@@ -871,6 +988,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           }
@@ -909,15 +1027,121 @@
       ],
       "notes": [
         "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。",
-        "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
+        "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
         "CITEL 编程题只有判题 AC 才算已提交；有 judgeStatus 但未提交表示交过但没有全部通过。"
+      ]
+    }
+  },
+  {
+    "name": "只看手动作业与项目",
+    "result": {
+      "schemaVersion": 3,
+      "command": "homework",
+      "origin": "cloud_snapshot",
+      "generatedAt": "2026-10-21（周三）22:30",
+      "today": "2026-10-21",
+      "timeZone": "Asia/Shanghai",
+      "currentWeek": 8,
+      "query": {
+        "status": "all",
+        "sources": [
+          "manual"
+        ],
+        "dueFrom": "2026-10-25",
+        "dueTo": "2026-10-25",
+        "includeUnbooked": false,
+        "detail": false
+      },
+      "freshness": {
+        "staleAfterHours": 4,
+        "sources": [
+          {
+            "source": "homework",
+            "label": "课程平台作业",
+            "syncedAt": "2026-10-21（周三）21:55",
+            "age": "35 分钟前",
+            "status": "success"
+          },
+          {
+            "source": "physicsLab",
+            "label": "物理实验",
+            "syncedAt": "2026-10-21（周三）21:55",
+            "age": "35 分钟前",
+            "status": "success"
+          },
+          {
+            "source": "citel",
+            "label": "CITEL",
+            "syncedAt": "2026-10-21（周三）15:00",
+            "age": "7 小时前",
+            "status": "failed",
+            "reason": "network"
+          },
+          {
+            "source": "phyvlab",
+            "label": "物理在线",
+            "syncedAt": "2026-10-21（周三）15:00",
+            "age": "7 小时前",
+            "status": "success"
+          }
+        ],
+        "stale": [
+          "citel",
+          "phyvlab"
+        ],
+        "unknown": [],
+        "failed": [
+          "citel"
+        ]
+      },
+      "summary": {
+        "available": true,
+        "total": 1,
+        "pending": 1,
+        "overdue": 0,
+        "ignored": 0,
+        "submitted": 0,
+        "shown": 1,
+        "hiddenUnbooked": 0,
+        "bySource": [
+          {
+            "source": "manual",
+            "label": "手动",
+            "enabled": true,
+            "total": 1,
+            "pending": 1,
+            "overdue": 0,
+            "ignored": 0,
+            "submitted": 0,
+            "shown": 1
+          }
+        ]
+      },
+      "items": [
+        {
+          "id": "manual:manual_demo_01",
+          "source": "manual",
+          "sourceLabel": "手动",
+          "course": "虚构课程",
+          "title": "阅读笔记",
+          "status": "pending",
+          "statusLabel": "未完成",
+          "due": "2026-10-25（周日）24:00",
+          "dueDate": "2026-10-25",
+          "remaining": "还剩 4 天 1 小时",
+          "project": "小组项目"
+        }
+      ],
+      "notes": [
+        "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。",
+        "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。"
       ]
     }
   },
   {
     "name": "按课程筛作业",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "homework",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -929,7 +1153,8 @@
         "sources": [
           "course_platform",
           "phyvlab",
-          "citel"
+          "citel",
+          "manual"
         ],
         "course": "物理",
         "includeUnbooked": false,
@@ -982,6 +1207,7 @@
         "total": 2,
         "pending": 2,
         "overdue": 0,
+        "ignored": 0,
         "submitted": 0,
         "shown": 2,
         "hiddenUnbooked": 1,
@@ -993,6 +1219,7 @@
             "total": 0,
             "pending": 0,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 0
           },
@@ -1003,6 +1230,7 @@
             "total": 2,
             "pending": 2,
             "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 2
           },
@@ -1013,6 +1241,18 @@
             "total": 0,
             "pending": 0,
             "overdue": 0,
+            "ignored": 0,
+            "submitted": 0,
+            "shown": 0
+          },
+          {
+            "source": "manual",
+            "label": "手动",
+            "enabled": true,
+            "total": 0,
+            "pending": 0,
+            "overdue": 0,
+            "ignored": 0,
             "submitted": 0,
             "shown": 0
           }
@@ -1048,7 +1288,7 @@
       ],
       "notes": [
         "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。",
-        "summary.bySource 列出全部作业来源（课程平台、物理在线、CITEL）。回答时逐一核对每个来源，不要漏掉物理在线和 CITEL；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
+        "summary.bySource 列出可查询的作业来源（课程平台、物理在线、CITEL、手动）。回答时逐一核对；enabled=false 表示用户没有在 App 启用该来源，不代表没有作业。",
         "已隐藏 1 个没有预约的物理实验作业（includeUnbooked=true 可查看）。"
       ]
     }
@@ -1056,7 +1296,7 @@
   {
     "name": "日程默认未来 7 天",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "calendar",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1136,8 +1376,8 @@
         "classes": 4,
         "labs": 1,
         "exams": 1,
-        "deadlines": 3,
-        "deadlinesPending": 2
+        "deadlines": 4,
+        "deadlinesPending": 3
       },
       "days": [
         {
@@ -1239,6 +1479,18 @@
               "statusLabel": "未提交",
               "due": "2026-10-25（周日）24:00",
               "remaining": "还剩 4 天 1 小时"
+            },
+            {
+              "time": "24:00",
+              "kind": "assignment_due",
+              "kindLabel": "作业截止",
+              "title": "阅读笔记",
+              "course": "虚构课程",
+              "sourceLabel": "手动",
+              "status": "pending",
+              "statusLabel": "未完成",
+              "due": "2026-10-25（周日）24:00",
+              "remaining": "还剩 4 天 1 小时"
             }
           ]
         },
@@ -1287,7 +1539,7 @@
   {
     "name": "周日当天：24:00 截止在当天",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "calendar",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1366,8 +1618,8 @@
         "classes": 0,
         "labs": 0,
         "exams": 0,
-        "deadlines": 1,
-        "deadlinesPending": 1
+        "deadlines": 2,
+        "deadlinesPending": 2
       },
       "days": [
         {
@@ -1386,6 +1638,18 @@
               "statusLabel": "未提交",
               "due": "2026-10-25（周日）24:00",
               "remaining": "还剩 4 天 1 小时"
+            },
+            {
+              "time": "24:00",
+              "kind": "assignment_due",
+              "kindLabel": "作业截止",
+              "title": "阅读笔记",
+              "course": "虚构课程",
+              "sourceLabel": "手动",
+              "status": "pending",
+              "statusLabel": "未完成",
+              "due": "2026-10-25（周日）24:00",
+              "remaining": "还剩 4 天 1 小时"
             }
           ]
         }
@@ -1398,7 +1662,7 @@
   {
     "name": "第 9 周只看课程与实验",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "calendar",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1552,7 +1816,7 @@
   {
     "name": "超出快照课表范围",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "calendar",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1679,7 +1943,7 @@
   {
     "name": "即将到来的考试",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "exams",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1737,7 +2001,7 @@
   {
     "name": "全部考试",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "exams",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1805,7 +2069,7 @@
   {
     "name": "成绩按学期",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "grades",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1852,7 +2116,7 @@
   {
     "name": "未读邮件",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "mail",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -1912,7 +2176,7 @@
   {
     "name": "总体状态",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "status",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",
@@ -2003,24 +2267,35 @@
         },
         "assignments": {
           "available": true,
+          "ignored": 0,
           "bySource": [
             {
               "source": "course_platform",
               "label": "课程平台",
               "enabled": true,
-              "total": 3
+              "total": 3,
+              "ignored": 0
             },
             {
               "source": "phyvlab",
               "label": "物理在线",
               "enabled": true,
-              "total": 3
+              "total": 3,
+              "ignored": 0
             },
             {
               "source": "citel",
               "label": "CITEL",
               "enabled": true,
-              "total": 2
+              "total": 2,
+              "ignored": 0
+            },
+            {
+              "source": "manual",
+              "label": "手动",
+              "enabled": true,
+              "total": 1,
+              "ignored": 0
             }
           ]
         },
@@ -2045,7 +2320,7 @@
     "name": "非法状态值",
     "parseError": {
       "code": "bad_request",
-      "message": "status 只能是 pending, unsubmitted, overdue, submitted, all"
+      "message": "status 只能是 pending, unsubmitted, overdue, ignored, submitted, all"
     }
   },
   {
@@ -2058,7 +2333,7 @@
   {
     "name": "不存在的教学周",
     "result": {
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "command": "calendar",
       "origin": "cloud_snapshot",
       "generatedAt": "2026-10-21（周三）22:30",

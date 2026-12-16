@@ -87,6 +87,33 @@ enum class LoginFailure {
     ACADEMIC_LINK_FAILED,
 }
 
+/**
+ * 静默入场的网络/鉴权状态。
+ *
+ * - [ONLINE]：正常在线，启动同步可以访问学校接口。
+ * - [OFFLINE]：连接不到 MIS（断网、超时、DNS/TLS、5xx、校外受限等），继续展示本地缓存。
+ * - [LOGIN_REQUIRED]：学校明确拒绝凭据或要求验证码，需要用户手动登录；缓存仍可浏览。
+ */
+enum class EntryMode {
+    ONLINE,
+    OFFLINE,
+    LOGIN_REQUIRED,
+}
+
+/** 静默自动登录失败后保留给界面的结论；[challenge] 有值时可在返回登录页后直接继续验证码登录。 */
+data class SilentAutoLoginFailure(
+    val reason: LoginFailure,
+    val attempts: Int,
+    val challenge: CaptchaChallenge? = null,
+)
+
+/**
+ * 连接类失败：无网、连接超时、DNS/TLS、5xx，以及移动数据下被网关改写成非登录页的响应。
+ * 这些场景不能弹“自动登录失败、返回登录页”的阻塞弹窗，只能进入离线模式继续展示缓存。
+ */
+val LoginFailure.isEntryConnectivityFailure: Boolean
+    get() = this == LoginFailure.NETWORK || this == LoginFailure.MALFORMED_RESPONSE
+
 sealed interface LoginEvent {
     data object Start : LoginEvent
     data class ChallengeLoaded(val challenge: CaptchaChallenge) : LoginEvent

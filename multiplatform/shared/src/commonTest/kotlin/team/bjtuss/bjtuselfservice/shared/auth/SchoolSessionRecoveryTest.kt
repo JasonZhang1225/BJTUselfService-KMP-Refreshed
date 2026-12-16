@@ -36,6 +36,28 @@ class SchoolSessionRecoveryTest {
     }
 
     @Test
+    fun explicitCredentialRejectionIsExposedForOfflineEntryState() = runSuspend {
+        val transport = QueueTransport(
+            response(SSO_AUTHORIZE_FIXTURE_URL, ssoLoginPageFixture()),
+            response(
+                SSO_AUTHORIZE_FIXTURE_URL,
+                ssoLoginPageFixture(
+                    """{"code":40400,"msg":"账号或密码错误","data":null,"success":false}""",
+                ),
+            ),
+        )
+        val recovery = SchoolSessionRecovery(
+            protocol = SchoolLoginProtocol(transport),
+            captchaRecognizer = CaptchaRecognizer { error("recognizer should not run") },
+            credentialsProvider = { Credentials("student", "changed-password") },
+        )
+
+        assertEquals(false, recovery.attempt())
+        assertEquals(LoginFailure.ACCOUNT_REJECTED, recovery.lastFailure)
+        assertEquals(2, transport.requests.size)
+    }
+
+    @Test
     fun recoveryDoesNotStartWithoutCredentials() = runSuspend {
         val transport = QueueTransport()
         val recovery = SchoolSessionRecovery(

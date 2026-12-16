@@ -24,6 +24,7 @@ import team.bjtuss.bjtuselfservice.shared.data.courseware.HlsRecordingDownloader
 import team.bjtuss.bjtuselfservice.shared.domain.courseware.*
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.*
+import team.bjtuss.bjtuselfservice.shared.feature.courseware.player.PlaybackPlayerScreen
 import team.bjtuss.bjtuselfservice.shared.files.*
 import team.bjtuss.bjtuselfservice.shared.media.defaultVideoCompositor
 import team.bjtuss.bjtuselfservice.shared.network.*
@@ -117,10 +118,20 @@ class PlaybackVisualTestActivity : ComponentActivity() {
                             } else Column(Modifier.verticalScroll(rememberScrollState())) {
                                 if (!playing) streams.forEach { stream ->
                                     Text(stream.kind.label)
-                                    PlaybackFramePreview(stream.hlsUrl, stream.kind.label, Modifier.fillMaxWidth().height(150.dp))
+                                    PlaybackStreamPreview(stream.hlsUrl, stream.kind.label, Modifier.fillMaxWidth().height(150.dp))
                                 }
                                 Button(onClick = { playing = !playing }) { Text(if (playing) "停止" else "播放两路") }
-                                if (playing) PlaybackPlayerView("", "", Modifier.fillMaxWidth().height(560.dp), streams)
+                                if (playing) PlaybackPlayerScreen(
+                                    request = PlaybackPlayerRequest(
+                                        lessonKey = "visual-test",
+                                        title = "测试录像",
+                                        subtitle = streams.joinToString(" + ") { it.kind.label },
+                                        streams = streams,
+                                        resumeMillis = 0,
+                                    ),
+                                    onBack = { playing = false },
+                                    modifier = Modifier.fillMaxWidth().height(560.dp),
+                                )
                             }
                         }
                     }

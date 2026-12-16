@@ -58,7 +58,8 @@ class PresentationComposerTest {
         val first = composer.compose(input)
         assertEquals(4, first.assignments.items.size)
         assertEquals(2, first.assignments.items.count { it.source == AssignmentSource.PHYVLAB })
-        assertEquals(AssignmentSource.entries.toSet(), first.assignments.items.map { it.source }.toSet())
+        assertEquals(setOf(AssignmentSource.COURSE_PLATFORM, AssignmentSource.PHYVLAB, AssignmentSource.CITEL),
+            first.assignments.items.map { it.source }.toSet())
         val selected = composer.compose(input.copy(phyVlabState = input.phyVlabState.copy(activities = listOf(two), isDetailLoading = true)))
         assertSame(first.assignments.items, selected.assignments.items)
         val hidden = composer.compose(input.copy(settingsState = SettingsUiState(AppPreferences(autoSyncPhyVlab = false, citelEnabled = false))))

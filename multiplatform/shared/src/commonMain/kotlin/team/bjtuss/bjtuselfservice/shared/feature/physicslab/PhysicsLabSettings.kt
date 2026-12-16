@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.physicslab
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveToggle
 import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountSettings
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
@@ -7,12 +8,12 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.platformLoginKeyboardAvoidance
 import team.bjtuss.bjtuselfservice.shared.credentialFieldKeyboardAvoidance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
+import team.bjtuss.bjtuselfservice.shared.feature.experiment.ExperimentCard
+import team.bjtuss.bjtuselfservice.shared.feature.experiment.ExperimentStatusBar
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -108,20 +109,22 @@ internal fun PhysicsLabSettingsForm(
             Text(if (state.refreshing) "正在同步…" else "保存账号")
         }
         }
-        state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (showLabPreferences) ExperimentStatusBar(
+            fromCache = state.fromCache, refreshing = state.refreshing, failed = state.failed,
+            message = state.message, syncedAtEpochSeconds = state.syncedAtEpochSeconds,
+        ) else state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (showLabPreferences) {
         Text("专题、设计实验默认做两周，可按本学期实际安排修改；修改后会自动保存。", style = MaterialTheme.typography.bodySmall)
-        if (state.fromCache) Text("当前显示缓存", style = MaterialTheme.typography.labelMedium)
         state.labs.forEach { lab ->
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(lab.name, style = MaterialTheme.typography.titleSmall)
-                    Text(lab.type.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text("${lab.dates.joinToString("、")} · ${lab.timeRange ?: "第${lab.period}时段"}")
-                    Text("${lab.location} · ${lab.teacher}")
+            ExperimentCard(
+                title = lab.name,
+                label = lab.type.label,
+                details = listOf("${lab.dates.joinToString("、")} · ${lab.timeRange ?: "第${lab.period}时段"}", "${lab.location} · ${lab.teacher}"),
+            ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().toggleable(
+                        modifier = Modifier.expressiveToggle(
                             value = lab.weekCount == 2,
+                            shape = MaterialTheme.shapes.medium,
                             enabled = ready && !state.refreshing,
                             role = Role.Checkbox,
                             onValueChange = { onTwoWeeksChanged(lab, it) },
@@ -131,7 +134,6 @@ internal fun PhysicsLabSettingsForm(
                         Checkbox(checked = lab.weekCount == 2, onCheckedChange = null, enabled = ready && !state.refreshing)
                         Text("做两周", style = MaterialTheme.typography.bodyMedium)
                     }
-                }
             }
         }
         }

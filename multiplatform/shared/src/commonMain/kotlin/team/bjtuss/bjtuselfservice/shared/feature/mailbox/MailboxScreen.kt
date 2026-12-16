@@ -1,5 +1,16 @@
 package team.bjtuss.bjtuselfservice.shared.feature.mailbox
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardRow
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailScroll
+import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceLoadingState
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 import androidx.compose.foundation.BorderStroke
@@ -27,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,6 +89,8 @@ import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.domain.mailbox.MailComposeDraft
 import team.bjtuss.bjtuselfservice.shared.domain.mailbox.MailMessage
 import team.bjtuss.bjtuselfservice.shared.domain.mailbox.MailSummary
+import team.bjtuss.bjtuselfservice.shared.feature.common.GroupedCardPosition
+import team.bjtuss.bjtuselfservice.shared.feature.common.groupedCardPosition
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollColumn
 import team.bjtuss.bjtuselfservice.shared.feature.shell.TopScrollLazyColumn
@@ -454,7 +468,7 @@ private fun MailboxReadyWorkspace(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.pageCanvas),
     ) {
         // 1080.dp 是外层桌面窗口的默认宽度，扣除应用侧栏后邮箱内容区只有约 800.dp；
         // 这里按三栏自身的最小可读宽度判断，避免把外层窗口宽度误当成邮箱内容宽度。
@@ -595,8 +609,8 @@ private fun MailboxFolderPane(
     val listState = rememberLazyListState()
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.nestedSurface,
+        shape = RoundedCornerShape(ExpressiveCorners.group),
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 14.dp)) {
             Row(
@@ -804,11 +818,14 @@ private fun MailboxListPane(
                 MailboxEmptyState(Modifier.fillMaxWidth().fillParentMaxHeight(0.5f))
             }
         } else {
-            items(state.messages, key = { it.id }) { message ->
+            // 连通分组卡：外角 24.dp、内角 4.dp，行间只留 2.dp 干净缝隙，
+            // 不再是「每封邮件各一枚 28.dp 超大圆角胶囊 + 一条从圆角底部戳出去的旧分隔线」。
+            itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
                 MailboxMessageRow(
                     message = message,
                     folderKind = selectedFolder?.kind,
                     selected = message.id == selectedMessageId,
+                    position = groupedCardPosition(index, state.messages.size),
                     onClick = {
                         onOpenMessage(message)
                         onOpenNativeDetail?.invoke()
@@ -835,6 +852,8 @@ private fun MailboxListPane(
                 top = 16.dp + LocalTopBarClearance.current,
                 bottom = 22.dp + LocalBottomBarClearance.current,
             ),
+            // 邮件是连通分组卡：行间只留 2.dp 干净缝隙（与成绩、课表分组一致）。
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content,
         )
     } else {
@@ -843,6 +862,7 @@ private fun MailboxListPane(
             state = listState,
             modifier = modifier.desktopTouchScroll(listState),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 22.dp + LocalBottomBarClearance.current),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content,
         )
     }
@@ -856,7 +876,7 @@ private fun MailboxLoadMoreRow(
     Surface(
         onClick = onClick,
         enabled = !isLoading,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+        color = MaterialTheme.colorScheme.contentCard,
         contentColor = MaterialTheme.colorScheme.primary,
         shape = RoundedCornerShape(11.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -909,6 +929,7 @@ private fun MailboxMessageRow(
     message: MailSummary,
     folderKind: MailboxFolderKind?,
     selected: Boolean,
+    position: GroupedCardPosition,
     onClick: () -> Unit,
 ) {
     val party = if (folderKind == MailboxFolderKind.SENT && message.recipients.isNotEmpty()) {
@@ -917,22 +938,17 @@ private fun MailboxMessageRow(
         message.sender
     }.ifBlank { "未知往来对象" }
     val date = formatMailboxDate(message.receivedAt.ifBlank { message.sentAt })
-    Surface(
+    GroupedCardRow(
+        position = position,
+        selected = selected,
+        primarySelection = true,
         onClick = onClick,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            Color.Transparent
-        },
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 82.dp)
-                .padding(horizontal = 10.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.Top,
         ) {
             MailboxSenderAvatar(
@@ -998,10 +1014,6 @@ private fun MailboxMessageRow(
             }
         }
     }
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 56.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.44f),
-    )
 }
 
 @Composable
@@ -1061,6 +1073,21 @@ private fun MailboxDetailPane(
     // 真实偏移上报给壳层算玻璃浓度；只在全屏路由页生效（侧栏/内嵌不受影响）。
     val waitingForMessage = state.isMessageLoading ||
         (fullScreen && message == null && state.pendingMessageId != null && state.failure == null)
+    if (!fullScreen) {
+        ExpressiveDetailPane(modifier) {
+            when {
+                waitingForMessage -> WorkspaceLoadingState("正在读取邮件…")
+                message != null -> ExpressiveDetailScroll(Modifier.fillMaxSize()) {
+                    MailboxMessageDetail(message = message, onOpenWeb = onOpenWeb, onReply = onReply)
+                }
+                state.failure != null -> ExpressiveDetailScroll(Modifier.fillMaxSize()) {
+                    MailboxFailureBanner(state.failure, onRetry, onRetrySession, isRetrying)
+                }
+                else -> ExpressiveEmptyStateCard("选择一封邮件", "查看邮件正文和附件。", DetailPaneIcon.MAIL)
+            }
+        }
+        return
+    }
     TopScrollColumn(
         state = scrollState,
         enabled = fullScreen,
@@ -1137,7 +1164,7 @@ private fun MailboxMessageDetail(
         }
 
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+            color = MaterialTheme.colorScheme.nestedSurface,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1269,9 +1296,9 @@ private fun MailboxMessageTable(rows: List<List<String>>) {
                     repeat(columnCount) { column ->
                         Surface(
                             color = if (rowIndex == 0) {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                MaterialTheme.colorScheme.controlSurface
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+                                MaterialTheme.colorScheme.contentCard
                             },
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             border = BorderStroke(0.5.dp, borderColor),

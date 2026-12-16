@@ -1,5 +1,10 @@
 package team.bjtuss.bjtuselfservice.shared.feature.courseware
 
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveDetailPane
+import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveEmptyStateCard
+import team.bjtuss.bjtuselfservice.shared.feature.common.DetailPaneIcon
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 
 import team.bjtuss.bjtuselfservice.shared.feature.common.WorkspaceEmptyState
@@ -28,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,7 +76,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleMenuPickerCard
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleMenuOption
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppErrorBanner
-import team.bjtuss.bjtuselfservice.shared.feature.shell.LegacySmartTransportWarning
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlert
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleAlertAction
@@ -84,9 +87,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
 fun CoursewareWorkspace(
     state: CoursewareUiState,
     expanded: Boolean,
-    usesLegacySmartTransport: Boolean = false,
-    legacyWarningVisible: Boolean = false,
-    onDismissLegacyWarning: () -> Unit = {},
     model: CoursewareScreenModel,
     fileGateway: FileGateway,
     directoryGateway: DirectoryGateway,
@@ -221,16 +221,12 @@ fun CoursewareWorkspace(
         )
     }
 
-    val hasBanners = legacyWarningVisible || state.directoryDownloadTotal > 0 ||
+    val hasBanners = state.directoryDownloadTotal > 0 ||
         state.streamProgress != null || state.directoryCurrentName != null || directoryJob != null ||
         state.failure != null || state.fileFailure != null || fileFeedback != null
     val banners: @Composable () -> Unit = {
         // 同步态在 DestinationPage 顶栏；此处不再放页内「同步课件」。
 
-        // 明文通道提示：仅在 shell/session 判定「本登录态尚未关闭」时显示一条可关闭横幅。
-        if (legacyWarningVisible) {
-            LegacySmartTransportWarning(onDismiss = onDismissLegacyWarning)
-        }
 
         // 选中课程的细加载条叠在 Box 顶部，不占 Column 高度。
         if (state.directoryDownloadTotal > 0) {
@@ -337,19 +333,16 @@ fun CoursewareWorkspace(
         Box(modifier.padding(top = LocalTopBarClearance.current).padding(horizontal = 8.dp, vertical = 4.dp)) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 banners()
-                when {
-                    state.isLoading && state.courses.isEmpty() -> CoursewareLoadingState()
-                    state.courses.isEmpty() -> CoursewareEmptyState(onRefresh)
-                    else -> CoursewareExpandedWorkspace(
-                        state = state,
-                        model = model,
-                        fileGatewayAvailable = fileGateway.isAvailable,
-                        directoryGatewayAvailable = directoryGateway.isDirectoryExportAvailable,
-                        onDownload = ::saveResource,
-                        onExportDirectory = ::saveDirectory,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
-                }
+                CoursewareExpandedWorkspace(
+                    state = state,
+                    model = model,
+                    fileGatewayAvailable = fileGateway.isAvailable,
+                    directoryGatewayAvailable = directoryGateway.isDirectoryExportAvailable,
+                    onRefresh = onRefresh,
+                    onDownload = ::saveResource,
+                    onExportDirectory = ::saveDirectory,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             }
             if (state.isSelectedCourseLoading && !state.isRefreshing) {
                 LinearProgressIndicator(modifier = Modifier.align(Alignment.TopStart).fillMaxWidth())
@@ -406,6 +399,7 @@ private fun CoursewareExpandedWorkspace(
     model: CoursewareScreenModel,
     fileGatewayAvailable: Boolean,
     directoryGatewayAvailable: Boolean,
+    onRefresh: () -> Unit,
     onDownload: (CoursewareNode) -> Unit,
     onExportDirectory: (String?, String) -> Unit,
     modifier: Modifier,
@@ -415,27 +409,31 @@ private fun CoursewareExpandedWorkspace(
     val treeListState = rememberLazyListState()
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         // 三栏随窗口比例伸缩：课程约 28% / 目录约 42% / 详情约 30%。
-        ElevatedCard(modifier = Modifier.weight(0.28f).fillMaxHeight()) {
+        Surface(Modifier.weight(0.28f).fillMaxHeight(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.contentCard) {
             Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("课程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                LazyColumn(
-                    state = courseListState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().desktopTouchScroll(courseListState),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    items(state.courses, key = CoursewareCourse::stableKey) { course ->
-                        CoursewareCourseRow(
-                            course = course,
-                            selected = course.id == state.selectedCourseId,
-                            loading = course.id in state.loadingCourseIds,
-                            onClick = { scope.launch { model.selectCourse(course.id) } },
-                        )
+                if (state.courses.isEmpty()) {
+                    if (state.isLoading) CoursewareLoadingState() else CoursewareEmptyState(onRefresh)
+                } else {
+                    LazyColumn(
+                        state = courseListState,
+                        modifier = Modifier.weight(1f).fillMaxWidth().desktopTouchScroll(courseListState),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        items(state.courses, key = CoursewareCourse::stableKey) { course ->
+                            CoursewareCourseRow(
+                                course = course,
+                                selected = course.id == state.selectedCourseId,
+                                loading = course.id in state.loadingCourseIds,
+                                onClick = { scope.launch { model.selectCourse(course.id) } },
+                            )
+                        }
                     }
                 }
             }
         }
 
-        ElevatedCard(modifier = Modifier.weight(0.42f).fillMaxHeight()) {
+        Surface(Modifier.weight(0.42f).fillMaxHeight(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.contentCard) {
             Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -470,6 +468,7 @@ private fun CoursewareExpandedWorkspace(
                         Text(
                             when {
                                 state.isSelectedCourseLoading -> "正在加载这门课程的课件…"
+                                state.selectedCourse == null -> "选择课程后加载课件"
                                 state.selectedCourse?.childrenLoaded == false -> "选择课程后加载课件"
                                 else -> "这门课程暂无课件"
                             },
@@ -699,7 +698,7 @@ private fun CoursewareCourseRow(
 ) {
     Surface(
         onClick = onClick,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.nestedSurface,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(14.dp),
     ) {
@@ -733,7 +732,7 @@ private fun CoursewareTreeRow(
     val node = visible.node
     Surface(
         onClick = onClick,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.nestedSurface,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth().padding(start = (visible.depth * 18).dp),
     ) {
@@ -771,7 +770,7 @@ private fun CoursewareTreeRow(
 
 @Composable
 private fun CoursewareCompactNodeRow(node: CoursewareNode, loading: Boolean, onClick: () -> Unit) {
-    ElevatedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.contentCard, shape = MaterialTheme.shapes.large) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -825,15 +824,9 @@ private fun CoursewareDetailPanel(
     onExportDirectory: (String?, String) -> Unit,
     modifier: Modifier,
 ) {
-    ElevatedCard(modifier = modifier) {
+    ExpressiveDetailPane(modifier) {
         if (node == null) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    "选择文件或文件夹以查看详情",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            ExpressiveEmptyStateCard("选择课件", "选择文件查看详情，也可以导出整个目录。", DetailPaneIcon.FILE)
         } else {
             CoursewareDetailContent(
                 course = course,

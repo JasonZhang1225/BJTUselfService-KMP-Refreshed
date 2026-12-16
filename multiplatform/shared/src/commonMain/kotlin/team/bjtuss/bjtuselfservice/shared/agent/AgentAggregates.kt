@@ -41,10 +41,10 @@ data class AgentHomeworkOptions(
     val includeUnbooked: Boolean = false,
 )
 
-/** 三个来源的作业：课程平台、物理在线、CITEL；与 App 作业聚合页同一套数据。 */
+/** 课程平台、物理在线、CITEL 与手动作业复用同一套聚合规则。 */
 fun agentHomework(snapshot: AgentSnapshot, options: AgentHomeworkOptions, now: Instant): List<AgentHomeworkItem> {
     val physical = snapshot.phyVlab?.activities.orEmpty()
-    val aggregated = aggregateAssignments(snapshot.homework, physical, snapshot.citelTasks, AGENT_TIME_ZONE)
+    val aggregated = aggregateAssignments(snapshot.homework, physical, snapshot.citelTasks, AGENT_TIME_ZONE, snapshot.manualAssignments)
     return aggregated.asSequence()
         .filter { it.source in options.sources }
         .filter { !options.applyAppFilter || snapshot.assignmentFilters.forSource(it.source).matches(it.courseId) }
@@ -53,7 +53,7 @@ fun agentHomework(snapshot: AgentSnapshot, options: AgentHomeworkOptions, now: I
             val enrollment = assignment.physical?.let { phyVlabEnrollment(it, snapshot.physicsLabs) }
             AgentHomeworkItem(
                 assignment = assignment,
-                title = assignment.homework?.title ?: assignment.physical?.title ?: assignment.citel?.title.orEmpty(),
+                title = assignment.homework?.title ?: assignment.physical?.title ?: assignment.citel?.title ?: assignment.manual?.title.orEmpty(),
                 openTime = when {
                     assignment.homework != null -> parseSchoolLocalDateTime(assignment.homework.openDate)
                         ?.toInstant(AGENT_TIME_ZONE)?.epochSeconds
@@ -186,4 +186,5 @@ val AssignmentSource.wire: String
         AssignmentSource.COURSE_PLATFORM -> "course_platform"
         AssignmentSource.PHYVLAB -> "phyvlab"
         AssignmentSource.CITEL -> "citel"
+        AssignmentSource.MANUAL -> "manual"
     }

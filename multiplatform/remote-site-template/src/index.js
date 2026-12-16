@@ -2,8 +2,10 @@
 // 平台访问控制（owner-private、机器访问凭据 OAI-Sites-Authorization 等）在应用代码之前生效；
 // 这里只做应用层的设备令牌与拥有者鉴权，二者都不能替代平台门槛。见 README“待验证事实”。
 
-import { LIMITS, PROTOCOL_VERSION, ProtocolError, TEMPLATE_VERSION } from "./protocol.js";
+import { LIMITS, PROTOCOL_VERSION, ProtocolError, requireProtocol, RELEASE_VERSION, TEMPLATE_VERSION } from "./protocol.js";
 import { RemoteService, digestEquals, sha256Hex } from "./core.js";
+import { buildDashboard } from "./dashboard.js";
+import { dashboardPage } from "./dashboard-page.js";
 import { mcpReply } from "./mcp.js";
 import { page } from "./page.js";
 
@@ -11,6 +13,14 @@ const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
+};
+
+// 两个页面（设备与连接、数据总览）都不内联数据，也不允许外链脚本或样式。
+const HTML_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
 };
 
 function json(status, body, extraHeaders = {}) {
@@ -107,17 +117,15 @@ export async function handle(request, env, options = {}) {
       if (!userId) throw new ProtocolError(401, "sign_in_required", "请先用 ChatGPT 登录你的私人 Site");
       return json(200, { userId });
     }
-    if (path === "" && method === "GET") return new Response(page, { headers: {
-      "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
-    } });
+    if (path === "" && method === "GET") return new Response(page, { headers: HTML_HEADERS });
+    if (path === "/dashboard" && method === "GET") return new Response(dashboardPage, { headers: HTML_HEADERS });
     if (path.startsWith("/api/v1/owner/") && !["GET", "HEAD"].includes(method)) {
       const origin = request.headers.get("origin");
       if (origin && origin !== url.origin) throw new ProtocolError(403, "origin_denied", "拒绝跨站请求");
     }
     if (path === "/api/v1/health" && method === "GET") {
-      return json(200, { ok: true, protocolVersion: PROTOCOL_VERSION, // 旧 App 的健康检查只接受数字版本；完整发布版本放独立字段，页面/MCP 仍使用完整版本。
-        templateVersion: TEMPLATE_VERSION.split(/[-+]/, 1)[0], releaseVersion: TEMPLATE_VERSION });
+      return json(200, { ok: true, protocolVersion: PROTOCOL_VERSION,
+        templateVersion: TEMPLATE_VERSION, releaseVersion: RELEASE_VERSION });
     }
     if (path === "/mcp" && method === "POST") {
       const { body } = await readBody(request, LIMITS.requestBytes);
@@ -137,6 +145,35 @@ export async function handle(request, env, options = {}) {
     }
     if (path.startsWith("/api/v1/device/")) {
       const device = await service.authenticateDevice(request.headers.get("authorization"), request.headers.get("x-bjtu-protocol"));
+      if (path === "/api/v1/device/manual-assignments" && ["GET", "PUT", "DELETE"].includes(method)) {
+        requireProtocol(Number(request.headers.get("x-bjtu-protocol")));
+        // New clients pin the request to the configuration that queued it, even if credentials were replaced in flight.
+        const binding = request.headers.get("x-bjtu-account-binding");
+        if (binding !== null && binding !== device.account_binding_id) {
+          throw new ProtocolError(403, "binding_mismatch", "设备绑定已变更，请重试");
+        }
+        const revision = request.headers.get("x-bjtu-scopes-revision");
+        if (revision !== null && revision !== String(device.scopes_revision)) {
+          throw new ProtocolError(403, "scope_denied", "设备授权已变更，请重试");
+        }
+        if (method === "GET") return json(200, await service.listManualAssignments(device));
+        const { body } = await readBody(request, LIMITS.requestBytes);
+        return json(200, method === "PUT" ? await service.putManualAssignment(body, device) : await service.deleteManualAssignment(body, device));
+      }
+      if (path === "/api/v1/device/user-state" && ["GET", "PUT"].includes(method)) {
+        requireProtocol(Number(request.headers.get("x-bjtu-protocol")));
+        const binding = request.headers.get("x-bjtu-account-binding");
+        if (binding !== null && binding !== device.account_binding_id) {
+          throw new ProtocolError(403, "binding_mismatch", "设备绑定已变更，请重试");
+        }
+        const revision = request.headers.get("x-bjtu-scopes-revision");
+        if (revision !== null && revision !== String(device.scopes_revision)) {
+          throw new ProtocolError(403, "scope_denied", "设备授权已变更，请重试");
+        }
+        if (method === "GET") return json(200, await service.userState(device));
+        const { body } = await readBody(request, LIMITS.userStateBytes);
+        return json(200, await service.mergeUserState(body, device));
+      }
       if (path === "/api/v1/device/snapshot" && method === "PUT") {
         const { body, size } = await readBody(request, LIMITS.snapshotBytes);
         return json(200, await service.putSnapshot(device, body, size));
@@ -197,6 +234,28 @@ export async function handle(request, env, options = {}) {
       }
       if (path === "/api/v1/owner/pairings" && method === "POST") return json(200, await service.createPairingCode());
       if (path === "/api/v1/owner/snapshot" && method === "GET") return json(200, await service.latestSnapshot());
+      if (path === "/api/v1/owner/manual-assignments") {
+        if (method === "GET") return json(200, await service.listManualAssignments());
+        if (method === "PUT" || method === "DELETE") {
+          const { body } = await readBody(request, LIMITS.requestBytes);
+          return json(200, method === "PUT" ? await service.putManualAssignment(body) : await service.deleteManualAssignment(body));
+        }
+      }
+      if (path === "/api/v1/owner/user-state") {
+        if (method === "GET") return json(200, await service.userState());
+        if (method === "PUT") {
+          const { body } = await readBody(request, LIMITS.userStateBytes);
+          return json(200, await service.mergeUserState(body));
+        }
+      }
+      // 数据总览页面：只读快照 + 独立手动作业与用户覆盖，按范围分区并标注来源与更新时间（内容口径来自 agent-query.js）。
+      if (path === "/api/v1/owner/dashboard" && method === "GET") {
+        const snapshot = await service.latestSnapshot();
+        const manual = await service.manualItemsIfReady();
+        const overrides = await service.assignmentOverrides();
+        const allowSnapshotOverrides = await service.allowSnapshotOverrides();
+        return json(200, buildDashboard({ ...snapshot, allowSnapshotOverrides }, service.now(), manual, overrides));
+      }
       if (path === "/api/v1/owner/tasks" && method === "POST") {
         const { body } = await readBody(request, LIMITS.requestBytes);
         return json(202, await service.createTask(body));
