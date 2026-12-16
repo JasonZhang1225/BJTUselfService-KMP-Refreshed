@@ -36,7 +36,7 @@ class MoreWorkspaceGridRenderTest {
         for (wide in listOf(true, false)) {
             var opened: AppSection? = null
             val scene = ImageComposeScene(
-                if (wide) 1230 else 375, if (wide) 560 else 1050, Density(1f),
+                if (wide) 1230 else 375, if (wide) 640 else 1180, Density(1f),
                 coroutineContext = Dispatchers.Unconfined,
             ) {
                 PlatformAppTheme(useDarkTheme = !wide, dynamicColorEnabled = false) {
@@ -65,13 +65,16 @@ class MoreWorkspaceGridRenderTest {
                     it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == title }
                 }.boundsInRoot
                 val changelog = label("更新日志")
-                assertEquals(label("成绩单下载").top, changelog.top)
-                assertTrue(changelog.left > label("成绩单下载").left)
+                val report = label("成绩单下载")
+                // 自习室座位等入口会改变行数，更新日志可以排到下一行。
+                assertTrue(changelog.top > report.top ||
+                    (changelog.top == report.top && changelog.left > report.left))
                 val settings = if (wide) label("设置") else {
                     val targets = nodes.filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
                         .map { it.boundsInRoot }
                     assertEquals(tabs.size, targets.size)
                     assertTrue(targets.all { it.width >= 48f }, "375dp 下的七个导航触区：$targets")
+                    assertTrue(changelog.bottom <= targets.minOf { it.top }, "更新日志不能被底栏遮挡")
                     targets.maxBy { it.left }
                 }
                 val output = File("../../.artifacts/more-grid-ui/navigation-${if (wide) "wide" else "compact"}.png")
