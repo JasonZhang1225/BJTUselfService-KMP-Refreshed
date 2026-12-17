@@ -2,6 +2,8 @@
 
 > ## 顶部摘要（2026-12-17）
 >
+> - 2026-12-17 私人 Site 已从 `feat/2.0.5-dev` 原地升级至 Site 版本 13（源码 `05f6e69b`，发布版本 `2.0.5-Alpha`，模板 `2.0.4`）：合并 `00eec0bb` 数据总览升级（课表下周预览、作业 `status/unbooked/expand` URL 参数、`dl/dt/dd` 语义字段、只读 JSON 入口与 AI 读取引导）及版本号变更；保留原 `project_id`、D1 0007、owner-private 访问策略与机密，线上原插件 `2.0.6` 未动。
+>
 > - 2026-12-17 已将两个本地分支工作树合入 `feat/2.0.5-dev`：自习室列表滚动飞卡/焦点滞留修复与违约/取消记录双端 UI 精修（`92c2799b` → 合并 `952d8c71`）、全端统一五槽位一级导航上限（`a57a195c` → 合并 `0805315e`）；本地工作树与临时分支已删除，截图归档主工作区 `.artifacts/library-seat-rules-ui/` 与 `.artifacts/ios-five-tab-limit/more-grid-ui/`。
 >
 > - 当前工作分支 `feat/2.0.5-dev`（已推送远端并由 `KMP package` 四端打包，未合入 `main`），版本 **2.0.5-Alpha / Build 50**（四端包版本、`AppUpdateChecker` 与 `remote-site-template` 全量同步）：「图书馆」改名「图书借阅」、本功能改名「自习室座位」；页面排序调整为「我的预约 → 日期切换器 → 全馆概览 → 各自习室」；新增 `LibrarySeatPalette.kt` 统一 HCT 联合三底面（`contentCard` / `nestedSurface` / `selectedSlotBg`）求解四态语义色板，使顶部图例（微缩胶囊+色点）、数字胶囊、四段占比条、2D 座位图与预约标签像素级同色，15 套莫奈色板 × 3 变体 × 浅/深/纯黑 OLED 共 135 套真实 `ColorScheme` 对比度测试与多色系渲染验证全通过；此前已在 `c154f695` 触发 `KMP package` CI（`#49806196748`）并在 Android 16 平板模拟器实测真实登录、我的预约、今明切换保顶与第一自习室 207 座 2D 平面图选座交互（严格只读，未触碰真实预约写操作）。
@@ -29,9 +31,11 @@
 > - 本轮合入作业路由和分栏（`048e7726`）、移动端回放（`17dc86cf`）、课程进度环和键盘焦点（`9d5f2cc7`）、Expressive 设计规范 §8（`e002e75f`）、桌面窗口标题栏（`21803848`）。同时恢复了登录状态机的原有回归测试，修正 Windows CLI 冒烟测试的 schema 断言。
 > - 12 月 7 日已合入首页手动作业详情、离线缓存恢复、课程状态卡和登录品牌区（`1ba9c08f` → `9c541f6b` → `2670afff` → `8f345acd`）。当天的四端安装包校验值在 `.artifacts/release-2.0.4/SHA256SUMS.txt`，这批包早于本轮整合。
 > - 待验收项目见 [2.0.4 看板](docs/plans/2.0.4-pending.md)。[版本说明](docs/releases/v2.0.4-Expressive.md) 与应用内离线更新日志同步。
-> - 私人 Site 版本 12，发布版本 2.0.4-Expressive，模板 2.0.4，D1 0007。原私人插件 2.0.6，Skill 与本地一致。
+> - 私人 Site 版本 13（发布版本 2.0.5-Alpha，模板 2.0.4，源码 `05f6e69b`，D1 0007，deployment `appgdep_6b23a3a2e4c081918b5ad2e1e715a0ce`）。原私人插件 2.0.6 未动（MCP 与 Skill 无变化）。
 
 ## 本轮验证
+
+- 12 月 17 日私人 Site 原地升级（`feat/2.0.5-dev` 模板，Site v13）：独立 checkout 仅更新 14 个文件（dashboard、版本号与文档测试），`npm test` 134/134、`npm run build` 通过；源码提交 `05f6e69bd9f086f46d7ef3f16fcee1ba99dd57e5` 推送并由 Sites 发布，deployment `appgdep_6b23a3a2e4c081918b5ad2e1e715a0ce` 终态 succeeded、`has_mcp=true`；`GET /api/v1/health` 经本站服务授权返回 HTTP 200（`releaseVersion=2.0.5-Alpha`、`templateVersion=2.0.4`）；`/dashboard` 静态页包含 `agent-guide`、`查看结构化 JSON`、`syncQueryParams`、`expandAllDetails`；D1 `template_meta` 为 `schema_migration=0007`、`manual_assignment_schema=2`、`user_sync_schema=1`，10 张表保留；`src/mcp.js` 与 `plugin/skills` 未变，线上插件未动。未登录拥有者会话，`/api/v1/owner/status` 按预期返回 401 `sign_in_required`，未做带用户登录的仪表板数据实测。
 
 - 12 月 15 日 GPT-6 Luna 原地升级后独立复核：Sites 原 project_id、URL 与插件绑定不变，健康接口经本站授权 HTTP 200，get_status 经插件调用成功，插件可见工具与源码 18 项逐名一致。直连 /mcp tools/list 401，未独立核对线上索引或升级前后数据逐条一致性。已在本地 SETUP.md、UPGRADE.md 补充两种授权方式并加测试，源码和新解包各 npm test 134/134、npm run build 成功。仅文档与测试变更未重新部署。
 
@@ -67,6 +71,8 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **Material 3 Expressive 宣传海报重制、网页官网上线与源码化（`docs/md3-expressive-promo`，提交 `c40444e8` 未推远端；网页已部署 `origin/gh-pages` `07652a00`，2026-12-17）**：在 `docs/promo/` 长期保留响应式官网与海报共用单页（`index.html`，支持莫奈实时换肤、Releases/Gitee/自签指南跳转、灯箱放大与 `?mode=poster` 导出锁宽）、Playwright + Pillow 一键导出脚本（`render.py`）、`.nojekyll`、吉祥物素材（`assets/app_mark.png`）与说明（`README.md`），新增 `.github/workflows/pages.yml`（合入 `main` 后自动走 GitHub Pages Actions 同步发布），并同步更新 `README.md` 海报 `alt` 文案与 `docs/images/promo.jpg`（2200×6899 渐进式 JPEG）。使用脱敏演示账号（「演示同学 / 20260001 / 计算机科学与技术学院」）与全量占位数据，分别在 Android 16 平板模拟器（`BJTU-API36-tablet-x86_64`，2560×1600）与新建的 Android 17 无 GMS 手机模拟器（`BJTU-API37-x86_64`，1080×2400）截取 15 张零报错截屏，覆盖交大蓝、威尼斯礁湖（含深色课表）、日出·印象、鸢尾花（含深色首页与液态玻璃底栏）、山茶粉紫与睡莲多套莫奈配色；所有临时演示宿主改动均已还原，`multiplatform/` 源码零污染；GitHub Pages（`https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/`）已 `built` 并实测 HTTP 200。
 
 - **自习室列表飞卡/焦点滞留修复 + 违约与取消记录双端 UI 精修（`t3/fix-study-room-scroll-records-ui` → `feat/2.0.5-dev`，提交 `92c2799b` / 合并 `952d8c71`，2026-12-17）**：`LibrarySeatScreen.kt` 移除自习室列表项 `animateItem()`，主列表 `listState.isScrollInProgress` 时 `clearFocus(force = true)`，给自习室卡片加 `focusProperties { canFocus = false }` 并核查卡片无业务选中边框；`LibrarySeatRulePanel.kt` 三卡 `IntrinsicSize.Max` 等高对称、移动端单行 3 列紧凑排布，`未受限/受限中` 胶囊移至桌面主标题右侧与移动「违约统计」卡右上角，取消记录底部状态行移除，仅限制期显示一行结束提示条；全局删除「北京时间/UTC+8」文案，更新时间改 `MM-dd HH:mm`，规则压成单行提示并删除「记录明细」小标题，明细改紧凑两行（标签+房间座号+淡色等宽时间戳 / 预约时段+仅非重复具体违约原因），移除「状态：已取消」；宽弹窗与 `AppleSheet` 回退加 0.5.dp 顶栏分割线、`clipToBounds()` 与底部留白，顶栏「刷新/关闭」统一 32.dp 轻胶囊。验证：Windows / JDK 21 下 `./gradlew.bat --offline --no-configuration-cache :shared:desktopTest --tests "*LibrarySeat*" :desktopApp:compileKotlin :androidApp:assembleDebug` 通过（14 个测试类 85 项全过，`:desktopApp:compileKotlin` 与 `:androidApp:assembleDebug` 均通过）；渲染图归档 `.artifacts/library-seat-rules-ui/`（桌面宽浅/深、移动窄浅/深、限制期窄屏）；合并后复核：`*LibrarySeat*` 与导航/设置定向测试 22 类 155 项全过，`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过；工作树已清理，截图归档 `.artifacts/library-seat-rules-ui/`；未做真实窗口手动鼠标交互与 Apple 原生构建/真机目视。
 
