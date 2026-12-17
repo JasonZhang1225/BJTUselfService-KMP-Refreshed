@@ -1297,3 +1297,10 @@
 - 验证：独立 Site 副本 `npm test` 120/120 通过，`npm run build` 通过。登录浏览器实测 `/api/v1/health` 200、`releaseVersion=2.0.4-Alpha`、`templateVersion=2.0.4`；`/dashboard` 显示未来 7 天 DDL 和手动作业入口，全部筛选下可见已忽略分组。手动作业创建、完成、删除均返回 200，测试项以删除墓碑留存；`/api/v1/owner/user-state` 读写成功并清除临时忽略状态。`get_homework` 默认 limit=50，`get_status` 报告模板 2.0.4。源码 MCP 列表含 18 个工具；部署后的 `/mcp` 匿名直连被私有访问层 401 拦截，未绕过登录。
 - 原因/决策：在指定测试分支 `feat/remote-site-template-refresh`（`28ee152a2d67bd01298a940fd51eb609942a4f1d`）的独立副本构建离线包并更新 Site 自有源码仓库；没有触碰 GitHub `main`，没有清空/重置 D1，也没有轮换设备 Token。
 - 未完成：canonical 插件仍为 `2.0.5-Alpha`，新 SKILL 未同步。Plugin Creator 的 `update_plugin` 明确拒绝从当前版本降到 `2.0.4-Alpha`（`Plugin version must be greater than the current version`）；需要平台支持的历史 release 回滚才可按原版本号对齐。线上 MCP 的 18 工具列表未通过宿主连接单独验收。
+
+## 2026-12-17 README 新增 Star 趋势板块（直接推送 main）
+
+- 改动：根目录 `README.md` 末尾新增「⭐ Star 趋势」板块，使用 star-history.com 的 SVG 曲线，按 GitHub 浅/深色主题切换，点击跳转交互式 Star History 页面；仅文档改动，不涉及代码、版本号或发版。
+- 原因/决策：用户要求在 README 增加 Star 趋势板；直接提交并推送到 `main`。
+- 验证：star-history SVG 接口（默认/深色主题）返回 HTTP 200、`image/svg+xml`；README 保持 CRLF；`git diff --check` 通过。文档改动未运行构建或测试。
+- 未验证：未在 GitHub 页面实际目视 README 渲染（依赖 GitHub 的 HTML `<picture>` 渲染及 star-history 服务可用性）。

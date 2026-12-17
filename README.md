@@ -214,3 +214,13 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Releas
   - 重构应用界面，实现原生邮箱与教室规划，新增课程高亮及过期考试样式
 - [JasonZhang1225](https://github.com/JasonZhang1225)
   - KMP 多端迁移（Android / iOS / macOS / Windows）、物理在线、物理实验、CITEL、新版SSO、ChatGPT插件等
+
+## ⭐ Star 趋势
+
+<a href="https://www.star-history.com/#JasonZhang1225/BJTUselfService-KMP-Refreshed&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=JasonZhang1225/BJTUselfService-KMP-Refreshed&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=JasonZhang1225/BJTUselfService-KMP-Refreshed&type=Date" />
+    <img alt="GitHub Star 趋势：交大自由行 KMP 刷新版的 Star 历史曲线" src="https://api.star-history.com/svg?repos=JasonZhang1225/BJTUselfService-KMP-Refreshed&type=Date" width="100%" />
+  </picture>
+</a>
