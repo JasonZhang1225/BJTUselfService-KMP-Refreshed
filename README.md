@@ -10,7 +10,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-Multiplatform%20%2B%20Compose-7F52FF?style=flat-square&logo=kotlin)](https://kotlinlang.org)
 [![License](https://img.shields.io/github/license/JasonZhang1225/BJTUselfService-KMP-Refreshed?style=flat-square)](LICENSE)
 
-<p align="center"><img src="docs/images/promo.jpg" alt="交大自由行 KMP：北京交通大学校园服务，一个 App 多端同步；功能一览：作业聚合、应用中心、教室查询、按需定制、成绩分析、校内邮箱，更多功能不止于此" width="100%"></p>
+<p align="center"><img src="docs/images/promo.jpg" alt="交大自由行 KMP：北京交通大学校园服务，一个 App 多端同步；Material 3 Expressive 界面、自习室 2D 选座、15 套莫奈情绪画布、智能课程表、作业聚合、成绩分析、校内邮箱，更多功能不止于此" width="100%"></p>
 
 ## 📖 项目简介
 
