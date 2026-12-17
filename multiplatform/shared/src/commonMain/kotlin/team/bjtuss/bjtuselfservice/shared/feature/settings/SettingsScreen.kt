@@ -22,6 +22,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
+import team.bjtuss.bjtuselfservice.shared.feature.shell.navigationLayout
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -341,6 +343,7 @@ fun SettingsWorkspace(
     onOpenFlowerQuotesSettings: () -> Unit = {},
     onAgentPluginEnabled: (Boolean) -> Unit = model::setAgentPluginEnabled,
     onOpenAppearance: () -> Unit = {},
+    onOpenNavigationSettings: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
     onOpenStorageUsage: () -> Unit = {},
 ) {
@@ -505,24 +508,24 @@ fun SettingsWorkspace(
         )
 
         SettingsGroupLabel("导航与本机行为")
+        val navigation = navigationLayout(platform, expanded)
         SettingsGroup(
             buildList {
                 add(SettingsRow("settings-pin-settings-nav") { position ->
                     SettingsSwitchContent(
                         position = position,
                         title = "设置常驻导航栏",
-                        detail = "开启后「设置」固定显示在侧栏与底栏末尾（最多保留前 2 个自选功能）；关闭后可在「应用」中打开或最多自选 3 个功能",
+                        detail = when (navigation) {
+                            NavigationLayout.IOS, NavigationLayout.MACOS -> "开启后「设置」固定显示在侧栏与底栏末尾（最多保留前 2 个自选功能）；关闭后可在「应用」中打开或最多自选 3 个功能"
+                            NavigationLayout.ANDROID -> "开启后「设置」固定在导航栏末尾，最多自选 3 项。关闭后最多自选 4 项，可从「应用」打开设置。"
+                            else -> "开启后「设置」固定在导航栏末尾，关闭后可从「应用」打开。侧栏不限数量，底栏最多显示 6 项。"
+                        },
                         checked = state.preferences.pinSettingsInNavigation,
                         onCheckedChange = model::setPinSettingsInNavigation,
                     )
                 })
-                add(SettingsRow("settings-bottom-nav") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        BottomNavigationSettings(state.preferences, model)
-                    }
+                add(SettingsRow("settings-bottom-nav", onClick = onOpenNavigationSettings) {
+                    SettingsActionContent(title = "侧栏与底栏")
                 })
                 // 电脑端的开机启动、静默启动与托盘：属于本机行为，不放在插件页里。
                 LocalAppStartupHost.current?.let { host ->

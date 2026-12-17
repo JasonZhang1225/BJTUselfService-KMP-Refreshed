@@ -637,6 +637,9 @@ internal fun isAuthRedirectLocation(location: String): Boolean {
 internal fun looksLikeSeatAuthHtml(body: String): Boolean {
     val trimmed = body.trimStart()
     if (!trimmed.startsWith("<")) return false
+    // 正常选座页的内联脚本会声明 `passportLoginUrl = 'https://opac.bjtu.edu.cn/OAuth2/bjtu/cas/init...'`
+    // 作为登录入口配置，不能仅凭出现认证域名就判为登录页；能提取到一次性选座 token 说明已是已登录座位页。
+    if (LibrarySeatVerify.extractSelectToken(body) != null) return false
     return trimmed.contains("OAuth2/bjtu/cas", ignoreCase = true) ||
         trimmed.contains("sso.bjtu.edu.cn", ignoreCase = true) ||
         trimmed.contains("loginForm", ignoreCase = true)

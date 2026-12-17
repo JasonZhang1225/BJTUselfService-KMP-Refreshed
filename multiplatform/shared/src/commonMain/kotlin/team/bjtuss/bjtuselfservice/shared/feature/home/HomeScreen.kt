@@ -715,6 +715,7 @@ private fun HomeServices(
         if (libraryReminder != null) add(HomeService("图书借阅", libraryText, onOpenLibrary))
         add(HomeService("校园卡", null) { campusEntry = CampusAccountEntry.CAMPUS_CARD })
         add(HomeService("校园网", null) { campusEntry = CampusAccountEntry.NETWORK })
+        add(HomeService(CampusAccountEntry.ELECTRICITY.title, null) { campusEntry = CampusAccountEntry.ELECTRICITY })
     }
     Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
         entries.forEachIndexed { index, entry ->

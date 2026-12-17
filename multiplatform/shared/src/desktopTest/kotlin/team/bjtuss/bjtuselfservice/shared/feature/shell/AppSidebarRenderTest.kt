@@ -26,10 +26,12 @@ class AppSidebarRenderTest {
     fun sidebarShowsTabIconsInLightDarkAndLargeText() {
         SwingUtilities.invokeAndWait {
             val profile = StudentProfile("测试用户", "student", "本科生", "测试学院")
-            val defaultTabs = bottomNavSections(AppPreferences())
+            val defaultTabs = bottomNavSections(AppPreferences(), NavigationLayout.WINDOWS_SIDEBAR)
             val longTabs = bottomNavSections(AppPreferences(
-                bottomNavigationItems = listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "CLASSROOM_OCCUPANCY"),
-            ))
+                bottomNavigationItems = listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "CLASSROOM_OCCUPANCY",
+                    "CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY"),
+            ), NavigationLayout.WINDOWS_SIDEBAR)
+            assertTrue(longTabs.size == 10)
             listOf(
                 Triple("light", false, 1f) to defaultTabs,
                 Triple("dark", true, 1f) to defaultTabs,

@@ -2,6 +2,8 @@ package team.bjtuss.bjtuselfservice.shared.feature.settings
 
 import kotlinx.coroutines.runBlocking
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -10,6 +12,59 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class SettingsScreenModelTest {
+    @Test fun navigationGuideValidatesAccountAndLimitWithoutChangingFeatureSwitches() {
+        val model = model(AppPreferences(physicsLabEnabled = true))
+        val lab = listOf(AppSection.PHYSICS_LAB)
+        assertFalse(model.saveNavigationGuide(lab, NavigationLayout.ANDROID, physicsLabConfigured = false))
+        assertFalse(model.saveNavigationGuide(lab + lab, NavigationLayout.IOS, true))
+        assertFalse(model.saveNavigationGuide(lab + AppSection.HOME, NavigationLayout.IOS, true))
+        assertFalse(model.saveNavigationGuide(lab + AppSection.MAILBOX + AppSection.EXAMS, NavigationLayout.IOS, true))
+        assertTrue(model.saveNavigationGuide(lab, NavigationLayout.ANDROID, true))
+        assertEquals(listOf("PHYSICS_LAB"), model.state.value.preferences.bottomNavigationItems)
+        assertTrue(model.saveNavigationGuide(emptyList(), NavigationLayout.ANDROID, false))
+        assertTrue(model.state.value.preferences.isPhysicsLabEnabled)
+        model.setPhysicsLabEnabled(false)
+        assertFalse(model.saveNavigationGuide(lab, NavigationLayout.ANDROID, true))
+    }
+
+    @Test fun navigationGuideFailedSaveKeepsPreviousShortcuts() {
+        val initial = AppPreferences(bottomNavigationItems = listOf("GRADES"))
+        val model = model(initial, persistPreferences = { false })
+        assertFalse(model.saveNavigationGuide(listOf(AppSection.SCHEDULE), NavigationLayout.IOS, false))
+        assertEquals(initial.bottomNavigationItems, model.state.value.preferences.bottomNavigationItems)
+    }
+
+    @Test fun campusServicesRespectThePlatformLimitWithAndWithoutPinnedSettings() {
+        val items = listOf("CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY", "EXAMS", "SCHEDULE")
+        for (layout in NavigationLayout.entries) {
+            val model = model(AppPreferences(bottomNavigationItems = emptyList()))
+            val limit = when (layout) {
+                NavigationLayout.IOS, NavigationLayout.MACOS -> 2
+                NavigationLayout.ANDROID, NavigationLayout.WINDOWS_BAR -> 3
+                NavigationLayout.WINDOWS_SIDEBAR -> items.size
+            }
+            items.forEach { model.setBottomNavigationItem(it, true, layout) }
+            assertEquals(items.take(limit), model.state.value.preferences.bottomNavigationItems)
+            model.setPinSettingsInNavigation(false)
+            items.forEach { model.setBottomNavigationItem(it, true, layout) }
+            assertEquals(items.take(limit + 1), model.state.value.preferences.bottomNavigationItems)
+        }
+    }
+
+    @Test fun editingWindowsBarPreservesTheRestOfTheSidebarInOrder() {
+        val model = model(AppPreferences(bottomNavigationItems = emptyList()))
+        val bar = NavigationLayout.WINDOWS_BAR
+        val items = listOf("GRADES", "SCHEDULE", "MAILBOX", "CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY")
+        items.forEach { model.setBottomNavigationItem(it, true, NavigationLayout.WINDOWS_SIDEBAR) }
+        assertTrue(model.moveBottomNavigationItem("SCHEDULE", -1, bar))
+        assertEquals(listOf("SCHEDULE", "GRADES") + items.drop(2), model.state.value.preferences.bottomNavigationItems)
+        model.setBottomNavigationItem("GRADES", false, bar)
+        assertEquals(items.drop(1), model.state.value.preferences.bottomNavigationItems)
+        assertTrue(model.moveBottomNavigationItem("CAMPUS_CARD", -1, bar))
+        assertEquals(listOf("SCHEDULE", "CAMPUS_CARD", "MAILBOX", "CAMPUS_NETWORK", "ELECTRICITY"),
+            model.state.value.preferences.bottomNavigationItems)
+    }
+
     @Test fun updateSourcePersistsAndRejectsSaveFailure() {
         var saved = AppPreferences()
         var success = true

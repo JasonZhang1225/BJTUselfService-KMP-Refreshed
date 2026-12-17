@@ -471,6 +471,78 @@ class LibrarySeatProtocolTest {
     }
 
     @Test
+    fun seatAuthHtmlIgnoresLoginUrlConfigOnAuthenticatedSelectPage() {
+        val selectHtml = """
+            <!DOCTYPE html>
+            <html><head><title>座位预约</title></head>
+            <body><script>
+              var csUrl = 'https://wfw.bjtu.edu.cn/cs'
+              var passportLoginUrl = 'https://opac.bjtu.edu.cn/OAuth2/bjtu/cas/init?isLogout=0&refer='
+              var token = '0481bf1a636841d1974297d9660cb0d8'
+            </script></body></html>
+        """.trimIndent()
+        assertFalse(looksLikeSeatAuthHtml(selectHtml))
+
+        val loginHtml = """<html><body><form id="loginForm" action="https://sso.bjtu.edu.cn/sso/login"></form></body></html>"""
+        assertTrue(looksLikeSeatAuthHtml(loginHtml))
+
+        val redirectHtml = """<html><body><script>location.href='https://opac.bjtu.edu.cn/OAuth2/bjtu/cas/init?isLogout=0'</script></body></html>"""
+        assertTrue(looksLikeSeatAuthHtml(redirectHtml))
+    }
+
+    @Test
+    fun remoteSubmitIgnoresLoginUrlConfigOnSelectPage() = runBlocking {
+        val requests = mutableListOf<SchoolHttpRequest>()
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse = executeWithoutRedirects(request)
+            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse {
+                requests.add(request)
+                return when {
+                    "/front/third/apps/seat/select" in request.url -> SchoolHttpResponse(
+                        statusCode = 200,
+                        headers = emptyMap(),
+                        body = """
+                            <!DOCTYPE html><html><body><script>
+                              var passportLoginUrl = 'https://opac.bjtu.edu.cn/OAuth2/bjtu/cas/init?isLogout=0&refer='
+                              var token = '0481bf1a636841d1974297d9660cb0d8'
+                            </script></body></html>
+                        """.trimIndent().encodeToByteArray(),
+                        finalUrl = request.url,
+                    )
+                    "data/apps/seat/submit" in request.url -> jsonOk("""{"success":true,"msg":"预约成功"}""", request.url)
+                    else -> error("Unexpected URL: ${request.url}")
+                }
+            }
+            override fun clearSession() = Unit
+        }
+        val remote = SchoolLibrarySeatRemoteDataSource(transport)
+        val result = remote.submitReservation(12L, LocalDate(2026, 12, 18), "08:00", "14:00", "073")
+        assertTrue(result.success)
+        assertTrue(requests.any { "data/apps/seat/submit" in it.url && "enc=" in it.url })
+    }
+
+    @Test
+    fun remoteSubmitTreatsLoginPageAsSessionExpired() = runBlocking {
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse = executeWithoutRedirects(request)
+            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse =
+                SchoolHttpResponse(
+                    statusCode = 200,
+                    headers = emptyMap(),
+                    body = """<html><body><form id="loginForm" action="https://sso.bjtu.edu.cn/sso/login"></form></body></html>"""
+                        .encodeToByteArray(),
+                    finalUrl = request.url,
+                )
+            override fun clearSession() = Unit
+        }
+        val remote = SchoolLibrarySeatRemoteDataSource(transport)
+        val err = assertFailsWith<LibrarySeatException> {
+            remote.submitReservation(12L, LocalDate(2026, 12, 18), "08:00", "14:00", "073")
+        }
+        assertEquals(LibrarySeatFailureKind.SESSION_EXPIRED, err.failure.kind)
+    }
+
+    @Test
     fun remoteSubmitFetchesTokenSignsEncAndSignInChecksInRoom() = runBlocking {
         val requests = mutableListOf<SchoolHttpRequest>()
         val transport = object : SchoolHttpTransport {

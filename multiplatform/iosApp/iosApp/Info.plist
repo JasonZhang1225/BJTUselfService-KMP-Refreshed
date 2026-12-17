@@ -62,7 +62,7 @@
 	<key>NSCalendarsUsageDescription</key>
 	<string>用于把你主动选择的课程表或单场考试加入系统日历。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>用于把校园卡、校园网缴费二维码保存到相册，方便在微信扫一扫中从相册识别。</string>
+	<string>用于把校园卡、网费和电费二维码保存到相册，方便在微信扫一扫中从相册识别。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

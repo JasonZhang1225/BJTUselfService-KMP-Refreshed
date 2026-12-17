@@ -18,13 +18,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
-import team.bjtuss.bjtuselfservice.shared.feature.shell.maxNavigationShortcuts
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
+import team.bjtuss.bjtuselfservice.shared.feature.shell.applicationSections
 import team.bjtuss.bjtuselfservice.shared.feature.shell.navigationShortcuts
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageCategory
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenance
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageScanResult
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+
+/** 设备可能保留其他账号的功能开关。引导只展示当前账号已配置且开启的物理实验。 */
+internal fun AppPreferences.navigationGuidePreferences(physicsLabConfigured: Boolean): AppPreferences =
+    if (physicsLabConfigured) this else copy(physicsLabEnabled = false)
 
 sealed interface OfflineCacheActionState {
     data object Idle : OfflineCacheActionState
@@ -94,47 +100,62 @@ class SettingsScreenModel(
     private var storageScanGeneration = 0L
     val storageMaintenanceAvailable: Boolean get() = storageMaintenance != null
 
-    fun setBottomNavigationItem(routeId: String, enabled: Boolean) {
+    /** 确认引导只写入顺序，不把临时过滤后的功能开关写回设置。 */
+    internal fun saveNavigationGuide(
+        selected: List<AppSection>,
+        layout: NavigationLayout,
+        physicsLabConfigured: Boolean,
+    ): Boolean {
+        val allowed = state.value.preferences.navigationGuidePreferences(physicsLabConfigured)
+        val ids = selected.map { it.name }
+        if (navigationShortcuts(allowed.copy(bottomNavigationItems = ids), layout) != selected) return false
+        updatePreferences { copy(bottomNavigationItems = ids) }
+        return !state.value.saveFailed
+    }
+
+    internal fun setBottomNavigationItem(routeId: String, enabled: Boolean, layout: NavigationLayout = NavigationLayout.IOS) {
         val current = mutableState.value.preferences
-        val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(
-            current.isPhyVlabEnabled,
-            current.isPhysicsLabEnabled,
-            current.isCitelEnabled,
-            current.aggregateAssignments,
-            current.pinSettingsInNavigation,
-        )
+        val candidates = applicationSections(current)
         if (candidates.none { it.name == routeId }) return
-        val limit = maxNavigationShortcuts(current.pinSettingsInNavigation)
-        val selected = navigationShortcuts(current).map { it.name }
-        if (enabled && routeId !in selected && selected.size >= limit) return
+        val limit = layout.shortcutLimit(current.pinSettingsInNavigation)
+        val selected = navigationShortcuts(current, layout).map { it.name }
+        if (enabled == (routeId in selected) || (enabled && limit != null && selected.size >= limit)) return
+        val updated = if (enabled) selected + routeId else selected - routeId
+        val order = updated + current.hiddenSidebarItems(layout, selected.size)
         updatePreferences {
-            copy(bottomNavigationItems = if (enabled) (selected + routeId).distinct() else selected - routeId)
+            copy(bottomNavigationItems = order)
         }
     }
+
+    /** Windows 窄窗只编辑当前可见的前几项。后面的侧栏项依次保留，移出时自动补位。 */
+    private fun AppPreferences.hiddenSidebarItems(layout: NavigationLayout, visibleCount: Int): List<String> =
+        if (layout == NavigationLayout.WINDOWS_BAR) {
+            navigationShortcuts(this, NavigationLayout.WINDOWS_SIDEBAR).drop(visibleCount).map { it.name }
+        } else emptyList()
 
     fun setPinSettingsInNavigation(enabled: Boolean) = updatePreferences {
         copy(pinSettingsInNavigation = enabled)
     }
 
-    fun setBottomNavigationOrder(routeIds: List<String>): Boolean {
+    internal fun setBottomNavigationOrder(routeIds: List<String>, layout: NavigationLayout = NavigationLayout.IOS): Boolean {
         val current = mutableState.value.preferences
-        val selected = navigationShortcuts(current).map { it.name }
+        val selected = navigationShortcuts(current, layout).map { it.name }
         // Reordering cannot add, remove, duplicate, or move the fixed entries.
         if (routeIds.size != selected.size || routeIds.toSet() != selected.toSet()) return false
-        updatePreferences { copy(bottomNavigationItems = routeIds.toList()) }
+        val order = routeIds + current.hiddenSidebarItems(layout, selected.size)
+        updatePreferences { copy(bottomNavigationItems = order) }
         return !mutableState.value.saveFailed
     }
 
-    fun moveBottomNavigationItem(routeId: String, direction: Int): Boolean {
+    internal fun moveBottomNavigationItem(routeId: String, direction: Int, layout: NavigationLayout = NavigationLayout.IOS): Boolean {
         if (direction != -1 && direction != 1) return false
         val current = mutableState.value.preferences
-        val selected = navigationShortcuts(current).map { it.name }.toMutableList()
+        val selected = navigationShortcuts(current, layout).map { it.name }.toMutableList()
         val index = selected.indexOf(routeId)
         val target = index + direction
         if (index < 0 || target !in selected.indices) return false
         selected.add(target, selected.removeAt(index))
-        updatePreferences { copy(bottomNavigationItems = selected) }
-        return !mutableState.value.saveFailed
+        return setBottomNavigationOrder(selected, layout)
     }
 
     fun setAutoSyncPhyVlab(enabled: Boolean) = updatePreferences {

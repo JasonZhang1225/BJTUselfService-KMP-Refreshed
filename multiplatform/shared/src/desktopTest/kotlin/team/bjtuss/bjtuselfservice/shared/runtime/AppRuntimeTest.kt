@@ -6,6 +6,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -126,6 +128,56 @@ class AppRuntimeTest {
         assertEquals(GuideSite.LAB, restored.current)
         assertEquals(0, networkCalls)
     } }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun navigationGuideFollowsFourSitePromptsWithoutUnconfiguredLab() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val session = bind("fixture-a", preferences = AppPreferences(
+                physicsLabEnabled = true, bottomNavigationItems = listOf("PHYSICS_LAB"),
+            )).presentation
+            val guide = assertNotNull(session.accountGuide)
+            runBlocking { guide.initialize(session::configuredGuideSites) }
+            session.entryLoggingIn = false
+            val scene = ImageComposeScene(420, 920, coroutineContext = Dispatchers.Unconfined) {
+                PlatformAppTheme(false, false) {
+                    AuthenticatedAppShell(session, PlatformInfo(PlatformFamily.Android, "fixture"), WindowClass.Compact)
+                }
+            }
+            var frame = 0L
+            fun settle() = repeat(10) { scene.render(++frame * 80_000_000L).close() }
+            fun contains(node: SemanticsNode, text: String): Boolean =
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } ||
+                    node.children.any { contains(it, text) }
+            fun dialog(label: String) = scene.semanticsOwners.map { it.unmergedRootSemanticsNode }
+                .firstOrNull { contains(it, label) }
+            fun skip(node: SemanticsNode) {
+                fun find(n: SemanticsNode): SemanticsNode? =
+                    if (n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "跳过" }) n
+                    else n.children.firstNotNullOfOrNull(::find)
+                val action = generateSequence(assertNotNull(find(node))) { it.parent }
+                    .firstNotNullOfOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action }
+                assertTrue(assertNotNull(action).invoke())
+                settle()
+            }
+            try {
+                settle()
+                for (site in GuideSite.entries) {
+                    assertEquals(site, guide.current)
+                    assertNull(dialog("自定义底栏"))
+                    skip(assertNotNull(dialog("账号配置")))
+                }
+                val navigation = assertNotNull(dialog("自定义底栏"))
+                assertFalse(contains(navigation, "物理实验同步"))
+                assertTrue(contains(navigation, "校园卡"))
+                skip(navigation)
+                assertFalse(guide.blocking)
+                assertNull(dialog("自定义底栏"))
+            } finally {
+                scene.close()
+            }
+        }
+    }
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
@@ -1382,6 +1434,51 @@ class AppRuntimeTest {
                     val bar = bars.single().boundsInRoot
                     assertEquals(0f, bar.top.coerceAtLeast(0f), "$family $window")
                     assertTrue(bar.bottom > 0f, "$family $window")
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun navigationEditorOpensFromSettingsAndReturnsInBothWindowSizes() = SwingUtilities.invokeAndWait {
+        withFixture {
+            val session = bind("fixture-a").presentation
+            val platform = PlatformInfo(PlatformFamily.MacOS, "Fixture", isWindows = true)
+            for ((window, width) in listOf(WindowClass.Compact to 390, WindowClass.Expanded to 1080)) {
+                val scene = ImageComposeScene(width, 1480, coroutineContext = Dispatchers.Unconfined) {
+                    PlatformAppTheme(false, false) { AuthenticatedAppShell(session, platform, window) }
+                }
+                var frame = 0L
+                fun settle() = repeat(12) { scene.render(++frame * 50_000_000L).close() }
+                fun find(label: String): SemanticsNode? {
+                    fun matches(node: SemanticsNode): SemanticsNode? {
+                        if (node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } ||
+                            label in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        ) return node
+                        return node.children.firstNotNullOfOrNull(::matches)
+                    }
+                    return scene.semanticsOwners.firstNotNullOfOrNull { matches(it.unmergedRootSemanticsNode) }
+                }
+                fun click(label: String) {
+                    val bounds = assertNotNull(find(label), "$window 缺少 $label").boundsInRoot
+                    assertTrue(bounds.width > 0 && bounds.height > 0, "$window $label 不可见")
+                    scene.sendPointerEvent(PointerEventType.Press, bounds.center)
+                    scene.sendPointerEvent(PointerEventType.Release, bounds.center)
+                    settle()
+                }
+                try {
+                    settle()
+                    click("设置")
+                    assertNull(find("可添加"))
+                    click("侧栏与底栏")
+                    assertNotNull(find("可添加"))
+                    assertNull(find("设置常驻导航栏"))
+                    click("返回")
+                    assertNotNull(find("设置常驻导航栏"))
+                    assertNull(find("可添加"))
                 } finally {
                     scene.close()
                 }
