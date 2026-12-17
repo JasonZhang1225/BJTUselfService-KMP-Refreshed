@@ -1,9 +1,46 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
 import kotlin.test.*
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 
 class NewMigrationNavigationTest {
+    @Test fun navigationCapacityIncludesFixedEntriesAndKeepsFiveOnIosAndMacInBothWindowSizes() {
+        val choices = listOf("CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY", "GRADES", "SCHEDULE", "MAILBOX")
+        for (pinned in listOf(true, false)) {
+            val prefs = AppPreferences(pinSettingsInNavigation = pinned, bottomNavigationItems = choices)
+            for (expanded in listOf(true, false)) {
+                fun tabs(family: PlatformFamily, windows: Boolean = false) =
+                    bottomNavSections(prefs, navigationLayout(PlatformInfo(family, "fixture", isWindows = windows), expanded))
+                fun expected(limit: Int) = listOf("HOME") + choices.take(limit) +
+                    if (pinned) listOf("MORE", "SETTINGS") else listOf("MORE")
+                val fiveSlots = expected(if (pinned) 2 else 3)
+                assertEquals(fiveSlots, tabs(PlatformFamily.IOS).map { it.name })
+                assertEquals(fiveSlots, tabs(PlatformFamily.MacOS).map { it.name })
+                val bar = expected(if (pinned) 3 else 4)
+                assertEquals(bar, tabs(PlatformFamily.Android).map { it.name })
+                assertEquals(if (expanded) expected(choices.size) else bar, tabs(PlatformFamily.MacOS, windows = true).map { it.name })
+            }
+        }
+    }
+
+    @Test fun campusServicesOpenOnTheCurrentHostWithoutCreatingPageRoutes() {
+        val host = NativeHostState()
+        val services = applicationSections(AppPreferences()).filter { it.campusEntry != null }
+        assertEquals(listOf("校园卡", "校园网", "电费缴纳"), services.map { it.title })
+        for (service in services) {
+            assertNull(service.name.toAppRoute())
+            assertFalse(shouldOpenNativeSectionRoute(service.name, true))
+            assertTrue(host.openCampusShortcut(service.name, "GRADES"))
+            assertEquals("GRADES", host.campusShortcut?.first)
+            assertEquals(service.campusEntry, host.campusShortcut?.second)
+            host.campusShortcut = null
+            assertFalse(host.openCampusShortcut("SCHEDULE", "GRADES"))
+            assertNull(host.campusShortcut)
+        }
+    }
+
     @Test fun changelogReplacesSettingsAtTheEndOfApplications() {
         val preferences = AppPreferences(bottomNavigationItems = emptyList())
         val sections = applicationSections(preferences)

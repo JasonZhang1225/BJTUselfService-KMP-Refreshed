@@ -53,6 +53,14 @@ class IndependentAccountNativeRouteTest {
     }
 
     @Test
+    fun navigationSettingsOpensAsANativeDetail() {
+        assertEquals(NavigationSettingsRoute, NAVIGATION_SETTINGS_ROUTE_ID.toAppRoute())
+        assertTrue(isNativeDetailRoute(NAVIGATION_SETTINGS_ROUTE_ID))
+        assertEquals("侧栏与底栏", nativeRouteTitle(NAVIGATION_SETTINGS_ROUTE_ID))
+        assertFalse(isNativeTabRoute(NAVIGATION_SETTINGS_ROUTE_ID))
+    }
+
+    @Test
     fun appearancePageCanOpenInAnAndroidActivity() {
         assertEquals(AppearanceRoute, APPEARANCE_ROUTE_ID.toAppRoute())
         assertTrue(isNativeDetailRoute(APPEARANCE_ROUTE_ID), "Android 拒绝了外观页")

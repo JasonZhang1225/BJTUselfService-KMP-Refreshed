@@ -543,7 +543,7 @@ private fun FloatingGlassBar(
         return layout.indexAt(layout.centerAt(pos)).coerceIn(0, count - 1)
     }
 
-    val gesture = Modifier.pointerInput(count, barWidthPx, contentHeightPx, direction, reduceMotion, liftEnabled, glassEnabled) {
+    val gesture = Modifier.pointerInput(sections, barWidthPx, contentHeightPx, direction, reduceMotion, liftEnabled, glassEnabled) {
         if (barWidthPx <= 0f || count <= 0) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -626,6 +626,8 @@ private fun FloatingGlassBar(
                 reduceMotion = reduceMotion,
             )
             if (commit && finalIndex != currentSelectedIndex) {
+                // 弹窗快捷项不会切换路由，松手后把选中指示器归还给原页面。
+                if (sections[finalIndex].campusEntry != null) controller.syncSelectedIndex(currentSelectedIndex, reduceMotion)
                 currentOnSelected(finalIndex)
             }
             // Keep unused ref suppressed cleanly
@@ -1033,6 +1035,12 @@ private fun DockTabItemsRow(
 /** 底部导航图标：与登录页密码眼睛一致用 Canvas 绘制，不引入图标库依赖。 */
 @Composable
 internal fun CompactTabIcon(section: AppSection) {
+    when (section) {
+        AppSection.CAMPUS_CARD -> return CampusCardTileIcon()
+        AppSection.CAMPUS_NETWORK -> return NetworkTileIcon()
+        AppSection.ELECTRICITY -> return ElectricityTileIcon()
+        else -> Unit
+    }
     val color = LocalContentColor.current
     Canvas(modifier = Modifier.size(24.dp)) {
         val strokeWidth = 1.8.dp.toPx()

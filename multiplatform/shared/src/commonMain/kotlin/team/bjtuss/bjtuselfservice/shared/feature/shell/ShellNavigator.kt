@@ -72,6 +72,8 @@ internal class ShellNavigator(
      */
     var nativeNavigationEnabled: Boolean by mutableStateOf(initialNativeNavigationEnabled)
     var windowClass: WindowClass by mutableStateOf(initialWindowClass)
+    val navigationLayout: NavigationLayout
+        get() = navigationLayout(platform, windowClass == WindowClass.Expanded)
     /**
      * 当前是否开启作业聚合。侧栏归属与一级入口互跳都取决于它：开启时课程平台 / 物理在线 /
      * CITEL 详情都算「作业」，关闭时手动作业归它自己的独立页。
@@ -111,6 +113,7 @@ internal class ShellNavigator(
         PhyVlabSettingsRoute -> AppSection.SETTINGS
         AiAssistantSettingsRoute -> AppSection.MORE
         AppearanceRoute -> AppSection.SETTINGS
+        NavigationSettingsRoute -> AppSection.SETTINGS
         FlowerQuotesSettingsRoute -> AppSection.SETTINGS
         StorageUsageRoute -> AppSection.SETTINGS
         is AppSection -> route
@@ -172,18 +175,18 @@ internal class ShellNavigator(
     }
 
     /**
-     * 关闭或开启「设置常驻导航栏」时保持当前停留的设置页不丢失、返回路径仍有效：
-     * 关闭时把「应用」垫在栈底，开启时去掉多余的「应用」底栈。
+     * 窗口变窄或调整快捷入口后，原一级页可能变成「应用」子页，反之亦然。
+     * 只调整栈底，保留用户当前页面及其详情。
      */
     fun realignAfterNavigationPreferencesChange(compactSections: List<AppSection>) {
         if (forcedRouteId != null) return
         val root = backStack.firstOrNull()
-        if (root == AppSection.SETTINGS && AppSection.SETTINGS !in compactSections) {
+        if (root is AppSection && (platform.isWindows || root == AppSection.SETTINGS) && root !in compactSections) {
             backStack.add(0, AppSection.MORE)
         } else if (backStack.size >= 2 &&
             root == AppSection.MORE &&
-            backStack[1] == AppSection.SETTINGS &&
-            AppSection.SETTINGS in compactSections
+            (platform.isWindows || backStack[1] == AppSection.SETTINGS) &&
+            backStack[1] in compactSections
         ) {
             backStack.removeAt(0)
         }
@@ -220,6 +223,7 @@ internal class ShellNavigator(
         preferences: AppPreferences,
         compactSections: List<AppSection>,
     ) {
+        if (requested.campusEntry != null) return
         val target = when {
             requested == AppSection.CLASSROOMS -> AppSection.CLASSROOM_OCCUPANCY
             preferences.aggregateAssignments &&

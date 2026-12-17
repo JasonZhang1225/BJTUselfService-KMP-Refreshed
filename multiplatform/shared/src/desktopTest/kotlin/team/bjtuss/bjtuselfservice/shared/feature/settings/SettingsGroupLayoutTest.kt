@@ -7,9 +7,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsNode
@@ -34,6 +38,7 @@ import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
+import team.bjtuss.bjtuselfservice.shared.feature.shell.navigationLayout
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 
 /**
@@ -42,45 +47,112 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
  * 只断言分组顺序、明亮卡面与交互（开关、破坏性动作仍需确认），不依赖真实账号或网络。
  */
 class SettingsGroupLayoutTest {
+    @Test fun macCanAddAllThreeCampusServicesWithinFiveSlots() = onUiThread {
+        withSettings(outputName = "navigation-mac.png", platform = PlatformInfo(PlatformFamily.MacOS, "fixture"),
+            initialPreferences = AppPreferences(bottomNavigationItems = emptyList()),
+            expanded = true) { scene, model, _, _ ->
+            scene.openNavigationSettings()
+            for (title in listOf("校园卡", "校园网", "电费缴纳")) {
+                if (title == "电费缴纳") {
+                    assertTrue(scene.matchingText("已达上限（2/2）。").isNotEmpty())
+                    model.setPinSettingsInNavigation(false)
+                    scene.frames()
+                }
+                val bounds = scene.textNode(title).boundsInRoot
+                assertTrue(bounds.width > 0 && bounds.top > scene.textNode("可添加").boundsInRoot.top)
+                scene.click(bounds.center)
+                scene.frames()
+                assertTrue(scene.textNode(title).boundsInRoot.top < scene.textNode("可添加").boundsInRoot.top)
+            }
+            assertEquals(listOf("CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY"), model.state.value.preferences.bottomNavigationItems)
+            assertTrue(scene.matchingText("已达上限（3/3）。").isNotEmpty())
+        }
+    }
+
+    @Test fun iosKeepsFiveSlotsAndWindowsSidebarOffersEveryShortcut() = onUiThread {
+        val preferences = AppPreferences(bottomNavigationItems = listOf("CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY", "EXAMS"))
+        withSettings(outputName = "navigation-ios.png", initialPreferences = preferences,
+            platform = PlatformInfo(PlatformFamily.IOS, "fixture")) { scene, model, _, _ ->
+            scene.openNavigationSettings()
+            assertTrue(scene.matchingText("首页、应用和设置固定显示。最多自选两项，长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("已达上限（2/2）。").isNotEmpty())
+            model.setPinSettingsInNavigation(false)
+            scene.frames()
+            assertTrue(scene.matchingText("已达上限（3/3）。").isNotEmpty())
+        }
+        withSettings(dark = true, outputName = "navigation-sidebar.png", initialPreferences = preferences,
+            platform = PlatformInfo(PlatformFamily.MacOS, "fixture", isWindows = true), expanded = true) { scene, _, _, _ ->
+            scene.openNavigationSettings()
+            assertTrue(scene.matchingText("首页、应用和设置固定显示。侧栏不限数量，缩窄窗口后底栏显示前 3 个自选功能。长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("已达上限（3/3）。").isEmpty())
+            for (label in listOf("校园卡", "校园网", "电费缴纳", "考试安排")) {
+                assertTrue(scene.textNode(label).boundsInRoot.top < scene.textNode("可添加").boundsInRoot.top)
+            }
+        }
+    }
+
     @Test fun settingsIsPinnedByDefaultAndCanBeUnpinned() = onUiThread {
         withSettings(outputName = "navigation.png") { scene, model, _, _ ->
             assertTrue(scene.matchingText("设置常驻导航栏").isNotEmpty())
-            val start = scene.textNode("侧栏与底栏").boundsInRoot.top
+            scene.openNavigationSettings()
             val add = scene.textNode("可添加").boundsInRoot.top
-            val end = scene.textNode("更新与关于").boundsInRoot.top
-            val settings = scene.matchingText("设置").single { it.boundsInRoot.top in start..end }
+            val settings = scene.matchingText("设置").single()
             assertTrue(settings.boundsInRoot.top < add)
             assertTrue(scene.matchingText("固定").any { it.boundsInRoot.center.y in settings.boundsInRoot.top..settings.boundsInRoot.bottom })
-            assertTrue(scene.matchingText("更新日志").any { it.boundsInRoot.top in add..end })
+            assertTrue(scene.textNode("更新日志").boundsInRoot.top > add)
             model.setBottomNavigationItem("SETTINGS", true)
             assertEquals(null, model.state.value.preferences.bottomNavigationItems)
 
             model.setPinSettingsInNavigation(false)
             scene.frames()
             val addAfter = scene.textNode("可添加").boundsInRoot.top
-            val endAfter = scene.textNode("更新与关于").boundsInRoot.top
-            val settingsAfter = scene.matchingText("设置").single { it.boundsInRoot.top in start..endAfter }
+            val settingsAfter = scene.matchingText("设置").single()
             assertTrue(settingsAfter.boundsInRoot.top > addAfter, "关闭常驻后「设置」移入可添加列表")
-            assertTrue(scene.matchingText("首页和应用固定显示。最多自选三项，长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("首页和应用固定显示。最多自选四项，长按排序，点减号移出。").isNotEmpty())
         }
     }
 
-    @Test fun unifiedNavigationSettingsShowsTwoAndThreeShortcutLimits() = onUiThread {
+    @Test fun androidNavigationSettingsShowsThreeAndFourShortcutLimits() = onUiThread {
         withSettings(
             outputName = "navigation-unified.png",
             initialPreferences = AppPreferences(
                 theme = "Light",
                 dynamicColor = false,
-                bottomNavigationItems = listOf("ASSIGNMENTS", "SCHEDULE", "LIBRARY_SEATS"),
+                bottomNavigationItems = listOf("ASSIGNMENTS", "SCHEDULE", "LIBRARY_SEATS", "ELECTRICITY"),
             ),
         ) { scene, model, _, _ ->
-            assertTrue(scene.matchingText("首页、应用和设置固定显示。最多自选两项，长按排序，点减号移出。").isNotEmpty())
-            assertTrue(scene.matchingText("已达上限（2/2）。").isNotEmpty())
+            scene.openNavigationSettings()
+            assertTrue(scene.matchingText("首页、应用和设置固定显示。最多自选三项，长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("已达上限（3/3）。").isNotEmpty())
 
             model.setPinSettingsInNavigation(false)
             scene.frames()
-            assertTrue(scene.matchingText("首页和应用固定显示。最多自选三项，长按排序，点减号移出。").isNotEmpty())
-            assertTrue(scene.matchingText("已达上限（3/3）。").isNotEmpty())
+            assertTrue(scene.matchingText("首页和应用固定显示。最多自选四项，长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("已达上限（4/4）。").isNotEmpty())
+        }
+    }
+
+    @Test fun navigationEntrySupportsLargeTextAndShowsSaveFailure() = onUiThread {
+        withSettings(
+            dark = true, outputName = "navigation-large.png", fontScale = 1.5f,
+            initialPreferences = AppPreferences(bottomNavigationItems = emptyList(), pureBlack = true),
+            saveSucceeds = false,
+        ) { scene, model, _, _ ->
+            scene.openNavigationSettings()
+            scene.click(scene.textNode("校园卡").boundsInRoot.center)
+            scene.frames()
+            assertTrue(scene.matchingText("导航栏设置保存失败，请重试。").isNotEmpty())
+            assertEquals(emptyList(), model.state.value.preferences.bottomNavigationItems)
+            val image = scene.image(2_000_000_000L)
+            for (label in listOf("可添加", "点一下功能即可加入导航栏。")) {
+                val bounds = scene.textNode(label).boundsInRoot
+                assertTrue((bounds.top.toInt() until bounds.bottom.toInt()).any { y ->
+                    (bounds.left.toInt() until bounds.right.toInt()).any { x ->
+                        // 纯黑背景上至少有笔画像素达到 4.5:1。
+                        (Color(image.getRGB(x, y)).luminance() + 0.05f) / 0.05f >= 4.5f
+                    }
+                }, "纯黑背景下应能看清「$label」")
+            }
         }
     }
 
@@ -201,34 +273,42 @@ class SettingsGroupLayoutTest {
         outputName: String = "groups.png",
         flowerAiConfigured: Boolean = false,
         initialPreferences: AppPreferences = AppPreferences(theme = "Light", dynamicColor = false),
+        platform: PlatformInfo = PlatformInfo(PlatformFamily.Android, "Android 16"),
+        expanded: Boolean = false,
+        fontScale: Float = 1f,
+        saveSucceeds: Boolean = true,
         block: (ImageComposeScene, SettingsScreenModel, LogoutProbe, Int) -> Unit,
     ) {
         val model = SettingsScreenModel(
             initialPreferences = initialPreferences,
-            persistPreferences = { true },
+            persistPreferences = { saveSucceeds },
             clearAccountCache = { true },
             wipeAllLocalData = { true },
             checkLatestRelease = { AppUpdateChecker.Result.Unavailable },
         )
         val logout = LogoutProbe()
         var cardArgb = 0
-        val scene = ImageComposeScene(390, 4200, Density(1f), coroutineContext = Dispatchers.Unconfined) {
+        var navigationOpen by mutableStateOf(false)
+        val scene = ImageComposeScene(if (expanded) 960 else 390, 4200, Density(1f, fontScale), coroutineContext = Dispatchers.Unconfined) {
             val state by model.state.collectAsState()
-            PlatformAppTheme(dark, false, paletteId = state.preferences.paletteId) {
+            PlatformAppTheme(dark, false, paletteId = state.preferences.paletteId, pureBlack = state.preferences.pureBlack) {
                 cardArgb = MaterialTheme.colorScheme.contentCard.toArgb()
                 CompositionLocalProvider(
                     LocalTopBarClearance provides 86.dp,
                     LocalBottomBarClearance provides 34.dp,
                 ) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                        SettingsWorkspace(
+                        if (navigationOpen) {
+                            NavigationSettingsScreen(model, navigationLayout(platform, expanded), expanded)
+                        } else SettingsWorkspace(
                             model = model,
                             accountName = "示例用户 · fixture",
-                            platform = PlatformInfo(PlatformFamily.Android, "Android 16", isWindows = false),
-                            expanded = false,
+                            platform = platform,
+                            expanded = expanded,
                             onLogout = { logout.calls += 1 },
                             modifier = Modifier.fillMaxSize(),
                             flowerAiConfigured = flowerAiConfigured,
+                            onOpenNavigationSettings = { navigationOpen = true },
                         )
                     }
                 }
@@ -251,6 +331,17 @@ class SettingsGroupLayoutTest {
         } finally {
             scene.close()
         }
+    }
+
+    private fun ImageComposeScene.openNavigationSettings() {
+        val entry = matchingText("侧栏与底栏").single()
+        assertTrue(entry.boundsInRoot.top > textNode("设置常驻导航栏").boundsInRoot.bottom)
+        assertTrue(entry.boundsInRoot.bottom < textNode("更新与关于").boundsInRoot.top)
+        assertTrue(matchingText("可添加").isEmpty())
+        click(entry.boundsInRoot.center)
+        frames()
+        assertTrue(matchingText("更新与关于").isEmpty())
+        assertTrue(matchingText("可添加").isNotEmpty())
     }
 
     private fun ImageComposeScene.frames() {

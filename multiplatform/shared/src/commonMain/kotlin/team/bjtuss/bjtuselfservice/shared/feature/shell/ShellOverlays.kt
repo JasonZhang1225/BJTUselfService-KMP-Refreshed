@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import kotlinx.coroutines.launch
@@ -16,6 +17,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.rememberLiveActivityPermi
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabCaptchaSheet
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateResultDialog
 import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuideSheet
+import team.bjtuss.bjtuselfservice.shared.feature.settings.NavigationGuideSheet
 import team.bjtuss.bjtuselfservice.shared.feature.settings.configuredGuideSites
 
 @Composable
@@ -55,7 +57,7 @@ internal fun ShellOverlays(
     if (guide != null) LaunchedEffect(guide) {
         guide.initialize(session::configuredGuideSites)
     }
-    val blockingGuideVisible = guide != null && (!guide.initialized || guide.current != null)
+    val blockingGuideVisible = guide?.blocking == true
 
     if (citelSyncDialogVisible && !blockingGuideVisible) AppleAlert(
         title = "CITEL 同步状态",
@@ -78,6 +80,15 @@ internal fun ShellOverlays(
         null
     }
     when {
+        guide != null && guide.showNavigation -> key(guide) {
+            NavigationGuideSheet(
+                model = settingsModel,
+                layout = ui.navigator.navigationLayout,
+                // 上一步可能刚验证成功，不能复用引导启动时的站点快照。
+                physicsLabConfigured = session.physicsLabModel?.state?.collectAsState()?.value?.configured == true,
+                onFinish = guide::finishNavigation,
+            )
+        }
         guide != null && blockingGuideVisible -> guide.current?.let { site ->
             key(guide, site) { IndependentAccountGuideSheet(session, guide, site) }
         }

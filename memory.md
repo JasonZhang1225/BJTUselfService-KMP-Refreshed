@@ -2,6 +2,14 @@
 
 > ## 顶部摘要（2026-12-17）
 >
+> - `electric` 未提交的导航引导已接到四站提示后。引导只在当前账号配置并启用物理实验时提供「物理实验同步」。桌面与 Windows 编译、Android Debug 打包及验签通过，正在做定向验证。
+>
+> - `electric` 未提交的设置页调整将「侧栏与底栏」收为单行入口，原列表在二级页显示。「设置常驻导航栏」仍在主设置页。87 项定向测试、桌面与 Windows 编译、Android Debug 打包及验签通过。Android 和 Apple 端尚未目视验证。
+>
+> - 本机当前分支 `electric`，基于 `origin/feat/2.0.5-dev` 的 `5ff82fb`（2.0.5-Alpha / Build 50）。电费缴纳、分平台导航上限与校园快捷入口均未提交。Android 和 Windows 底栏最多 6 项，Windows 侧栏不限，iOS 和 macOS 仍最多 5 项。四端均可选择校园快捷入口，125 项定向测试、桌面编译、Android Debug 打包和验签通过。iOS 原生交互、手机微信跳转和相册操作待设备验证。
+>
+> **开发分支原有记录**
+>
 > - 2026-12-17 已将两个本地分支工作树合入 `feat/2.0.5-dev`：自习室列表滚动飞卡/焦点滞留修复与违约/取消记录双端 UI 精修（`92c2799b` → 合并 `952d8c71`）、全端统一五槽位一级导航上限（`a57a195c` → 合并 `0805315e`）；本地工作树与临时分支已删除，截图归档主工作区 `.artifacts/library-seat-rules-ui/` 与 `.artifacts/ios-five-tab-limit/more-grid-ui/`。
 >
 > - 当前工作分支 `feat/2.0.5-dev`（已推送远端并由 `KMP package` 四端打包，未合入 `main`），版本 **2.0.5-Alpha / Build 50**（四端包版本、`AppUpdateChecker` 与 `remote-site-template` 全量同步）：「图书馆」改名「图书借阅」、本功能改名「自习室座位」；页面排序调整为「我的预约 → 日期切换器 → 全馆概览 → 各自习室」；新增 `LibrarySeatPalette.kt` 统一 HCT 联合三底面（`contentCard` / `nestedSurface` / `selectedSlotBg`）求解四态语义色板，使顶部图例（微缩胶囊+色点）、数字胶囊、四段占比条、2D 座位图与预约标签像素级同色，15 套莫奈色板 × 3 变体 × 浅/深/纯黑 OLED 共 135 套真实 `ColorScheme` 对比度测试与多色系渲染验证全通过；此前已在 `c154f695` 触发 `KMP package` CI（`#49806196748`）并在 Android 16 平板模拟器实测真实登录、我的预约、今明切换保顶与第一自习室 207 座 2D 平面图选座交互（严格只读，未触碰真实预约写操作）。
@@ -67,6 +75,20 @@
 - macOS/iOS 原生编译、模拟器交互和整合后安装包由远端构建及后续实机验收覆盖。
 
 ## 进行中
+
+- **首次自定义底栏引导（本地 `electric`）**：MIS 在线登录后，`IndependentAccountGuide` 处理完本轮待提示站点，再由 `ShellOverlays` 显示 `NavigationGuideSheet`，排在权限、更新等弹窗之前。沿用四站「跳过全部」只结束本轮的语义。导航引导内选项按点选顺序排列，点「完成」保存，点「跳过」或关闭不改布局。两种结束方式都按 MIS 账号写入 `accountGuide.navigation.seen`，老账号首次遇到新版也会提示一次。只在引导内按独立账号配置过滤物理实验的已选项和候选项，不改普通设置页及功能开关。
+
+- **侧栏与底栏设置入口（本地 `electric`）**：设置页「导航与本机行为」中的长列表改为带箭头的「侧栏与底栏」入口。新页面使用 `NavigationSettingsRoute`、`DestinationPage` 和 `TopScrollColumn`，沿用原来的固定项、候选、长按排序及保存逻辑，按当前窗口选用导航上限。
+  - `:desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug` 成功，arm64-v8a Debug APK 通过 `apksigner verify --verbose`。最终构建复用本地打包标识（`-x :shared:generatePackageBuildInfo`），日志见 `.artifacts/electric/nav-entry-final.log`。
+  - 在 `multiplatform/` 使用 JDK 21 执行 `gradlew.bat --offline --no-configuration-cache :shared:desktopTest`（定向 12 组，87/87 通过）。Compose 离屏用模拟账号实点 390 和 1080 宽窗口的「设置 → 侧栏与底栏 → 返回」。检查浅色、深色、纯黑 1.5 倍字及无自选项、保存失败状态。移出旧卡片后明确指定了说明文字的主题色，补了黑底对比度检查。日志和渲染图见 `.artifacts/electric/nav-entry-flow.log`、`.artifacts/electric/nav-entry-ui/`。未在 Android 设备安装或实测长按手势。Windows 无法构建含 UIKit 互操作的 iOS 目标，Apple 端原生界面待 Mac 验证。
+
+- **导航与校园快捷入口（本地 `electric`）**：四端的导航设置均可选择「校园卡」「校园网」「电费缴纳」，点击在当前页弹出对应操作。Android 和 Windows 底栏含固定入口共 6 个位置，设置常驻时可自选 3 项，关闭时可选 4 项。Windows 在窗口宽度 ≥ 900 dp 且有效字体缩放 < 1.5 时用可滚动侧栏，显示全部已选项。其余窗口在一级页显示底栏，按顺序截取自选项，窄窗排序保留后面的侧栏项。Windows 与 macOS 共用 `PlatformFamily.MacOS`，按 `PlatformInfo.isWindows` 区分。macOS 和 iOS 保留原有 5 项上限和原固定项顺序，关闭「设置常驻导航栏」后可同时选满三项。iOS 仍由原生容器决定导航形式。
+  - Windows 本机在 `multiplatform/` 执行 `gradlew.bat --offline --no-configuration-cache :shared:desktopTest`（导航、设置、侧栏、底栏、校园缴费等 23 组定向测试，125 项通过，无跳过）、`:desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug` 和 `apksigner verify --verbose` 通过。检查 Compose 明暗色、375 dp 六项底栏、十项大字侧栏及三项点击回归。测试覆盖模拟 macOS 的设置页逐项添加、宽窄窗口 5 项上限和底栏点击保持当前选中页。构建日志在 `.artifacts/electric/nav4.log`，macOS 规则的底栏渲染图在 `.artifacts/more-grid-ui/campus-shortcuts-mac.png`。未安装手机，未在 macOS 运行；Swift 编译与原生底栏、侧栏点按仍需 Xcode 和模拟器验证。
+
+- **电费缴纳（本地 `electric`）**：首页「校园网」下方与应用网格的「电费缴纳」共用电费弹窗，点击直接显示电费二维码和操作，取消二选一。网费操作归入原「校园网」入口，沿用原二维码。桌面扫码或复制，手机另有保存后打开扫一扫、复制并打开微信。Android 限定微信包尝试打开链接，无法接收则打开微信首页。iOS 打开微信后需粘贴。「校园卡」保持原样。
+  - 通过 ADB 只读核对，已连接的 Android 真机为 arm64-v8a，已装 2.0.4-Expressive（49）与本地 2.0.5-Alpha（50）Debug APK 签名证书一致。只提供 Android Studio 运行指引，未执行安装或卸载。
+  - JDK 21 离线运行 `:shared:desktopTest`（CampusPaymentUiTest、CampusCardDestinationTest、QrCodeImageTest、MoreWorkspaceGridRenderTest、HomeManualAssignmentNavigationUiTest、HomeScreenModelTest、SecurityReleaseConfigTest）30/30 通过，`:desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug` 成功。桌面离屏渲染检查首页、弹窗和 2/3/4 列应用网格、浅深色及 1.5 倍字体。OpenCV 反解渲染图和按相册尺寸绘制的两种码，与指定链接一致。证据在 `.artifacts/electric/` 和 `.artifacts/more-grid-ui/`。
+  - Windows 本机仅对 iOS 调用代码做了剥离 expect/actual 后的 Kotlin/Native 双 ARM64 独立类型检查，未验证 iOS 整包、macOS 原生运行、手机界面、微信客户端与真实支付。未发起缴费。
 
 - **自习室列表飞卡/焦点滞留修复 + 违约与取消记录双端 UI 精修（`t3/fix-study-room-scroll-records-ui` → `feat/2.0.5-dev`，提交 `92c2799b` / 合并 `952d8c71`，2026-12-17）**：`LibrarySeatScreen.kt` 移除自习室列表项 `animateItem()`，主列表 `listState.isScrollInProgress` 时 `clearFocus(force = true)`，给自习室卡片加 `focusProperties { canFocus = false }` 并核查卡片无业务选中边框；`LibrarySeatRulePanel.kt` 三卡 `IntrinsicSize.Max` 等高对称、移动端单行 3 列紧凑排布，`未受限/受限中` 胶囊移至桌面主标题右侧与移动「违约统计」卡右上角，取消记录底部状态行移除，仅限制期显示一行结束提示条；全局删除「北京时间/UTC+8」文案，更新时间改 `MM-dd HH:mm`，规则压成单行提示并删除「记录明细」小标题，明细改紧凑两行（标签+房间座号+淡色等宽时间戳 / 预约时段+仅非重复具体违约原因），移除「状态：已取消」；宽弹窗与 `AppleSheet` 回退加 0.5.dp 顶栏分割线、`clipToBounds()` 与底部留白，顶栏「刷新/关闭」统一 32.dp 轻胶囊。验证：Windows / JDK 21 下 `./gradlew.bat --offline --no-configuration-cache :shared:desktopTest --tests "*LibrarySeat*" :desktopApp:compileKotlin :androidApp:assembleDebug` 通过（14 个测试类 85 项全过，`:desktopApp:compileKotlin` 与 `:androidApp:assembleDebug` 均通过）；渲染图归档 `.artifacts/library-seat-rules-ui/`（桌面宽浅/深、移动窄浅/深、限制期窄屏）；合并后复核：`*LibrarySeat*` 与导航/设置定向测试 22 类 155 项全过，`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过；工作树已清理，截图归档 `.artifacts/library-seat-rules-ui/`；未做真实窗口手动鼠标交互与 Apple 原生构建/真机目视。
 

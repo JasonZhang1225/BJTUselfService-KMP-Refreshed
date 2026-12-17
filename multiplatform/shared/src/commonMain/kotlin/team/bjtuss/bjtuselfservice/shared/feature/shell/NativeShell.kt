@@ -73,12 +73,12 @@ class NativeBarAction(
     val overflowKeepsRefresh: Boolean = false,
 )
 
-/** 原生底栏实际承载的一级入口（全端统一 5 槽位上限）。 */
+/** iOS 原生底栏默认入口，最多 5 项。 */
 internal fun nativeTabSections(): List<AppSection> = bottomNavSections(true)
 
-/** 紧凑端底部导航的原生镜像；与各端统一按 5 槽位上限收口（1+2+2 或 1+3+1）。 */
+/** UIKit 的原生导航保持 5 项上限。 */
 fun nativeTabItems(session: AuthenticatedSession): List<NativeTabItem> =
-    bottomNavSections(session.settingsModel.state.value.preferences)
+    bottomNavSections(session.settingsModel.state.value.preferences, NavigationLayout.IOS)
         .map { NativeTabItem(routeId = it.name, title = it.title) }
 
 /** 兼容旧调用方的默认底栏判断；会话内导航使用当前偏好生成的入口集合。 */
@@ -106,6 +106,7 @@ fun nativeRouteTitle(routeId: String): String {
         // 原生二级页只出现在手机/平板上。
         AiAssistantSettingsRoute -> "ChatGPT 插件"
         AppearanceRoute -> "外观"
+        NavigationSettingsRoute -> "侧栏与底栏"
         FlowerQuotesSettingsRoute -> "小花台词"
         StorageUsageRoute -> "空间占用"
         ClassroomDetailRoute -> AppSection.CLASSROOMS.title

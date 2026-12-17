@@ -156,6 +156,7 @@ internal class AccountRefresher(
                     }
                 }
                 AppSection.CALENDAR,
+                AppSection.CAMPUS_CARD, AppSection.CAMPUS_NETWORK, AppSection.ELECTRICITY,
                 AppSection.REPORT_CARD_DOWNLOAD,
                 AppSection.SETTINGS,
                 AppSection.CHANGELOG,

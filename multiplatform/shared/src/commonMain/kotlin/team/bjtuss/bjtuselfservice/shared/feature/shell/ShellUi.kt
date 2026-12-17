@@ -42,6 +42,7 @@ internal class ShellUi(
 /** 页面骨架/顶栏依赖但不属于业务的数据。 */
 @Stable
 internal class ShellChrome(
+    val navigationSections: List<AppSection>,
     val entryLoggingIn: Boolean,
     val sessionRecoveryInProgress: Boolean,
     val compactBottomBarOverlayPadding: Dp,

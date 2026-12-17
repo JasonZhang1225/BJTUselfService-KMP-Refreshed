@@ -83,7 +83,7 @@ internal fun ShellLayout(ui: ShellUi) {
     val section = navigator.sectionFor(currentRoute)
     val preferences by remember(session) { session.settingsModel.state.map { it.preferences }.distinctUntilChanged() }
         .collectAsState(initial = session.settingsModel.state.value.preferences)
-    val compactBottomNavSections = remember(preferences) { bottomNavSections(preferences) }
+    val compactBottomNavSections = ui.chrome.navigationSections
     val phyVlabEnabled = preferences.isPhyVlabEnabled
     val useNativeSecondaryRoutes = navigator.useNativeSecondaryRoutes
     val mailboxState = if (navigator.sectionFor(currentRoute) == AppSection.MAILBOX) {
@@ -108,7 +108,11 @@ internal fun ShellLayout(ui: ShellUi) {
         else -> navigator::pop
     }
     val handleBack: () -> Unit = { navigator.back(mailboxBack, mailboxInlineDetail, mailboxInlineCompose) }
-    val navigateToSection: (AppSection) -> Unit = ui.actions::navigateToSection
+    val navigateToSection: (AppSection) -> Unit = { target ->
+        if (!ui.chrome.nativeHostState.openCampusShortcut(target.name, ownerRouteId = null)) {
+            ui.actions.navigateToSection(target)
+        }
+    }
     val nativeTabBarEnabled = navigator.nativeTabBarEnabled
     val nativeNavigationEnabled = navigator.nativeNavigationEnabled
 
@@ -321,6 +325,9 @@ internal fun ShellLayout(ui: ShellUi) {
                             }
                             entry<AppearanceRoute> {
                                 ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                            }
+                            entry<NavigationSettingsRoute> {
+                                ShellDestination(ui, route = NavigationSettingsRoute, expanded = true, modifier = Modifier.fillMaxSize())
                             }
                             entry<FlowerQuotesSettingsRoute> {
                                 ShellDestination(ui, route = FlowerQuotesSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
@@ -657,6 +664,9 @@ internal fun ShellLayout(ui: ShellUi) {
                     }
                     entry<AppearanceRoute> {
                         ShellDestination(ui, route = AppearanceRoute, expanded = false, modifier = Modifier.fillMaxSize())
+                    }
+                    entry<NavigationSettingsRoute> {
+                        ShellDestination(ui, route = NavigationSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())
                     }
                     entry<FlowerQuotesSettingsRoute> {
                         ShellDestination(ui, route = FlowerQuotesSettingsRoute, expanded = false, modifier = Modifier.fillMaxSize())

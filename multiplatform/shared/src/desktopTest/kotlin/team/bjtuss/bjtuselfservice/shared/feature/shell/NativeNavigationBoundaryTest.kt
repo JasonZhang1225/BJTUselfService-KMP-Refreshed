@@ -13,6 +13,46 @@ import team.bjtuss.bjtuselfservice.shared.WindowClass
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 
 class NativeNavigationBoundaryTest {
+    @Test fun navigationSettingsReturnsToSettingsAfterWindowsResize() = runBlocking {
+        val navigator = ShellNavigator(
+            PlatformInfo(PlatformFamily.MacOS, "fixture", isWindows = true), this, null, {}, {}, {},
+            initialNativeNavigationEnabled = false, nativeTabBarEnabled = false,
+            initialWindowClass = WindowClass.Expanded,
+        )
+        val prefs = AppPreferences(pinSettingsInNavigation = false)
+        fun sections() = bottomNavSections(prefs, navigator.navigationLayout)
+        navigator.navigateToSection(AppSection.SETTINGS, prefs, sections())
+        repeat(3) { yield() }
+        navigator.pushOrOpen(NavigationSettingsRoute, NAVIGATION_SETTINGS_ROUTE_ID)
+        assertEquals(AppSection.SETTINGS, navigator.sectionFor(navigator.currentRoute))
+        navigator.windowClass = WindowClass.Compact
+        navigator.realignAfterNavigationPreferencesChange(sections())
+        assertEquals(NavigationSettingsRoute, navigator.currentRoute)
+        navigator.pop()
+        assertEquals(AppSection.SETTINGS, navigator.currentRoute)
+        navigator.pop()
+        assertEquals(AppSection.MORE, navigator.currentRoute)
+    }
+
+    @Test fun windowsResizePreservesTheOpenPageAndRestoresItsRoot() = runBlocking {
+        val navigator = ShellNavigator(
+            PlatformInfo(PlatformFamily.MacOS, "fixture", isWindows = true), this, null, {}, {}, {},
+            initialNativeNavigationEnabled = false, nativeTabBarEnabled = false,
+            initialWindowClass = WindowClass.Expanded,
+        )
+        val prefs = AppPreferences(bottomNavigationItems = listOf("GRADES", "SCHEDULE", "MAILBOX", "EXAMS"))
+        fun sections() = bottomNavSections(prefs, navigator.navigationLayout)
+        navigator.navigateToSection(AppSection.EXAMS, prefs, sections())
+        repeat(3) { yield() }
+        assertEquals(listOf(AppSection.EXAMS), navigator.backStack.toList())
+        navigator.windowClass = WindowClass.Compact
+        navigator.realignAfterNavigationPreferencesChange(sections())
+        assertEquals(listOf(AppSection.MORE, AppSection.EXAMS), navigator.backStack.toList())
+        navigator.windowClass = WindowClass.Expanded
+        navigator.realignAfterNavigationPreferencesChange(sections())
+        assertEquals(listOf(AppSection.EXAMS), navigator.backStack.toList())
+    }
+
     @Test fun recompositionRebindsPlatformCallbacksWithoutReplacingTheStack() = SwingUtilities.invokeAndWait {
         val revision = mutableStateOf(1)
         val calls = mutableListOf<String>()

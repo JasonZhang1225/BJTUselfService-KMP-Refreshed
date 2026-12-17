@@ -105,9 +105,7 @@ internal fun ShellDestination(
     val fileGateway = ui.chrome.fileGateway
     val directoryGateway = ui.chrome.directoryGateway
     val systemCalendarGateway = ui.chrome.systemCalendarGateway
-    val compactBottomNavSections = remember(data.settingsState.preferences) {
-        bottomNavSections(data.settingsState.preferences)
-    }
+    val compactBottomNavSections = ui.chrome.navigationSections
     val gradeModel = session.gradeModel
     val gradeState = data.gradeState
     val courseScheduleModel = session.courseScheduleModel
@@ -353,6 +351,8 @@ internal fun ShellDestination(
         }
 
     when (route) {
+        AppSection.CAMPUS_CARD, AppSection.CAMPUS_NETWORK, AppSection.ELECTRICITY ->
+            error("Campus shortcuts open a dialog without navigating")
         AppSection.HOME -> DestinationPage(
             title = AppSection.HOME.title,
             topBarActionLabel = "今".takeUnless { homeTodaySelected },
@@ -1221,6 +1221,9 @@ internal fun ShellDestination(
                 onOpenAppearance = {
                     navigator.pushOrOpen(AppearanceRoute, APPEARANCE_ROUTE_ID)
                 },
+                onOpenNavigationSettings = {
+                    navigator.pushOrOpen(NavigationSettingsRoute, NAVIGATION_SETTINGS_ROUTE_ID)
+                },
                 onOpenStorageUsage = {
                     navigator.pushOrOpen(StorageUsageRoute, STORAGE_USAGE_ROUTE_ID)
                 },
@@ -1392,6 +1395,21 @@ internal fun ShellDestination(
                 wallpaperColorAvailable = team.bjtuss.bjtuselfservice.shared.platformSupportsDynamicColor(),
                 increasedContrast = team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast(),
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+        NavigationSettingsRoute -> DestinationPage(
+            title = nativeRouteTitle(NAVIGATION_SETTINGS_ROUTE_ID),
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            team.bjtuss.bjtuselfservice.shared.feature.settings.NavigationSettingsScreen(
+                model = settingsModel,
+                layout = navigator.navigationLayout,
+                expanded = expanded,
             )
         }
         FlowerQuotesSettingsRoute -> DestinationPage(

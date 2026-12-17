@@ -30,6 +30,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AI_ASSISTANT_SETTINGS_RO
 import team.bjtuss.bjtuselfservice.shared.feature.shell.CITEL_BATCH_CACHE_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYSICS_DEMO_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.APPEARANCE_ROUTE_ID
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NAVIGATION_SETTINGS_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.STORAGE_USAGE_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYSICS_DEMO_SETTINGS_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYVLAB_SETTINGS_ROUTE_ID
@@ -252,6 +253,7 @@ class AuthenticatedSession(
 fun isNativeDetailRoute(routeId: String): Boolean =
     team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.entries.any {
         it.name == routeId &&
+            it.campusEntry == null &&
             it != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.HOME &&
             it != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.MORE
     } || routeId == "CLASSROOM_DETAIL" ||
@@ -267,6 +269,7 @@ fun isNativeDetailRoute(routeId: String): Boolean =
         routeId == CITEL_BATCH_CACHE_ROUTE_ID ||
         routeId == AI_ASSISTANT_SETTINGS_ROUTE_ID ||
         routeId == APPEARANCE_ROUTE_ID ||
+        routeId == NAVIGATION_SETTINGS_ROUTE_ID ||
         routeId == STORAGE_USAGE_ROUTE_ID ||
         routeId == "PHYVLAB_DETAIL" ||
         routeId == PHYVLAB_SETTINGS_ROUTE_ID ||

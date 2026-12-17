@@ -19,28 +19,37 @@ internal enum class GuideSite(val id: String, val title: String, val description
     CITEL("citel", "CITEL", "登录后可同步书面作业、编程练习和截止时间。"),
 }
 
-/** 由登录会话持有。普通跳过只消耗本次队列，账号级偏好只记录明确选择的站点。 */
+private const val NAVIGATION_GUIDE_SEEN = "accountGuide.navigation.seen"
+
+/** 四站按原规则逐个询问，最后的导航引导按 MIS 账号只展示一次。 */
 internal class IndependentAccountGuide(private val cache: CacheStore, private val accountScope: String) {
     private var pending by mutableStateOf<List<GuideSite>?>(null)
+    private var navigationPending by mutableStateOf(false)
     val initialized get() = pending != null
     val current get() = pending?.firstOrNull()
+    val showNavigation get() = pending?.isEmpty() == true && navigationPending
+    val blocking get() = !initialized || current != null || showNavigation
 
     private fun key(site: GuideSite) = "accountGuide.hidden." + site.id
 
     suspend fun initialize(configured: suspend () -> Set<GuideSite>) {
         if (initialized) return
-        val sites = try {
+        val (sites, needsNavigation) = try {
             withContext(Dispatchers.Default) {
                 val existing = configured()
-                GuideSite.entries.filter { it !in existing && cache.metadata(accountScope, key(it)) != "true" }
+                val sites = GuideSite.entries.filter { it !in existing && cache.metadata(accountScope, key(it)) != "true" }
+                sites to (cache.metadata(accountScope, NAVIGATION_GUIDE_SEEN) != "true")
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // 无法判断是否已配置时不打扰用户，下次启动重新读取。
-            emptyList()
+            emptyList<GuideSite>() to false
         }
-        if (!initialized) pending = sites
+        if (!initialized) {
+            navigationPending = needsNavigation
+            pending = sites
+        }
     }
 
     fun advance(site: GuideSite, neverShow: Boolean = false): Boolean {
@@ -59,7 +68,21 @@ internal class IndependentAccountGuide(private val cache: CacheStore, private va
     }
 
     fun skipAll(site: GuideSite) {
-        if (site == current) pending = emptyList()
+        if (site != current) return
+        navigationPending = false
+        pending = emptyList()
+    }
+
+    fun finishNavigation() {
+        if (!showNavigation) return
+        try {
+            cache.putMetadata(accountScope, NAVIGATION_GUIDE_SEEN, "true")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 标记写入失败也允许进入首页，下次登录可重新提示。
+        }
+        navigationPending = false
     }
 }
 

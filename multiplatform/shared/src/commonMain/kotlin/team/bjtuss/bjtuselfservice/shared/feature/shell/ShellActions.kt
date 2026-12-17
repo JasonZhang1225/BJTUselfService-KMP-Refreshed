@@ -24,7 +24,7 @@ internal class ShellActions(
 ) {
     fun navigateToSection(target: AppSection) {
         val preferences = session.settingsModel.state.value.preferences
-        navigator.navigateToSection(target, preferences, bottomNavSections(preferences))
+        navigator.navigateToSection(target, preferences, bottomNavSections(preferences, navigator.navigationLayout))
     }
 
     fun openNativeRoute(routeId: String) {

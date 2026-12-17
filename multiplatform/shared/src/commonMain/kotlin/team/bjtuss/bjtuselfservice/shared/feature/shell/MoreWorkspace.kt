@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -59,29 +61,22 @@ internal fun MoreWorkspace(
     val sections = applicationSections(preferences).filter {
         it != AppSection.PHYSICS_LAB || showPhysicsLabTile
     }
-    val addCampusAccountTiles: MutableList<ApplicationTile>.() -> Unit = {
-        add(ApplicationTile("校园卡", specialIcon = SpecialTileIcon.CAMPUS_CARD) {
-            activeAccountEntry = CampusAccountEntry.CAMPUS_CARD
-        })
-        add(ApplicationTile("校园网", specialIcon = SpecialTileIcon.NETWORK) {
-            activeAccountEntry = CampusAccountEntry.NETWORK
-        })
-    }
     val entries = buildList {
         sections.forEach { section ->
             add(ApplicationTile(
                 title = if (section == AppSection.PHYSICS_LAB) "物理实验" else section.title,
                 section = section,
-                onClick = { onOpenSection(section) },
+                onClick = {
+                    if (section.campusEntry != null) activeAccountEntry = section.campusEntry
+                    else onOpenSection(section)
+                },
             ))
             if (section == AppSection.PHYSICS_LAB) {
                 onOpenPhysicsDemo?.let { open ->
                     add(ApplicationTile("演示实验", section = AppSection.PHYSICS_LAB, onClick = open))
                 }
             }
-            if (section == AppSection.MAILBOX) addCampusAccountTiles()
         }
-        if (AppSection.MAILBOX !in sections) addCampusAccountTiles()
         if (AppSection.PHYSICS_LAB !in sections) {
             onOpenPhysicsDemo?.let { open ->
                 val position = indexOfFirst {
@@ -97,7 +92,7 @@ internal fun MoreWorkspace(
             val position = indexOfFirst {
                 it.section == AppSection.SETTINGS || it.section == AppSection.CHANGELOG
             }.takeIf { it >= 0 } ?: size
-            add(position, ApplicationTile(agentPluginTitle, specialIcon = SpecialTileIcon.AGENT, onClick = open))
+            add(position, ApplicationTile(agentPluginTitle, onClick = open))
         }
     }
     activeAccountEntry?.let { entry ->
@@ -142,12 +137,9 @@ internal fun MoreWorkspace(
     }
 }
 
-private enum class SpecialTileIcon { CAMPUS_CARD, NETWORK, AGENT }
-
 private data class ApplicationTile(
     val title: String,
     val section: AppSection? = null,
-    val specialIcon: SpecialTileIcon? = null,
     val onClick: () -> Unit,
 )
 
@@ -159,12 +151,7 @@ private const val ApplicationTileTitleFontStep = 0.25f
 
 @Composable
 private fun ApplicationTileCard(entry: ApplicationTile, modifier: Modifier) {
-    val tint = when (entry.specialIcon) {
-        SpecialTileIcon.CAMPUS_CARD -> if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF83B9F3) else Color(0xFF286EB8)
-        SpecialTileIcon.NETWORK -> if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF85CBD1) else Color(0xFF267B83)
-        SpecialTileIcon.AGENT -> MaterialTheme.colorScheme.primary
-        null -> applicationIconColor(requireNotNull(entry.section))
-    }
+    val tint = if (entry.section == null) MaterialTheme.colorScheme.primary else applicationIconColor(entry.section)
     val shape = RoundedCornerShape(ExpressiveCorners.group)
     Surface(
         modifier = modifier.height(ApplicationTileHeight)
@@ -187,12 +174,7 @@ private fun ApplicationTileCard(entry: ApplicationTile, modifier: Modifier) {
                 CompositionLocalProvider(LocalContentColor provides tint) {
                     // Keep shared navigation icons unchanged; enlarge only this page's drawing.
                     Box(Modifier.size(24.dp).graphicsLayer { scaleX = 7f / 6f; scaleY = 7f / 6f }) {
-                        when (entry.specialIcon) {
-                            SpecialTileIcon.CAMPUS_CARD -> CampusCardTileIcon()
-                            SpecialTileIcon.NETWORK -> NetworkTileIcon()
-                            SpecialTileIcon.AGENT -> AgentTileIcon()
-                            null -> CompactTabIcon(requireNotNull(entry.section))
-                        }
+                        if (entry.section == null) AgentTileIcon() else CompactTabIcon(entry.section)
                     }
                 }
             }
@@ -276,6 +258,8 @@ private fun applicationIconColor(section: AppSection): Color {
     return when (section) {
         AppSection.GRADES, AppSection.REPORT_CARD_DOWNLOAD ->
             if (dark) Color(0xFFB5A0E8) else Color(0xFF7355AC)
+        AppSection.CAMPUS_CARD -> if (dark) Color(0xFF83B9F3) else Color(0xFF286EB8)
+        AppSection.ELECTRICITY -> MaterialTheme.colorScheme.tertiary
         AppSection.SCHEDULE, AppSection.CALENDAR, AppSection.MAILBOX ->
             if (dark) Color(0xFF82B5EB) else Color(0xFF286EB8)
         AppSection.EXAMS ->
@@ -284,7 +268,7 @@ private fun applicationIconColor(section: AppSection): Color {
             if (dark) Color(0xFF91CFAD) else Color(0xFF347A53)
         AppSection.COURSEWARE, AppSection.PLAYBACK ->
             if (dark) Color(0xFF9EAFE9) else Color(0xFF566DAF)
-        AppSection.CLASSROOM_OCCUPANCY, AppSection.CLASSROOMS, AppSection.PHYSICS_LAB ->
+        AppSection.CLASSROOM_OCCUPANCY, AppSection.CLASSROOMS, AppSection.PHYSICS_LAB, AppSection.CAMPUS_NETWORK ->
             if (dark) Color(0xFF85CBD1) else Color(0xFF267B83)
         AppSection.PHYVLAB ->
             if (dark) Color(0xFFB5ACE5) else Color(0xFF7565AD)
@@ -295,7 +279,7 @@ private fun applicationIconColor(section: AppSection): Color {
 }
 
 @Composable
-private fun CampusCardTileIcon() {
+internal fun CampusCardTileIcon() {
     val color = androidx.compose.material3.LocalContentColor.current
     Canvas(Modifier.fillMaxSize()) {
         val left = 3.dp.toPx()
@@ -320,7 +304,24 @@ private fun CampusCardTileIcon() {
 }
 
 @Composable
-private fun NetworkTileIcon() {
+internal fun ElectricityTileIcon() {
+    val color = LocalContentColor.current
+    Canvas(Modifier.fillMaxSize()) {
+        val bolt = Path().apply {
+            moveTo(14.dp.toPx(), 2.dp.toPx())
+            lineTo(4.dp.toPx(), 14.dp.toPx())
+            lineTo(11.dp.toPx(), 14.dp.toPx())
+            lineTo(10.dp.toPx(), 22.dp.toPx())
+            lineTo(20.dp.toPx(), 10.dp.toPx())
+            lineTo(13.dp.toPx(), 10.dp.toPx())
+            close()
+        }
+        drawPath(bolt, color, style = Stroke(1.8.dp.toPx(), join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+internal fun NetworkTileIcon() {
     val color = androidx.compose.material3.LocalContentColor.current
     Canvas(Modifier.fillMaxSize()) {
         val center = Offset(size.width / 2f, size.height * 0.72f)
