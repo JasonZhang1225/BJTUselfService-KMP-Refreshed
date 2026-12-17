@@ -73,7 +73,7 @@ class MoreWorkspaceGridRenderTest {
                     val targets = nodes.filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
                         .map { it.boundsInRoot }
                     assertEquals(tabs.size, targets.size)
-                    assertTrue(targets.all { it.width >= 48f }, "375dp 下的七个导航触区：$targets")
+                    assertTrue(targets.all { it.width >= 48f }, "375dp 下的导航触区：$targets")
                     assertTrue(changelog.bottom <= targets.minOf { it.top }, "更新日志不能被底栏遮挡")
                     targets.maxBy { it.left }
                 }

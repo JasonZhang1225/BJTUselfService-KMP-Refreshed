@@ -215,6 +215,9 @@ internal enum class AppSection(
     MORE("应用"),
 }
 
+/** 全端统一最多 5 个一级入口：开启「设置常驻」时最多 2 个自选（1+2+1+1），关闭时最多 3 个自选（1+3+1）。 */
+internal fun maxNavigationShortcuts(pinSettings: Boolean): Int = if (pinSettings) 2 else 3
+
 /** 宽屏侧栏和紧凑底栏共用顺序：首页、自选快捷项、应用（开启常驻设置时末尾再加设置）。 */
 internal fun fixedNavigationTail(pinSettings: Boolean = true): List<AppSection> =
     if (pinSettings) listOf(AppSection.MORE, AppSection.SETTINGS) else listOf(AppSection.MORE)
@@ -229,8 +232,13 @@ private fun defaultNavigationShortcuts(showPhyVlab: Boolean): List<AppSection> =
     if (showPhyVlab) add(AppSection.PHYVLAB)
 }
 
-internal fun bottomNavSections(showPhyVlab: Boolean, pinSettings: Boolean = true): List<AppSection> =
-    listOf(AppSection.HOME) + defaultNavigationShortcuts(showPhyVlab) + fixedNavigationTail(pinSettings)
+internal fun bottomNavSections(
+    showPhyVlab: Boolean,
+    pinSettings: Boolean = true,
+): List<AppSection> =
+    listOf(AppSection.HOME) +
+        defaultNavigationShortcuts(showPhyVlab).take(maxNavigationShortcuts(pinSettings)) +
+        fixedNavigationTail(pinSettings)
 
 internal fun bottomNavigationCandidates(
     showPhyVlab: Boolean,
@@ -250,10 +258,14 @@ internal fun bottomNavigationCandidates(
             (!aggregate || it !in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL))
     }
 
-internal fun bottomNavSections(preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences): List<AppSection> =
+internal fun bottomNavSections(
+    preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences,
+): List<AppSection> =
     listOf(AppSection.HOME) + navigationShortcuts(preferences) + fixedNavigationTail(preferences.pinSettingsInNavigation)
 
-internal fun navigationShortcuts(preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences): List<AppSection> {
+internal fun navigationShortcuts(
+    preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences,
+): List<AppSection> {
     val candidates = bottomNavigationCandidates(
         preferences.isPhyVlabEnabled,
         preferences.isPhysicsLabEnabled,
@@ -266,9 +278,10 @@ internal fun navigationShortcuts(preferences: team.bjtuss.bjtuselfservice.shared
         !preferences.aggregateAssignments && id == "ASSIGNMENTS" -> "HOMEWORK"
         else -> id
     }
-    // 开启常驻设置时「设置」已固定在末尾：先过滤掉旧配置中的 SETTINGS 再限 4 项，既不重复显示也不占用原有 4 个自选名额。
+    val limit = maxNavigationShortcuts(preferences.pinSettingsInNavigation)
+    // 开启常驻设置时「设置」已固定在末尾：先过滤掉旧配置中的 SETTINGS 再按总计 5 槽位上限截断（最多保留前 2/3 个自选）。
     val ids = preferences.bottomNavigationItems ?: defaultNavigationShortcuts(preferences.isPhyVlabEnabled).map { it.name }
-    return ids.mapNotNull { id -> candidates.firstOrNull { it.name == mapped(id) } }.distinct().take(4)
+    return ids.mapNotNull { id -> candidates.firstOrNull { it.name == mapped(id) } }.distinct().take(limit)
 }
 
 /**

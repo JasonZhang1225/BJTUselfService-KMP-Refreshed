@@ -61,7 +61,26 @@ class SettingsGroupLayoutTest {
             val endAfter = scene.textNode("更新与关于").boundsInRoot.top
             val settingsAfter = scene.matchingText("设置").single { it.boundsInRoot.top in start..endAfter }
             assertTrue(settingsAfter.boundsInRoot.top > addAfter, "关闭常驻后「设置」移入可添加列表")
-            assertTrue(scene.matchingText("首页和应用固定显示。最多自选四项，长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("首页和应用固定显示。最多自选三项，长按排序，点减号移出。").isNotEmpty())
+        }
+    }
+
+    @Test fun unifiedNavigationSettingsShowsTwoAndThreeShortcutLimits() = onUiThread {
+        withSettings(
+            outputName = "navigation-unified.png",
+            initialPreferences = AppPreferences(
+                theme = "Light",
+                dynamicColor = false,
+                bottomNavigationItems = listOf("ASSIGNMENTS", "SCHEDULE", "LIBRARY_SEATS"),
+            ),
+        ) { scene, model, _, _ ->
+            assertTrue(scene.matchingText("首页、应用和设置固定显示。最多自选两项，长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("已达上限（2/2）。").isNotEmpty())
+
+            model.setPinSettingsInNavigation(false)
+            scene.frames()
+            assertTrue(scene.matchingText("首页和应用固定显示。最多自选三项，长按排序，点减号移出。").isNotEmpty())
+            assertTrue(scene.matchingText("已达上限（3/3）。").isNotEmpty())
         }
     }
 
@@ -181,10 +200,11 @@ class SettingsGroupLayoutTest {
         dark: Boolean = false,
         outputName: String = "groups.png",
         flowerAiConfigured: Boolean = false,
+        initialPreferences: AppPreferences = AppPreferences(theme = "Light", dynamicColor = false),
         block: (ImageComposeScene, SettingsScreenModel, LogoutProbe, Int) -> Unit,
     ) {
         val model = SettingsScreenModel(
-            initialPreferences = AppPreferences(theme = "Light", dynamicColor = false),
+            initialPreferences = initialPreferences,
             persistPreferences = { true },
             clearAccountCache = { true },
             wipeAllLocalData = { true },
