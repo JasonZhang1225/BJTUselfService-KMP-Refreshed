@@ -308,17 +308,107 @@ class LibrarySeatRulePanelModelTest {
             start = LocalDateTime(2026, 12, 17, 8, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
             end = LocalDateTime(2026, 12, 17, 14, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
         )
-        assertEquals("预约时段 12-17 08:00–14:00", formatRuleReservationWindow(record))
+        assertEquals("预约  12-17 08:00–14:00", formatRuleReservationLine(record, 2026))
         val crossYear = record.copy(
             startTimeEpochMillis = LocalDateTime(2026, 12, 31, 18, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
             endTimeEpochMillis = LocalDateTime(2027, 1, 1, 2, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
         )
         assertEquals(
-            "预约时段 2026-12-31 18:00 – 2027-01-01 02:00",
-            formatRuleReservationWindow(crossYear),
+            "预约  2026-12-31 18:00 – 2027-01-01 02:00",
+            formatRuleReservationLine(crossYear, 2026),
         )
+        val previousYearReservation = record.copy(
+            startTimeEpochMillis = LocalDateTime(2025, 12, 31, 8, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
+            endTimeEpochMillis = LocalDateTime(2025, 12, 31, 14, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
+        )
+        assertEquals("预约  2025-12-31 08:00–14:00", formatRuleReservationLine(previousYearReservation, 2026))
         val dateOnly = record.copy(startTimeEpochMillis = 0L, endTimeEpochMillis = 0L, reservationDate = LocalDate(2026, 12, 18))
-        assertEquals("预约日期 2026-12-18", formatRuleReservationWindow(dateOnly))
+        assertEquals("预约  12-18", formatRuleReservationLine(dateOnly, 2026))
+        val oldDateOnly = dateOnly.copy(reservationDate = LocalDate(2025, 12, 18))
+        assertEquals("预约  2025-12-18", formatRuleReservationLine(oldDateOnly, 2026))
+    }
+
+    @Test
+    fun ruleRecordDisplayCleansRoomFloorSuffixWithoutTouchingRawRecord() {
+        assertEquals("第四自习室", cleanRuleRoomName("第四自习室（2层）"))
+        assertEquals("中厅研讨室", cleanRuleRoomName("中厅研讨室（5层）"))
+        assertEquals("第一自习室", cleanRuleRoomName("第一自习室(5层)"))
+        assertEquals("第四自习室", cleanRuleRoomName(" 第四自习室 （2层） "))
+        assertEquals("中厅研讨室", cleanRuleRoomName("中厅研讨室"))
+        assertEquals("", cleanRuleRoomName("   "))
+
+        val raw = ruleRecord(
+            id = 187L,
+            kind = LibrarySeatRuleRecordKind.CANCELLED,
+            occurredAt = at(2026, 12, 17, 9, 10),
+            start = at(2026, 12, 17, 8, 0),
+            end = at(2026, 12, 17, 14, 0),
+        ).copy(roomName = "第四自习室（2层）", seatNum = "187")
+        val display = formatRuleRecordDisplay(raw, 2026)
+        assertEquals("第四自习室", display.roomTitle)
+        assertEquals("187号", display.seatLabel)
+        assertEquals("取消", display.kindLabel)
+        assertEquals("取消", display.operationLabel)
+        assertEquals("预约  12-17 08:00–14:00", display.reservationLine)
+        assertEquals("当日 09:10", display.operationTime)
+        assertNull(display.violationReason)
+        assertEquals("第四自习室（2层）", raw.roomName, "清理仅发生在展示层，原始记录不得被改动")
+    }
+
+    @Test
+    fun ruleOperationTimeDeduplicatesSameDayAndExpandsAcrossDayAndYear() {
+        val sameDay = ruleRecord(
+            id = 1L,
+            kind = LibrarySeatRuleRecordKind.CANCELLED,
+            occurredAt = at(2026, 12, 17, 9, 10),
+            start = at(2026, 12, 17, 8, 0),
+            end = at(2026, 12, 17, 14, 0),
+        )
+        assertEquals("当日 09:10", formatRuleOperationTime(sameDay, 2026))
+
+        val crossDay = sameDay.copy(
+            occurredAtEpochMillis = at(2026, 12, 15, 9, 10),
+        )
+        assertEquals("12-15 09:10", formatRuleOperationTime(crossDay, 2026))
+
+        val crossYear = sameDay.copy(
+            occurredAtEpochMillis = at(2025, 12, 31, 23, 30),
+            startTimeEpochMillis = at(2026, 1, 2, 8, 0),
+            endTimeEpochMillis = at(2026, 1, 2, 14, 0),
+        )
+        assertEquals("2025-12-31 23:30", formatRuleOperationTime(crossYear, 2026))
+
+        val dateOnlySameDay = sameDay.copy(
+            startTimeEpochMillis = 0L,
+            endTimeEpochMillis = 0L,
+            reservationDate = LocalDate(2026, 12, 16),
+            occurredAtEpochMillis = at(2026, 12, 16, 8, 25),
+        )
+        assertEquals("当日 08:25", formatRuleOperationTime(dateOnlySameDay, 2026))
+        assertEquals("12-15 08:25", formatRuleOperationTime(dateOnlySameDay.copy(occurredAtEpochMillis = at(2026, 12, 15, 8, 25)), 2026))
+        assertEquals("--", formatRuleOperationTime(sameDay.copy(occurredAtEpochMillis = 0L), 2026))
+    }
+
+    @Test
+    fun ruleViolationDisplayKeepsReasonAfterOperationTime() {
+        val violation = ruleRecord(
+            id = 201L,
+            kind = LibrarySeatRuleRecordKind.VIOLATION,
+            occurredAt = at(2026, 12, 16, 8, 25),
+            start = at(2026, 12, 16, 8, 0),
+            end = at(2026, 12, 16, 14, 0),
+            violationType = LibrarySeatViolationType.NO_CHECK_IN,
+            detailLoaded = true,
+            deadline = at(2026, 12, 16, 8, 20),
+        )
+        val display = formatRuleRecordDisplay(violation, 2026)
+        assertEquals("违约", display.kindLabel)
+        assertEquals("违约", display.operationLabel)
+        assertEquals("当日 08:25", display.operationTime)
+        assertEquals("未在规定时间内签到", display.violationReason)
+
+        val nextDay = violation.copy(occurredAtEpochMillis = at(2026, 12, 17, 0, 5))
+        assertEquals("12-17 00:05", formatRuleOperationTime(nextDay, 2026))
     }
 
     @Test

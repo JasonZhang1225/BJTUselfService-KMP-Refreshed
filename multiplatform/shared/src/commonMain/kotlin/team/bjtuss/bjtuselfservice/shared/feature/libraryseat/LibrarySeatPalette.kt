@@ -33,10 +33,30 @@ internal data class SeatStatusSwatch(
     val onBar: Color,
 )
 
+/**
+ * 已选座位的固定语义蓝色（不随 App 主题色变化）。
+ *
+ * 无论粉色/绿色/黄色等主题色，已选座位都固定使用这套高辨识度蓝色，避免与
+ * 可选（绿）、待签（黄）、已签（红粉）撞色；蓝底座号统一使用白色。
+ */
+@Immutable
+internal data class SeatSelectedPalette(
+    /** 平面图选中方块与空座号选中胶囊的填充色。 */
+    val fill: Color,
+    /** 紧贴已选座位外缘的高亮描边色。 */
+    val ring: Color,
+    /** 选中提示文字（右上角「选中 203号」与状态行）颜色。 */
+    val text: Color,
+    /** 蓝底上的座号文字色。 */
+    val onFill: Color,
+)
+
 @Immutable
 internal data class SeatStatusPalette(
     val isDark: Boolean,
     val selectedSlotBg: Color,
+    /** 已选座位固定语义蓝色（不跟随主题色）。 */
+    val pickedSeat: SeatSelectedPalette,
     val disabledSlotBg: Color,
     val totalBg: Color,
     val totalFg: Color,
@@ -79,6 +99,7 @@ internal fun seatStatusPaletteFor(colors: ColorScheme): SeatStatusPalette {
     return SeatStatusPalette(
         isDark = dark,
         selectedSlotBg = selectedSlotBg,
+        pickedSeat = seatSelectedPaletteFor(dark),
         disabledSlotBg = disabledSlotBg,
         totalBg = slotBg,
         totalFg = colors.onSurface,
@@ -134,6 +155,24 @@ internal fun seatStatusPaletteFor(colors: ColorScheme): SeatStatusPalette {
         barTrack = colors.controlSurface,
     )
 }
+
+/** 浅色固定语义蓝：白字对比度 ≥ 5.0:1，深色固定语义蓝：在深色底面更醒目。 */
+internal val SeatSelectedPaletteLight = SeatSelectedPalette(
+    fill = Color(0xFF2563EB),
+    ring = Color(0xFF007AFF),
+    text = Color(0xFF2563EB),
+    onFill = Color.White,
+)
+
+internal val SeatSelectedPaletteDark = SeatSelectedPalette(
+    fill = Color(0xFF3B82F6),
+    ring = Color(0xFF4DA3FF),
+    text = Color(0xFF4DA3FF),
+    onFill = Color.White,
+)
+
+internal fun seatSelectedPaletteFor(dark: Boolean): SeatSelectedPalette =
+    if (dark) SeatSelectedPaletteDark else SeatSelectedPaletteLight
 
 private fun solveSeatSwatch(
     hue: Double,

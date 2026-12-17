@@ -61,9 +61,10 @@ class LibrarySeatRulePanelRenderTest {
         assertTrue(restricted.violation.restricted, "测试样本应触发违约限制期")
         val empty = LibrarySeatRuleOverview.empty(now)
 
+        // 375.dp 移动端窄屏（750px @2x）与桌面端宽屏（1180.dp 窗口）导出图。
         renderPanelImage(
-            name = "seat-rules-narrow-light",
-            width = 780,
+            name = "seat-rules-375-light",
+            width = 750,
             height = 2100,
             density = 2f,
             dark = false,
@@ -73,8 +74,8 @@ class LibrarySeatRulePanelRenderTest {
             wideLayout = false,
         )
         renderPanelImage(
-            name = "seat-rules-narrow-dark",
-            width = 780,
+            name = "seat-rules-375-dark",
+            width = 750,
             height = 2100,
             density = 2f,
             dark = true,
@@ -84,7 +85,7 @@ class LibrarySeatRulePanelRenderTest {
             wideLayout = false,
         )
         renderPanelImage(
-            name = "seat-rules-wide-light",
+            name = "seat-rules-desktop-light",
             width = 1770,
             height = 1140,
             density = 1.5f,
@@ -95,7 +96,7 @@ class LibrarySeatRulePanelRenderTest {
             wideLayout = true,
         )
         renderPanelImage(
-            name = "seat-rules-wide-dark",
+            name = "seat-rules-desktop-dark",
             width = 1770,
             height = 1140,
             density = 1.5f,
@@ -106,8 +107,8 @@ class LibrarySeatRulePanelRenderTest {
             wideLayout = true,
         )
         renderPanelImage(
-            name = "seat-rules-restricted-narrow-light",
-            width = 780,
+            name = "seat-rules-restricted-375-light",
+            width = 750,
             height = 2100,
             density = 2f,
             dark = false,
@@ -117,8 +118,8 @@ class LibrarySeatRulePanelRenderTest {
             wideLayout = false,
         )
         renderPanelImage(
-            name = "seat-rules-empty-narrow-light",
-            width = 780,
+            name = "seat-rules-empty-375-light",
+            width = 750,
             height = 1400,
             density = 2f,
             dark = false,
@@ -128,8 +129,8 @@ class LibrarySeatRulePanelRenderTest {
             wideLayout = false,
         )
         renderPanelImage(
-            name = "seat-rules-failure-narrow-light",
-            width = 780,
+            name = "seat-rules-failure-375-light",
+            width = 750,
             height = 1200,
             density = 2f,
             dark = false,
@@ -336,9 +337,33 @@ class LibrarySeatRulePanelRenderTest {
         LocalDateTime(year, month, day, hour, minute).toInstant(SchoolTimeZone).toEpochMilliseconds()
 
     private fun sampleRecords(): List<LibrarySeatRuleRecord> = listOf(
-        rec(101L, LibrarySeatRuleRecordKind.CANCELLED, bj(2026, 12, 17, 9, 10), bj(2026, 12, 17, 8, 0), bj(2026, 12, 17, 14, 0)),
-        rec(102L, LibrarySeatRuleRecordKind.CANCELLED, bj(2026, 12, 15, 11, 0), bj(2026, 12, 15, 8, 0), bj(2026, 12, 15, 14, 0)),
-        rec(103L, LibrarySeatRuleRecordKind.CANCELLED, bj(2026, 12, 13, 12, 0), bj(2026, 12, 13, 8, 0), bj(2026, 12, 13, 14, 0)),
+        rec(
+            101L,
+            LibrarySeatRuleRecordKind.CANCELLED,
+            bj(2026, 12, 17, 9, 10),
+            bj(2026, 12, 17, 8, 0),
+            bj(2026, 12, 17, 14, 0),
+            roomName = "第四自习室（2层）",
+            seatNum = "187",
+        ),
+        rec(
+            102L,
+            LibrarySeatRuleRecordKind.CANCELLED,
+            bj(2026, 12, 14, 11, 0),
+            bj(2026, 12, 15, 8, 0),
+            bj(2026, 12, 15, 14, 0),
+            roomName = "中厅研讨室（5层）",
+            seatNum = "042",
+        ),
+        rec(
+            103L,
+            LibrarySeatRuleRecordKind.CANCELLED,
+            bj(2025, 12, 30, 12, 0),
+            bj(2025, 12, 31, 8, 0),
+            bj(2025, 12, 31, 14, 0),
+            roomName = "第一自习室（5层）",
+            seatNum = "103",
+        ),
         rec(
             201L,
             LibrarySeatRuleRecordKind.VIOLATION,
@@ -406,12 +431,14 @@ class LibrarySeatRulePanelRenderTest {
         detailLoaded: Boolean = false,
         deadline: Long? = null,
         supervisionStart: Long? = null,
+        roomName: String = "第一自习室（5层）",
+        seatNum: String = id.toString().takeLast(2).padStart(3, '0'),
     ): LibrarySeatRuleRecord = LibrarySeatRuleRecord(
         id = id,
         kind = kind,
         roomId = 12L,
-        roomName = "第一自习室（5层）",
-        seatNum = id.toString().takeLast(2).padStart(3, '0'),
+        roomName = roomName,
+        seatNum = seatNum,
         reservationDate = LocalDate(2026, 12, 17),
         startTimeEpochMillis = start,
         endTimeEpochMillis = end,

@@ -84,27 +84,45 @@ class LibrarySeatRulePanelUiTest {
             assertTrue(texts.any { it == "全部 (5)" })
             assertTrue(texts.any { it == "违约 (2)" })
             assertTrue(texts.any { it == "取消 (3)" })
-            assertTrue(texts.any { it == "2026-12-17 09:10" })
-            assertTrue(texts.any { it == "2026-12-16 08:25" })
-            assertTrue(texts.any { it == "第一自习室（5层） · 001号" })
+            assertTrue(texts.any { it == "当日 09:10" })
+            assertTrue(texts.any { it == "当日 08:25" })
+            assertTrue(texts.any { it == "第一自习室" })
+            assertTrue(texts.any { it == "001号" })
+            assertTrue(texts.none { it.contains("（5层）") })
+            assertTrue(texts.none { it.contains(" · ") })
             assertTrue(texts.any { it == "未在规定时间内签到" })
             assertTrue(texts.none { it == "违约原因：未在规定时间内签到" })
             assertTrue(texts.none { it == "应签到时间 2026-12-16 08:20" })
             assertTrue(texts.none { it == "状态：已取消" })
-            assertTrue(texts.any { it == "预约时段 12-17 08:00–14:00" })
+            assertTrue(texts.any { it == "预约  12-17 08:00–14:00" })
+
+            fun nodeTop(text: String): Float {
+                val node = scene.allNodes().firstOrNull { it.ownTexts().any { own -> own == text } }
+                assertNotNull(node, "缺少文本节点：$text")
+                return node.boundsInRoot.top
+            }
+            val titleTop = nodeTop("今日取消")
+            assertEquals(titleTop, nodeTop("本周取消"), absoluteTolerance = 0.5f, "三张统计卡标题应齐平")
+            assertEquals(titleTop, nodeTop("违约统计"), absoluteTolerance = 0.5f, "违约统计标题应与其他两张卡齐平")
+            val valueTop = nodeTop("1 / 3")
+            assertEquals(valueTop, nodeTop("2 / 10"), absoluteTolerance = 0.5f, "三张统计卡大数字基线应齐平")
+            assertEquals(valueTop, nodeTop("2 / 3"), absoluteTolerance = 0.5f, "违约统计大数字基线应与其他两张卡齐平")
+            val hintTop = nodeTop("剩余 2 次")
+            assertEquals(hintTop, nodeTop("剩余 8 次"), absoluteTolerance = 0.5f, "三张统计卡底部提示应齐平")
+            assertEquals(hintTop, nodeTop("剩余 1 次"), absoluteTolerance = 0.5f, "违约统计底部提示应与其他两张卡齐平")
 
             clickText(scene, frames, "违约 (2)")
             assertEquals(LibrarySeatRuleRecordFilter.VIOLATION, model.state.value.rulePanel.filter)
             val violationOnly = scene.allNodes().flatMap { it.ownTexts() }
             assertTrue(violationOnly.any { it == "未在规定时间内签到" })
-            assertTrue(violationOnly.any { it == "2026-12-16 08:25" })
-            assertTrue(violationOnly.none { it == "2026-12-17 09:10" })
+            assertTrue(violationOnly.any { it == "当日 08:25" })
+            assertTrue(violationOnly.none { it == "当日 09:10" })
 
             clickText(scene, frames, "取消 (3)")
             assertEquals(LibrarySeatRuleRecordFilter.CANCELLATION, model.state.value.rulePanel.filter)
             val cancelOnly = scene.allNodes().flatMap { it.ownTexts() }
             assertTrue(cancelOnly.none { it == "状态：已取消" })
-            assertTrue(cancelOnly.any { it == "2026-12-17 09:10" })
+            assertTrue(cancelOnly.any { it == "当日 09:10" })
             assertTrue(cancelOnly.none { it == "未在规定时间内签到" })
 
             clickText(scene, frames, "全部 (5)")
