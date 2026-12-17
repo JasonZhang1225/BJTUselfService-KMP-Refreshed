@@ -2,16 +2,17 @@ package team.bjtuss.bjtuselfservice.shared.feature.libraryseat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -27,10 +28,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.time.Instant
@@ -38,6 +43,7 @@ import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatConfig
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleOverview
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleRecord
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleRecordKind
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatViolationSummary
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AppleSegmentedControl
@@ -88,6 +94,7 @@ internal fun LibrarySeatRulePanel(
             title = RulePanelTitle,
             fitContentHeight = true,
             dragDismissOnlyFromHeader = true,
+            headerDivider = true,
         ) {
             RulePanelContent(
                 panel = panel,
@@ -99,7 +106,7 @@ internal fun LibrarySeatRulePanel(
                     .fillMaxWidth()
                     .semantics { contentDescription = RulePanelTitle }
                     .padding(horizontal = 16.dp)
-                    .padding(top = 4.dp, bottom = 12.dp),
+                    .padding(top = 4.dp, bottom = 16.dp),
             )
         }
     }
@@ -127,7 +134,7 @@ private fun RulePanelWideSurface(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+                    .padding(start = 24.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -135,37 +142,55 @@ private fun RulePanelWideSurface(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = RulePanelTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = RulePanelTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val overview = panel.overview
+                        if (overview != null && !overview.violationsLoadFailed) {
+                            RuleRestrictionStatusPill(
+                                violation = overview.violation,
+                                baseColor = colors.contentCard,
+                            )
+                        }
+                    }
                     Text(
                         text = rulePanelUpdatedCaption(panel),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                     )
                 }
-                TextButton(
-                    onClick = onRefresh,
+                RulePanelHeaderCapsuleButton(
+                    label = if (panel.refreshing) "刷新中…" else "刷新",
                     enabled = !panel.loading && !panel.refreshing,
-                ) {
-                    Text(if (panel.refreshing) "刷新中…" else "刷新")
-                }
-                RulePanelCloseButton(onDismiss = onDismiss)
+                    onClick = onRefresh,
+                )
+                RulePanelHeaderCapsuleButton(
+                    label = "关闭",
+                    enabled = true,
+                    onClick = onDismiss,
+                )
             }
             if (panel.refreshing && panel.overview != null) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 6.dp),
                 )
             }
+            RulePanelHeaderDivider()
             val scrollState = rememberScrollState()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .clipToBounds(),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 RulePanelContent(
@@ -180,7 +205,7 @@ private fun RulePanelWideSurface(
                         .verticalScroll(scrollState)
                         .desktopTouchScroll(scrollState)
                         .padding(horizontal = 24.dp)
-                        .padding(top = 4.dp, bottom = 24.dp),
+                        .padding(top = 10.dp, bottom = 20.dp),
                 )
             }
         }
@@ -188,19 +213,42 @@ private fun RulePanelWideSurface(
 }
 
 @Composable
-private fun RulePanelCloseButton(onDismiss: () -> Unit) {
+private fun RulePanelHeaderDivider() {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        onClick = onDismiss,
-        shape = RoundedCornerShape(8.dp),
-        color = colors.controlSurface,
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(colors.outlineVariant.copy(alpha = 0.35f)),
+    )
+}
+
+/** 顶栏右侧「刷新」「关闭」统一的 32.dp 轻胶囊按钮。 */
+@Composable
+private fun RulePanelHeaderCapsuleButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = ExpressiveCorners.capsule
+    val background = if (enabled) colors.controlSurface else colors.controlSurface.copy(alpha = 0.55f)
+    Box(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(shape)
+            .background(background, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "关闭",
-            style = MaterialTheme.typography.labelSmall,
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = colors.onSurface,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            color = if (enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.6f),
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -217,12 +265,12 @@ private fun RulePanelContent(
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (!wide) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -231,12 +279,11 @@ private fun RulePanelContent(
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(
-                    onClick = onRefresh,
+                RulePanelHeaderCapsuleButton(
+                    label = if (panel.refreshing) "刷新中…" else "刷新",
                     enabled = !panel.loading && !panel.refreshing,
-                ) {
-                    Text(if (panel.refreshing) "刷新中…" else "刷新")
-                }
+                    onClick = onRefresh,
+                )
             }
             if (panel.refreshing && panel.overview != null) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -268,7 +315,7 @@ private fun RulePanelContent(
             )
         }
 
-        RulePanelStatsRow(panel = panel, overview = overview, wide = wide)
+        RulePanelStatsRow(overview = overview, wide = wide)
 
         if (overview.violation.restricted) {
             RulePanelRestrictionBanner(violation = overview.violation)
@@ -289,7 +336,6 @@ private fun RulePanelContent(
             onSelectFilter = onSelectFilter,
             onRetry = onRetry,
         )
-        Spacer(Modifier.height(2.dp))
     }
 }
 
@@ -343,77 +389,43 @@ private fun RulePanelFailureCard(message: String, onRetry: () -> Unit) {
 
 @Composable
 private fun RulePanelStatsRow(
-    panel: LibrarySeatRulePanelState,
     overview: LibrarySeatRuleOverview,
     wide: Boolean,
 ) {
-    val palette = rememberSeatStatusPalette()
     val cancellation = overview.cancellation
-    if (wide) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            RuleCancelStatTile(
-                label = "今日取消",
-                count = cancellation.cancelledToday,
-                limit = cancellation.maxCancelPerDay,
-                remaining = cancellation.remainingToday,
-                limitReached = cancellation.dailyLimitReached,
-                loadFailed = overview.cancellationsLoadFailed,
-                modifier = Modifier.weight(1f),
-            )
-            RuleCancelStatTile(
-                label = "本周取消",
-                count = cancellation.cancelledThisWeek,
-                limit = cancellation.maxCancelPerWeek,
-                remaining = cancellation.remainingThisWeek,
-                limitReached = cancellation.weeklyLimitReached,
-                loadFailed = overview.cancellationsLoadFailed,
-                modifier = Modifier.weight(1f),
-            )
-            RuleViolationStatTile(
-                overview = overview,
-                palette = palette,
-                modifier = Modifier.weight(1.25f),
-            )
-        }
-    } else {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                RuleCancelStatTile(
-                    label = "今日取消",
-                    count = cancellation.cancelledToday,
-                    limit = cancellation.maxCancelPerDay,
-                    remaining = cancellation.remainingToday,
-                    limitReached = cancellation.dailyLimitReached,
-                    loadFailed = overview.cancellationsLoadFailed,
-                    modifier = Modifier.weight(1f),
-                )
-                RuleCancelStatTile(
-                    label = "本周取消",
-                    count = cancellation.cancelledThisWeek,
-                    limit = cancellation.maxCancelPerWeek,
-                    remaining = cancellation.remainingThisWeek,
-                    limitReached = cancellation.weeklyLimitReached,
-                    loadFailed = overview.cancellationsLoadFailed,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            RuleViolationStatTile(
-                overview = overview,
-                palette = palette,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+    val compact = !wide
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp),
+    ) {
+        RuleCancelStatTile(
+            label = "今日取消",
+            count = cancellation.cancelledToday,
+            limit = cancellation.maxCancelPerDay,
+            remaining = cancellation.remainingToday,
+            limitReached = cancellation.dailyLimitReached,
+            loadFailed = overview.cancellationsLoadFailed,
+            compact = compact,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+        RuleCancelStatTile(
+            label = "本周取消",
+            count = cancellation.cancelledThisWeek,
+            limit = cancellation.maxCancelPerWeek,
+            remaining = cancellation.remainingThisWeek,
+            limitReached = cancellation.weeklyLimitReached,
+            loadFailed = overview.cancellationsLoadFailed,
+            compact = compact,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+        RuleViolationStatTile(
+            overview = overview,
+            compact = compact,
+            showStatusPill = compact,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
     }
 }
 
@@ -425,14 +437,15 @@ private fun RuleCancelStatTile(
     remaining: Int?,
     limitReached: Boolean,
     loadFailed: Boolean,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val alertTone = rememberSemanticTone(SemanticRole.DEADLINE, colors.nestedSurface)
     val value = when {
         loadFailed -> "加载失败"
-        limit > 0 -> "$count / $limit 次"
-        else -> "$count 次"
+        limit > 0 -> "$count / $limit"
+        else -> "$count"
     }
     val hint = when {
         loadFailed -> "取消记录未能加载"
@@ -445,17 +458,21 @@ private fun RuleCancelStatTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(
+                    horizontal = if (compact) 8.dp else 14.dp,
+                    vertical = if (compact) 8.dp else 10.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                style = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                    .copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = if (alert) alertTone.text else colors.onSurface,
             )
@@ -472,7 +489,8 @@ private fun RuleCancelStatTile(
 @Composable
 private fun RuleViolationStatTile(
     overview: LibrarySeatRuleOverview,
-    palette: SeatStatusPalette,
+    compact: Boolean,
+    showStatusPill: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -482,7 +500,7 @@ private fun RuleViolationStatTile(
     val value = when {
         loadFailed -> "加载失败"
         !violation.hasLimit -> "不限制"
-        else -> "${violation.countInWindow} / ${violation.limit} 次"
+        else -> "${violation.countInWindow} / ${violation.limit}"
     }
     val hint = when {
         loadFailed -> "违约记录未能加载"
@@ -495,17 +513,35 @@ private fun RuleViolationStatTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(
+                    horizontal = if (compact) 8.dp else 14.dp,
+                    vertical = if (compact) 8.dp else 10.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
         ) {
-            Text(
-                text = "违约统计",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "违约统计",
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (showStatusPill && !loadFailed) {
+                    RuleRestrictionStatusPill(
+                        violation = violation,
+                        baseColor = colors.nestedSurface,
+                        compact = true,
+                    )
+                }
+            }
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                style = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                    .copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = if (alert) alertTone.text else colors.onSurface,
             )
@@ -515,51 +551,34 @@ private fun RuleViolationStatTile(
                 fontWeight = if (alert) FontWeight.Medium else FontWeight.Normal,
                 color = if (alert) alertTone.text else colors.onSurfaceVariant,
             )
-            if (!loadFailed) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (violation.restricted) {
-                        RuleStatusPill(
-                            text = "限制期中",
-                            bg = alertTone.container,
-                            fg = alertTone.onContainer,
-                            border = alertTone.mark.copy(alpha = 0.35f),
-                        )
-                        Text(
-                            text = "暂停至 ${formatRuleDateTime(violation.restrictionEndEpochMillis ?: 0L)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = alertTone.text,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    } else {
-                        RuleStatusPill(
-                            text = "未受限",
-                            bg = palette.available.capsuleBg,
-                            fg = palette.available.capsuleFg,
-                            border = palette.available.capsuleBorder,
-                        )
-                        Text(
-                            text = if (violation.hasLimit && violation.limitReached) {
-                                "已达上限，当前不在限制期"
-                            } else {
-                                "当前未触发限制期"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (violation.hasLimit && violation.limitReached) {
-                                alertTone.text
-                            } else {
-                                colors.onSurfaceVariant
-                            },
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                }
-            }
         }
+    }
+}
+
+@Composable
+private fun RuleRestrictionStatusPill(
+    violation: LibrarySeatViolationSummary,
+    baseColor: Color,
+    compact: Boolean = false,
+) {
+    val palette = rememberSeatStatusPalette()
+    val alertTone = rememberSemanticTone(SemanticRole.DEADLINE, baseColor)
+    if (violation.restricted) {
+        RuleStatusPill(
+            text = "受限中",
+            bg = alertTone.container,
+            fg = alertTone.onContainer,
+            border = alertTone.mark.copy(alpha = 0.35f),
+            compact = compact,
+        )
+    } else {
+        RuleStatusPill(
+            text = "未受限",
+            bg = palette.available.capsuleBg,
+            fg = palette.available.capsuleFg,
+            border = palette.available.capsuleBorder,
+            compact = compact,
+        )
     }
 }
 
@@ -569,6 +588,7 @@ private fun RuleStatusPill(
     bg: Color,
     fg: Color,
     border: Color?,
+    compact: Boolean = false,
 ) {
     Surface(
         shape = ExpressiveCorners.capsule,
@@ -582,7 +602,10 @@ private fun RuleStatusPill(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 4.dp else 8.dp,
+                vertical = if (compact) 1.dp else 2.dp,
+            ),
         )
     }
 }
@@ -591,50 +614,37 @@ private fun RuleStatusPill(
 private fun RulePanelRestrictionBanner(violation: LibrarySeatViolationSummary) {
     val colors = MaterialTheme.colorScheme
     val tone = rememberSemanticTone(SemanticRole.DEADLINE, colors.contentCard)
-    val startText = violation.restrictionStartEpochMillis?.let(::formatRuleDateTime)
-    val endText = violation.restrictionEndEpochMillis?.let(::formatRuleDateTime)
-    val detail = when {
-        endText != null && startText != null ->
-            "限制期自 $startText 起至 $endText 止（共 ${violation.restrictionDurationDays} 天），期间暂停预约。"
-        endText != null ->
-            "暂停预约至 $endText（共 ${violation.restrictionDurationDays} 天）。"
-        else -> "当前处于违约限制期，期间暂停预约。"
+    val endText = violation.restrictionEndEpochMillis?.takeIf { it > 0L }?.let(::formatRuleDateTime)
+    val summary = if (endText != null) {
+        "限制期至 $endText 结束，期间暂停预约"
+    } else {
+        "当前处于违约限制期，期间暂停预约"
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = tone.container,
         border = BorderStroke(0.5.dp, tone.mark.copy(alpha = 0.4f)),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .width(4.dp)
-                    .heightIn(min = 36.dp)
+                    .width(3.dp)
+                    .height(18.dp)
                     .background(tone.mark, ExpressiveCorners.capsule),
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = "当前处于违约限制期",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tone.onContainer,
-                )
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tone.onContainer,
-                )
-            }
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = tone.onContainer,
+            )
         }
     }
 }
@@ -642,41 +652,22 @@ private fun RulePanelRestrictionBanner(violation: LibrarySeatViolationSummary) {
 @Composable
 private fun RulePanelRuleNotes(config: LibrarySeatConfig, configDegraded: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val alertTone = rememberSemanticTone(SemanticRole.DEADLINE, colors.nestedSurface)
-    RuleInsetCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+    val alertTone = rememberSemanticTone(SemanticRole.DEADLINE, colors.contentCard)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = ruleCompactDescription(config),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        if (configDegraded) {
             Text(
-                text = "规则说明",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = ruleCancellationDescription(config),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-            Text(
-                text = ruleViolationDescription(config),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-            if (configDegraded) {
-                Text(
-                    text = "规则配置读取失败，以上按默认规则展示。",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = alertTone.text,
-                )
-            }
-            Text(
-                text = "记录时间均按北京时间（UTC+8）显示。",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
+                text = "规则配置读取失败，以上按默认规则展示。",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = alertTone.text,
             )
         }
     }
@@ -707,8 +698,6 @@ private fun RulePanelFilterAndRecords(
     onSelectFilter: (LibrarySeatRuleRecordFilter) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val palette = rememberSeatStatusPalette()
     val filter = panel.filter
     val filters = LibrarySeatRuleRecordFilter.entries
 
@@ -724,7 +713,7 @@ private fun RulePanelFilterAndRecords(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AppleSegmentedControl(
             options = filters.map { "${it.label} (${filterCountLabel(it)})" },
@@ -759,28 +748,12 @@ private fun RulePanelFilterAndRecords(
                 else -> RulePanelEmptyListCard(filter = filter)
             }
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "记录明细",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "共 ${records.size} 条 · 按时间倒序",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 records.forEach { record ->
-                    RuleRecordCard(record = record, palette = palette)
+                    RuleRecordCard(record = record)
                 }
             }
         }
@@ -788,78 +761,80 @@ private fun RulePanelFilterAndRecords(
 }
 
 @Composable
-private fun RuleRecordCard(record: LibrarySeatRuleRecord, palette: SeatStatusPalette) {
+private fun RuleRecordCard(record: LibrarySeatRuleRecord) {
     val colors = MaterialTheme.colorScheme
     val surface = colors.nestedSurface
     val alertTone = rememberSemanticTone(SemanticRole.DEADLINE, surface)
-    val kindSwatch = if (record.isViolation) palette.checkedIn else palette.supervised
+    val kindBg: Color
+    val kindFg: Color
+    val kindBorder: Color
+    if (record.isViolation) {
+        kindBg = alertTone.container
+        kindFg = alertTone.onContainer
+        kindBorder = alertTone.mark.copy(alpha = 0.35f)
+    } else {
+        kindBg = colors.controlSurface
+        kindFg = colors.onSurfaceVariant
+        kindBorder = colors.outlineVariant.copy(alpha = 0.5f)
+    }
+    val violationReason = if (record.isViolation) {
+        record.statusLabel.takeIf { it.isNotBlank() && it != LibrarySeatRuleRecordKind.VIOLATION.label }
+    } else {
+        null
+    }
     RuleInsetCard {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RuleStatusPill(
                     text = if (record.isViolation) "违约" else "取消",
-                    bg = kindSwatch.capsuleBg,
-                    fg = kindSwatch.capsuleFg,
-                    border = kindSwatch.capsuleBorder,
+                    bg = kindBg,
+                    fg = kindFg,
+                    border = kindBorder,
                 )
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "事件时间（北京时间）",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    Text(
-                        text = formatRuleDateTime(record.occurredAtEpochMillis),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Medium,
-                        color = colors.onSurface,
-                    )
-                }
+                Text(
+                    text = "${record.roomName.ifBlank { "自习室 #${record.roomId}" }} · ${record.seatNum}号",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = formatRuleDateTime(record.occurredAtEpochMillis),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
-            Text(
-                text = "${record.roomName.ifBlank { "自习室 #${record.roomId}" }}  ${record.seatNum}号",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = formatRuleReservationWindow(record),
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = colors.onSurfaceVariant,
-            )
-            if (record.isViolation) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = "违约原因：${record.statusLabel}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
+                    text = formatRuleReservationWindow(record),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
-                val deadline = record.violationDeadlineEpochMillis
-                if (record.detailLoaded && deadline != null && deadline > 0L) {
-                    val deadlineLabel = record.violationType?.deadlineLabel?.takeIf { it.isNotBlank() } ?: "违约时间"
+                if (violationReason != null) {
                     Text(
-                        text = "$deadlineLabel ${formatRuleDateTime(deadline)}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = colors.onSurfaceVariant,
+                        text = violationReason,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = alertTone.text,
+                        textAlign = TextAlign.End,
                     )
                 }
-            } else {
-                Text(
-                    text = "状态：${record.statusLabel}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = alertTone.text,
-                )
             }
         }
     }
@@ -944,7 +919,7 @@ private fun RuleInsetCard(
 
 private fun rulePanelUpdatedCaption(panel: LibrarySeatRulePanelState): String = when {
     panel.refreshing -> "正在刷新记录…"
-    panel.overview != null -> "更新于 ${formatRuleDateTime(panel.overview.generatedAtEpochMillis)}（北京时间）"
+    panel.overview != null -> "更新于 ${formatRuleShortDateTime(panel.overview.generatedAtEpochMillis)}"
     panel.loading -> "正在加载记录…"
     panel.errorMessage != null -> "记录加载失败"
     else -> "官方规则与记录"
@@ -961,40 +936,31 @@ internal fun rulePanelDegradationMessage(overview: LibrarySeatRuleOverview): Str
     return parts.joinToString("；") + "。未加载部分不会按 0 条展示，可点击重试重新加载。"
 }
 
-/** 取消日/周限次规则说明，内容与 [LibrarySeatConfig] 一致（0 或负数表示不限次数）。 */
-internal fun ruleCancellationDescription(config: LibrarySeatConfig): String {
-    val daily = if (config.maxCancelPerDay > 0) {
-        "每日最多取消 ${config.maxCancelPerDay} 次"
-    } else {
-        "每日取消不限次数"
+/** 压薄后的单行规则提示，内容与 [LibrarySeatConfig] 一致（0 或负数表示不限次数）。 */
+internal fun ruleCompactDescription(config: LibrarySeatConfig): String {
+    val daily = config.maxCancelPerDay
+    val weekly = config.maxCancelPerWeek
+    val cancelPart = when {
+        daily > 0 && weekly > 0 -> "每日限取消 $daily 次、每周 $weekly 次"
+        daily > 0 -> "每日限取消 $daily 次、每周不限"
+        weekly > 0 -> "每日取消不限、每周限取消 $weekly 次"
+        else -> "取消不限次数"
     }
-    val weekly = if (config.maxCancelPerWeek > 0) {
-        "每周最多取消 ${config.maxCancelPerWeek} 次"
-    } else {
-        "每周取消不限次数"
-    }
-    val limitTail = if (config.maxCancelPerDay > 0 || config.maxCancelPerWeek > 0) {
-        "；达到上限后对应周期内不可再取消"
-    } else {
-        ""
-    }
-    return "取消限制：$daily，$weekly$limitTail。"
-}
-
-/** 违约窗口 / 阈值 / 禁约时长规则说明，内容与 [LibrarySeatConfig] 一致。 */
-internal fun ruleViolationDescription(config: LibrarySeatConfig): String {
     val limit = config.violateTimes
-    return when {
-        limit <= 0 -> "违约处罚：不限制违约次数（违约次数上限配置为 0）。"
-        config.violationType == 0 ->
-            "违约处罚：自然周内违约达到 $limit 次后暂停本周预约（配置禁约时长 ${config.violationLimitDuration} 天）。"
-        config.violationType == 1 -> {
-            val days = config.violationLimitDay.coerceAtLeast(0)
+    val violationPart = when {
+        limit <= 0 -> "不限制违约次数"
+        config.violationType == 0 -> {
             val duration = config.violationLimitDuration.coerceAtLeast(0)
-            "违约处罚：统计近 $days 天（含今日共 ${days + 1} 天）的违约次数，达到 $limit 次后暂停预约 $duration 天。"
+            "自然周违约满 $limit 次暂停本周预约（$duration 天）"
         }
-        else -> "违约处罚：当前处罚口径未识别，暂不限制违约次数。"
+        config.violationType == 1 -> {
+            val days = config.violationLimitDay.coerceAtLeast(0) + 1
+            val duration = config.violationLimitDuration.coerceAtLeast(0)
+            "近 $days 日违约满 $limit 次暂停预约 $duration 天"
+        }
+        else -> "违约处罚口径暂未识别"
     }
+    return "$cancelPart；$violationPart"
 }
 
 /** 记录事件时间，统一按北京时间显示为 `yyyy-MM-dd HH:mm`。 */
@@ -1005,7 +971,15 @@ internal fun formatRuleDateTime(epochMillis: Long): String {
         "${twoDigits(dateTime.hour)}:${twoDigits(dateTime.minute)}"
 }
 
-/** 预约时段（起止时间）或预约日期，统一按北京时间显示。 */
+/** 顶栏副标题用的紧凑时间 `MM-dd HH:mm`（省略冗余年份，仍按北京时间换算）。 */
+internal fun formatRuleShortDateTime(epochMillis: Long): String {
+    if (epochMillis <= 0L) return "--"
+    val dateTime = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(SchoolTimeZone)
+    return "${twoDigits(dateTime.monthNumber)}-${twoDigits(dateTime.dayOfMonth)} " +
+        "${twoDigits(dateTime.hour)}:${twoDigits(dateTime.minute)}"
+}
+
+/** 预约时段（起止时间）或预约日期，统一按北京时间显示；同年省略重复年份。 */
 internal fun formatRuleReservationWindow(record: LibrarySeatRuleRecord): String {
     val startMillis = record.startTimeEpochMillis
     val endMillis = record.endTimeEpochMillis
@@ -1013,16 +987,22 @@ internal fun formatRuleReservationWindow(record: LibrarySeatRuleRecord): String 
         val start = Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(SchoolTimeZone)
         val end = Instant.fromEpochMilliseconds(endMillis).toLocalDateTime(SchoolTimeZone)
         val startDate = "${start.year}-${twoDigits(start.monthNumber)}-${twoDigits(start.dayOfMonth)}"
+        val endDate = "${end.year}-${twoDigits(end.monthNumber)}-${twoDigits(end.dayOfMonth)}"
         val startClock = "${twoDigits(start.hour)}:${twoDigits(start.minute)}"
         val endClock = "${twoDigits(end.hour)}:${twoDigits(end.minute)}"
-        return if (start.date == end.date) {
-            "预约时段 $startDate $startClock–$endClock"
-        } else {
-            "预约时段 $startDate $startClock – ${end.year}-${twoDigits(end.monthNumber)}-${twoDigits(end.dayOfMonth)} $endClock"
+        val startShort = "${twoDigits(start.monthNumber)}-${twoDigits(start.dayOfMonth)}"
+        val endShort = "${twoDigits(end.monthNumber)}-${twoDigits(end.dayOfMonth)}"
+        return when {
+            start.date == end.date -> {
+                val dateText = if (start.year == end.year) startShort else startDate
+                "预约时段 $dateText $startClock–$endClock"
+            }
+            start.year == end.year -> "预约时段 $startShort $startClock – $endShort $endClock"
+            else -> "预约时段 $startDate $startClock – $endDate $endClock"
         }
     }
     record.reservationDate?.let { date ->
-        return "预约日期 ${date.year}-${twoDigits(date.monthNumber)}-${twoDigits(date.dayOfMonth)}"
+        return "预约日期 ${date.year}-${twoDigits(date.monthNumber)}-${twoDigits(date.day)}"
     }
     return "预约时段未知"
 }

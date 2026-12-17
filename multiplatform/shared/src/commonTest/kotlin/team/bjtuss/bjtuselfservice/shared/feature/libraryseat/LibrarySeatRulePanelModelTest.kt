@@ -284,25 +284,22 @@ class LibrarySeatRulePanelModelTest {
         assertNull(overview.cancellation.remainingThisWeek)
         assertFalse(overview.violation.hasLimit)
         assertNull(overview.violation.remaining)
-        assertTrue(ruleCancellationDescription(config).contains("每日取消不限次数"))
-        assertTrue(ruleCancellationDescription(config).contains("每周取消不限次数"))
-        assertTrue(ruleViolationDescription(config).contains("不限制违约次数"))
+        assertEquals("取消不限次数；不限制违约次数", ruleCompactDescription(config))
 
         val defaults = LibrarySeatConfig()
-        assertTrue(ruleCancellationDescription(defaults).contains("每日最多取消 3 次"))
-        assertTrue(ruleCancellationDescription(defaults).contains("每周最多取消 10 次"))
-        val violationText = ruleViolationDescription(defaults)
-        assertTrue(violationText.contains("近 14 天"))
-        assertTrue(violationText.contains("共 15 天"))
-        assertTrue(violationText.contains("达到 3 次"))
-        assertTrue(violationText.contains("暂停预约 7 天"))
+        assertEquals(
+            "每日限取消 3 次、每周 10 次；近 15 日违约满 3 次暂停预约 7 天",
+            ruleCompactDescription(defaults),
+        )
     }
 
     @Test
     fun ruleDateAndReservationFormattingUseBeijingTime() {
         val beijingClockCrossingUtcDay = LocalDateTime(2026, 12, 16, 0, 30).toInstant(SchoolTimeZone).toEpochMilliseconds()
         assertEquals("2026-12-16 00:30", formatRuleDateTime(beijingClockCrossingUtcDay))
+        assertEquals("12-16 00:30", formatRuleShortDateTime(beijingClockCrossingUtcDay))
         assertEquals("--", formatRuleDateTime(0L))
+        assertEquals("--", formatRuleShortDateTime(0L))
 
         val record = ruleRecord(
             id = 1L,
@@ -311,7 +308,15 @@ class LibrarySeatRulePanelModelTest {
             start = LocalDateTime(2026, 12, 17, 8, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
             end = LocalDateTime(2026, 12, 17, 14, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
         )
-        assertEquals("预约时段 2026-12-17 08:00–14:00", formatRuleReservationWindow(record))
+        assertEquals("预约时段 12-17 08:00–14:00", formatRuleReservationWindow(record))
+        val crossYear = record.copy(
+            startTimeEpochMillis = LocalDateTime(2026, 12, 31, 18, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
+            endTimeEpochMillis = LocalDateTime(2027, 1, 1, 2, 0).toInstant(SchoolTimeZone).toEpochMilliseconds(),
+        )
+        assertEquals(
+            "预约时段 2026-12-31 18:00 – 2027-01-01 02:00",
+            formatRuleReservationWindow(crossYear),
+        )
         val dateOnly = record.copy(startTimeEpochMillis = 0L, endTimeEpochMillis = 0L, reservationDate = LocalDate(2026, 12, 18))
         assertEquals("预约日期 2026-12-18", formatRuleReservationWindow(dateOnly))
     }
