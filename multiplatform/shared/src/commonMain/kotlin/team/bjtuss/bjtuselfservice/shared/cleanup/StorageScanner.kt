@@ -271,7 +271,7 @@ internal class StorageMaintenanceService(
                 temporary.add(scanned)
                 temporaryTrees += temporaryRoot.root to scanned.bytes
             } else {
-                for (child in children.filter { storageFileName(it) in temporaryRoot.prefixes || temporaryRoot.prefixes.any(storageFileName(it)::startsWith) }) {
+                for (child in children.filter { child -> temporaryRoot.prefixes.any(storageFileName(child)::startsWith) }) {
                     val scanned = scanStorageDirectory(child)
                     temporary.add(scanned)
                     temporaryTrees += child to scanned.bytes
@@ -434,14 +434,16 @@ internal class StorageMaintenanceService(
         }
         if (StorageCategory.OTHER_ACCOUNTS in selected) {
             val otherScopes = runCatching { cache.accountScopes() - currentAccountScope }.getOrDefault(emptySet())
-            val playbackScopes = paths.playbackRoots.mapNotNull { it.accountScope }.toSet() - currentAccountScope
             var ok = true
             for (scope in otherScopes) {
-                if (!attempt { cache.clearAccountData(scope) }) ok = false
+                if (!attempt {
+                    cache.clearAccountData(scope)
+                    true
+                }) ok = false
             }
             for (root in paths.playbackRoots) {
                 val scope = root.accountScope ?: continue
-                if (scope == currentAccountScope || scope !in playbackScopes || !root.persistent) continue
+                if (scope == currentAccountScope || !root.persistent) continue
                 val recovery = playbackRecovery ?: continue
                 if (!attempt {
                     clearStoredPlaybackData(recovery.storeFor(scope), recovery::restoreDestination, liveIds)
@@ -470,7 +472,7 @@ internal class StorageMaintenanceService(
                 }
                 val candidates = if (temporaryRoot.prefixes.isEmpty()) listOf(temporaryRoot.root) else children.filter { child ->
                     val name = storageFileName(child)
-                    name in temporaryRoot.prefixes || temporaryRoot.prefixes.any(name::startsWith)
+                    temporaryRoot.prefixes.any(name::startsWith)
                 }
                 for (candidate in candidates) {
                     if (!attempt { deleteTemporaryCandidate(candidate) }) ok = false
@@ -484,9 +486,8 @@ internal class StorageMaintenanceService(
         StorageCleanupResult(failed, liveIds.size)
     }
 
-    private suspend fun attempt(block: suspend () -> Unit): Boolean = try {
+    private suspend fun attempt(block: suspend () -> Boolean): Boolean = try {
         block()
-        true
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

@@ -70,8 +70,6 @@ internal class WindowsAppUpdateDownloads internal constructor(
     }
     private val downloader: DesktopInstallerDownloader get() = downloaderDelegate.value
 
-    val installedBuildSupported: Boolean get() = updater.supported
-
     fun close() {
         transfer?.cancel()
         scope.cancel()

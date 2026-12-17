@@ -52,7 +52,7 @@ class WindowsFileGateway(
         }
         try {
             val selected = try {
-                showDialog(FileDialog.LOAD, null, allowMultiple = true)
+                showOpenFilesDialog()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Throwable) {
@@ -185,11 +185,8 @@ class WindowsFileGateway(
             if (closed) return@withLock StreamingDestinationResult.Failed(FileGatewayFailure.UNAVAILABLE)
             withContext(Dispatchers.IO) {
                 try {
-                    val folder = file.relativeFolders.fold(root) { parent, segment -> File(parent, safeExportPathSegment(segment)) }
-                    if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("Unable to create export folder")
-                    val target = File(folder, safeExportFileName(file.content.fileName))
-                    if (target.exists()) throw IllegalStateException("Export file already exists")
-                    StreamingDestinationResult.Opened(prepareFileStreamingDestination(target, folder))
+                    val target = prepareExportTarget(file)
+                    StreamingDestinationResult.Opened(prepareFileStreamingDestination(target, target.parentFile))
                 } catch (_: SecurityException) {
                     StreamingDestinationResult.Failed(FileGatewayFailure.PERMISSION_DENIED)
                 } catch (_: Exception) {
@@ -205,16 +202,7 @@ class WindowsFileGateway(
                     val context = currentCoroutineContext()
                     try {
                         context.ensureActive()
-                        val folder = file.relativeFolders.fold(root) { parent, segment ->
-                            File(parent, safeExportPathSegment(segment))
-                        }
-                        if (!folder.exists() && !folder.mkdirs()) {
-                            throw IllegalStateException("Unable to create export folder")
-                        }
-                        val destination = File(folder, safeExportFileName(file.content.fileName))
-                        if (destination.exists()) {
-                            return@withContext FileSaveResult.Failed(FileGatewayFailure.IO)
-                        }
+                        val destination = prepareExportTarget(file)
                         writeFileAtomically(destination, file.content.bytes) { context.ensureActive() }
                         FileSaveResult.Saved
                     } catch (error: CancellationException) {
@@ -226,6 +214,15 @@ class WindowsFileGateway(
                     }
                 }
             }
+
+        /** 拼接并创建相对目录、清洗文件名并拒绝重名；失败时抛异常，由调用方映射为 IO / PERMISSION_DENIED。 */
+        private fun prepareExportTarget(file: DirectoryFile): File {
+            val folder = file.relativeFolders.fold(root) { parent, segment -> File(parent, safeExportPathSegment(segment)) }
+            if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("Unable to create export folder")
+            val target = File(folder, safeExportFileName(file.content.fileName))
+            if (target.exists()) throw IllegalStateException("Export file already exists")
+            return target
+        }
 
         override suspend fun commit(): FileSaveResult = lifecycleMutex.withLock {
             if (closed) return@withLock FileSaveResult.Failed(FileGatewayFailure.UNAVAILABLE)
@@ -291,30 +288,20 @@ class WindowsFileGateway(
      * 排空包在可重入的 performRun 里，在 EDT 上直接开面板会让嵌套事件循环重复派发仍在
      * 调用栈上的协程任务，表现为 Symbol 强转失败后整个界面卡死。
      */
-    private suspend fun showDialog(
-        mode: Int,
-        suggestedName: String?,
-        allowMultiple: Boolean,
-    ): List<File> = withContext(Dispatchers.IO) {
+    private suspend fun showOpenFilesDialog(): List<File> = withContext(Dispatchers.IO) {
         var selected = emptyList<File>()
-        val show = {
-            val dialog = FileDialog(owner(), if (mode == FileDialog.LOAD) "选择作业文件" else "保存附件", mode)
+
+        SwingUtilities.invokeAndWait {
+            val dialog = FileDialog(owner(), "选择作业文件", FileDialog.LOAD)
             try {
-                dialog.isMultipleMode = allowMultiple
-                if (suggestedName != null) dialog.file = suggestedName
+                dialog.isMultipleMode = true
                 dialog.isVisible = true
-                selected = if (allowMultiple) {
-                    dialog.files.toList()
-                } else {
-                    val directory = dialog.directory
-                    val fileName = dialog.file
-                    if (directory == null || fileName == null) emptyList() else listOf(File(directory, fileName))
-                }
+                selected = dialog.files.toList()
             } finally {
                 dialog.dispose()
             }
         }
-        SwingUtilities.invokeAndWait { show() }
+
         selected
     }
 }

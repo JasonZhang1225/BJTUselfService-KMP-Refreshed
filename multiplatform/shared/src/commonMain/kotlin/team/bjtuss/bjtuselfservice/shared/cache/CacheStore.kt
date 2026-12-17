@@ -860,14 +860,6 @@ class CacheStore(
         )
     }
 
-    /** 只清除作业详情与附件元数据，不触碰本地完成标记、筛选或其它账号。 */
-    fun clearAssignmentDetailCache(accountScope: String) = mutate {
-        val scope = protectedAccountScope(accountScope)
-        val keys = queries.selectMetadataKeysByAccount(scope).executeAsList()
-            .filter { isAssignmentDetailCacheMetadata(protector.unprotect(it)) }
-        queries.transaction { keys.forEach { key -> queries.deleteMetadata(scope, key) } }
-    }
-
     /** Legacy database-only exit cleanup; not the complete account cleanup contract. */
     fun clearAccount(accountScope: String) = mutate { clearAccountInAccount(accountScope = accountScope) }
 

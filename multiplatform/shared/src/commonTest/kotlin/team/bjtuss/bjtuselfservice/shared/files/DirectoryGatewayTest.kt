@@ -27,8 +27,10 @@ class DirectoryGatewayTest {
     @Test
     fun exportNamesCannotTraverseParentDirectories() {
         assertEquals("成绩.pdf", safeExportFileName("../../成绩.pdf"))
+        assertEquals("attachment.bin", safeExportFileName("."))
         assertEquals("attachment.bin", safeExportFileName(".."))
         assertEquals("attachment.bin", safeExportFileName("/"))
+        assertEquals("courseware", safeExportPathSegment("."))
         assertEquals("courseware", safeExportPathSegment(".."))
         assertEquals("第一_章", safeExportPathSegment("第一/章"))
         assertFalse('/' in safeExportPathSegment("../第一章"))

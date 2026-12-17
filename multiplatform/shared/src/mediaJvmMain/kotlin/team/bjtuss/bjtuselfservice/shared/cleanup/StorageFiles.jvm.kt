@@ -14,11 +14,6 @@ import team.bjtuss.bjtuselfservice.shared.media.deleteWorkTree
 internal actual suspend fun scanStorageDirectory(
     root: Path,
     onFile: suspend (path: Path, bytes: Long) -> Unit,
-): StorageDirectoryScan = scanStorageDirectoryJvm(root, onFile)
-
-internal suspend fun scanStorageDirectoryJvm(
-    root: Path,
-    onFile: suspend (path: Path, bytes: Long) -> Unit,
 ): StorageDirectoryScan {
     var bytes = 0L
     var count = 0
@@ -56,9 +51,7 @@ internal suspend fun scanStorageDirectoryJvm(
     return StorageDirectoryScan(bytes, count, failed, ignoredLinks)
 }
 
-internal actual suspend fun listStorageChildren(root: Path): List<Path>? = listStorageChildrenJvm(root)
-
-internal suspend fun listStorageChildrenJvm(root: Path): List<Path>? = try {
+internal actual suspend fun listStorageChildren(root: Path): List<Path>? = try {
     val path = Paths.get(root.toString())
     if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) emptyList()
     else Files.newDirectoryStream(path).use { stream -> stream.map { Path(it.toString()) }.toList() }

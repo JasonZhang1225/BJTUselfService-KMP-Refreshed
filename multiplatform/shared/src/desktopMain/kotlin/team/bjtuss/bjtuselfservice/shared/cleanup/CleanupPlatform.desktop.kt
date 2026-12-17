@@ -19,12 +19,6 @@ actual fun platformCleanup(): CleanupPlatform = object : CleanupPlatform {
         platformLocalDataCleaner()?.clearSettings(removeAgent) ?: !removeAgent
 }
 
-/** Opaque ownership token for an application's staging file, never permission to delete the export. */
-fun desktopPlaybackTemporaryToken(target: File, temporary: java.nio.file.Path): String {
-    fun encode(path: String) = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(path.toByteArray(Charsets.UTF_8))
-    return "desktop-temp-v1:${encode(target.canonicalPath)}:${encode(temporary.toFile().canonicalPath)}"
-}
-
 internal fun clearDesktopPlaybackTemporaryDestination(token: String) {
     val parts = token.split(':')
     require(parts.size == 3 && parts[0] == "desktop-temp-v1")

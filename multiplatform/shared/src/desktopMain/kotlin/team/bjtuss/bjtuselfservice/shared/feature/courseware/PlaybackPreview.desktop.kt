@@ -10,11 +10,8 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
-import team.bjtuss.bjtuselfservice.shared.data.courseware.HlsRecordingDownloader
-import team.bjtuss.bjtuselfservice.shared.data.courseware.fetchHlsBytes
 import team.bjtuss.bjtuselfservice.shared.data.homework.isSchoolPlaybackStreamUrl
 import team.bjtuss.bjtuselfservice.shared.media.awaitPlaybackHelper
-import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
 
 /**
  * 桌面预览复用 App 从学校 HLS 取回的单个分片：Windows 交给随包 Media Foundation 小程序，
@@ -49,33 +46,6 @@ internal actual suspend fun decodePlaybackPreviewMp4(
 
 internal actual fun decodePlaybackPreviewImage(bytes: ByteArray): ImageBitmap? =
     runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
-
-/**
- * 测试入口：用指定 transport 走完整的“播放列表 → 单分片 → 转封装 → 小程序解码”链路，
- * 生产路径由 [PlaybackPreviewRepository] 调用，抓帧逻辑与这里一致。
- */
-internal suspend fun captureWindowsPlaybackPreview(
-    url: String,
-    helper: File,
-    transport: SchoolHttpTransport,
-): ImageBitmap {
-    require(isSchoolPlaybackStreamUrl(url))
-    val playlist = HlsRecordingDownloader(transport).resolvePlaylist(url, preferLowestVariant = true)
-    val bytes = fetchHlsBytes(transport, playlist.segmentUrls[playbackPreviewSegmentIndex(playlist)], 2_000)
-    check(bytes.size <= 64 * 1024 * 1024)
-    val mp4 = remuxPlaybackPreviewMp4(bytes)
-    val media = Files.createTempFile("bjtu-preview-", ".mp4").toFile()
-    val output = Files.createTempFile("bjtu-preview-", ".bmp").toFile()
-    try {
-        media.writeBytes(mp4)
-        runVideoFrameHelper(helper, listOf("thumbnail", media.absolutePath, output.absolutePath, "640"))
-        val jpeg = bmpToJpeg(output.readBytes()) ?: error("preview frame encode failed")
-        return decodePlaybackPreviewImage(jpeg) ?: error("preview frame decode failed")
-    } finally {
-        media.delete()
-        output.delete()
-    }
-}
 
 private suspend fun runVideoFrameHelper(helper: File, arguments: List<String>) {
     val process = ProcessBuilder(listOf(helper.absolutePath) + arguments).start()
