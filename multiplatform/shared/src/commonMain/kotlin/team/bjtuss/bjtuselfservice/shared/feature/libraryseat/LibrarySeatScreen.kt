@@ -1719,7 +1719,7 @@ internal fun seatMapStatusText(
     zoomed: Boolean,
     mobileHints: Boolean,
 ): String = when {
-    pickedSeatNum != null -> "已选 ${pickedSeatNum}号 · 再次点按可取消"
+    pickedSeatNum != null -> "再次点按可取消"
     inspectHint != null -> inspectHint
     zoomed -> "拖动查看，双击复位，点绿色选座"
     mobileHints -> "双指缩放或双击放大，点绿色选座"
@@ -1781,6 +1781,7 @@ private fun SeatMapZoomControls(
 private fun SeatMapStatusRow(
     statusText: String,
     highlighted: Boolean,
+    highlightColor: Color,
     colors: ColorScheme,
     transform: SeatMapTransformState,
 ) {
@@ -1793,7 +1794,7 @@ private fun SeatMapStatusRow(
             text = statusText,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (highlighted) colors.primary else colors.onSurfaceVariant,
+            color = if (highlighted) highlightColor else colors.onSurfaceVariant,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -1833,7 +1834,7 @@ private fun SeatRoomDateHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "${snapshot.date} · 点选单段或相邻时段可连选",
+            text = "${snapshot.date}，点选单段或相邻时段可连选",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -1976,7 +1977,6 @@ private fun SeatFreeSeatGrid(
     onShowAllSeats: () -> Unit,
     onPickSeat: (String?) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val displayed = if (showAllSeats) freeSeats else freeSeats.take(60)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(
@@ -1985,12 +1985,17 @@ private fun SeatFreeSeatGrid(
         ) {
             displayed.forEach { seatNum ->
                 val isPicked = seatNum == pickedSeatNum
+                val pickedColors = palette.pickedSeat
                 Surface(
                     onClick = { onPickSeat(seatNum) },
                     shape = RoundedCornerShape(8.dp),
-                    color = if (isPicked) colors.primary else palette.available.capsuleBg,
-                    contentColor = if (isPicked) colors.onPrimary else palette.available.capsuleFg,
-                    border = if (isPicked) null else BorderStroke(0.75.dp, palette.available.capsuleBorder),
+                    color = if (isPicked) pickedColors.fill else palette.available.capsuleBg,
+                    contentColor = if (isPicked) pickedColors.onFill else palette.available.capsuleFg,
+                    border = if (isPicked) {
+                        BorderStroke(1.dp, pickedColors.ring)
+                    } else {
+                        BorderStroke(0.75.dp, palette.available.capsuleBorder)
+                    },
                     modifier = Modifier.semantics { selected = isPicked },
                 ) {
                     Text(
@@ -2012,6 +2017,8 @@ private fun SeatFreeSeatGrid(
 
 @Composable
 private fun SeatBookButton(
+    roomName: String,
+    dayOption: LibrarySeatDayOption,
     pickedSeatNum: String?,
     bookingRange: LibrarySeatBookingRange?,
     loadingGrid: Boolean,
@@ -2027,11 +2034,19 @@ private fun SeatBookButton(
         hasSelectableSeat &&
         !busy &&
         gridFailureMessage == null
+    val pickedLabel = pickedSeatNum?.takeIf { bookingRange != null }?.let {
+        "确认预约 ${formatSeatPickLabel(roomName, it)} 座位"
+    }
     val label = when {
         actionInProgress -> "正在预约…"
         loadingGrid -> "正在加载座位图…"
-        pickedSeatNum != null -> "确认预约 ${pickedSeatNum}号"
+        pickedLabel != null -> pickedLabel
         else -> "请先点选绿色空座"
+    }
+    val secondaryLabel = if (!busy && pickedLabel != null && bookingRange != null) {
+        formatBookingRangeSummary(dayOption, bookingRange)
+    } else {
+        null
     }
     Button(
         onClick = {
@@ -2040,7 +2055,7 @@ private fun SeatBookButton(
             onRequestBook(seat, range)
         },
         enabled = enabled,
-        modifier = modifier.heightIn(min = 44.dp),
+        modifier = modifier.heightIn(min = if (secondaryLabel != null) 56.dp else 44.dp),
     ) {
         if (busy) {
             CircularProgressIndicator(
@@ -2050,7 +2065,19 @@ private fun SeatBookButton(
             )
             Spacer(Modifier.width(8.dp))
         }
-        Text(label)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(label)
+            if (secondaryLabel != null) {
+                Text(
+                    text = secondaryLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalContentColor.current.copy(alpha = 0.85f),
+                )
+            }
+        }
     }
 }
 
@@ -2154,7 +2181,7 @@ private fun SeatMapCanvas(
                                 st == 5 -> "被监督中（不可选）"
                                 else -> "已被占用（不可选）"
                             }
-                            currentOnInspectHintChange("${bestAnySeat}号 · $reason")
+                            currentOnInspectHintChange("${bestAnySeat}号，$reason")
                         }
                     }
 
@@ -2262,7 +2289,7 @@ private fun SeatMapCanvas(
                 }
             }
 
-            // 绘制全部圆角方格座位（绿可选 / 黄待签 / 红已签 / 灰监督或不可选 / 主色高亮已选）
+            // 绘制全部圆角方格座位（绿可选 / 黄待签 / 红已签 / 灰监督或不可选 / 固定语义蓝高亮已选）
             val seatBox = (cell * 0.78f).coerceIn(5.dp.toPx(), 28.dp.toPx())
             val seatCorner = CornerRadius((seatBox * 0.28f).coerceIn(1.5.dp.toPx(), 6.dp.toPx()))
             grid.seats.forEach { seat ->
@@ -2272,7 +2299,7 @@ private fun SeatMapCanvas(
                 val isPicked = seat.seatNum == pickedSeatNum
                 val status = bookingRange.seatStatusByNum[seat.seatNum]
                 val (fillColor, inkColor) = when {
-                    isPicked -> colors.primary to colors.onPrimary
+                    isPicked -> palette.pickedSeat.fill to palette.pickedSeat.onFill
                     !seat.reservable -> colors.outlineVariant.copy(alpha = 0.55f) to colors.onSurfaceVariant
                     status == null -> palette.available.bar to palette.available.onBar
                     status == 0 -> palette.waitCheckIn.bar to palette.waitCheckIn.onBar
@@ -2287,13 +2314,15 @@ private fun SeatMapCanvas(
                     cornerRadius = seatCorner,
                 )
                 if (isPicked) {
-                    val ringSize = drawSize + 4.dp.toPx()
+                    // 实心纯色圆角方块 + 紧贴外缘的一圈高亮描边（无间隙、无中心圆点）。
+                    val ringStroke = 1.8.dp.toPx()
+                    val ringSize = drawSize + ringStroke
                     drawRoundRect(
-                        color = colors.primary,
+                        color = palette.pickedSeat.ring,
                         topLeft = Offset(cx - ringSize / 2f, cy - ringSize / 2f),
                         size = Size(ringSize, ringSize),
-                        cornerRadius = CornerRadius(seatCorner.x + 2.dp.toPx()),
-                        style = Stroke(width = 1.6.dp.toPx()),
+                        cornerRadius = CornerRadius(seatCorner.x + ringStroke / 2f),
+                        style = Stroke(width = ringStroke),
                     )
                 }
                 if (showSeatNumbers) {
@@ -2412,6 +2441,8 @@ private fun LibrarySeatRoomDetailSheet(
                         }
                         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                             SeatBookButton(
+                                roomName = room.name,
+                                dayOption = dayOption,
                                 pickedSeatNum = pickedSeatNum,
                                 bookingRange = bookingRange,
                                 loadingGrid = loadingGrid,
@@ -2450,18 +2481,35 @@ private fun LibrarySeatRoomDetailSheet(
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(
-                                    text = "${bookingRange.spanTitle} 选座",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "${bookingRange.spanTitle} 选座",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (pickedSeatNum != null) {
+                                        Text(
+                                            text = "选中 ${pickedSeatNum}号",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.pickedSeat.text,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = statusText,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (pickedSeatNum != null) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (pickedSeatNum != null) colors.primary else colors.onSurfaceVariant,
+                                    color = if (pickedSeatNum != null) palette.pickedSeat.text else colors.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -2571,10 +2619,10 @@ private fun LibrarySeatRoomDetailSheet(
                             )
                             if (pickedSeatNum != null) {
                                 Text(
-                                    text = "已选 ${pickedSeatNum}号",
+                                    text = "选中 ${pickedSeatNum}号",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = colors.primary,
+                                    color = palette.pickedSeat.text,
                                 )
                             }
                         }
@@ -2597,6 +2645,7 @@ private fun LibrarySeatRoomDetailSheet(
                                         SeatMapStatusRow(
                                             statusText = statusText,
                                             highlighted = pickedSeatNum != null,
+                                            highlightColor = palette.pickedSeat.text,
                                             colors = colors,
                                             transform = mapTransform,
                                         )
@@ -2633,6 +2682,8 @@ private fun LibrarySeatRoomDetailSheet(
                     }
 
                     SeatBookButton(
+                        roomName = room.name,
+                        dayOption = dayOption,
                         pickedSeatNum = pickedSeatNum,
                         bookingRange = bookingRange,
                         loadingGrid = loadingGrid,
@@ -2713,6 +2764,63 @@ private fun reservationCompactDeadline(item: LibrarySeatReservation): String? {
         LibrarySeatReservationStatus.SUPERVISED -> "$hh:$mm 前确认"
         else -> item.durationHours.takeIf { it.isNotBlank() }?.let { "${it}小时" }
     }
+}
+
+/** 将房间名压缩为选座按钮简称：`第四自习室（2层）` → `4`，`中厅研讨室（5层）` → `中厅`。 */
+private fun seatRoomShortName(roomName: String): String {
+    val clean = cleanRuleRoomName(roomName)
+    val ordinal = Regex("^第([一二三四五六七八九十]+)自习室$").find(clean)
+    if (ordinal != null) {
+        chineseNumeralToInt(ordinal.groupValues[1])?.let { return it.toString() }
+    }
+    val stripped = clean
+        .removeSuffix("研讨室")
+        .removeSuffix("自习室")
+        .removeSuffix("阅览室")
+        .trim()
+    return stripped.ifEmpty { clean }
+}
+
+/** 选座按钮上的紧凑座位标识：`第四自习室（2层）` + `203` → `4-203`，`中厅研讨室（5层）` + `015` → `中厅 15`。 */
+internal fun formatSeatPickLabel(roomName: String, seatNum: String): String {
+    val seat = seatNum.trim().trimStart('0').ifEmpty { "0" }
+    val room = seatRoomShortName(roomName)
+    if (room.isEmpty()) return seat
+    return if (room.all(Char::isDigit)) "$room-$seat" else "$room $seat"
+}
+
+/** 确认按钮第二行：今天/明天 + 起始时段（单段）或起止时段（连选），晚间在按钮上显示为晚上。 */
+internal fun formatBookingRangeSummary(dayOption: LibrarySeatDayOption, range: LibrarySeatBookingRange): String {
+    val day = when (dayOption) {
+        LibrarySeatDayOption.TODAY -> "今天"
+        LibrarySeatDayOption.TOMORROW -> "明天"
+    }
+    val slots = range.slots
+    if (slots.isEmpty()) return day
+    val first = bookingPeriodName(slots.first())
+    val last = bookingPeriodName(slots.last())
+    return if (slots.size == 1 || first == last) "$day$first" else "${day}${first}到${last}"
+}
+
+private fun bookingPeriodName(slot: LibrarySeatTimeSlot): String = when (slot.shortTitle) {
+    "晚间" -> "晚上"
+    else -> slot.shortTitle
+}
+
+private fun chineseNumeralToInt(text: String): Int? {
+    val digits = mapOf('一' to 1, '二' to 2, '三' to 3, '四' to 4, '五' to 5, '六' to 6, '七' to 7, '八' to 8, '九' to 9)
+    if (text == "十") return 10
+    if (text.length == 1) return digits[text[0]]
+    val tenIndex = text.indexOf('十')
+    if (tenIndex < 0) return null
+    val tens = if (tenIndex == 0) 1 else digits[text[0]] ?: return null
+    val onesPart = text.substring(tenIndex + 1)
+    val ones = when {
+        onesPart.isEmpty() -> 0
+        onesPart.length == 1 -> digits[onesPart[0]] ?: return null
+        else -> return null
+    }
+    return tens * 10 + ones
 }
 
 private fun dayOptionLabel(option: LibrarySeatDayOption, today: LocalDate): String {

@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -93,6 +95,19 @@ class LibrarySeatScreenRenderTest {
                     }
                     val grayChroma = hctFromArgb(seatPalette.supervised.capsuleBg.toArgb()).chroma
                     assertTrue(grayChroma <= 8.0, "$tag supervised capsule should stay neutral grey, chroma=$grayChroma")
+
+                    // 已选座位固定语义蓝：不随粉色/绿色等主题色变化，蓝底座号统一白色。
+                    val picked = seatPalette.pickedSeat
+                    val expectedFill = if (scheme.isDarkSurface) Color(0xFF3B82F6) else Color(0xFF2563EB)
+                    val expectedRing = if (scheme.isDarkSurface) Color(0xFF4DA3FF) else Color(0xFF007AFF)
+                    assertEquals(expectedFill, picked.fill, "$tag picked seat fill must stay fixed semantic blue")
+                    assertEquals(expectedRing, picked.ring, "$tag picked seat ring must stay fixed semantic blue")
+                    assertEquals(if (scheme.isDarkSurface) expectedRing else expectedFill, picked.text, "$tag picked hint must use the fixed semantic blue")
+                    assertEquals(Color.White, picked.onFill, "$tag picked seat number must stay white")
+                    assertTrue(contrastRatio(picked.onFill, picked.fill) >= 3.0, "$tag picked onFill/fill contrast too low")
+                    assertTrue(contrastRatio(picked.fill, scheme.nestedSurface) >= 3.0, "$tag picked fill must stand out on nestedSurface")
+                    assertTrue(contrastRatio(picked.text, scheme.nestedSurface) >= 3.0, "$tag picked hint must stand out on nestedSurface")
+                    assertTrue(picked.ring != picked.fill, "$tag picked ring must remain distinct from fill")
                 }
             }
         }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -26,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,10 +37,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.time.Instant
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatConfig
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleOverview
@@ -46,6 +48,7 @@ import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleRecord
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRuleRecordKind
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatViolationSummary
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
+import team.bjtuss.bjtuselfservice.shared.domain.time.schoolNow
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AppleSegmentedControl
 import team.bjtuss.bjtuselfservice.shared.feature.common.ExpressiveStatusIndicator
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
@@ -61,6 +64,9 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberSemanticTone
 
 private const val RulePanelTitle = "违约与取消记录"
 private const val RulePanelWideDescription = "违约与取消记录弹窗"
+
+/** 三张统计卡标题行统一最小高度，保证标题、大数字与底部提示三条基线齐平。 */
+private val RuleStatTitleMinHeight = 22.dp
 
 /**
  * 「违约与取消记录」统计与记录面板。
@@ -330,9 +336,14 @@ private fun RulePanelContent(
             RulePanelPartialHint()
         }
 
+        val referenceYear = overview.generatedAtEpochMillis.takeIf { it > 0L }
+            ?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(SchoolTimeZone).year }
+            ?: schoolNow().year
+
         RulePanelFilterAndRecords(
             panel = panel,
             overview = overview,
+            referenceYear = referenceYear,
             onSelectFilter = onSelectFilter,
             onRetry = onRetry,
         )
@@ -464,11 +475,18 @@ private fun RuleCancelStatTile(
                 ),
             verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
         ) {
-            Text(
-                text = label,
-                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-                color = colors.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = RuleStatTitleMinHeight),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
             Text(
                 text = value,
                 style = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
@@ -520,7 +538,9 @@ private fun RuleViolationStatTile(
             verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = RuleStatTitleMinHeight),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -695,6 +715,7 @@ private fun RulePanelPartialHint() {
 private fun RulePanelFilterAndRecords(
     panel: LibrarySeatRulePanelState,
     overview: LibrarySeatRuleOverview,
+    referenceYear: Int,
     onSelectFilter: (LibrarySeatRuleRecordFilter) -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -753,7 +774,7 @@ private fun RulePanelFilterAndRecords(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 records.forEach { record ->
-                    RuleRecordCard(record = record)
+                    RuleRecordCard(record = record, referenceYear = referenceYear)
                 }
             }
         }
@@ -761,7 +782,7 @@ private fun RulePanelFilterAndRecords(
 }
 
 @Composable
-private fun RuleRecordCard(record: LibrarySeatRuleRecord) {
+private fun RuleRecordCard(record: LibrarySeatRuleRecord, referenceYear: Int) {
     val colors = MaterialTheme.colorScheme
     val surface = colors.nestedSurface
     val alertTone = rememberSemanticTone(SemanticRole.DEADLINE, surface)
@@ -777,11 +798,7 @@ private fun RuleRecordCard(record: LibrarySeatRuleRecord) {
         kindFg = colors.onSurfaceVariant
         kindBorder = colors.outlineVariant.copy(alpha = 0.5f)
     }
-    val violationReason = if (record.isViolation) {
-        record.statusLabel.takeIf { it.isNotBlank() && it != LibrarySeatRuleRecordKind.VIOLATION.label }
-    } else {
-        null
-    }
+    val display = remember(record, referenceYear) { formatRuleRecordDisplay(record, referenceYear) }
     RuleInsetCard {
         Column(
             modifier = Modifier
@@ -794,45 +811,67 @@ private fun RuleRecordCard(record: LibrarySeatRuleRecord) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = display.roomTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = display.seatLabel,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
                 RuleStatusPill(
-                    text = if (record.isViolation) "违约" else "取消",
+                    text = display.kindLabel,
                     bg = kindBg,
                     fg = kindFg,
                     border = kindBorder,
                 )
+            }
+            Text(
+                text = display.reservationLine,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
                 Text(
-                    text = "${record.roomName.ifBlank { "自习室 #${record.roomId}" }} · ${record.seatNum}号",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = display.operationLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    softWrap = false,
                 )
                 Text(
-                    text = formatRuleDateTime(record.occurredAtEpochMillis),
+                    text = display.operationTime,
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
+                    softWrap = false,
                 )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = formatRuleReservationWindow(record),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                if (violationReason != null) {
+                val reason = display.violationReason
+                if (reason != null) {
                     Text(
-                        text = violationReason,
+                        text = reason,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = alertTone.text,
-                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -979,32 +1018,102 @@ internal fun formatRuleShortDateTime(epochMillis: Long): String {
         "${twoDigits(dateTime.hour)}:${twoDigits(dateTime.minute)}"
 }
 
-/** 预约时段（起止时间）或预约日期，统一按北京时间显示；同年省略重复年份。 */
-internal fun formatRuleReservationWindow(record: LibrarySeatRuleRecord): String {
+/** 记录明细卡片的展示模型（仅展示层使用，不改动原始记录数据）。 */
+internal data class RuleRecordDisplay(
+    val roomTitle: String,
+    val seatLabel: String,
+    val kindLabel: String,
+    val reservationLine: String,
+    val operationLabel: String,
+    val operationTime: String,
+    val violationReason: String?,
+)
+
+private val RuleRoomFloorSuffix = Regex("\\s*[（(][^（）()]*层[）)]\\s*$")
+
+/** 展示层移除自习室名称末尾的楼层括号（如「第四自习室（2层）」→「第四自习室」）。 */
+internal fun cleanRuleRoomName(rawName: String): String {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty()) return ""
+    return trimmed.replace(RuleRoomFloorSuffix, "").trim().ifEmpty { trimmed }
+}
+
+/** 组装明细卡片三行展示文案；操作时间相对当前年份与预约日期做去重。 */
+internal fun formatRuleRecordDisplay(record: LibrarySeatRuleRecord, currentYear: Int): RuleRecordDisplay {
+    val kindLabel = if (record.isViolation) "违约" else "取消"
+    val reason = if (record.isViolation) {
+        record.statusLabel.takeIf { it.isNotBlank() && it != LibrarySeatRuleRecordKind.VIOLATION.label }
+    } else {
+        null
+    }
+    val roomTitle = cleanRuleRoomName(record.roomName).ifBlank { "自习室 #${record.roomId}" }
+    return RuleRecordDisplay(
+        roomTitle = roomTitle,
+        seatLabel = "${record.seatNum.trim()}号",
+        kindLabel = kindLabel,
+        reservationLine = formatRuleReservationLine(record, currentYear),
+        operationLabel = kindLabel,
+        operationTime = formatRuleOperationTime(record, currentYear),
+        violationReason = reason,
+    )
+}
+
+/** 操作时间：与预约同日显示 `当日 HH:mm`，跨日显示 `MM-dd HH:mm`，跨年显示 `yyyy-MM-dd HH:mm`。 */
+internal fun formatRuleOperationTime(record: LibrarySeatRuleRecord, currentYear: Int): String {
+    val occurredAt = record.occurredAtEpochMillis.takeIf { it > 0L }
+        ?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(SchoolTimeZone) }
+        ?: return "--"
+    val reservationDate = record.startTimeEpochMillis.takeIf { it > 0L }
+        ?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(SchoolTimeZone).date }
+        ?: record.reservationDate
+    val clock = "${twoDigits(occurredAt.hour)}:${twoDigits(occurredAt.minute)}"
+    return when {
+        reservationDate != null && occurredAt.date == reservationDate -> "当日 $clock"
+        occurredAt.year == currentYear -> "${twoDigits(occurredAt.monthNumber)}-${twoDigits(occurredAt.dayOfMonth)} $clock"
+        else -> "${occurredAt.year}-${twoDigits(occurredAt.monthNumber)}-${twoDigits(occurredAt.dayOfMonth)} $clock"
+    }
+}
+
+/** 预约时段（起止时间）或预约日期，统一按北京时间显示；跨年或非当前年份补全年份。 */
+internal fun formatRuleReservationLine(record: LibrarySeatRuleRecord, currentYear: Int): String {
     val startMillis = record.startTimeEpochMillis
     val endMillis = record.endTimeEpochMillis
     if (startMillis > 0L && endMillis > 0L) {
         val start = Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(SchoolTimeZone)
         val end = Instant.fromEpochMilliseconds(endMillis).toLocalDateTime(SchoolTimeZone)
-        val startDate = "${start.year}-${twoDigits(start.monthNumber)}-${twoDigits(start.dayOfMonth)}"
-        val endDate = "${end.year}-${twoDigits(end.monthNumber)}-${twoDigits(end.dayOfMonth)}"
         val startClock = "${twoDigits(start.hour)}:${twoDigits(start.minute)}"
         val endClock = "${twoDigits(end.hour)}:${twoDigits(end.minute)}"
-        val startShort = "${twoDigits(start.monthNumber)}-${twoDigits(start.dayOfMonth)}"
-        val endShort = "${twoDigits(end.monthNumber)}-${twoDigits(end.dayOfMonth)}"
+        val fullYear = start.year != end.year || start.year != currentYear
         return when {
             start.date == end.date -> {
-                val dateText = if (start.year == end.year) startShort else startDate
-                "预约时段 $dateText $startClock–$endClock"
+                val dateText = if (fullYear) formatRuleFullDate(start) else formatRuleMonthDay(start)
+                "预约  $dateText $startClock–$endClock"
             }
-            start.year == end.year -> "预约时段 $startShort $startClock – $endShort $endClock"
-            else -> "预约时段 $startDate $startClock – $endDate $endClock"
+            start.year == end.year && !fullYear ->
+                "预约  ${formatRuleMonthDay(start)} $startClock – ${formatRuleMonthDay(end)} $endClock"
+            else -> "预约  ${formatRuleFullDate(start)} $startClock – ${formatRuleFullDate(end)} $endClock"
         }
     }
+    if (startMillis > 0L) {
+        val start = Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(SchoolTimeZone)
+        val dateText = if (start.year == currentYear) formatRuleMonthDay(start) else formatRuleFullDate(start)
+        return "预约  $dateText ${twoDigits(start.hour)}:${twoDigits(start.minute)}"
+    }
     record.reservationDate?.let { date ->
-        return "预约日期 ${date.year}-${twoDigits(date.monthNumber)}-${twoDigits(date.day)}"
+        val dateText = if (date.year == currentYear) {
+            "${twoDigits(date.monthNumber)}-${twoDigits(date.day)}"
+        } else {
+            "${date.year}-${twoDigits(date.monthNumber)}-${twoDigits(date.day)}"
+        }
+        return "预约  $dateText"
     }
     return "预约时段未知"
 }
+
+private fun formatRuleFullDate(dateTime: LocalDateTime): String =
+    "${dateTime.year}-${twoDigits(dateTime.monthNumber)}-${twoDigits(dateTime.dayOfMonth)}"
+
+private fun formatRuleMonthDay(dateTime: LocalDateTime): String =
+    "${twoDigits(dateTime.monthNumber)}-${twoDigits(dateTime.dayOfMonth)}"
 
 private fun twoDigits(value: Int): String = value.toString().padStart(2, '0')
