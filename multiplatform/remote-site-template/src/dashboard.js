@@ -64,9 +64,15 @@ const BUILDERS = {
     const kinds = ["class", "lab"];
     const primary = run(dataset, sources, "calendar", { range: "this_week", kinds }, now);
     const blocks = [];
-    if (!primary.error) blocks.push({ label: "本周", from: primary.query.from, to: primary.query.to, days: primary.days });
-    const week = dataset.schedule?.currentWeek ?? null;
     let notes = primary.notes ?? [];
+    if (!primary.error) blocks.push({ label: "本周", from: primary.query.from, to: primary.query.to, days: primary.days });
+    // 下周预览：复用同一条 calendar 查询与时区口径，不新增后端数据协议。
+    const nextWeek = run(dataset, sources, "calendar", { range: "next_week", kinds }, now);
+    if (!nextWeek.error) {
+      if (!primary.error) blocks.push({ label: "下周", from: nextWeek.query.from, to: nextWeek.query.to, days: nextWeek.days });
+      notes = [...new Set([...notes, ...(nextWeek.notes ?? [])])];
+    }
+    const week = dataset.schedule?.currentWeek ?? null;
     if (week != null && !hasItems(primary)) {
       const cached = run(dataset, sources, "calendar", { week, kinds }, now);
       if (!cached.error && hasItems(cached)) {
