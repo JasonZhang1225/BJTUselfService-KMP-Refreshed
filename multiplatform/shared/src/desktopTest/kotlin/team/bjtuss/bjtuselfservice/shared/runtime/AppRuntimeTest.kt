@@ -633,6 +633,22 @@ class AppRuntimeTest {
     } }
 
     @Test
+    fun pinSettingsInNavigationDefaultsTrueOnFreshAndLegacyUpgradeAndPersistsManualOff() = withFixture {
+        // 模拟旧版本升级：已标记旧导航迁移完成、并存有 4 个自选快捷项，但从未写入 pin_settings_in_navigation。
+        cache.putSetting("redesign_navigation_migrated", "true")
+        cache.putSetting("phyvlab_standalone_account_migrated", "true")
+        cache.putSetting("bottom_navigation_items", "GRADES,SCHEDULE,ASSIGNMENTS,MAILBOX")
+
+        val upgraded = cache.prepareRedesignPreferences()
+        assertTrue(upgraded.pinSettingsInNavigation)
+        assertEquals(listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "MAILBOX"), upgraded.bottomNavigationItems)
+
+        cache.savePreferences(upgraded.copy(pinSettingsInNavigation = false))
+        assertFalse(cache.prepareRedesignPreferences().pinSettingsInNavigation)
+        assertEquals(listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "MAILBOX"), cache.preferences().bottomNavigationItems)
+    }
+
+    @Test
     fun successfulSignoutReturnsItsReportWithoutStagingItForLogout() = withFixture { runBlocking {
         requestHandler = { SchoolHttpResponse(200, it.url) }
         val account = bind("fixture-a")

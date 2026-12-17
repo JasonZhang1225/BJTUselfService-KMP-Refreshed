@@ -84,13 +84,19 @@ internal fun MoreWorkspace(
         if (AppSection.MAILBOX !in sections) addCampusAccountTiles()
         if (AppSection.PHYSICS_LAB !in sections) {
             onOpenPhysicsDemo?.let { open ->
-                val position = indexOfFirst { it.section == AppSection.CALENDAR || it.section == AppSection.CHANGELOG }
+                val position = indexOfFirst {
+                    it.section == AppSection.CALENDAR ||
+                        it.section == AppSection.SETTINGS ||
+                        it.section == AppSection.CHANGELOG
+                }
                     .takeIf { it >= 0 } ?: size
                 add(position, ApplicationTile("演示实验", section = AppSection.PHYSICS_LAB, onClick = open))
             }
         }
         onOpenAgentPlugins?.let { open ->
-            val position = indexOfFirst { it.section == AppSection.CHANGELOG }.takeIf { it >= 0 } ?: size
+            val position = indexOfFirst {
+                it.section == AppSection.SETTINGS || it.section == AppSection.CHANGELOG
+            }.takeIf { it >= 0 } ?: size
             add(position, ApplicationTile(agentPluginTitle, specialIcon = SpecialTileIcon.AGENT, onClick = open))
         }
     }

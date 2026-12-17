@@ -42,8 +42,9 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
  * 只断言分组顺序、明亮卡面与交互（开关、破坏性动作仍需确认），不依赖真实账号或网络。
  */
 class SettingsGroupLayoutTest {
-    @Test fun settingsIsFixedAndNeverOfferedAsAShortcut() = onUiThread {
+    @Test fun settingsIsPinnedByDefaultAndCanBeUnpinned() = onUiThread {
         withSettings(outputName = "navigation.png") { scene, model, _, _ ->
+            assertTrue(scene.matchingText("设置常驻导航栏").isNotEmpty())
             val start = scene.textNode("侧栏与底栏").boundsInRoot.top
             val add = scene.textNode("可添加").boundsInRoot.top
             val end = scene.textNode("更新与关于").boundsInRoot.top
@@ -53,6 +54,14 @@ class SettingsGroupLayoutTest {
             assertTrue(scene.matchingText("更新日志").any { it.boundsInRoot.top in add..end })
             model.setBottomNavigationItem("SETTINGS", true)
             assertEquals(null, model.state.value.preferences.bottomNavigationItems)
+
+            model.setPinSettingsInNavigation(false)
+            scene.frames()
+            val addAfter = scene.textNode("可添加").boundsInRoot.top
+            val endAfter = scene.textNode("更新与关于").boundsInRoot.top
+            val settingsAfter = scene.matchingText("设置").single { it.boundsInRoot.top in start..endAfter }
+            assertTrue(settingsAfter.boundsInRoot.top > addAfter, "关闭常驻后「设置」移入可添加列表")
+            assertTrue(scene.matchingText("首页和应用固定显示。最多自选四项，长按排序，点减号移出。").isNotEmpty())
         }
     }
 

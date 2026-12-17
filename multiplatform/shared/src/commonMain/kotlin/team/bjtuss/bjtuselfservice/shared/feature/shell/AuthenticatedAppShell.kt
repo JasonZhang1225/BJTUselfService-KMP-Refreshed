@@ -79,6 +79,9 @@ fun AuthenticatedAppShell(
     }
     val refresher = remember(session) { ShellRefresher(session) }
     val compactBottomNavSections = remember(preferences) { bottomNavSections(preferences) }
+    LaunchedEffect(navigator, compactBottomNavSections) {
+        navigator.realignAfterNavigationPreferencesChange(compactBottomNavSections)
+    }
     val systemBottomInset = WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding()
     // 紧凑底栏的真实遮挡高度：首帧用与实测同构的 fallback，随后由底栏自己回报
     // 「胶囊 + 悬浮间距 + 系统安全区」。绘制与否只认下面这一条判断。

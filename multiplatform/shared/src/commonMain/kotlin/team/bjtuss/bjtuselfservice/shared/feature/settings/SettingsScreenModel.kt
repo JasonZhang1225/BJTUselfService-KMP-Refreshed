@@ -95,13 +95,23 @@ class SettingsScreenModel(
 
     fun setBottomNavigationItem(routeId: String, enabled: Boolean) {
         val current = mutableState.value.preferences
-        val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(current.isPhyVlabEnabled, current.isPhysicsLabEnabled, current.isCitelEnabled, current.aggregateAssignments)
+        val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(
+            current.isPhyVlabEnabled,
+            current.isPhysicsLabEnabled,
+            current.isCitelEnabled,
+            current.aggregateAssignments,
+            current.pinSettingsInNavigation,
+        )
         if (candidates.none { it.name == routeId }) return
         val selected = navigationShortcuts(current).map { it.name }
         if (enabled && routeId !in selected && selected.size >= 4) return
         updatePreferences {
             copy(bottomNavigationItems = if (enabled) (selected + routeId).distinct() else selected - routeId)
         }
+    }
+
+    fun setPinSettingsInNavigation(enabled: Boolean) = updatePreferences {
+        copy(pinSettingsInNavigation = enabled)
     }
 
     fun setBottomNavigationOrder(routeIds: List<String>): Boolean {

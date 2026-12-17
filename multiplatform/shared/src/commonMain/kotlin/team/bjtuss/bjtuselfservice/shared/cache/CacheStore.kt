@@ -52,6 +52,8 @@ data class AppPreferences(
     val theme: String = "System",
     val showPhyVlabInBottomNav: Boolean = true,
     val bottomNavigationItems: List<String>? = null,
+    /** 是否将「设置」固定常驻在导航栏右侧/末尾；新装与升级默认开启，可手动关闭。 */
+    val pinSettingsInNavigation: Boolean = true,
     val redesignGuideAcknowledged: Boolean = false,
     val citelGuideAcknowledged: Boolean = false,
     val assignmentAggregateGuideAcknowledged: Boolean = false,
@@ -656,6 +658,7 @@ class CacheStore(
         theme = setting(SettingKey.THEME)?.takeIf(String::isNotBlank) ?: "System",
         showPhyVlabInBottomNav = booleanSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, true),
         bottomNavigationItems = setting(SettingKey.BOTTOM_NAVIGATION_ITEMS)?.takeUnless { it == "*" }?.split(',')?.filter(String::isNotBlank),
+        pinSettingsInNavigation = booleanSetting(SettingKey.PIN_SETTINGS_IN_NAVIGATION, true),
         redesignGuideAcknowledged = booleanSetting(SettingKey.REDESIGN_GUIDE_ACKNOWLEDGED, false),
         citelGuideAcknowledged = booleanSetting(SettingKey.CITEL_GUIDE_ACKNOWLEDGED, false),
         assignmentAggregateGuideAcknowledged = booleanSetting(SettingKey.ASSIGNMENT_AGGREGATE_GUIDE_ACKNOWLEDGED, false),
@@ -701,6 +704,7 @@ class CacheStore(
             putSetting(SettingKey.THEME, preferences.theme.ifBlank { "System" })
             putSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, preferences.showPhyVlabInBottomNav.toString())
             putSetting(SettingKey.BOTTOM_NAVIGATION_ITEMS, preferences.bottomNavigationItems?.joinToString(",") ?: "*")
+            putSetting(SettingKey.PIN_SETTINGS_IN_NAVIGATION, preferences.pinSettingsInNavigation.toString())
             putSetting(SettingKey.REDESIGN_GUIDE_ACKNOWLEDGED, preferences.redesignGuideAcknowledged.toString())
             putSetting(SettingKey.CITEL_GUIDE_ACKNOWLEDGED, preferences.citelGuideAcknowledged.toString())
             putSetting(SettingKey.ASSIGNMENT_AGGREGATE_GUIDE_ACKNOWLEDGED, preferences.assignmentAggregateGuideAcknowledged.toString())
@@ -1060,6 +1064,7 @@ private object SettingKey {
     const val WINDOW_MATERIAL_ENABLED = "window_material_enabled"
     const val THEME = "theme"
     const val BOTTOM_NAVIGATION_ITEMS = "bottom_navigation_items"
+    const val PIN_SETTINGS_IN_NAVIGATION = "pin_settings_in_navigation"
     const val REDESIGN_NAVIGATION_MIGRATED = "redesign_navigation_migrated"
     const val REDESIGN_GUIDE_ACKNOWLEDGED = "redesign_guide_acknowledged"
     const val CITEL_GUIDE_ACKNOWLEDGED = "citel_guide_acknowledged"

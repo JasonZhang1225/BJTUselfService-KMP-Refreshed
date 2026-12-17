@@ -62,4 +62,61 @@ class NewMigrationNavigationTest {
         assertFalse(shouldOpenNativeSectionRoute("MAILBOX", true, tabs))
         assertTrue(shouldOpenNativeSectionRoute("SCHEDULE", true, tabs))
     }
+
+    @Test fun unpinnedSettingsReturnsToApplicationsAndShortcuts() {
+        val unpinned = AppPreferences(bottomNavigationItems = emptyList(), pinSettingsInNavigation = false)
+        assertEquals(listOf(AppSection.HOME, AppSection.MORE), bottomNavSections(unpinned))
+        assertEquals(listOf(AppSection.SETTINGS, AppSection.CHANGELOG), applicationSections(unpinned).takeLast(2))
+        assertTrue(shouldOpenNativeSectionRoute("SETTINGS", true, bottomNavSections(unpinned)))
+
+        val manuallyPinned = unpinned.copy(bottomNavigationItems = listOf("SETTINGS"))
+        assertEquals(listOf(AppSection.HOME, AppSection.SETTINGS, AppSection.MORE), bottomNavSections(manuallyPinned))
+        assertFalse(shouldOpenNativeSectionRoute("SETTINGS", true, bottomNavSections(manuallyPinned)))
+    }
+
+    @Test fun upgradeWithFourShortcutsKeepsAllFourAndPinsSettingsOnTheRight() {
+        val legacyFourShortcuts = listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "MAILBOX")
+        val upgraded = AppPreferences(bottomNavigationItems = legacyFourShortcuts)
+        assertEquals(
+            listOf(
+                AppSection.HOME,
+                AppSection.GRADES,
+                AppSection.SCHEDULE,
+                AppSection.ASSIGNMENTS,
+                AppSection.MAILBOX,
+                AppSection.MORE,
+                AppSection.SETTINGS,
+            ),
+            bottomNavSections(upgraded),
+        )
+        // 手动关闭常驻后，原有 4 个自选快捷项完整保留、恢复 6 项底栏。
+        val turnedOff = upgraded.copy(pinSettingsInNavigation = false)
+        assertEquals(
+            listOf(
+                AppSection.HOME,
+                AppSection.GRADES,
+                AppSection.SCHEDULE,
+                AppSection.ASSIGNMENTS,
+                AppSection.MAILBOX,
+                AppSection.MORE,
+            ),
+            bottomNavSections(turnedOff),
+        )
+    }
+
+    @Test fun legacySettingsShortcutDoesNotDuplicateOrConsumeSlotWhenPinned() {
+        val legacy = AppPreferences(bottomNavigationItems = listOf("GRADES", "SETTINGS", "SCHEDULE", "ASSIGNMENTS", "MAILBOX"))
+        assertEquals(
+            listOf(
+                AppSection.HOME,
+                AppSection.GRADES,
+                AppSection.SCHEDULE,
+                AppSection.ASSIGNMENTS,
+                AppSection.MAILBOX,
+                AppSection.MORE,
+                AppSection.SETTINGS,
+            ),
+            bottomNavSections(legacy),
+        )
+    }
 }

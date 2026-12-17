@@ -17,7 +17,22 @@ class AuthenticatedSessionRouteTest {
         }
         assertFalse(isNativeDetailRoute("HOME"))
         assertFalse(isNativeDetailRoute("MORE"))
-        assertFalse(isNativeDetailRoute("SETTINGS"))
+        // 关闭「设置常驻导航栏」后，Android 原生详情页需要能打开设置。
+        assertTrue(isNativeDetailRoute("SETTINGS"))
+        assertFalse(
+            team.bjtuss.bjtuselfservice.shared.feature.shell.shouldOpenNativeSectionRoute(
+                "SETTINGS",
+                true,
+                tabs,
+            ),
+        )
+        assertTrue(
+            team.bjtuss.bjtuselfservice.shared.feature.shell.shouldOpenNativeSectionRoute(
+                "SETTINGS",
+                true,
+                bottomNavSections(AppPreferences(bottomNavigationItems = emptyList(), pinSettingsInNavigation = false)),
+            ),
+        )
         assertTrue(isNativeDetailRoute("CHANGELOG"))
     }
     @Test
