@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -65,6 +66,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -114,6 +116,8 @@ fun AppleSheet(
      * 默认 false，其他页面保持整张 sheet 可下拉的既有行为。
      */
     dragDismissOnlyFromHeader: Boolean = false,
+    /** 仅非 iOS 回退弹层生效：在固定标题栏与正文滚动区之间画一条极淡 0.5.dp 分割线。 */
+    headerDivider: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val hostPresenter = LocalNativeSheetPresenter.current
@@ -328,6 +332,14 @@ fun AppleSheet(
                         }
                     }
                 }
+                if (headerDivider) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.5.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    )
+                }
                 // 与 iOS 全高 sheet 一致：自带滚动的正文经 LocalBottomBarClearance 把底部系统栏放进滚动末尾；
                 // fitContentHeight 已由外层滚动加上，置 0 免得重复。
                 val sheetBottomClearance = if (fitContentHeight) 0.dp else
@@ -345,6 +357,7 @@ fun AppleSheet(
                                     Modifier
                                         .verticalScroll(fitScroll)
                                         .desktopTouchScroll(fitScroll)
+                                        .clipToBounds()
                                         .windowInsetsPadding(WindowInsets.bottomSystemBars)
                                 } else {
                                     Modifier

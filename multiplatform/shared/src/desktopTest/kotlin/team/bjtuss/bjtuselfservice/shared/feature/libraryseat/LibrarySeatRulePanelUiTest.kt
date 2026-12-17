@@ -66,43 +66,50 @@ class LibrarySeatRulePanelUiTest {
             assertTrue(texts.any { it == "今日取消" })
             assertTrue(texts.any { it == "本周取消" })
             assertTrue(texts.any { it == "违约统计" })
-            assertTrue(texts.any { it == "1 / 3 次" })
-            assertTrue(texts.any { it == "2 / 10 次" })
-            assertTrue(texts.any { it == "2 / 3 次" })
+            assertTrue(texts.any { it == "更新于 12-17 10:00" })
+            assertTrue(texts.any { it == "1 / 3" })
+            assertTrue(texts.any { it == "2 / 10" })
+            assertTrue(texts.any { it == "2 / 3" })
             assertTrue(texts.any { it == "剩余 2 次" })
             assertTrue(texts.any { it == "剩余 8 次" })
             assertTrue(texts.any { it == "剩余 1 次" })
             assertTrue(texts.any { it == "未受限" })
-            assertTrue(texts.any { it == "当前未触发限制期" })
-            assertTrue(texts.any { it.contains("每日最多取消 3 次") && it.contains("每周最多取消 10 次") })
-            assertTrue(texts.any { it.contains("近 14 天") && it.contains("共 15 天") && it.contains("暂停预约 7 天") })
+            assertFalse(texts.any { it == "当前未触发限制期" })
+            assertTrue(texts.any { it == "每日限取消 3 次、每周 10 次；近 15 日违约满 3 次暂停预约 7 天" })
+            assertTrue(texts.none { it == "规则说明" })
+            assertTrue(texts.none { it == "记录明细" })
+            assertTrue(texts.none { it.startsWith("共 ") && it.contains("按时间倒序") })
+            assertTrue(texts.none { it.contains("北京时间") || it.contains("UTC+8") })
+            assertTrue(texts.none { it == "事件时间（北京时间）" })
             assertTrue(texts.any { it == "全部 (5)" })
             assertTrue(texts.any { it == "违约 (2)" })
             assertTrue(texts.any { it == "取消 (3)" })
             assertTrue(texts.any { it == "2026-12-17 09:10" })
             assertTrue(texts.any { it == "2026-12-16 08:25" })
-            assertTrue(texts.any { it.contains("第一自习室（5层）") && it.contains("001号") })
-            assertTrue(texts.any { it == "违约原因：未在规定时间内签到" })
-            assertTrue(texts.any { it == "应签到时间 2026-12-16 08:20" })
-            assertTrue(texts.any { it == "状态：已取消" })
-            assertTrue(texts.any { it == "预约时段 2026-12-17 08:00–14:00" })
+            assertTrue(texts.any { it == "第一自习室（5层） · 001号" })
+            assertTrue(texts.any { it == "未在规定时间内签到" })
+            assertTrue(texts.none { it == "违约原因：未在规定时间内签到" })
+            assertTrue(texts.none { it == "应签到时间 2026-12-16 08:20" })
+            assertTrue(texts.none { it == "状态：已取消" })
+            assertTrue(texts.any { it == "预约时段 12-17 08:00–14:00" })
 
             clickText(scene, frames, "违约 (2)")
             assertEquals(LibrarySeatRuleRecordFilter.VIOLATION, model.state.value.rulePanel.filter)
             val violationOnly = scene.allNodes().flatMap { it.ownTexts() }
-            assertTrue(violationOnly.any { it == "违约原因：未在规定时间内签到" })
+            assertTrue(violationOnly.any { it == "未在规定时间内签到" })
+            assertTrue(violationOnly.any { it == "2026-12-16 08:25" })
             assertTrue(violationOnly.none { it == "2026-12-17 09:10" })
 
             clickText(scene, frames, "取消 (3)")
             assertEquals(LibrarySeatRuleRecordFilter.CANCELLATION, model.state.value.rulePanel.filter)
             val cancelOnly = scene.allNodes().flatMap { it.ownTexts() }
-            assertTrue(cancelOnly.any { it == "状态：已取消" })
+            assertTrue(cancelOnly.none { it == "状态：已取消" })
             assertTrue(cancelOnly.any { it == "2026-12-17 09:10" })
-            assertTrue(cancelOnly.none { it == "违约原因：未在规定时间内签到" })
+            assertTrue(cancelOnly.none { it == "未在规定时间内签到" })
 
             clickText(scene, frames, "全部 (5)")
             assertEquals(LibrarySeatRuleRecordFilter.ALL, model.state.value.rulePanel.filter)
-            assertTrue(scene.allNodes().flatMap { it.ownTexts() }.any { it == "违约原因：未在规定时间内签到" })
+            assertTrue(scene.allNodes().flatMap { it.ownTexts() }.any { it == "未在规定时间内签到" })
 
             val before = model.state.value.rulePanel.overview
             clickText(scene, frames, "刷新")
@@ -155,7 +162,7 @@ class LibrarySeatRulePanelUiTest {
             clickText(scene, frames, "重试")
             val success = scene.allNodes().flatMap { it.ownTexts() }
             assertTrue(success.none { it == "无法加载违约与取消记录" })
-            assertTrue(success.any { it == "1 / 3 次" })
+            assertTrue(success.any { it == "1 / 3" })
         } finally {
             scene.close()
         }
@@ -183,7 +190,7 @@ class LibrarySeatRulePanelUiTest {
             assertTrue(texts.any { it == "部分数据加载失败" })
             assertTrue(texts.any { it.contains("取消记录加载失败") && it.contains("不会按 0 条展示") })
             assertTrue(texts.any { it == "加载失败" })
-            assertFalse(texts.any { it == "0 / 3 \u6b21" })
+            assertFalse(texts.any { it == "0 / 3" })
             assertTrue(texts.any { it == "加载失败" })
             assertTrue(texts.any { it == "全部 (—)" })
             assertTrue(texts.any { it == "取消 (—)" })
@@ -195,6 +202,40 @@ class LibrarySeatRulePanelUiTest {
             assertTrue(cancelTexts.any { it == "记录未能完整加载" })
             assertTrue(cancelTexts.any { it == "取消记录加载失败，暂无法展示取消明细。" })
             assertTrue(cancelTexts.none { it == "暂无取消记录" })
+        } finally {
+            scene.close()
+        }
+    }
+
+
+    @Test
+    fun restrictedPanelShowsRestrictedPillAndCompactEndBanner() = onUiThread {
+        val repo = TestSeatRepository { now ->
+            val records = sampleRecords() + rec(
+                id = 203L,
+                kind = LibrarySeatRuleRecordKind.VIOLATION,
+                occurredAt = bj(2026, 12, 17, 9, 40),
+                start = bj(2026, 12, 17, 8, 0),
+                end = bj(2026, 12, 17, 14, 0),
+                violationType = LibrarySeatViolationType.NO_RETURN_FROM_AWAY,
+                detailLoaded = true,
+                deadline = bj(2026, 12, 17, 9, 35),
+            )
+            computeLibrarySeatRuleOverview(LibrarySeatConfig(), records, now.toEpochMilliseconds())
+        }
+        val model = seatModel(repo)
+        val scene = seatScene(390, 844) {
+            LibrarySeatWorkspace(model = model, expanded = false, onOpenExternalUrl = {})
+        }
+        try {
+            Frames(scene).settle(10)
+            val texts = scene.allNodes().flatMap { it.ownTexts() }
+            assertTrue(texts.any { it == "3 / 3" })
+            assertTrue(texts.any { it == "受限中" })
+            assertTrue(texts.none { it == "未受限" })
+            assertTrue(texts.none { it == "当前未触发限制期" })
+            assertTrue(texts.any { it.contains("限制期至") && it.contains("结束，期间暂停预约") })
+            assertTrue(texts.none { it == "状态：已取消" })
         } finally {
             scene.close()
         }
@@ -219,9 +260,14 @@ class LibrarySeatRulePanelUiTest {
             assertTrue(bounds.left > 0f && bounds.right < 1180f && bounds.top > 0f && bounds.bottom < 760f)
             val texts = scene.allNodes().flatMap { it.ownTexts() }
             assertTrue(texts.any { it == "违约与取消记录" })
-            assertTrue(texts.any { it == "1 / 3 次" })
-            assertTrue(texts.any { it == "违约原因：未在规定时间内签到" })
+            assertTrue(texts.any { it == "更新于 12-17 10:00" })
+            assertTrue(texts.any { it == "1 / 3" })
+            assertTrue(texts.any { it == "未在规定时间内签到" })
             assertTrue(texts.any { it == "全部 (5)" })
+            assertTrue(texts.any { it == "未受限" })
+            assertTrue(texts.none { it == "当前未触发限制期" })
+            assertTrue(texts.none { it.contains("北京时间") || it.contains("UTC+8") })
+            assertTrue(texts.none { it == "状态：已取消" })
         } finally {
             scene.close()
         }

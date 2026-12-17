@@ -206,6 +206,76 @@ class LibrarySeatWorkspaceRegressionTest {
     }
 
     @Test
+    fun roomCardsDoNotKeepFocusOrOverlapAfterClosingDetailAndScrolling() = onUiThread {
+        val repo = TestSeatRepository(reservations = emptyList(), roomCount = 6)
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        val scene = seatScene(width = 390, height = 900) {
+            LibrarySeatWorkspace(model = model, expanded = false, onOpenExternalUrl = {})
+        }
+        try {
+            val frames = Frames(scene)
+            frames.settle(8)
+            fun roomClickable(name: String): SemanticsNode? = scene.allSemanticsNodes().firstOrNull { node ->
+                node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    node.subtreeTexts().any { it == name }
+            }
+            fun visibleRoomTitles(): List<SemanticsNode> = scene.allSemanticsNodes().filter { node ->
+                val bounds = node.boundsInRoot
+                bounds.height > 0f && bounds.top >= 0f && bounds.bottom <= 900f &&
+                    node.ownTexts().any { Regex("第\\d自习室（5层）").matches(it) }
+            }
+
+            val firstRoom = roomClickable("第1自习室（5层）")
+            assertNotNull(firstRoom, "首屏应出现第1自习室卡片")
+            val center = firstRoom.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, center)
+            scene.sendPointerEvent(PointerEventType.Release, center)
+            frames.settle(10)
+            assertNotNull(model.state.value.selectedRoom, "点击自习室卡片应打开选座弹层")
+
+            model.closeRoomDetail()
+            frames.settle(10)
+            assertNull(model.state.value.selectedRoom)
+            val focusedAfterClose = scene.allSemanticsNodes().filter { node ->
+                node.config.getOrNull(SemanticsProperties.Focused) == true
+            }
+            assertTrue(
+                focusedAfterClose.isEmpty(),
+                "关闭选座后自习室卡片不应保留焦点，避免蓝色焦点框滞留",
+            )
+
+            // 回到顶部后再高速下滑，检查可见自习室卡片始终保持原有顺序且不互相重叠。
+            repeat(12) {
+                scene.sendPointerEvent(
+                    PointerEventType.Scroll,
+                    Offset(195f, 300f),
+                    scrollDelta = Offset(0f, -80f),
+                )
+            }
+            frames.settle(10)
+            repeat(16) {
+                scene.sendPointerEvent(
+                    PointerEventType.Scroll,
+                    Offset(195f, 300f),
+                    scrollDelta = Offset(0f, 160f),
+                )
+            }
+            repeat(3) { frame ->
+                frames.settle(1)
+                val visible = visibleRoomTitles().sortedBy { it.boundsInRoot.top }
+                visible.zipWithNext().forEach { (upper, lower) ->
+                    assertTrue(
+                        lower.boundsInRoot.top >= upper.boundsInRoot.bottom - 1f,
+                        "高速滚动第 ${frame + 1} 帧时自习室卡片不应重叠：upper=${upper.boundsInRoot} lower=${lower.boundsInRoot}",
+                    )
+                }
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun actionResultUsesCenteredAlertInsteadOfInlineBanner() = onUiThread {
         val repo = TestSeatRepository(
             reservations = listOf(testReservation()),

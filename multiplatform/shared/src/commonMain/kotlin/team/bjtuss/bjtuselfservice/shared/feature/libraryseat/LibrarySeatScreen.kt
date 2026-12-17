@@ -57,6 +57,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,6 +70,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -172,6 +174,7 @@ fun LibrarySeatWorkspace(
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
     val nowSchool = model.currentSchoolDateTime()
     var pendingConfirm by remember { mutableStateOf<SeatPendingConfirmation?>(null) }
 
@@ -195,6 +198,13 @@ fun LibrarySeatWorkspace(
                 listState.requestScrollToItem(0, 0)
             }
             initialTopRestored = true
+        }
+    }
+
+    // 主列表一开始滚动就清掉当前焦点，避免点选过的自习室卡片保留焦点框并被 LazyColumn Pin 住。
+    LaunchedEffect(listState, focusManager) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) focusManager.clearFocus(force = true)
         }
     }
 
@@ -553,10 +563,10 @@ private fun LibrarySeatMainContent(
                     items = rooms,
                     key = { _, room -> room.id },
                 ) { index, room ->
+                    // 6 间自习室顺序稳定，不加 animateItem 位置补间：避免被 PinnableContainer 挂起的离屏卡片
+                    // 在重新进屏时做跨屏飞行动画。
                     Box(
-                        Modifier
-                            .padding(top = if (index == 0) 0.dp else ExpressiveSpacing.connection)
-                            .animateItem(),
+                        Modifier.padding(top = if (index == 0) 0.dp else ExpressiveSpacing.connection),
                     ) {
                         LibrarySeatRoomCard(
                             room = room,
@@ -1199,6 +1209,8 @@ private fun LibrarySeatRoomCard(
 
     GroupedCardRow(
         position = position,
+        // 鼠标点击打开/关闭选座后不保留焦点，卡片不会挂着蓝色焦点框并被列表复用。
+        modifier = Modifier.focusProperties { canFocus = false },
         color = colors.contentCard,
         onClick = onClick,
     ) {
