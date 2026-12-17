@@ -172,6 +172,24 @@ internal class ShellNavigator(
     }
 
     /**
+     * 关闭或开启「设置常驻导航栏」时保持当前停留的设置页不丢失、返回路径仍有效：
+     * 关闭时把「应用」垫在栈底，开启时去掉多余的「应用」底栈。
+     */
+    fun realignAfterNavigationPreferencesChange(compactSections: List<AppSection>) {
+        if (forcedRouteId != null) return
+        val root = backStack.firstOrNull()
+        if (root == AppSection.SETTINGS && AppSection.SETTINGS !in compactSections) {
+            backStack.add(0, AppSection.MORE)
+        } else if (backStack.size >= 2 &&
+            root == AppSection.MORE &&
+            backStack[1] == AppSection.SETTINGS &&
+            AppSection.SETTINGS in compactSections
+        ) {
+            backStack.removeAt(0)
+        }
+    }
+
+    /**
      * 系统返回与顶栏返回共用同一入口。邮箱详情/写信在宽屏留在页内时，
      * 返回应先收起内层状态，而不是直接弹出邮箱一级页。
      */

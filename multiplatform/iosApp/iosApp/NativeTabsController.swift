@@ -152,8 +152,16 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
                 selectedImage: nil
             )
         }
-        let routeToSelect = previousRouteId.flatMap { nextRouteIds.contains($0) ? $0 : nil }
-            ?? nextRouteIds.first
+        let preserveUnpinnedSettings = previousRouteId == "SETTINGS" &&
+            !nextRouteIds.contains("SETTINGS") &&
+            nextRouteIds.contains("MORE")
+        if preserveUnpinnedSettings, let moreController = controllersByRoute["MORE"] {
+            moreController.loadViewIfNeeded()
+            moreController.openNativeRouteFromHost("SETTINGS", animated: false)
+        }
+        let routeToSelect = preserveUnpinnedSettings
+            ? "MORE"
+            : (previousRouteId.flatMap { nextRouteIds.contains($0) ? $0 : nil } ?? nextRouteIds.first)
         // A preference change can remove the currently selected item (PHYVLAB).
         // Update the item list and selection in one animation-disabled transaction;
         // otherwise UITabBar briefly keeps its old selected item and visibly slides
@@ -465,10 +473,19 @@ private final class AdaptiveAppTabBarController: UITabBarController, UITabBarCon
                 image: UIImage(systemName: AppTabBarController.symbolNames[item.routeId] ?? "circle"),
                 identifier: item.routeId) { _ in controller }
         }
+        let preserveUnpinnedSettings = !accountChanged &&
+            previousSelection == "SETTINGS" &&
+            !nextIds.contains("SETTINGS") &&
+            nextIds.contains("MORE")
+        if preserveUnpinnedSettings, let moreController = controllersByRoute["MORE"] {
+            moreController.loadViewIfNeeded()
+            moreController.openNativeRouteFromHost("SETTINGS", animated: false)
+        }
         routeIds = nextIds
+        let targetSelection = preserveUnpinnedSettings ? "MORE" : previousSelection
         UIView.performWithoutAnimation {
             tabs = nextIds.compactMap { tabsByRoute[$0] }
-            selectedTab = previousSelection.flatMap { tabsByRoute[$0] } ?? tabs.first
+            selectedTab = targetSelection.flatMap { tabsByRoute[$0] } ?? tabs.first
         }
     }
 

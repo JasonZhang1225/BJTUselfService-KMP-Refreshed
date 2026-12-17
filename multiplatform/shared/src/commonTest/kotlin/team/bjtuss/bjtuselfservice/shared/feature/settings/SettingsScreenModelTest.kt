@@ -508,4 +508,25 @@ class SettingsScreenModelTest {
         assertTrue(model.state.value.saveFailed)
     }
 
+    @Test
+    fun pinSettingsInNavigationDefaultsOnAndAllowsManualToggle() {
+        var stored = AppPreferences(bottomNavigationItems = listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "MAILBOX"))
+        val model = model(initialPreferences = stored, persistPreferences = { stored = it; true })
+        assertTrue(model.state.value.preferences.pinSettingsInNavigation)
+        // 常驻开启时 SETTINGS 不能被加入自选快捷项
+        model.setBottomNavigationItem("SETTINGS", true)
+        assertEquals(listOf("GRADES", "SCHEDULE", "ASSIGNMENTS", "MAILBOX"), model.state.value.preferences.bottomNavigationItems)
+
+        model.setPinSettingsInNavigation(false)
+        assertFalse(model.state.value.preferences.pinSettingsInNavigation)
+        assertFalse(stored.pinSettingsInNavigation)
+        // 腾出名额后，用户仍可手动把 SETTINGS 加进自选快捷项
+        model.setBottomNavigationItem("ASSIGNMENTS", false)
+        model.setBottomNavigationItem("SETTINGS", true)
+        assertEquals(listOf("GRADES", "SCHEDULE", "MAILBOX", "SETTINGS"), stored.bottomNavigationItems)
+
+        model.setPinSettingsInNavigation(true)
+        assertTrue(stored.pinSettingsInNavigation)
+    }
+
 }

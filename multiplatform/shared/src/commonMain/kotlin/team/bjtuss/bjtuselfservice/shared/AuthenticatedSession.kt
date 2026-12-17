@@ -1,7 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared
 
 import team.bjtuss.bjtuselfservice.shared.feature.shell.toAppRoute
-import team.bjtuss.bjtuselfservice.shared.feature.shell.fixedNavigationSections
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -252,7 +251,9 @@ class AuthenticatedSession(
  */
 fun isNativeDetailRoute(routeId: String): Boolean =
     team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.entries.any {
-        it.name == routeId && it !in fixedNavigationSections
+        it.name == routeId &&
+            it != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.HOME &&
+            it != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.MORE
     } || routeId == "CLASSROOM_DETAIL" ||
         routeId == "CLASSROOM_OCCUPANCY_DETAIL" ||
         routeId == "HOMEWORK_DETAIL" ||

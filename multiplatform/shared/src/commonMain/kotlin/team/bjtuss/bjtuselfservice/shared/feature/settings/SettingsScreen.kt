@@ -507,6 +507,15 @@ fun SettingsWorkspace(
         SettingsGroupLabel("导航与本机行为")
         SettingsGroup(
             buildList {
+                add(SettingsRow("settings-pin-settings-nav") { position ->
+                    SettingsSwitchContent(
+                        position = position,
+                        title = "设置常驻导航栏",
+                        detail = "开启后「设置」固定显示在侧栏与底栏末尾；关闭后可在「应用」中打开或自选添加",
+                        checked = state.preferences.pinSettingsInNavigation,
+                        onCheckedChange = model::setPinSettingsInNavigation,
+                    )
+                })
                 add(SettingsRow("settings-bottom-nav") {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),

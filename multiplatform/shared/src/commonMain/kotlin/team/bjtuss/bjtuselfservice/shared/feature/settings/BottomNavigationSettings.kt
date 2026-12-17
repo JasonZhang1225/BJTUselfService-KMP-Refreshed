@@ -28,7 +28,13 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.*
 
 @Composable
 internal fun BottomNavigationSettings(preferences: AppPreferences, model: SettingsScreenModel) {
-    val candidates = bottomNavigationCandidates(preferences.isPhyVlabEnabled, preferences.isPhysicsLabEnabled, preferences.isCitelEnabled, preferences.aggregateAssignments)
+    val candidates = bottomNavigationCandidates(
+        preferences.isPhyVlabEnabled,
+        preferences.isPhysicsLabEnabled,
+        preferences.isCitelEnabled,
+        preferences.aggregateAssignments,
+        preferences.pinSettingsInNavigation,
+    )
     val selected = navigationShortcuts(preferences)
     // Preview locally while dragging; save the final order on release.
     var order by remember(selected) { mutableStateOf(selected) }
@@ -61,7 +67,14 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
     }
 
     Text("侧栏与底栏", style = MaterialTheme.typography.titleSmall)
-    Text("首页、应用和设置固定显示。最多自选四项，长按排序，点减号移出。", style = MaterialTheme.typography.bodySmall)
+    Text(
+        if (preferences.pinSettingsInNavigation) {
+            "首页、应用和设置固定显示。最多自选四项，长按排序，点减号移出。"
+        } else {
+            "首页和应用固定显示。最多自选四项，长按排序，点减号移出。"
+        },
+        style = MaterialTheme.typography.bodySmall,
+    )
     FixedNavigationRow(AppSection.HOME)
     if (selected.isNotEmpty()) Box(Modifier.fillMaxWidth().height(stride * order.size)) {
         // Stable composition order keeps the gesture alive while rows change slots.
@@ -115,7 +128,7 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
         }
     }
 
-    fixedNavigationTail.forEach { FixedNavigationRow(it) }
+    fixedNavigationTail(preferences.pinSettingsInNavigation).forEach { FixedNavigationRow(it) }
     HorizontalDivider()
     Text("可添加", style = MaterialTheme.typography.titleSmall)
     Text("点一下功能即可加入导航栏。", style = MaterialTheme.typography.bodySmall)

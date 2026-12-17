@@ -113,5 +113,33 @@ class NativeNavigationBoundaryTest {
         assertEquals(AppSection.ASSIGNMENTS, navigator.currentRoute)
     }
 
+    @Test fun unpinningSettingsPreservesCurrentSettingsRouteWithMoreParent() = runBlocking {
+        val navigator = ShellNavigator(
+            PlatformInfo(PlatformFamily.Android, "fixture"),
+            this,
+            forcedRouteId = null,
+            onOpenNativeRoute = {},
+            onSelectNativeTab = {},
+            onCloseNativeRoute = {},
+            initialNativeNavigationEnabled = true,
+            nativeTabBarEnabled = false,
+            initialWindowClass = WindowClass.Compact,
+        )
+        navigator.navigateToSection(AppSection.SETTINGS, AppPreferences(), bottomNavSections(AppPreferences()))
+        repeat(3) { yield() }
+        assertEquals(listOf(AppSection.SETTINGS), navigator.backStack.toList())
+
+        val unpinned = AppPreferences(pinSettingsInNavigation = false)
+        navigator.realignAfterNavigationPreferencesChange(bottomNavSections(unpinned))
+        assertEquals(listOf(AppSection.MORE, AppSection.SETTINGS), navigator.backStack.toList())
+        navigator.pop()
+        assertEquals(listOf(AppSection.MORE), navigator.backStack.toList())
+
+        navigator.navigateToSection(AppSection.MORE, unpinned, bottomNavSections(unpinned))
+        navigator.backStack.add(AppSection.SETTINGS)
+        navigator.realignAfterNavigationPreferencesChange(bottomNavSections(AppPreferences()))
+        assertEquals(listOf(AppSection.SETTINGS), navigator.backStack.toList())
+    }
+
     private val ios = PlatformInfo(PlatformFamily.IOS, "fixture")
 }
