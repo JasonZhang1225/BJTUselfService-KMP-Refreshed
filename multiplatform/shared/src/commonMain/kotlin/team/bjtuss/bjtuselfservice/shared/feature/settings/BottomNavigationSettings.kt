@@ -35,6 +35,7 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
         preferences.aggregateAssignments,
         preferences.pinSettingsInNavigation,
     )
+    val maxShortcuts = maxNavigationShortcuts(preferences.pinSettingsInNavigation)
     val selected = navigationShortcuts(preferences)
     // Preview locally while dragging; save the final order on release.
     var order by remember(selected) { mutableStateOf(selected) }
@@ -67,11 +68,17 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
     }
 
     Text("侧栏与底栏", style = MaterialTheme.typography.titleSmall)
+    val limitWord = when (maxShortcuts) {
+        2 -> "两"
+        3 -> "三"
+        4 -> "四"
+        else -> "$maxShortcuts "
+    }
     Text(
         if (preferences.pinSettingsInNavigation) {
-            "首页、应用和设置固定显示。最多自选四项，长按排序，点减号移出。"
+            "首页、应用和设置固定显示。最多自选${limitWord}项，长按排序，点减号移出。"
         } else {
-            "首页和应用固定显示。最多自选四项，长按排序，点减号移出。"
+            "首页和应用固定显示。最多自选${limitWord}项，长按排序，点减号移出。"
         },
         style = MaterialTheme.typography.bodySmall,
     )
@@ -132,9 +139,9 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
     HorizontalDivider()
     Text("可添加", style = MaterialTheme.typography.titleSmall)
     Text("点一下功能即可加入导航栏。", style = MaterialTheme.typography.bodySmall)
-    if (selected.size >= 4) {
+    if (selected.size >= maxShortcuts) {
         Text(
-            if (limitAttempted) "已达上限，请先移出一项再添加。" else "已达上限（4/4）。",
+            if (limitAttempted) "已达上限，请先移出一项再添加。" else "已达上限（${selected.size}/$maxShortcuts）。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -145,13 +152,13 @@ internal fun BottomNavigationSettings(preferences: AppPreferences, model: Settin
             modifier = Modifier.semantics { contentDescription = "添加到导航栏：${section.title}" },
             enabled = dragged == null,
             onClick = {
-                if (selected.size >= 4) limitAttempted = true
+                if (selected.size >= maxShortcuts) limitAttempted = true
                 else model.setBottomNavigationItem(section.name, true)
             },
         ) {
             Text(
                 "+", style = MaterialTheme.typography.titleLarge,
-                color = if (selected.size >= 4) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                color = if (selected.size >= maxShortcuts) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.width(48.dp).wrapContentWidth(),
             )
         }

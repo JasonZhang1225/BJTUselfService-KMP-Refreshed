@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.maxNavigationShortcuts
 import team.bjtuss.bjtuselfservice.shared.feature.shell.navigationShortcuts
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageCategory
@@ -103,8 +104,9 @@ class SettingsScreenModel(
             current.pinSettingsInNavigation,
         )
         if (candidates.none { it.name == routeId }) return
+        val limit = maxNavigationShortcuts(current.pinSettingsInNavigation)
         val selected = navigationShortcuts(current).map { it.name }
-        if (enabled && routeId !in selected && selected.size >= 4) return
+        if (enabled && routeId !in selected && selected.size >= limit) return
         updatePreferences {
             copy(bottomNavigationItems = if (enabled) (selected + routeId).distinct() else selected - routeId)
         }

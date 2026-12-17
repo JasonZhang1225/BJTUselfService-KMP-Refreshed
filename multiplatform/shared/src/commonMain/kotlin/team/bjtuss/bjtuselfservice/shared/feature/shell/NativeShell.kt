@@ -73,10 +73,10 @@ class NativeBarAction(
     val overflowKeepsRefresh: Boolean = false,
 )
 
-/** 原生底栏实际承载的一级入口；物理在线开启后与主分支一样是一级 tab。 */
+/** 原生底栏实际承载的一级入口（全端统一 5 槽位上限）。 */
 internal fun nativeTabSections(): List<AppSection> = bottomNavSections(true)
 
-/** 紧凑端底部导航的原生镜像；来源与 [bottomNavSections] 同一份，避免两端漂移。 */
+/** 紧凑端底部导航的原生镜像；与各端统一按 5 槽位上限收口（1+2+2 或 1+3+1）。 */
 fun nativeTabItems(session: AuthenticatedSession): List<NativeTabItem> =
     bottomNavSections(session.settingsModel.state.value.preferences)
         .map { NativeTabItem(routeId = it.name, title = it.title) }

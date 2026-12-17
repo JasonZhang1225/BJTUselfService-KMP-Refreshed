@@ -511,7 +511,7 @@ fun SettingsWorkspace(
                     SettingsSwitchContent(
                         position = position,
                         title = "设置常驻导航栏",
-                        detail = "开启后「设置」固定显示在侧栏与底栏末尾；关闭后可在「应用」中打开或自选添加",
+                        detail = "开启后「设置」固定显示在侧栏与底栏末尾（最多保留前 2 个自选功能）；关闭后可在「应用」中打开或最多自选 3 个功能",
                         checked = state.preferences.pinSettingsInNavigation,
                         onCheckedChange = model::setPinSettingsInNavigation,
                     )
