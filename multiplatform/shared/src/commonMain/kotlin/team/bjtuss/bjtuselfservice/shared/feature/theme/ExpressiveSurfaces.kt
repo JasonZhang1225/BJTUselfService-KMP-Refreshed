@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -41,6 +42,24 @@ internal val ColorScheme.controlSurface: Color get() = if (isDarkSurface) surfac
 
 /** 每屏唯一的视觉锚点。 */
 internal val ColorScheme.heroCard: Color get() = primaryContainer
+
+/**
+ * 主锚点卡片的**成对** token：容器 + 唯一配对的前景。
+ *
+ * 所有画在 `heroCard` 上的文字、图标都必须取 [content]（即 `onPrimaryContainer`），
+ * 不允许再混用 `onSurface` / `onSurfaceVariant` / `primary` —— 壁纸取色（Android 12+）与
+ * 15 组莫奈色卡下 `primaryContainer` 的明度跨度极大，混用会在深容器上得到「暗底黑字」。
+ * 真实页面（成绩 Hero、首页 48h 锚点）与「外观」页预览卡共用这一个配对来源。
+ */
+@Immutable
+internal data class AnchorCardColors(
+    val container: Color,
+    val content: Color,
+)
+
+/** 主视觉锚点卡成对配色：`primaryContainer` 容器 + `onPrimaryContainer` 前景。 */
+internal val ColorScheme.heroCardColors: AnchorCardColors
+    get() = AnchorCardColors(container = heroCard, content = onPrimaryContainer)
 
 /** 次强调锚点（今天、当前项）。 */
 internal val ColorScheme.secondaryAnchor: Color get() = secondaryContainer
