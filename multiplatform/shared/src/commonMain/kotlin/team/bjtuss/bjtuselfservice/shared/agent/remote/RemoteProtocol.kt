@@ -25,6 +25,8 @@ enum class RemoteScope(val wire: String, val label: String) {
     ASSIGNMENTS("assignments", "作业与实验"),
     GRADES("grades", "成绩"),
     MAIL("mail", "邮箱"),
+    /** 图书馆座位预约与签到窗口；仅本机事实，默认不上传。 */
+    LIBRARY("library", "图书馆座位预约"),
     PLAYBACK("playback", "回放续播进度"),
     ;
 

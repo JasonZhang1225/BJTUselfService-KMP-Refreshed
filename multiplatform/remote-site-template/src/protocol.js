@@ -19,7 +19,7 @@ export const DEVICE_KINDS = Object.freeze(["desktop", "mobile"]);
 export const MAX_ACTIVE_DEVICES = 5;
 
 /** 允许上云的数据范围。grades、mail（收件箱摘要）默认不上传，由用户在电脑端单独开启。 */
-export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail", "playback"]);
+export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail", "library", "playback"]);
 export const DEFAULT_SCOPES = Object.freeze(["schedule", "exams", "assignments"]);
 
 /** 与 RefreshSource.wire 一致的来源名。 */
@@ -272,6 +272,13 @@ export function validateSnapshot(body, device) {
         throw bad("bad_request", "data.assignments.sources 包含无效或重复的来源");
       }
       seen.add(info.source);
+    }
+  }
+  const library = data.library;
+  if (library != null) {
+    requireObject(library, "data.library");
+    if (!Array.isArray(library.items) || library.items.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+      throw bad("bad_request", "data.library.items 必须是对象数组");
     }
   }
   const manualEntry = (item) => item?.source === "manual" || (typeof item?.id === "string" && item.id.startsWith("manual:"));

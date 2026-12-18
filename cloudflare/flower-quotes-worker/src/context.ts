@@ -1,4 +1,5 @@
 import { ValidationError } from "./errors.ts";
+import type { LibraryBucketName } from "./types.ts";
 
 /**
  * Beijing-time calendar context for prompt injection.
@@ -428,3 +429,186 @@ export function buildCalendarContext(
     promptText,
   };
 }
+
+// region 图书馆座位预约语境（V3，个人化提醒仅本地/受鉴权上下文）
+
+/** 临近签到窗的前置提醒窗口：提前 30 分钟开始提示，至签到截止为止。 */
+export const LIBRARY_CHECKIN_NEAR_SECONDS = 30 * 60;
+const LIBRARY_SIGN_MINUTES = 20;
+const LIBRARY_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+export interface LibrarySeatReservationInput {
+  id?: number;
+  room: string;
+  seat: string;
+  /** 预约使用日 YYYY-MM-DD（北京时间）；缺失时由 startEpoch 推导。 */
+  date?: string;
+  /** HH:mm（北京时间）；缺失时由 startEpoch 推导。 */
+  startTime?: string;
+  endTime?: string;
+  /** Epoch 秒。 */
+  startEpoch?: number;
+  /** 预约创建时刻（Epoch 秒）；用于判断提前预约/现约。 */
+  createdAtEpoch?: number;
+  /** 系统返回的签到截止（Epoch 秒，对应 expireTime）。 */
+  expireEpoch?: number;
+  /** 系统显式返回的签到窗口（Epoch 秒）。 */
+  checkInStartEpoch?: number;
+  checkInEndEpoch?: number;
+  checkInStartText?: string;
+  checkInEndText?: string;
+  /** wait_check_in / in_use / away / supervised / other */
+  status?: string;
+  immediateSeating?: boolean;
+  timing?: "advance" | "immediate";
+}
+
+export interface LibrarySeatContextInput {
+  /** 当前时刻（Epoch 秒）。 */
+  nowEpoch: number;
+  /** 今晚已无课（由本地课表或受鉴权上下文确认）；公开词库生成不得传入个人预约。 */
+  tonightNoClass?: boolean;
+  reservations: readonly LibrarySeatReservationInput[];
+}
+
+export interface LibraryCheckInWindowInfo {
+  startEpoch: number;
+  endEpoch: number;
+  timing: "advance" | "immediate";
+  source: "system_window" | "system_expire" | "advance_rule" | "immediate_rule";
+}
+
+export interface LibrarySeatPromptContext {
+  /** 可直接拼入提示词的个人语境原文；仅在本地/受鉴权上下文使用。 */
+  promptText: string;
+  /** 命中的 V3 个人图书馆桶。 */
+  activeBuckets: LibraryBucketName[];
+  hints: string[];
+  /** 恒为 true：调用方必须确保不投影到公开/共享词库。 */
+  personal: true;
+}
+
+function libraryBeijingEpoch(date: string, time: string): number {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!dateMatch || !timeMatch) return Number.NaN;
+  const [, y, mo, d] = dateMatch;
+  const [, h, mi] = timeMatch;
+  return Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi)) / 1000 - 8 * 3600;
+}
+
+export function libraryBeijingDate(epochSeconds: number): string {
+  return new Date((epochSeconds + 8 * 3600) * 1000).toISOString().slice(0, 10);
+}
+
+export function libraryBeijingClock(epochSeconds: number): string {
+  return new Date((epochSeconds + 8 * 3600) * 1000).toISOString().slice(11, 16);
+}
+
+export function formatLibraryBeijingDateTime(epochSeconds: number): string {
+  const date = libraryBeijingDate(epochSeconds);
+  const weekday = LIBRARY_WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
+  return `${date}（${weekday}）${libraryBeijingClock(epochSeconds)}`;
+}
+
+function addBeijingDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * 与服务端/KMP 同构的签到窗口计算：系统显式窗口 > 系统 expire > 规则兜底。
+ * 提前预约兜底为开始时间 ± signDuration（默认 20 分钟）；现约兜底为创建时刻 + 20 分钟。
+ */
+export function resolveLibraryCheckInWindow(
+  reservation: LibrarySeatReservationInput,
+  startEpochInput?: number,
+): LibraryCheckInWindowInfo | null {
+  const startEpoch = startEpochInput ?? reservation.startEpoch
+    ?? (reservation.date && reservation.startTime
+      ? libraryBeijingEpoch(reservation.date, reservation.startTime)
+      : Number.NaN);
+  if (!Number.isFinite(startEpoch) || startEpoch <= 0) return null;
+  const created = reservation.createdAtEpoch && reservation.createdAtEpoch > 0
+    ? reservation.createdAtEpoch : null;
+  const timing: "advance" | "immediate" = reservation.timing
+    ?? (reservation.immediateSeating || (created !== null && startEpoch <= created)
+      ? "immediate" : "advance");
+  const signMillis = LIBRARY_SIGN_MINUTES * 60;
+  const systemStart = reservation.checkInStartEpoch && reservation.checkInStartEpoch > 0
+    ? reservation.checkInStartEpoch : null;
+  const systemEnd = reservation.checkInEndEpoch && reservation.checkInEndEpoch > 0
+    ? reservation.checkInEndEpoch : null;
+  if (systemStart !== null && systemEnd !== null && systemEnd >= systemStart) {
+    return { startEpoch: systemStart, endEpoch: systemEnd, timing, source: "system_window" };
+  }
+  const systemDeadline = reservation.expireEpoch && reservation.expireEpoch > 0
+    ? reservation.expireEpoch : systemEnd;
+  if (systemDeadline !== null) {
+    const start = systemStart !== null
+      ? systemStart
+      : timing === "advance"
+        ? startEpoch - signMillis
+        : created ?? Math.min(startEpoch, systemDeadline);
+    if (systemDeadline >= start) {
+      return { startEpoch: start, endEpoch: systemDeadline, timing, source: "system_expire" };
+    }
+  }
+  if (timing === "advance") {
+    return { startEpoch: startEpoch - signMillis, endEpoch: startEpoch + signMillis, timing, source: "advance_rule" };
+  }
+  const base = created ?? startEpoch;
+  return { startEpoch: base, endEpoch: base + signMillis, timing, source: "immediate_rule" };
+}
+
+/**
+ * 生成个人图书馆预约语境（仅本地/受鉴权上下文）。公开/共享词库生成流程
+ * 不得调用本函数或把真实预约信息写入共享语料/公开 payload。
+ */
+export function buildLibrarySeatContext(input: LibrarySeatContextInput): LibrarySeatPromptContext {
+  const nowEpoch = input.nowEpoch;
+  const today = libraryBeijingDate(nowEpoch);
+  const tomorrow = addBeijingDays(today, 1);
+  const hints: string[] = [];
+  const activeBuckets: LibraryBucketName[] = [];
+  for (const reservation of input.reservations ?? []) {
+    const startEpoch = reservation.startEpoch
+      ?? (reservation.date && reservation.startTime
+        ? libraryBeijingEpoch(reservation.date, reservation.startTime)
+        : Number.NaN);
+    if (!Number.isFinite(startEpoch) || startEpoch <= 0) continue;
+    const date = reservation.date?.trim() || libraryBeijingDate(startEpoch);
+    const startTime = reservation.startTime?.trim() || libraryBeijingClock(startEpoch);
+    const room = reservation.room?.trim() || "图书馆";
+    const seat = reservation.seat?.trim() || "";
+    const label = seat ? `${room} ${seat}` : room;
+    const waitCheckIn = !reservation.status || reservation.status === "wait_check_in";
+    const window = resolveLibraryCheckInWindow(reservation, startEpoch);
+    if (
+      waitCheckIn &&
+      window !== null &&
+      nowEpoch >= window.startEpoch - LIBRARY_CHECKIN_NEAR_SECONDS &&
+      nowEpoch <= window.endEpoch
+    ) {
+      if (!activeBuckets.includes("LIBRARY_CHECKIN")) activeBuckets.push("LIBRARY_CHECKIN");
+      const deadlineText = reservation.checkInEndText?.trim() || formatLibraryBeijingDateTime(window.endEpoch);
+      const deadlineClock = libraryBeijingClock(window.endEpoch);
+      const hint = `临近图书馆座位签到窗：${label}，签到截止 ${deadlineText}（${deadlineClock}），请及时签到。`;
+      if (!hints.includes(hint)) hints.push(hint);
+    }
+    if (input.tonightNoClass === true && date === tomorrow && startTime < "12:00") {
+      if (!activeBuckets.includes("LIBRARY_MORNING")) activeBuckets.push("LIBRARY_MORNING");
+      const hint = `今晚已无课，明早 ${date} ${startTime} 有图书馆预约（${label}），记得早起去馆。`;
+      if (!hints.includes(hint)) hints.push(hint);
+    }
+  }
+  const promptText = hints.length === 0
+    ? ""
+    : [
+        "图书馆座位预约语境（仅本机/受鉴权上下文，不得写入公开或共享词库）：",
+        ...hints.map((hint) => `- ${hint}`),
+      ].join("\n");
+  return { promptText, activeBuckets, hints, personal: true };
+}
+
+// endregion
+

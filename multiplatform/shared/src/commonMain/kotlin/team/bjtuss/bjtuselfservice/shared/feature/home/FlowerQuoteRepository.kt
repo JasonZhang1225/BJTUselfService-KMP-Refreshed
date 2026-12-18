@@ -106,6 +106,8 @@ internal class FlowerQuoteRepository(
     private val today: () -> LocalDate = {
         Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
     },
+    /** 本地 BYOK 的个人图书馆预约语境；默认不生成，只在本机读取并随请求提示词使用。 */
+    private val libraryContextProvider: (LocalDate, Long) -> FlowerLibraryPromptContext? = { _, _ -> null },
 ) {
     private var apiKey: String? = null
     private var keyLoaded = false
@@ -304,7 +306,9 @@ internal class FlowerQuoteRepository(
         val model = preferences.flowerAiModel.trim().ifBlank { provider.defaultModel }
         if (model.isBlank()) return FlowerGenerationResult.Failure("请填写模型 ID，或先拉取模型列表。")
 
-        val date = today().toString()
+        val dateLocal = today()
+        val date = dateLocal.toString()
+        val libraryContext = runCatching { libraryContextProvider(dateLocal, nowMillis()) }.getOrNull()
         return mutex.withLock {
             // 后台任务与手动生成竞争时，今天已有词库就不重复调用 API，避免烧额度。
             if (!manual) {
@@ -330,6 +334,11 @@ internal class FlowerQuoteRepository(
                     if (userPreference.isNotEmpty()) {
                         append("\n用户补充偏好：")
                         append(userPreference)
+                    }
+                    if (libraryContext != null) {
+                        append("\n\n")
+                        append(libraryContext.promptText)
+                        append("\n若上述语境包含图书馆预约，可在 JSON 中额外输出 libraryBuckets（LIBRARY_MORNING / LIBRARY_CHECKIN），只保存在本机，不上传共享词库。")
                     }
                 }
                 val requestBody = buildJsonObject {
@@ -363,18 +372,21 @@ internal class FlowerQuoteRepository(
                 val payload = parseFlowerQuotePayload(content)
                     ?: return@withLock FlowerGenerationResult.Failure("AI 返回的不是有效 JSON，请检查模型是否支持中文 JSON 输出。")
                 val buckets = flowerQuoteBuckets(payload)
-                if (buckets.values.all { it.isEmpty() }) {
+                val libraryBuckets = flowerQuoteLibraryBuckets(payload)
+                if (buckets.values.all { it.isEmpty() } && libraryBuckets.isEmpty()) {
                     return@withLock FlowerGenerationResult.Failure("AI 返回的短句全部未通过校验，请换一个模型或补充提示词。")
                 }
                 val updatedAt = nowMillis()
+                val activeBucketNames = buckets.keys.map { it.name } + libraryBuckets.keys
                 val stored = FlowerQuotePayload(
-                    version = 2,
+                    version = 3,
                     date = date,
                     updatedAt = updatedAt,
                     revision = "$date-$updatedAt",
                     source = "ai_generated",
-                    activeBuckets = buckets.keys.map { it.name },
+                    activeBuckets = activeBucketNames,
                     model = model,
+                    libraryBuckets = libraryBuckets,
                     buckets = buckets.mapKeys { it.key.name }.mapValues { it.value },
                 )
                 runCatching {

@@ -141,14 +141,14 @@ test("quotes require Han characters and enforce 18-char display length with plac
   expectValidation(() => validateQuoteBuckets(tooLongWithPlaceholder), /不能超过 18/);
 });
 
-test("validateFlowerQuotes emits v2 and upgrades legacy v1 payloads", () => {
+test("validateFlowerQuotes emits v3 and upgrades legacy v1/v2 payloads", () => {
   const payload = buildFlowerQuotes(makeBuckets(1), "2026-12-11", 1_766_000_000_000, {
     source: "manual_override",
     contextLabel: "农历冬月初三 · 周六",
     activeBuckets: ["URGENT_DDL"],
     corpusUsed: ["朋友的酒"],
   });
-  assert.equal(payload.version, 2);
+  assert.equal(payload.version, 3);
   assert.equal(payload.revision, "2026-12-11-1766000000000");
   assert.deepEqual(validateFlowerQuotes(payload), payload);
 
@@ -159,13 +159,13 @@ test("validateFlowerQuotes emits v2 and upgrades legacy v1 payloads", () => {
     buckets: makeBuckets(1),
   };
   const upgraded = validateFlowerQuotes(legacy);
-  assert.equal(upgraded.version, 2);
+  assert.equal(upgraded.version, 3);
   assert.equal(upgraded.source, "worker_fallback");
   assert.equal(upgraded.revision, "2026-12-11-1766000000000");
   assert.equal(upgraded.activeBuckets.length, 10);
 
   expectValidation(
-    () => validateFlowerQuotes({ ...payload, version: 3 }),
+    () => validateFlowerQuotes({ ...payload, version: 4 }),
     /version/,
   );
   expectValidation(

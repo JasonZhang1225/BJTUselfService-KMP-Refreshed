@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.data.libraryseat
 
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -254,6 +255,7 @@ data class LibrarySeatDaySnapshot(
 }
 
 /** 个人有效预约状态（对应 `data/apps/seat/index` 中 `curReserves[].status`）。 */
+@Serializable
 enum class LibrarySeatReservationStatus(val label: String) {
     WAIT_CHECK_IN("待签到"),
     IN_USE("使用中"),

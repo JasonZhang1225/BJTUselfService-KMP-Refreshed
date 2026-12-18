@@ -66,6 +66,7 @@ fun runAgentCli(
             else runAgentCommand(args, cacheSnapshotProvider(platform), Clock.System.now())
         "cache" -> if (args.getOrNull(1) == "update") runCacheUpdate(args.drop(2), platform)
             else runAgentCommand(args, cacheSnapshotProvider(platform), Clock.System.now())
+        "library" -> runAgentCommand(args, cacheSnapshotProvider(platform), Clock.System.now())
         else -> runAgentCommand(args, cacheSnapshotProvider(platform), Clock.System.now())
     }
     if (output.stdout.isNotEmpty()) out.print(output.stdout)

@@ -37,6 +37,11 @@ internal const val FLOWER_QUOTE_MAX_RAW_CHARS = 40
 /** 每个分桶最多保留的句数，与 Worker 端 `MAX_PER_BUCKET` 保持同步。 */
 internal const val MAX_PER_BUCKET = 30
 
+/** 小花 V3 的个人图书馆预约桶；仅本地/受鉴权语境生成，不来自公开共享词库。 */
+internal val FLOWER_LIBRARY_BUCKET_NAMES: List<String> = listOf("LIBRARY_MORNING", "LIBRARY_CHECKIN")
+internal const val FLOWER_LIBRARY_BUCKET_MORNING = "LIBRARY_MORNING"
+internal const val FLOWER_LIBRARY_BUCKET_CHECKIN = "LIBRARY_CHECKIN"
+
 /** 兼容旧引用别名。 */
 internal const val FLOWER_QUOTE_MAX_CHARS = FLOWER_QUOTE_MAX_DISPLAY_CHARS
 
@@ -51,6 +56,8 @@ internal data class FlowerQuotePayload(
     val contextLabel: String = "",
     val activeBuckets: List<String> = emptyList(),
     val model: String = "",
+    /** 本地/受鉴权 V3 可选个人图书馆预约桶；公开共享词库不得携带。 */
+    val libraryBuckets: Map<String, List<String>> = emptyMap(),
     val buckets: Map<String, List<String>> = emptyMap(),
 )
 
@@ -93,7 +100,8 @@ internal val FLOWER_AI_SYSTEM_PROMPT: String = """
 你是北京交通大学学生常用 App 的文案编辑。请只输出一个 JSON 对象，不要输出 Markdown 代码块、解释或前后缀文字。
 
 输出格式必须严格为：
-{"version":1,"date":"YYYY-MM-DD","updatedAt":0,"buckets":{"URGENT_DDL":["..."],"LATE_NIGHT":["..."],"FRIDAY_FINISHED":["..."],"FINISHED_HEAVY_DAY":["..."],"FINISHED_TODAY":["..."],"FREE_WEEKDAY":["..."],"FREE_WEEKEND":["..."],"IN_CLASS":["..."],"UPCOMING_SOON":["..."],"UPCOMING_LATER":["..."]}}
+{"version":3,"date":"YYYY-MM-DD","updatedAt":0,"buckets":{"URGENT_DDL":["..."],"LATE_NIGHT":["..."],"FRIDAY_FINISHED":["..."],"FINISHED_HEAVY_DAY":["..."],"FINISHED_TODAY":["..."],"FREE_WEEKDAY":["..."],"FREE_WEEKEND":["..."],"IN_CLASS":["..."],"UPCOMING_SOON":["..."],"UPCOMING_LATER":["..."]}}
+若用户消息明确提供“图书馆座位预约语境（仅本机生成）”，可在同一 JSON 内额外输出 "libraryBuckets":{"LIBRARY_MORNING":["..."],"LIBRARY_CHECKIN":["..."]}；没有提供该语境时必须省略 libraryBuckets，也不得编造任何个人预约信息。
 
 要求：
 1. 十个场景键必须全部出现，顺序不限；每个场景生成 8–10 条中文短句。
@@ -106,6 +114,7 @@ internal val FLOWER_AI_SYSTEM_PROMPT: String = """
 8. UPCOMING_SOON 表示距离开课不超过 60 分钟，写准备出门、带齐东西、往教室走、别迟到等带有临近感的短句。
 9. UPCOMING_LATER 表示距离上课还有超过 60 分钟（今天稍后还有课但时间宽裕），写今天稍后有课、现在时间还宽裕、先缓一缓、吃口饭、做点别的事等从容短句；严禁出现“快出门”“马上上课”“要迟到了”“冲去教室”等催促词，也不要写赶路、迟到、冲刺一类表达。
 10. 每句必须是独立、可直接展示的完整短句；不要重复同一句。
+11. 个人图书馆预约桶仅在用户消息提供图书馆预约语境时生成：LIBRARY_MORNING 表示今晚已无课且明早有预约（提醒今晚早睡、明早去馆）；LIBRARY_CHECKIN 表示临近签到窗口（必须写清语境给出的具体签到截止 HH:mm，如确需占位只允许 {checkInAt}）。两条都只保存在本机词库缓存，不上传公开或共享词库。
 """.trim()
 
 private val flowerQuoteJson = Json {
@@ -218,6 +227,10 @@ internal fun allowedFlowerPlaceholders(bucket: HomeIdleBucket): Set<String> = wh
     HomeIdleBucket.UPCOMING_LATER -> emptySet()
 }
 
+/** 图书馆个人桶的占位符白名单：MORNING 无占位符，CHECKIN 仅允许 {checkInAt}。 */
+internal fun allowedLibraryFlowerPlaceholders(bucket: String): Set<String> =
+    if (bucket == FLOWER_LIBRARY_BUCKET_CHECKIN) setOf("checkInAt") else emptySet()
+
 private fun stripOuterQuotes(raw: String): String {
     var text = raw.trim()
     var changed = true
@@ -249,7 +262,10 @@ private fun unicodeCodePointCount(text: String): Int {
 }
 
 internal fun flowerQuoteDisplayLength(text: String): Int {
-    val rendered = text.replace("{ddlCount}", "99").replace("{count}", "99")
+    val rendered = text
+        .replace("{ddlCount}", "99")
+        .replace("{count}", "99")
+        .replace("{checkInAt}", "23:59")
     return unicodeCodePointCount(rendered)
 }
 
@@ -268,7 +284,11 @@ private fun containsForbiddenControlChars(raw: String): Boolean = raw.any { ch -
  * 按分桶校验占位符，并按实际显示长度（占位符按 "99" 计）严格卡控 ≤ 18 字。
  * 返回 null 表示整句丢弃，由调用方按桶回退。
  */
-internal fun sanitizeFlowerQuoteLine(raw: String, bucket: HomeIdleBucket? = null): String? {
+internal fun sanitizeFlowerQuoteLine(
+    raw: String,
+    bucket: HomeIdleBucket? = null,
+    allowedOverride: Set<String>? = null,
+): String? {
     if (containsForbiddenControlChars(raw)) return null
     var text = stripOuterQuotes(raw)
     if (text.isEmpty()) return null
@@ -281,7 +301,7 @@ internal fun sanitizeFlowerQuoteLine(raw: String, bucket: HomeIdleBucket? = null
     if (text.contains("```") || URL_REGEX.containsMatchIn(text)) return null
     if (text.none { it.isLetterOrDigit() }) return null
 
-    val allowed = bucket?.let(::allowedFlowerPlaceholders) ?: setOf("count", "ddlCount")
+    val allowed = allowedOverride ?: bucket?.let(::allowedFlowerPlaceholders) ?: setOf("count", "ddlCount")
     var invalidPlaceholder = false
     val stripped = PLACEHOLDER_REGEX.replace(text) { match ->
         if (match.groupValues[1] !in allowed) invalidPlaceholder = true
@@ -299,6 +319,18 @@ internal fun sanitizeFlowerQuoteBuckets(raw: Map<String, List<String>>): Map<Hom
     HomeIdleBucket.entries.forEach { bucket ->
         val entries = raw.entries.firstOrNull { it.key.equals(bucket.name, ignoreCase = true) }?.value.orEmpty()
         val cleaned = entries.mapNotNull { sanitizeFlowerQuoteLine(it, bucket) }.distinct().take(MAX_PER_BUCKET)
+        if (cleaned.isNotEmpty()) result[bucket] = cleaned
+    }
+    return result
+}
+
+/** 清洗 V3 个人图书馆桶：仅 LIBRARY_MORNING / LIBRARY_CHECKIN，同样受 18 字显示 / 40 字原始上限。 */
+internal fun sanitizeLibraryFlowerQuoteBuckets(raw: Map<String, List<String>>): Map<String, List<String>> {
+    val result = mutableMapOf<String, List<String>>()
+    FLOWER_LIBRARY_BUCKET_NAMES.forEach { bucket ->
+        val entries = raw.entries.firstOrNull { it.key.equals(bucket, ignoreCase = true) }?.value.orEmpty()
+        val allowed = allowedLibraryFlowerPlaceholders(bucket)
+        val cleaned = entries.mapNotNull { sanitizeFlowerQuoteLine(it, null, allowed) }.distinct().take(MAX_PER_BUCKET)
         if (cleaned.isNotEmpty()) result[bucket] = cleaned
     }
     return result
@@ -334,19 +366,20 @@ internal fun extractJsonObject(text: String): String? {
     return null
 }
 
-/** 解析 BYOK / 本地缓存返回（宽松提取 JSON 对象）；兼容 v1 与 v2，其他版本返回 null。 */
+/** 解析 BYOK / 本地缓存返回（宽松提取 JSON 对象）；兼容 v1、v2 与 v3，其他版本返回 null。 */
 internal fun parseFlowerQuotePayload(text: String): FlowerQuotePayload? {
     val jsonText = extractJsonObject(text) ?: return null
     val payload = runCatching {
         flowerQuoteJson.decodeFromString<FlowerQuotePayload>(jsonText)
     }.getOrNull() ?: return null
-    if (payload.version !in 1..2) return null
+    if (payload.version !in 1..3) return null
     return payload
 }
 
 /**
  * 严格解析官方远端 JSON：要求顶层就是合法 JSON 对象且核心元数据完整
- * （合法 date、正整数 updatedAt、v2 具备非空 revision），避免残缺或劫持响应覆盖缓存。
+ * （合法 date、正整数 updatedAt、v2/v3 具备非空 revision），避免残缺或劫持响应覆盖缓存。
+ * 公开/共享词库不得携带个人图书馆预约桶，因此官方远端响应出现非空 libraryBuckets 一律拒收。
  */
 internal fun parseOfficialRemoteFlowerQuotePayload(text: String): FlowerQuotePayload? {
     val trimmed = text.trim()
@@ -354,16 +387,21 @@ internal fun parseOfficialRemoteFlowerQuotePayload(text: String): FlowerQuotePay
     val payload = runCatching {
         flowerQuoteJson.decodeFromString<FlowerQuotePayload>(trimmed)
     }.getOrNull() ?: return null
-    if (payload.version !in 1..2) return null
+    if (payload.version !in 1..3) return null
     if (!ISO_DATE_REGEX.matches(payload.date)) return null
     if (payload.updatedAt <= 0L) return null
-    if (payload.version == 2 && payload.revision.isBlank()) return null
+    if (payload.version >= 2 && payload.revision.isBlank()) return null
     if (payload.buckets.isEmpty()) return null
+    if (payload.libraryBuckets.isNotEmpty()) return null
     return payload
 }
 
 internal fun flowerQuoteBuckets(payload: FlowerQuotePayload): Map<HomeIdleBucket, List<String>> =
     sanitizeFlowerQuoteBuckets(payload.buckets)
+
+/** V3 本地/受鉴权个人图书馆桶；同样遵守 18 字显示与 40 字原始上限。 */
+internal fun flowerQuoteLibraryBuckets(payload: FlowerQuotePayload): Map<String, List<String>> =
+    sanitizeLibraryFlowerQuoteBuckets(payload.libraryBuckets)
 
 /**
  * 三级优先级：自定义 AI → 远端共享词库 → 内置词库；按单个桶独立回退。
@@ -448,7 +486,9 @@ internal fun formatFlowerClock(epochMillis: Long, zone: kotlinx.datetime.TimeZon
 internal fun renderFlowerQuotePreview(text: String): String = text
     .replace("{ddlCount}", FLOWER_PREVIEW_SAMPLE_COUNT)
     .replace("{count}", FLOWER_PREVIEW_SAMPLE_COUNT)
+    .replace("{checkInAt}", FLOWER_PREVIEW_CHECKIN_SAMPLE)
 
 private const val FLOWER_PREVIEW_SAMPLE_COUNT = "3"
+private const val FLOWER_PREVIEW_CHECKIN_SAMPLE = "23:59"
 
 private fun Int.twoDigits(): String = toString().padStart(2, '0')
