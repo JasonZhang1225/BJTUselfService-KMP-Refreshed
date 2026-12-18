@@ -374,3 +374,54 @@ internal fun FlClashInfoIcon(
         drawLine(tint, Offset(12f * scale, 11.6f * scale), Offset(12f * scale, 16.5f * scale), sw, StrokeCap.Round)
     }
 }
+
+/** 隐藏图标（带斜线的眼睛），用于应用页卡片隐藏按钮与「已隐藏」菜单项。 */
+@Composable
+internal fun FlClashHiddenIcon(
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current,
+) {
+    Canvas(modifier) {
+        val scale = size.minDimension / 24f
+        val sw = glyphStrokeWidth()
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val eye = Path().apply {
+            moveTo(2.6f * scale, 12f * scale)
+            cubicTo(5.8f * scale, 5.6f * scale, 18.2f * scale, 5.6f * scale, 21.4f * scale, 12f * scale)
+            cubicTo(18.2f * scale, 18.4f * scale, 5.8f * scale, 18.4f * scale, 2.6f * scale, 12f * scale)
+            close()
+        }
+        drawPath(eye, color = tint, style = stroke)
+        drawCircle(tint, 2.7f * scale, Offset(12f * scale, 12f * scale), style = stroke)
+        drawLine(tint, Offset(4.4f * scale, 4.4f * scale), Offset(19.6f * scale, 19.6f * scale), sw, StrokeCap.Round)
+    }
+}
+
+/** 编辑图标（铅笔），用于应用页顶栏「编辑」。 */
+@Composable
+internal fun FlClashEditIcon(
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current,
+) {
+    Canvas(modifier) {
+        val scale = size.minDimension / 24f
+        val sw = glyphStrokeWidth()
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawPath(
+            path = buildPolylinePath(
+                listOf(
+                    GlyphVertex(4f, 20f),
+                    GlyphVertex(5f, 15.4f),
+                    GlyphVertex(15.8f, 4.6f, 1.4f),
+                    GlyphVertex(19.4f, 8.2f, 1.4f),
+                    GlyphVertex(8.6f, 18.6f),
+                ),
+                scale,
+                closed = true,
+            ),
+            color = tint,
+            style = stroke,
+        )
+        drawLine(tint, Offset(5f * scale, 15.4f * scale), Offset(8.6f * scale, 18.6f * scale), sw, StrokeCap.Round)
+    }
+}

@@ -16,7 +16,7 @@ data class NativeTabItem(
 data class NativeBarMenuItem(
     val title: String,
     val subtitle: String? = null,
-    /** "refresh" | "check" | "warning" | "info" | "add" | "search" | "export" */
+    /** "refresh" | "check" | "warning" | "info" | "add" | "search" | "export" | "hidden" | "restore" */
     val iconKey: String,
     val enabled: Boolean = true,
     val onClick: (() -> Unit)? = null,

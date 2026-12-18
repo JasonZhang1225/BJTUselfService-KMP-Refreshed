@@ -175,6 +175,8 @@ final class NativeChromeBinding {
         case "add": return "plus"
         case "search": return "magnifyingglass"
         case "export": return "square.and.arrow.up"
+        case "hidden": return "eye.slash"
+        case "restore": return "arrow.counterclockwise"
         default: return "info.circle"
         }
     }
@@ -258,6 +260,12 @@ final class NativeChromeBinding {
         case .extra:
             if label.contains("写信") {
                 return "square.and.pencil"
+            }
+            if label.contains("编辑") {
+                return "square.and.pencil"
+            }
+            if label.contains("完成") {
+                return "checkmark"
             }
             if label.localizedCaseInsensitiveContains("日历") {
                 return "calendar.badge.plus"

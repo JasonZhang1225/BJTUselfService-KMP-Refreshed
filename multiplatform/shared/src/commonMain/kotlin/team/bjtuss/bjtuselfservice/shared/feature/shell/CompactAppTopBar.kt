@@ -918,6 +918,8 @@ private fun TopBarActionGlyph(
 ) {
     when {
         label.contains("写信") -> FlClashComposeIcon(modifier, tint)
+        label.contains("编辑") -> FlClashEditIcon(modifier, tint)
+        label.contains("完成") -> FlClashCheckIcon(modifier, tint)
         label.contains("日历") -> FlClashCalendarAddIcon(modifier, tint)
         label.contains("导出") -> FlClashExportIcon(modifier, tint)
         label == "添加作业" || label.contains("添加") -> FlClashAddIcon(modifier, tint)
@@ -947,7 +949,8 @@ internal fun TopBarCalendarAction(
                 )
             }
         }
-        label.contains("写信") || label.contains("日历") || label.contains("导出") || label.contains("添加") -> {
+        label.contains("写信") || label.contains("编辑") || label.contains("完成") ||
+            label.contains("日历") || label.contains("导出") || label.contains("添加") -> {
             ChromeCircleButton(onClick, contentDescription = label, visualSize = visualSize) {
                 TopBarActionGlyph(label, Modifier.size(19.dp))
             }

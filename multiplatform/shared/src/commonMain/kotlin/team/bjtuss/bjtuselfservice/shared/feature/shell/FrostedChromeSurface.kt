@@ -421,6 +421,8 @@ internal enum class TopBarMenuGlyph {
     CALENDAR_ADD,
     EXPORT,
     COMPOSE,
+    HIDDEN,
+    RESTORE,
 }
 
 internal data class TopBarMenuItem(
@@ -449,6 +451,8 @@ internal fun TopBarMenuGlyphIcon(
         TopBarMenuGlyph.CALENDAR_ADD -> FlClashCalendarAddIcon(modifier, tint)
         TopBarMenuGlyph.EXPORT -> FlClashExportIcon(modifier, tint)
         TopBarMenuGlyph.COMPOSE -> FlClashComposeIcon(modifier, tint)
+        TopBarMenuGlyph.HIDDEN -> FlClashHiddenIcon(modifier, tint)
+        TopBarMenuGlyph.RESTORE -> FlClashRefreshIcon(modifier, tint)
     }
 }
 
