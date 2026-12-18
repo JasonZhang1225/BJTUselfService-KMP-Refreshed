@@ -97,19 +97,32 @@ internal static class JpackageShim
                 copied++;
             }
         }
+        var rewrittenArgsPath = Path.Combine(binDir, "shim-jpackage.args.txt");
+        string launchArguments;
+        if (rewritten)
+        {
+            WriteArgFile(rewrittenArgsPath, effectiveArgs);
+            launchArguments = QuoteArgs(new[] { "@" + rewrittenArgsPath });
+        }
+        else
+        {
+            launchArguments = QuoteArgs(args);
+        }
+
         File.WriteAllText(
             Path.Combine(binDir, "shim-last-run.log"),
             "real=" + realJpackage + "\noverride=" + overrideWxs + "\nappImage=" + appImage
                 + "\nrewritten=" + (rewritten ? "true" : "false")
                 + "\ncopied=" + copied + "\noriginalArgs=" + QuoteArgs(args)
+                + "\nlaunchArgs=" + launchArguments
                 + "\nargs=" + QuoteArgs(effectiveArgs) + "\n",
-            Encoding.UTF8);
+            new UTF8Encoding(false));
 
         var start = new ProcessStartInfo
         {
             FileName = realJpackage,
             UseShellExecute = false,
-            Arguments = QuoteArgs(effectiveArgs),
+            Arguments = launchArguments,
         };
         using (var process = Process.Start(start))
         {
@@ -174,7 +187,7 @@ internal static class JpackageShim
                     var trimmed = line.Trim();
                     if (trimmed.Length > 0)
                     {
-                        list.Add(TrimQuotes(trimmed));
+                        list.Add(UnescapeArgFileToken(TrimQuotes(trimmed)));
                     }
                 }
             }
@@ -185,6 +198,50 @@ internal static class JpackageShim
         }
 
         return list.ToArray();
+    }
+
+    private static string UnescapeArgFileToken(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (c == '\\' && i + 1 < value.Length)
+            {
+                var next = value[i + 1];
+                if (next == '\\' || next == '"')
+                {
+                    builder.Append(next);
+                    i++;
+                    continue;
+                }
+            }
+
+            builder.Append(c);
+        }
+
+        return builder.ToString();
+    }
+
+    private static void WriteArgFile(string path, string[] args)
+    {
+        // Write UTF-8 without BOM using jpackage @argfile escaping so non-ASCII
+        // characters (e.g. Chinese app name/path) never pass through English CP1252 argv.
+        var lines = new List<string>(args.Length);
+        foreach (var arg in args)
+        {
+            if (arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"', '\\' }) < 0)
+            {
+                lines.Add(arg);
+            }
+            else
+            {
+                var escaped = arg.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                lines.Add("\"" + escaped + "\"");
+            }
+        }
+
+        File.WriteAllLines(path, lines.ToArray(), new UTF8Encoding(false));
     }
 
     private static string TrimQuotes(string value)
