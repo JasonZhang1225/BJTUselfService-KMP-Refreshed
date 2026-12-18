@@ -137,6 +137,7 @@ internal data class InstallMonitorRequest(
     val failureMarker: File,
     val scriptPath: File,
     val releaseTag: String,
+    val requiresElevation: Boolean = true,
     val waitTimeoutMillis: Long = 20_000L,
 )
 
@@ -162,6 +163,9 @@ internal fun buildInstallMonitorScript(request: InstallMonitorRequest): String {
     val markerLiteral = escapePowerShellLiteral(request.failureMarker.absolutePath)
     val scriptLiteral = escapePowerShellLiteral(request.scriptPath.absolutePath)
     val tagLiteral = escapePowerShellLiteral(request.releaseTag)
+    // Per-user installs live under %LOCALAPPDATA% and need no elevation for in-app updates;
+    // only legacy per-machine or custom-directory installs request a foreground UAC prompt.
+    val elevationSwitch = if (request.requiresElevation) " -Verb RunAs" else ""
     return """
 ${'$'}ErrorActionPreference = 'Stop'
 ${'$'}parentProcessId = ${request.parentProcessId}
@@ -205,7 +209,7 @@ try {
         ${'$'}elevationFailed = ${'$'}false
         ${'$'}exitCode = ${'$'}null
         try {
-            ${'$'}installer = Start-Process -FilePath 'msiexec.exe' -ArgumentList ${'$'}installerArguments -Verb RunAs -Wait -PassThru -ErrorAction Stop
+            ${'$'}installer = Start-Process -FilePath 'msiexec.exe' -ArgumentList ${'$'}installerArguments${elevationSwitch} -Wait -PassThru -ErrorAction Stop
             ${'$'}exitCode = ${'$'}installer.ExitCode
         } catch {
             ${'$'}elevationFailed = ${'$'}true
@@ -254,12 +258,26 @@ internal fun launchInstallMonitorScript(script: File) {
 internal fun defaultWindowsUpdateDirectory(): File =
     File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "BJTUselfServiceKMP/app-updates")
 
+internal fun defaultWindowsLocalAppDataDirectory(): File =
+    File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"))
+
+/**
+ * 当前用户标准 per-user 目录（LocalAppData 下）的安装更新零 UAC；
+ * 旧整机 Program Files 或自定义目录安装仍通过一次前台 UAC 提权覆盖安装并继承 INSTALLDIR。
+ */
+internal fun requiresElevationForInstallDirectory(installDirectory: File, localAppDataDirectory: File): Boolean {
+    val dir = normalizedWindowsPath(installDirectory.absolutePath)
+    val local = normalizedWindowsPath(localAppDataDirectory.absolutePath)
+    if (dir.isEmpty() || local.isEmpty()) return true
+    return dir != local && !dir.startsWith("$local\\")
+}
+
 /**
  * Windows MSI 应用内更新：安装态探测、MSI 魔数校验、监控脚本生成/启动，
  * 以及 `install-failed` 标记与 `ready/` 目录下旧 MSI 的跨版本清理。
  *
- * 保留系统级 Program Files 安装路径，不改造 MSI 权限：只有 `msiexec.exe` 通过前台 UAC 提权，
- * 监控脚本与安装完成后的主程序始终以当前普通用户身份运行。
+ * 仅旧整机 Program Files / 自定义目录安装才让 `msiexec.exe` 通过前台 UAC 提权；
+ * per-user 安装更新、监控脚本与安装完成后的主程序始终以当前普通用户身份运行。
  */
 internal class WindowsMsiUpdater(
     private val app: InstalledWindowsApp? = detectInstalledWindowsApp(),
@@ -268,6 +286,7 @@ internal class WindowsMsiUpdater(
     private val currentBuild: Int = AppUpdateChecker.CURRENT_BUILD,
     private val processId: Long = ProcessHandle.current().pid(),
     private val launchMonitorScript: (File) -> Unit = ::launchInstallMonitorScript,
+    private val localAppDataDirectory: File = defaultWindowsLocalAppDataDirectory(),
 ) {
     sealed interface InstallResult {
         data object Started : InstallResult
@@ -299,6 +318,10 @@ internal class WindowsMsiUpdater(
             failureMarker = marker.absoluteFile,
             scriptPath = script.absoluteFile,
             releaseTag = tag,
+            requiresElevation = requiresElevationForInstallDirectory(
+                installed.installDirectory.absoluteFile,
+                localAppDataDirectory,
+            ),
         )
         return try {
             writePowerShellScript(script, buildInstallMonitorScript(request))

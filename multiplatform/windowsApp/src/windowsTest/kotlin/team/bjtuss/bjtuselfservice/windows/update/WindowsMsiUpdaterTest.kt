@@ -365,4 +365,68 @@ class WindowsMsiUpdaterTest {
             assertFalse(File(orphanUpdates, "$readyDirName/orphan.msi").exists())
         }
     }
+
+    @Test
+    fun perUserUpdatesNeedZeroUacWhileLegacyAndCustomDirectoriesKeepElevationAndInheritInstallDir() {
+        withTempDirectory { root ->
+            val localAppData = File(root, "AppData/Local").apply { mkdirs() }
+            val perUserDir = File(localAppData, "Programs/交大自由行 KMP").apply { mkdirs() }
+            val programFilesDir = File(root, "Program Files/交大自由行 KMP").apply { mkdirs() }
+            val customDir = File(root, "CustomApps/交大自由行 KMP").apply { mkdirs() }
+            assertFalse(requiresElevationForInstallDirectory(perUserDir, localAppData))
+            assertFalse(requiresElevationForInstallDirectory(File(localAppData, "交大自由行 KMP"), localAppData))
+            assertTrue(requiresElevationForInstallDirectory(programFilesDir, localAppData))
+            assertTrue(requiresElevationForInstallDirectory(customDir, localAppData))
+
+            val validMsi = File(root, "pkg/update.msi")
+            writeMsi(validMsi)
+
+            val perUserScript = File(root, "per-user.ps1")
+            val perUserExe = File(perUserDir, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
+            val perUserUpdater = WindowsMsiUpdater(
+                app = InstalledWindowsApp(perUserExe, perUserDir),
+                updateDirectory = File(root, "updates-per-user"),
+                processId = 101,
+                launchMonitorScript = { source -> source.copyTo(perUserScript, overwrite = true) },
+                localAppDataDirectory = localAppData,
+            )
+            assertIs<WindowsMsiUpdater.InstallResult.Started>(perUserUpdater.startInstall("v2.0.6-KMP", validMsi))
+            val perUserText = perUserScript.readText()
+            assertFalse(perUserText.contains("-Verb RunAs"), "per-user update must not request UAC")
+            assertTrue(perUserText.contains("-Wait -PassThru"))
+            assertTrue(perUserText.contains("INSTALLDIR=\"' + \$normalizedDir + '\" /passive /norestart"))
+            assertTrue(perUserText.contains(perUserDir.absolutePath))
+
+            val legacyScript = File(root, "legacy.ps1")
+            val legacyExe = File(customDir, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
+            val legacyUpdater = WindowsMsiUpdater(
+                app = InstalledWindowsApp(legacyExe, customDir),
+                updateDirectory = File(root, "updates-legacy"),
+                processId = 102,
+                launchMonitorScript = { source -> source.copyTo(legacyScript, overwrite = true) },
+                localAppDataDirectory = localAppData,
+            )
+            assertIs<WindowsMsiUpdater.InstallResult.Started>(legacyUpdater.startInstall("v2.0.6-KMP", validMsi))
+            val legacyText = legacyScript.readText()
+            assertTrue(legacyText.contains("-Verb RunAs -Wait -PassThru"))
+            assertTrue(legacyText.contains("INSTALLDIR=\"' + \$normalizedDir + '\" /passive /norestart"))
+            assertTrue(legacyText.contains(customDir.absolutePath), "custom INSTALLDIR must be inherited")
+
+            val request = InstallMonitorRequest(
+                parentProcessId = 1,
+                msi = validMsi,
+                appExecutable = perUserExe,
+                installDirectory = perUserDir,
+                failureMarker = File(root, "marker"),
+                scriptPath = File(root, "script.ps1"),
+                releaseTag = "v2.0.6-KMP",
+                requiresElevation = false,
+            )
+            val noElevation = buildInstallMonitorScript(request)
+            assertFalse(noElevation.contains("RunAs"))
+            assertTrue(noElevation.contains("Start-Process -FilePath 'msiexec.exe'"))
+            val elevated = buildInstallMonitorScript(request.copy(requiresElevation = true))
+            assertTrue(elevated.contains("-Verb RunAs -Wait -PassThru"))
+        }
+    }
 }

@@ -5,7 +5,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.settings.UpdateCheckState
 
 private const val POSTPONE_DURATION_MILLIS = 24L * 60 * 60 * 1000
@@ -18,6 +20,7 @@ internal class AppUpdateCoordinator(
     private val updatePreferences: (AppPreferences.() -> AppPreferences) -> Boolean,
     private val fetchLatest: suspend (UpdateSource) -> AppUpdateChecker.Result,
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val platform: PlatformInfo = currentPlatform(),
 ) {
     private val mutableState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     val state: StateFlow<UpdateCheckState> = mutableState.asStateFlow()
@@ -55,7 +58,7 @@ internal class AppUpdateCoordinator(
         mutableState.value = when (result) {
             is AppUpdateChecker.Result.Success -> {
                 automaticCheckSucceeded = true
-                val hasUpdate = AppUpdateChecker.isNewer(result.release)
+                val hasUpdate = AppUpdateChecker.isNewerForPlatform(result.release, platform)
                 if (
                     (!silentOnMiss || nowMillis() >= latestPreferences.updatePostponedUntilMillis) &&
                     (hasUpdate || !silentOnMiss)

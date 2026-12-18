@@ -143,8 +143,7 @@ jobs:
     if: ${{ !inputs.mirror_tag }}
     runs-on: windows-latest
     env:
-      # 未配置私钥时仍完整产出 MSI；只有配置后才签名并产出可选增量包。
-      BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY: ${{ secrets.BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY }}
+      # 仅用于热更清单的发行标签；私钥 Secret 只在该 job 内受控正式发布签名步骤的 step-level env 引用。
       HOTPATCH_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
     defaults:
       run:
@@ -257,13 +256,28 @@ jobs:
           Write-Host "MSI verification passed: app\windows-bootstrap.jar ($($bootstrap.Length) bytes), app\base-manifest.txt, $jarCount jars"
 
       - name: Build Windows incremental hotpatch
-        if: ${{ env.BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY != '' }}
+        id: hotpatch_build
+        # 私钥 Secret 仅在受控正式发布标签的签名步骤读取：非 PR、非 debug-*/测试标签、非 alpha/beta 预发布。
+        # 普通 PR 与测试构建不读取该 Secret；未配置私钥时本步骤安全跳过，只交付 MSI。
+        if: >-
+          ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release &&
+              startsWith(github.ref, 'refs/tags/v') &&
+              !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') &&
+              github.ref_name != 'v1.0.0-gitee-test' }}
         env:
+          BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY: ${{ secrets.BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY }}
           WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
           JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -Duser.language=zh -Duser.country=CN -Duser.timezone=Asia/Shanghai
         run: |
           chcp 65001 | Out-Null
+          if ([string]::IsNullOrWhiteSpace($env:BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY)) {
+            Write-Host "BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY is not configured; shipping MSI only without an incremental hotpatch."
+            "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
           .\gradlew.bat --no-configuration-cache :windowsApp:packageHotpatch --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw "Windows incremental hotpatch packaging failed" }
+          "present=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Print jpackage logs
         if: failure()
@@ -300,7 +314,7 @@ jobs:
 
       - name: Rename Windows hotpatch
         id: hotpatch
-        if: ${{ env.BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY != '' }}
+        if: ${{ steps.hotpatch_build.outputs.present == 'true' }}
         run: |
           $patch = Get-ChildItem "windowsApp\build\hotpatch\*-win-patch.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $patch) {

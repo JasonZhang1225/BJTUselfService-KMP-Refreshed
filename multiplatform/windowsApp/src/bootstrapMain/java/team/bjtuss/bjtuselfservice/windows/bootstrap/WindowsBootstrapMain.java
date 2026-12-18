@@ -105,6 +105,11 @@ public final class WindowsBootstrapMain {
         // well so a corrupt installation fails loudly instead of loading random bytes.
         HotpatchVerifier.validateEntries(baseAppDir, baseAppDir, baseManifest);
         LaunchPlan basePlan = basePlan(baseAppDir, hotpatchDir, baseManifest, args);
+        if (!HotpatchManifestCodec.isUsableHotpatchPublicKey(publicKeyBase64)) {
+            // No valid production trust configuration: never load, activate or clean
+            // hotpatch slots; keep the verified MSI-owned base launchable instead.
+            return basePlan;
+        }
         Path activeFile = hotpatchDir.resolve("active.properties");
         if (!Files.isDirectory(hotpatchDir, LinkOption.NOFOLLOW_LINKS) || !Files.exists(activeFile, LinkOption.NOFOLLOW_LINKS)) {
             return basePlan;
@@ -192,7 +197,7 @@ public final class WindowsBootstrapMain {
                         HotpatchManifestCodec.FAILURE_REASON_RUNTIME, "Active slot runtime fingerprint differs");
             }
             if (manifest.build() <= baseManifest.build()) {
-                purgeSuperseded(hotpatchDir);
+                purgeSuperseded(baseAppDir, hotpatchDir, baseManifest, publicKeyBase64);
                 return basePlan;
             }
             HotpatchVerifier.validateEntries(activeSlotDir, baseAppDir, manifest);
@@ -254,14 +259,16 @@ public final class WindowsBootstrapMain {
                 HotpatchVerifier.validateEntries(previousDir, baseAppDir, manifest);
                 HotpatchManifestCodec.writeActiveStateAtomically(
                         activeFile, new HotpatchManifestCodec.ActiveState(previous, "", cli ? 0 : 1));
+                pruneSlots(slotsDir, baseAppDir, baseManifest, manifest.build(), publicKeyBase64, previous);
                 return hotpatchPlan(baseAppDir, hotpatchDir, manifest, previous, args);
             } catch (HotpatchVerifier.VerificationException ignoredFallback) {
                 safeDeleteTree(previousDir);
             }
         }
 
-        // No valid previous slot: return to the untouched MSI-owned base.
-        safeDeleteTree(slotsDir);
+        // No valid previous slot: return to the untouched MSI-owned base while
+        // retaining any newer downloaded slot that is still waiting for activation.
+        pruneSlots(slotsDir, baseAppDir, baseManifest, baseManifest.build(), publicKeyBase64, "");
         try {
             Files.deleteIfExists(activeFile);
         } catch (IOException ignoredDelete) {
@@ -270,12 +277,47 @@ public final class WindowsBootstrapMain {
         return basePlan;
     }
 
-    private static void purgeSuperseded(Path hotpatchDir) {
-        safeDeleteTree(hotpatchDir.resolve("slots"));
+    private static void purgeSuperseded(
+            Path baseAppDir,
+            Path hotpatchDir,
+            HotpatchManifestCodec.Manifest baseManifest,
+            String publicKeyBase64) {
+        pruneSlots(
+                hotpatchDir.resolve("slots"), baseAppDir, baseManifest, baseManifest.build(), publicKeyBase64, "");
         try {
             Files.deleteIfExists(hotpatchDir.resolve("active.properties"));
         } catch (IOException ignored) {
             // Base is already newer than the stale signed slot, so launching base remains safe.
+        }
+    }
+
+    /**
+     * Removes obsolete slot directories while preserving the kept active slot
+     * and any complete, signed slot that is strictly newer than the active
+     * build (a downloaded patch waiting for the user to restart).
+     */
+    private static void pruneSlots(
+            Path slotsDir,
+            Path baseAppDir,
+            HotpatchManifestCodec.Manifest baseManifest,
+            int activeBuildFloor,
+            String publicKeyBase64,
+            String keepSlot) {
+        if (!Files.isDirectory(slotsDir, LinkOption.NOFOLLOW_LINKS)) return;
+        try (java.util.stream.Stream<Path> children = Files.list(slotsDir)) {
+            for (Path child : children.toList()) {
+                Path fileName = child.getFileName();
+                String name = fileName == null ? "" : fileName.toString();
+                if (!name.isEmpty() && name.equals(keepSlot)) continue;
+                if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
+                        && HotpatchVerifier.isValidFutureSlot(
+                                child, baseAppDir, baseManifest, activeBuildFloor, publicKeyBase64)) {
+                    continue;
+                }
+                safeDeleteTree(child);
+            }
+        } catch (IOException ignored) {
+            // Cleanup is best-effort; obsolete slots are retried on the next healthy boot.
         }
     }
 

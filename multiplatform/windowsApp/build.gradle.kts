@@ -281,16 +281,19 @@ compose.desktop {
             description = windowsPackageDescription
             vendor = "BJTUselfService Contributors"
             windows {
-                // 系统级标准位置：C:\Program Files\<packageName>。
-                // 双击 MSI 由 msiexec 在启动时前台弹出 UAC（不要改 Burn EXE 清单，
-                // 会毁掉 WiX 数据包）。EXE 仍可作备用，但推荐用 MSI。
-                perUserInstall = false
+                // 当前用户标准 per-user 安装（%LOCALAPPDATA% 下，免 UAC）。
+                // 旧默认整机安装（Program Files）首次由新 MSI 启动时由迁移脚本识别并按需一次性提权卸载旧产品；
+                // 自定义安装目录保持不变并继承原 INSTALLDIR，不强行迁移。
+                // 保留手动选择安装目录（dirChooser）与固定升级码。
+                perUserInstall = true
                 dirChooser = true
                 menu = true
                 shortcut = true
                 menuGroup = windowsPackageDisplayName
-                // 固定升级码，后续同范围安装才能覆盖升级。
-                upgradeUuid = "8f3a1c2e-7b64-4d91-a5e0-2c9b6f4d8a17"
+                // per-user 产品使用独立的新升级码：Windows Installer 不支持跨安装范围原地 MajorUpgrade，
+                // 若沿用旧整机升级码，per-user 安装包会在 RemoveExistingProducts 阶段尝试卸载旧整机产品并因缺少管理员权限失败。
+                // 旧整机安装由应用内迁移逻辑按 LEGACY 升级码精确识别、备份数据后单独一次 UAC 卸载。
+                upgradeUuid = "c7ccf72f-9a7b-4faa-a5cf-43a1ffe0f2b1"
                 iconFile.set(project.file("src/windowsMain/resources/BJTUselfServiceKMP.ico"))
             }
         }
@@ -346,11 +349,13 @@ afterEvaluate {
     // 共用同一份带 WindowsBootstrapMain、base-manifest.txt 与 app/libs 的镜像。
     val windowsBootstrapJarPath = layout.buildDirectory.file("bootstrap/windows-bootstrap.jar").get().asFile.absolutePath
     val windowsBootstrapClassesPath = bootstrapClassesDir.get().asFile.absolutePath
+    val windowsInstallMigrationScriptPath = file("packaging/windows-install-migration.ps1").absolutePath
     val windowsBaseTag = "v$currentUpdateVersion"
     val windowsBaseVersion = currentUpdateVersion
     val windowsBaseBuild = currentUpdateBuild
     tasks.named("createDistributable") {
         dependsOn(windowsBootstrapJar)
+        inputs.file(windowsInstallMigrationScriptPath)
         doLast {
             val appDir = File(windowsAppImagePath)
             check(appDir.isDirectory) { "createDistributable 未生成预期的 app 目录：$windowsAppImagePath" }
@@ -372,6 +377,12 @@ afterEvaluate {
             Files.copy(
                 bootstrapJar.toPath(),
                 File(appDir, "windows-bootstrap.jar").toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+            // 随 app-image 进入 MSI 的升级后迁移启动脚本；由 main.wxs 的异步自定义动作调用。
+            Files.copy(
+                File(windowsInstallMigrationScriptPath).toPath(),
+                File(appDir, "install-migration.ps1").toPath(),
                 StandardCopyOption.REPLACE_EXISTING,
             )
 

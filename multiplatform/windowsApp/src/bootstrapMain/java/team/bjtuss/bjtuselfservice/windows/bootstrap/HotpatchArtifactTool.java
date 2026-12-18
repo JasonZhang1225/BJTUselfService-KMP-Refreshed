@@ -58,6 +58,10 @@ public final class HotpatchArtifactTool {
             }
             case "sign" -> {
                 requireArgs(args, 3);
+                if (!HotpatchManifestCodec.isUsableHotpatchPublicKey(HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64)) {
+                    throw new IllegalArgumentException(
+                            "Compiled Windows hotpatch public key is not a usable production key; refusing to sign");
+                }
                 String privateKey = System.getenv(PRIVATE_KEY_ENV);
                 if (privateKey == null || privateKey.isBlank()) {
                     throw new IllegalArgumentException("Signing key environment variable is not configured: " + PRIVATE_KEY_ENV);

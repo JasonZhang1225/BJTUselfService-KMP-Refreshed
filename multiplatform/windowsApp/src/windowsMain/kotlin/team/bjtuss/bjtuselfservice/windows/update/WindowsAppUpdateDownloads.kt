@@ -2,10 +2,12 @@ package team.bjtuss.bjtuselfservice.windows.update
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,7 +89,7 @@ private data class ReadyInstaller(
     }
 }
 
-private data class ReadyHotpatch(val ready: HotpatchReady, val source: UpdateSource)
+internal data class ReadyHotpatch(val ready: HotpatchReady, val source: UpdateSource)
 
 /**
  * Windows 端应用内更新状态：提供共享更新弹窗的 [AppUpdateDownloadHost]，
@@ -100,6 +102,9 @@ internal class WindowsAppUpdateDownloads internal constructor(
     private val scope: CoroutineScope,
     private val onBeforeExit: () -> Unit,
     providedDownloader: DesktopInstallerDownloader?,
+    /** All signature/hash verification and disk probing runs on this dispatcher, never on the Compose thread. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val uiDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
     constructor(
         updater: WindowsMsiUpdater = WindowsMsiUpdater(),
@@ -123,6 +128,8 @@ internal class WindowsAppUpdateDownloads internal constructor(
         },
     )
     private val hotpatchReady = MutableStateFlow<ReadyHotpatch?>(null)
+    /** Result of the asynchronous on-disk probe for a previously staged slot; never filled on the UI thread. */
+    private val stagedReady = MutableStateFlow<ReadyHotpatch?>(null)
     private val active = MutableStateFlow<AppUpdateDownloadPrompt?>(null)
     private var transfer: Job? = null
     private var installStarted = false
@@ -147,12 +154,42 @@ internal class WindowsAppUpdateDownloads internal constructor(
         val failure = pendingFailure.collectAsState().value
         val downloaded = ready.collectAsState().value
         val downloadedHotpatch = hotpatchReady.collectAsState().value
-        return buildPrompt(release, current, failure, downloaded, downloadedHotpatch)
+        val staged = stagedReady.collectAsState().value
+        // Composable recomposition must stay cheap: probe staged slots in a
+        // LaunchedEffect whose disk verification runs on ioDispatcher.
+        LaunchedEffect(release?.tagName, release?.winHotpatchBuild, release?.winHotpatchRuntime) {
+            if (release != null) probeStagedPatch(release)
+        }
+        return buildPrompt(release, current, failure, downloaded, downloadedHotpatch, staged)
     }
 
     /** 非 Composable 状态读取入口，供集成测试同步驱动与观察真实的下载/回退状态机。 */
     internal fun currentPrompt(release: AppUpdateChecker.Release?): AppUpdateDownloadPrompt? =
-        buildPrompt(release, active.value, pendingFailure.value, ready.value, hotpatchReady.value)
+        buildPrompt(release, active.value, pendingFailure.value, ready.value, hotpatchReady.value, stagedReady.value)
+
+    /**
+     * Re-validates a previously staged slot off the UI thread and publishes the
+     * result for prompt rendering. Called from LaunchedEffect in production and
+     * directly by tests.
+     */
+    internal suspend fun probeStagedPatch(release: AppUpdateChecker.Release): ReadyHotpatch? {
+        if (!shouldAttemptHotpatch(release)) return null
+        val found = withContext(ioDispatcher) {
+            hotpatchUpdater.findReadySlot(release.tagName, release.winHotpatchBuild)
+        }
+        if (found == null) {
+            val existing = stagedReady.value
+            if (existing != null && existing.ready.tag == release.tagName &&
+                (release.winHotpatchBuild == null || existing.ready.build == release.winHotpatchBuild)
+            ) {
+                stagedReady.value = null
+            }
+            return null
+        }
+        val ready = ReadyHotpatch(found, release.source)
+        stagedReady.value = ready
+        return ready
+    }
 
     private fun buildPrompt(
         release: AppUpdateChecker.Release?,
@@ -160,6 +197,7 @@ internal class WindowsAppUpdateDownloads internal constructor(
         failure: InstallFailure?,
         downloaded: ReadyInstaller?,
         downloadedHotpatch: ReadyHotpatch?,
+        stagedReady: ReadyHotpatch?,
     ): AppUpdateDownloadPrompt? {
         if (current != null && (release == null || current.ui is AppUpdateDownloadUi.Downloading ||
                 current.release.sameTargetAs(release))
@@ -191,11 +229,8 @@ internal class WindowsAppUpdateDownloads internal constructor(
         if (downloadedHotpatch != null && downloadedHotpatch.matches(release)) {
             return completedPromptHotpatch(downloadedHotpatch, release)
         }
-        if (shouldAttemptHotpatch(release)) {
-            val staged = hotpatchUpdater.findReadySlot(release.tagName, release.winHotpatchBuild)
-            if (staged != null) {
-                return completedPromptHotpatch(ReadyHotpatch(staged, release.source), release)
-            }
+        if (stagedReady != null && stagedReady.matches(release)) {
+            return completedPromptHotpatch(stagedReady, release)
         }
         if (downloaded != null && downloaded.matches(release)) {
             return completedPromptMsi(downloaded, release)
@@ -221,7 +256,15 @@ internal class WindowsAppUpdateDownloads internal constructor(
         )
         transfer = scope.launch {
             try {
-                if (shouldAttemptHotpatch(release) && tryHotpatch(release)) return@launch
+                if (shouldAttemptHotpatch(release)) {
+                    val staged = probeStagedPatch(release)
+                    if (staged != null) {
+                        hotpatchReady.value = staged
+                        active.value = completedPromptHotpatch(staged, release)
+                        return@launch
+                    }
+                    if (tryHotpatch(release)) return@launch
+                }
                 // Reject a mirror that still serves the previous build under the same tag.
                 // Failure markers may only have a tag, so remember the actual lookup result.
                 var target = release.takeIf { it.msiAsset() != null }
@@ -274,12 +317,13 @@ internal class WindowsAppUpdateDownloads internal constructor(
             )
         }
         if (result !is DesktopInstallerDownloader.Result.Complete) return false
-        val prepared = withContext(Dispatchers.IO) {
+        val prepared = withContext(ioDispatcher) {
             hotpatchUpdater.prepareDownloadedPatch(result.installer, release.tagName, release.winHotpatchBuild)
         }
         val hotpatch = (prepared as? HotpatchPrepareResult.Ready)?.ready ?: return false
         val downloaded = ReadyHotpatch(hotpatch, result.source)
         hotpatchReady.value = downloaded
+        stagedReady.value = null
         active.value = completedPromptHotpatch(downloaded, release)
         return true
     }
@@ -334,14 +378,21 @@ internal class WindowsAppUpdateDownloads internal constructor(
 
     private fun installHotpatch(ready: HotpatchReady, release: AppUpdateChecker.Release) {
         if (installStarted) return
-        when (val result = hotpatchUpdater.activateAndRestart(ready.tag, release.winHotpatchBuild ?: ready.build)) {
-            is HotpatchRestartResult.Started -> {
-                installStarted = true
-                onBeforeExit()
+        // Keep the click handler non-blocking: activateAndRestart re-verifies
+        // the signed manifest and every JAR SHA-256 before switching state.
+        installStarted = true
+        scope.launch {
+            val result = withContext(ioDispatcher) {
+                hotpatchUpdater.activateAndRestart(ready.tag, release.winHotpatchBuild ?: ready.build)
             }
-            is HotpatchRestartResult.Failed -> {
-                hotpatchReady.value = null
-                failed(release, result.message)
+            when (result) {
+                is HotpatchRestartResult.Started -> withContext(uiDispatcher) { onBeforeExit() }
+                is HotpatchRestartResult.Failed -> {
+                    installStarted = false
+                    hotpatchReady.value = null
+                    stagedReady.value = null
+                    failed(release, result.message)
+                }
             }
         }
     }

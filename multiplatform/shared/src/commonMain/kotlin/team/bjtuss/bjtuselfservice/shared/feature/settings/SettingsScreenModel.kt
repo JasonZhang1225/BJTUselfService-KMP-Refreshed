@@ -1,5 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
@@ -86,6 +88,7 @@ class SettingsScreenModel(
     private val accountWork: AccountWork? = null,
     initialAutomaticUpdateChecked: Boolean = false,
     private val storageMaintenance: StorageMaintenance? = null,
+    private val platform: PlatformInfo = currentPlatform(),
 ) {
     private val mutableState = MutableStateFlow(SettingsUiState(initialPreferences.copy(
         autoSyncGrades = true, autoSyncHomework = true, autoSyncSchedule = true, autoSyncExams = true,
@@ -416,7 +419,7 @@ class SettingsScreenModel(
         }
         val nextUpdateCheck = when (result) {
             is AppUpdateChecker.Result.Success -> {
-                val hasUpdate = AppUpdateChecker.isNewer(result.release)
+                val hasUpdate = AppUpdateChecker.isNewerForPlatform(result.release, platform)
                 if ((!silentOnMiss || nowMillis() >= postponedUntilMillis) && (hasUpdate || !silentOnMiss)) {
                     UpdateCheckState.Done(release = result.release, hasUpdate = hasUpdate)
                 } else {

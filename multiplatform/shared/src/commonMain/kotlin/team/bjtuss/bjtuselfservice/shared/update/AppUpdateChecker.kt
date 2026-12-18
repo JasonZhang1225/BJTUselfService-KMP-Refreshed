@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.update
 
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -255,19 +256,30 @@ object AppUpdateChecker {
     }
 
     /**
-     * 是否有更新：远端 tag 高于 [current]；版本相同时仅当 Release 带正数 [Release.winHotpatchBuild]
-     * 且高于 [currentBuild] 才提示，较低版本不因 build 更大而提示。
+     * 是否有更新：远端 tag 高于 [current]；相同版本仅在 Windows 平台且 Release 带
+     * 正数 [Release.winHotpatchBuild] 高于 [currentBuild] 时才提示。其他平台（Android、
+     * iOS、macOS）绝不能因 Windows 热更元数据显示同版本更新；较低版本永不因 build 更大而提示。
      */
     fun isNewer(
         release: Release,
         current: String = CURRENT_VERSION,
         currentBuild: Int = CURRENT_BUILD,
+        platform: PlatformInfo = currentPlatform(),
     ): Boolean {
         val versionOrder = compareVersions(release.tagName, current)
         if (versionOrder != 0) return versionOrder > 0
+        if (!platform.isWindows) return false
         val build = release.winHotpatchBuild ?: return false
         return build > 0 && build > currentBuild
     }
+
+    /** 平台隔离的同版本热更判定入口，供协调器与设置页显式传入平台。 */
+    fun isNewerForPlatform(
+        release: Release,
+        platform: PlatformInfo,
+        current: String = CURRENT_VERSION,
+        currentBuild: Int = CURRENT_BUILD,
+    ): Boolean = isNewer(release, current, currentBuild, platform)
 
     /**
      * 语义化版本比较：忽略 `v` 前缀，逐段比较点号数字；数字段相同则按后缀

@@ -139,8 +139,9 @@ def _format_default_output(keypair: KeyPair) -> str:
         f"  1. In GitHub, add an Actions repository secret named {GITHUB_SECRET_NAME}",
         "     and paste the private key above (one line, Base64) as its value.",
         "  2. In multiplatform/windowsApp/src/bootstrapMain/java/.../HotpatchManifestCodec.java,",
-        "     replace DEFAULT_PUBLIC_KEY_BASE64 with the public key above before a production release.",
-        "     The constant committed in source is the public test vector for development only.",
+        "     replace DEFAULT_PUBLIC_KEY_BASE64 with the public key above and update the matching",
+        "     Actions secret at the same time. The committed constant is the production public key;",
+        "     never compile a development or test key into a release build.",
         "  3. Keep the private key out of Git, logs, and build artifacts. Re-running",
         "     this script generates a brand-new key pair.",
     ])

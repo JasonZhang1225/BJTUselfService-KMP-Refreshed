@@ -56,14 +56,26 @@ public final class HotpatchManifestCodec {
     public static final int MAX_ENTRIES = 512;
 
     /**
-     * Temporary development/test public key derived from the public RFC 8032
-     * test vector. It is intentionally NOT a production key: before a real
-     * release the repository owner replaces this constant with their own
-     * public key and configures the matching private key only in the
-     * BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY Actions secret.
+     * Production Ed25519 public key (X.509 SPKI, Base64) trusted by both the
+     * bootstrap and the in-app hotpatch updater. The matching private key is
+     * only configured as the BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY Actions
+     * secret inside the guarded production-release signing step.
      */
     public static final String DEFAULT_PUBLIC_KEY_BASE64 =
+            "MCowBQYDK2VwAyEAJisUM9DH56WK+fWHsCR14LeB7uB0O4CghCHQNUPJHrE=";
+
+    /**
+     * Obsolete public RFC 8032 test vector that older development builds
+     * compiled in. It is never trusted: verification with it always fails and
+     * a build whose configured default equals it disables hotpatches.
+     */
+    public static final String LEGACY_TEST_PUBLIC_KEY_BASE64 =
             "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+
+    /** Complete DER prefix of an RFC 8410 Ed25519 SubjectPublicKeyInfo. */
+    private static final byte[] ED25519_SPKI_PREFIX = {
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+    };
 
     public static final String FAILURE_REASON_SIGNATURE = "hotpatch_signature_invalid";
     public static final String FAILURE_REASON_RUNTIME = "hotpatch_runtime_mismatch";
@@ -504,15 +516,42 @@ public final class HotpatchManifestCodec {
         }
     }
 
-    private static byte[] decodeKey(String base64) {
+    private static String compactKey(String base64) {
         if (base64 == null) throw new IllegalArgumentException("Key is missing");
         String compact = base64.replaceAll("\\s+", "");
         if (compact.isEmpty() || compact.length() > 4096) throw new IllegalArgumentException("Invalid key length");
+        return compact;
+    }
+
+    private static byte[] decodeKey(String base64) {
+        String compact = compactKey(base64);
         try {
             return Base64.getDecoder().decode(compact);
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException("Invalid Base64 key");
         }
+    }
+
+    /** True when the key is a structural Ed25519 SPKI that is not the obsolete test vector. */
+    public static boolean isUsableHotpatchPublicKey(String base64) {
+        if (base64 == null) return false;
+        try {
+            String compact = compactKey(base64);
+            if (compact.equals(LEGACY_TEST_PUBLIC_KEY_BASE64)) return false;
+            byte[] encoded = Base64.getDecoder().decode(compact);
+            if (encoded.length != ED25519_SPKI_PREFIX.length + 32) return false;
+            for (int i = 0; i < ED25519_SPKI_PREFIX.length; i++) {
+                if (encoded[i] != ED25519_SPKI_PREFIX[i]) return false;
+            }
+            return true;
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+    }
+
+    /** Returns the compiled production trust key, or null when it is missing/invalid/obsolete. */
+    public static String trustedDefaultPublicKeyOrNull() {
+        return isUsableHotpatchPublicKey(DEFAULT_PUBLIC_KEY_BASE64) ? DEFAULT_PUBLIC_KEY_BASE64 : null;
     }
 
     public static byte[] signManifest(byte[] manifestBytes, String privateKeyBase64) {
@@ -539,6 +578,7 @@ public final class HotpatchManifestCodec {
             return false;
         }
         try {
+            if (compactKey(publicKeyBase64).equals(LEGACY_TEST_PUBLIC_KEY_BASE64)) return false;
             PublicKey key = KeyFactory.getInstance("Ed25519")
                     .generatePublic(new X509EncodedKeySpec(decodeKey(publicKeyBase64)));
             Signature signature = Signature.getInstance("Ed25519");

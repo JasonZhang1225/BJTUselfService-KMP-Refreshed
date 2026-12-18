@@ -6,11 +6,19 @@ import team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchManifestCodec
 import team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchVerifier
 
 internal object HotpatchTestFixtures {
-    // RFC 8032 test vector 1: solely for tests and the temporary development public key.
+    // Dedicated test-only Ed25519 key pair. It is distinct from both the
+    // production public key and the retired public RFC 8032 test vector.
     const val TEST_PRIVATE_KEY_BASE64 =
-        "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g"
+        "MC4CAQAwBQYDK2VwBCIEIFbFqSvsiqXolgC8BBrYmTj3p5TEFwlAPzCxg/Hq3FKq"
     const val TEST_PUBLIC_KEY_BASE64 =
-        "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+        "MCowBQYDK2VwAyEAfZ8FMt8ybMkiKZUgg8YkW8F73D066ouKCEs1fygSVMs="
+    // Retired RFC 8032 test vector 1: must never be trusted by production code.
+    const val LEGACY_TEST_PRIVATE_KEY_BASE64 =
+        "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g"
+    const val LEGACY_TEST_PUBLIC_KEY_BASE64 =
+        HotpatchManifestCodec.LEGACY_TEST_PUBLIC_KEY_BASE64
+    const val PRODUCTION_PUBLIC_KEY_BASE64 =
+        HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64
     const val MAIN_CLASS = "team.bjtuss.bjtuselfservice.windows.MainKt"
     const val BASE_BUILD = 50
 
@@ -133,6 +141,7 @@ internal object HotpatchTestFixtures {
         runtimeFingerprint: String = fixture.runtimeFingerprint,
         mainClass: String = fixture.baseManifest.mainClass(),
         writeDirectory: Boolean = true,
+        privateKeyBase64: String = TEST_PRIVATE_KEY_BASE64,
     ): Slot {
         val baseEntries = fixture.baseManifest.entries().map { entry ->
             HotpatchManifestCodec.Entry(
@@ -160,7 +169,7 @@ internal object HotpatchTestFixtures {
             patchEntries + baseEntries,
         )
         val manifestBytes = HotpatchManifestCodec.serializeManifest(manifest)
-        val signature = HotpatchManifestCodec.signManifest(manifestBytes, TEST_PRIVATE_KEY_BASE64)
+        val signature = HotpatchManifestCodec.signManifest(manifestBytes, privateKeyBase64)
         val directory = File(fixture.hotpatchDir, "slots/${HotpatchManifestCodec.slotDirectoryName(tag, build)}")
         if (writeDirectory) {
             val jarsDir = File(directory, "jars").apply { mkdirs() }

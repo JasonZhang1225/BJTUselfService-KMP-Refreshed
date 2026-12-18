@@ -9,6 +9,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.io.File
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -18,6 +20,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,6 +31,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadUi
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.DesktopInstallerDownloader
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
+import team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchManifestCodec
 
 /**
  * End-to-end regression for the Windows update download host: the real
@@ -147,6 +151,313 @@ class WindowsAppUpdateDownloadsTest {
                 assertIs<AppUpdateDownloadUi.Available>(legacy.currentPrompt(release.copy(winHotpatchBuild = null))?.ui)
             } finally {
                 legacy.close()
+            }
+        }
+    }
+
+    private fun installedAppFor(root: File): InstalledWindowsApp {
+        val installDirectory = File(root, "installed").apply { mkdirs() }
+        val executable = File(installDirectory, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
+        return InstalledWindowsApp(executable, installDirectory)
+    }
+
+    private fun patchRelease(
+        tag: String,
+        runtime: String,
+        patchName: String = "BJTUselfServiceKMP-2.0.6-KMP-build51-win-patch.zip",
+        build: Int = 51,
+    ): AppUpdateChecker.Release {
+        val base = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag"
+        return AppUpdateChecker.Release(
+            tagName = tag,
+            htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
+            source = UpdateSource.GITHUB,
+            assets = listOf(
+                AppUpdateChecker.ReleaseAsset("app.msi", "$base/app.msi"),
+                AppUpdateChecker.ReleaseAsset(patchName, "$base/$patchName"),
+            ),
+            winHotpatchBuild = build,
+            winHotpatchRuntime = runtime,
+        )
+    }
+
+    @Test
+    fun missingTrustConfigSkipsHotpatchAndFallsBackToMsiDownload() {
+        HotpatchTestFixtures.withTemp { root ->
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val installed = installedAppFor(root)
+            val updatesRoot = File(root, "msi-updates")
+            val msiUpdater = WindowsMsiUpdater(app = installed, updateDirectory = updatesRoot, launchMonitorScript = {})
+            val untrustedHotpatch = WindowsHotpatchUpdater(
+                appDir = fixture.appDir,
+                updatesRoot = fixture.updatesRoot,
+                installedApp = installed,
+                publicKeyBase64 = "",
+                bootstrapped = true,
+                currentRunningBuild = HotpatchTestFixtures.BASE_BUILD,
+            )
+            assertFalse(untrustedHotpatch.supported)
+            val tag = "v2.0.6-KMP"
+            val release = patchRelease(tag, fixture.runtimeFingerprint)
+            val msiBytes = byteArrayOf(
+                0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
+                0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte(),
+            ) + ByteArray(256)
+            val requests = mutableListOf<String>()
+            val engine = MockEngine { request ->
+                val url = request.url.toString()
+                requests += url
+                if (url.endsWith("-win-patch.zip")) error("hotpatch must not be requested without a trust key")
+                respond(msiBytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, msiBytes.size.toString()))
+            }
+            val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
+            val downloader = DesktopInstallerDownloader(
+                testClient(engine), updatesRoot, platform, msiUpdater::isValidInstaller,
+            )
+            val downloads = WindowsAppUpdateDownloads(
+                msiUpdater,
+                untrustedHotpatch,
+                platform,
+                CoroutineScope(SupervisorJob() + Dispatchers.Default),
+                {},
+                downloader,
+                ioDispatcher = Dispatchers.IO,
+                uiDispatcher = Dispatchers.Unconfined,
+            )
+            try {
+                val available = assertIs<AppUpdateDownloadUi.Available>(downloads.currentPrompt(release)?.ui)
+                available.onStart()
+                val terminal = waitForTerminal(downloads, release)
+                val complete = assertIs<AppUpdateDownloadUi.Complete>(terminal.ui)
+                assertEquals("安装更新", complete.confirmLabel)
+                assertTrue(complete.detail.contains("管理员权限"))
+                assertEquals(listOf("${release.assets.first().downloadUrl}"), requests)
+                assertTrue(msiUpdater.readyFile(tag).isFile)
+                assertFalse(File(fixture.hotpatchDir, "slots/$tag-b51").exists())
+            } finally {
+                downloads.close()
+                downloader.close()
+            }
+        }
+    }
+
+    @Test
+    fun stagedSlotProbeAndActivationRunOffCallingThread() {
+        HotpatchTestFixtures.withTemp { root ->
+            runBlocking {
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val installed = installedAppFor(root)
+            val tag = "v2.0.6-KMP"
+            val slot = HotpatchTestFixtures.createSlot(
+                fixture, tag = tag, version = "2.0.6-KMP", build = 51,
+            )
+            val release = patchRelease(tag, fixture.runtimeFingerprint)
+            val hookStages = Collections.synchronizedList(mutableListOf<String>())
+            val hookThreads = Collections.synchronizedList(mutableListOf<String>())
+            val delays = mapOf("find" to 700L, "activate" to 600L)
+            val hook: (String) -> Unit = { stage ->
+                hookStages += stage
+                hookThreads += Thread.currentThread().name
+                Thread.sleep(delays[stage] ?: 0L)
+            }
+            val launches = AtomicInteger(0)
+            val exits = AtomicInteger(0)
+            val hotpatch = WindowsHotpatchUpdater(
+                appDir = fixture.appDir,
+                updatesRoot = fixture.updatesRoot,
+                installedApp = installed,
+                publicKeyBase64 = HotpatchTestFixtures.TEST_PUBLIC_KEY_BASE64,
+                bootstrapped = true,
+                currentRunningBuild = HotpatchTestFixtures.BASE_BUILD,
+                processId = 4242,
+                launchReplacement = { _, _ -> launches.incrementAndGet() },
+                verificationHook = hook,
+            )
+            val msiUpdater = WindowsMsiUpdater(
+                app = installed, updateDirectory = File(root, "msi-updates"), launchMonitorScript = {},
+            )
+            val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
+            val downloads = WindowsAppUpdateDownloads(
+                msiUpdater,
+                hotpatch,
+                platform,
+                CoroutineScope(SupervisorJob() + Dispatchers.Default),
+                { exits.incrementAndGet() },
+                null,
+                ioDispatcher = Dispatchers.IO,
+                uiDispatcher = Dispatchers.Unconfined,
+            )
+            try {
+                val callingThread = Thread.currentThread().name
+                // Rendering the prompt must never run signature/hash verification inline.
+                val promptStart = System.nanoTime()
+                assertIs<AppUpdateDownloadUi.Available>(downloads.currentPrompt(release)?.ui)
+                val promptMs = (System.nanoTime() - promptStart) / 1_000_000L
+                assertTrue(promptMs < 100L, "currentPrompt blocked $promptMs ms")
+                assertTrue(hookStages.isEmpty())
+
+                val probe = async(Dispatchers.Default) { downloads.probeStagedPatch(release) }
+                val probeStart = System.nanoTime()
+                var maxPromptMs = 0L
+                while (!probe.isCompleted) {
+                    val start = System.nanoTime()
+                    downloads.currentPrompt(release)
+                    maxPromptMs = maxOf(maxPromptMs, (System.nanoTime() - start) / 1_000_000L)
+                    delay(10)
+                }
+                val probeMs = (System.nanoTime() - probeStart) / 1_000_000L
+                val ready = assertNotNull(probe.await())
+                assertEquals(slot.build, ready.ready.build)
+                assertTrue(probeMs >= 650L, "injected verification delay was not observed: ${probeMs} ms")
+                assertTrue(maxPromptMs < 100L, "UI prompt stalled ${maxPromptMs} ms during verification")
+                assertTrue(hookStages.contains("find"))
+                assertTrue(hookThreads.none { it == callingThread }, "verification ran on calling thread: $hookThreads")
+                val stagedComplete = assertIs<AppUpdateDownloadUi.Complete>(downloads.currentPrompt(release)?.ui)
+                assertEquals("立即重启更新", stagedComplete.confirmLabel)
+
+                hookStages.clear()
+                hookThreads.clear()
+                var maxActivationPromptMs = 0L
+                val activationStart = System.nanoTime()
+                val clickStart = System.nanoTime()
+                stagedComplete.onInstall?.invoke()
+                val clickMs = (System.nanoTime() - clickStart) / 1_000_000L
+                assertTrue(clickMs < 100L, "restart click blocked $clickMs ms on validation")
+                while (exits.get() == 0 && (System.nanoTime() - activationStart) / 1_000_000L < 10_000L) {
+                    val start = System.nanoTime()
+                    downloads.currentPrompt(release)
+                    maxActivationPromptMs = maxOf(maxActivationPromptMs, (System.nanoTime() - start) / 1_000_000L)
+                    delay(10)
+                }
+                val activationMs = (System.nanoTime() - activationStart) / 1_000_000L
+                assertEquals(1, launches.get(), "replacement process should start after background validation")
+                assertEquals(1, exits.get())
+                assertTrue(activationMs >= 550L, "injected activation delay was not observed: $activationMs ms")
+                assertTrue(maxActivationPromptMs < 100L, "UI prompt stalled ${maxActivationPromptMs} ms during activation")
+                assertTrue(hookStages.contains("activate"))
+                assertTrue(hookThreads.none { it == callingThread }, "activation verification ran on calling thread: $hookThreads")
+                assertEquals(
+                    HotpatchManifestCodec.ActiveState(slot.slotName, "", 0),
+                    HotpatchTestFixtures.readActive(fixture),
+                )
+            } finally {
+                downloads.close()
+            }
+            }
+        }
+    }
+
+    @Test
+    fun downloadPreparationVerificationRunsOffUiThread() {
+        HotpatchTestFixtures.withTemp { root ->
+            runBlocking {
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val installed = installedAppFor(root)
+            val tag = "v2.0.6-KMP"
+            val slot = HotpatchTestFixtures.createSlot(
+                fixture, tag = tag, version = "2.0.6-KMP", build = 51, writeDirectory = false,
+            )
+            val zipSource = slot.toZip(File(root, "downloads/patch.zip"))
+            val zipBytes = zipSource.readBytes()
+            zipSource.delete()
+            val base = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag"
+            val patchName = "BJTUselfServiceKMP-2.0.6-KMP-build51-win-patch.zip"
+            val release = AppUpdateChecker.Release(
+                tagName = tag,
+                htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
+                source = UpdateSource.GITHUB,
+                assets = listOf(
+                    AppUpdateChecker.ReleaseAsset("app.msi", "$base/app.msi"),
+                    AppUpdateChecker.ReleaseAsset(
+                        patchName,
+                        "$base/$patchName",
+                        size = zipBytes.size.toLong(),
+                        digest = "sha256:${sha256(zipBytes)}",
+                    ),
+                ),
+                winHotpatchBuild = 51,
+                winHotpatchRuntime = fixture.runtimeFingerprint,
+            )
+            val hookStages = Collections.synchronizedList(mutableListOf<String>())
+            val hookThreads = Collections.synchronizedList(mutableListOf<String>())
+            val hook: (String) -> Unit = { stage ->
+                hookStages += stage
+                hookThreads += Thread.currentThread().name
+                if (stage == "prepare") Thread.sleep(600L)
+            }
+            val hotpatch = WindowsHotpatchUpdater(
+                appDir = fixture.appDir,
+                updatesRoot = fixture.updatesRoot,
+                installedApp = installed,
+                publicKeyBase64 = HotpatchTestFixtures.TEST_PUBLIC_KEY_BASE64,
+                bootstrapped = true,
+                currentRunningBuild = HotpatchTestFixtures.BASE_BUILD,
+                processId = 4242,
+                launchReplacement = { _, _ -> },
+                verificationHook = hook,
+            )
+            val updatesRoot = File(root, "msi-updates")
+            val msiUpdater = WindowsMsiUpdater(app = installed, updateDirectory = updatesRoot, launchMonitorScript = {})
+            val requests = Collections.synchronizedList(mutableListOf<String>())
+            val giteeApi = "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"
+            val engine = MockEngine { request ->
+                val url = request.url.toString()
+                requests += url
+                when (url) {
+                    "$base/$patchName" -> respond(
+                        zipBytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, zipBytes.size.toString()),
+                    )
+                    giteeApi -> respond("not found", HttpStatusCode.NotFound)
+                    else -> error("Unexpected request $url")
+                }
+            }
+            val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
+            val downloader = DesktopInstallerDownloader(
+                testClient(engine), updatesRoot, platform, msiUpdater::isValidInstaller,
+            )
+            val downloads = WindowsAppUpdateDownloads(
+                msiUpdater,
+                hotpatch,
+                platform,
+                CoroutineScope(SupervisorJob() + Dispatchers.Default),
+                {},
+                downloader,
+                ioDispatcher = Dispatchers.IO,
+                uiDispatcher = Dispatchers.Unconfined,
+            )
+            try {
+                val callingThread = Thread.currentThread().name
+                val available = assertIs<AppUpdateDownloadUi.Available>(downloads.currentPrompt(release)?.ui)
+                val clickStart = System.nanoTime()
+                available.onStart()
+                val clickMs = (System.nanoTime() - clickStart) / 1_000_000L
+                assertTrue(clickMs < 100L, "start download click blocked $clickMs ms on verification")
+                assertIs<AppUpdateDownloadUi.Downloading>(downloads.currentPrompt(release)?.ui)
+
+                val start = System.nanoTime()
+                var terminal: AppUpdateDownloadPrompt? = null
+                var maxPromptMs = 0L
+                while (terminal == null && (System.nanoTime() - start) / 1_000_000L < 15_000L) {
+                    val promptStart = System.nanoTime()
+                    val prompt = downloads.currentPrompt(release)
+                    maxPromptMs = maxOf(maxPromptMs, (System.nanoTime() - promptStart) / 1_000_000L)
+                    val ui = prompt?.ui
+                    if (ui is AppUpdateDownloadUi.Complete || ui is AppUpdateDownloadUi.Failed) terminal = prompt
+                    else delay(10)
+                }
+                val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+                val complete = assertIs<AppUpdateDownloadUi.Complete>(assertNotNull(terminal).ui)
+                assertEquals("立即重启更新", complete.confirmLabel)
+                assertTrue(elapsedMs >= 550L, "injected prepare delay was not observed: $elapsedMs ms")
+                assertTrue(maxPromptMs < 100L, "UI prompt stalled ${maxPromptMs} ms during prepare")
+                assertTrue(hookStages.contains("prepare"))
+                assertTrue(hookThreads.none { it == callingThread }, "prepare verification ran on UI thread: $hookThreads")
+                assertEquals(listOf("$base/$patchName"), requests)
+                assertEquals(File(fixture.hotpatchDir, "slots/$tag-b51"), hotpatch.findReadySlot(tag, 51)?.slotDirectory)
+            } finally {
+                downloads.close()
+                downloader.close()
+            }
             }
         }
     }

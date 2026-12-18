@@ -57,6 +57,10 @@ public final class HotpatchVerifier {
             throw new VerificationException(
                     HotpatchManifestCodec.FAILURE_REASON_SIGNATURE, "Hotpatch signature has an invalid length");
         }
+        if (!HotpatchManifestCodec.isUsableHotpatchPublicKey(publicKeyBase64)) {
+            throw new VerificationException(
+                    HotpatchManifestCodec.FAILURE_REASON_SIGNATURE, "Hotpatch trust public key is not configured");
+        }
         if (!HotpatchManifestCodec.verifyManifestSignature(manifestBytes, signature, publicKeyBase64)) {
             throw new VerificationException(
                     HotpatchManifestCodec.FAILURE_REASON_SIGNATURE, "Hotpatch Ed25519 signature verification failed");
@@ -153,6 +157,34 @@ public final class HotpatchVerifier {
         }
         validateEntries(slotDir, baseAppDir, manifest);
         return manifest;
+    }
+
+    /**
+     * True when a slot directory is a complete signed slot for the same base
+     * application and runtime whose build is strictly newer than both the base
+     * and the highest already-active build. Used to retain downloaded patches
+     * waiting for activation while obsolete slots are collected.
+     */
+    public static boolean isValidFutureSlot(
+            Path slotDir,
+            Path baseAppDir,
+            HotpatchManifestCodec.Manifest baseManifest,
+            int activeBuildFloor,
+            String publicKeyBase64) {
+        if (slotDir == null || baseAppDir == null || baseManifest == null) return false;
+        try {
+            HotpatchManifestCodec.Manifest manifest = readAndVerifySignedManifest(slotDir, publicKeyBase64);
+            if (manifest.build() <= Math.max(baseManifest.build(), activeBuildFloor)) return false;
+            if (!manifest.mainClass().equals(baseManifest.mainClass())) return false;
+            if (!manifest.runtimeFingerprint().equals(baseManifest.runtimeFingerprint())) return false;
+            Path fileName = slotDir.toAbsolutePath().normalize().getFileName();
+            String expectedName = HotpatchManifestCodec.slotDirectoryName(manifest.tag(), manifest.build());
+            if (fileName == null || !expectedName.equals(fileName.toString())) return false;
+            validateEntries(slotDir, baseAppDir, manifest);
+            return true;
+        } catch (Exception error) {
+            return false;
+        }
     }
 
     /** Deletes a directory tree without following symbolic links or junctions. */

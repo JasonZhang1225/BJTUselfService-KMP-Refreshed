@@ -461,4 +461,111 @@ class WindowsBootstrapMainTest {
             assertFalse(File(fixture.hotpatchDir, "active.properties").exists())
         }
     }
+
+    @Test
+    fun productionTrustRejectsPatchSignedWithTestOrLegacyPrivateKey() {
+        assertEquals(
+            "MCowBQYDK2VwAyEAJisUM9DH56WK+fWHsCR14LeB7uB0O4CghCHQNUPJHrE=",
+            HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64,
+        )
+        assertTrue(HotpatchManifestCodec.isUsableHotpatchPublicKey(HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64))
+        assertTrue(HotpatchManifestCodec.isUsableHotpatchPublicKey(HotpatchTestFixtures.TEST_PUBLIC_KEY_BASE64))
+        assertFalse(HotpatchManifestCodec.isUsableHotpatchPublicKey(HotpatchTestFixtures.LEGACY_TEST_PUBLIC_KEY_BASE64))
+        assertFalse(HotpatchManifestCodec.isUsableHotpatchPublicKey(""))
+        assertFalse(HotpatchManifestCodec.isUsableHotpatchPublicKey("MCowBQYDK2VwAyEA"))
+        assertTrue(
+            HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64 != HotpatchTestFixtures.LEGACY_TEST_PUBLIC_KEY_BASE64,
+        )
+        assertTrue(
+            HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64 != HotpatchTestFixtures.TEST_PUBLIC_KEY_BASE64,
+        )
+
+        HotpatchTestFixtures.withTemp { root ->
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val slot = HotpatchTestFixtures.createSlot(fixture)
+            HotpatchTestFixtures.writeActive(fixture, HotpatchManifestCodec.ActiveState(slot.slotName, "", 0))
+            val plan = WindowsBootstrapMain.prepare(
+                fixture.appDir.toPath(),
+                fixture.updatesRoot.toPath(),
+                emptyArray(),
+                HotpatchTestFixtures.PRODUCTION_PUBLIC_KEY_BASE64,
+            )
+            assertEquals(WindowsBootstrapMain.LaunchPlan.MODE_BASE, plan.mode())
+            assertEquals(HotpatchManifestCodec.FAILURE_REASON_SIGNATURE, failureReason(fixture))
+            assertFalse(slot.directory.exists())
+            assertFalse(File(fixture.hotpatchDir, "active.properties").exists())
+        }
+
+        // A native legacy-vector signed manifest is rejected even when the legacy public key is passed explicitly.
+        val manifest = HotpatchManifestCodec.Manifest(
+            HotpatchManifestCodec.MANIFEST_FORMAT,
+            "v2.0.6-KMP",
+            "2.0.6-KMP",
+            51,
+            "a".repeat(64),
+            HotpatchTestFixtures.MAIN_CLASS,
+            listOf(HotpatchManifestCodec.Entry("patch", "shared-desktop-2.0.6.jar", 12, "b".repeat(64))),
+        )
+        val bytes = HotpatchManifestCodec.serializeManifest(manifest)
+        val legacySignature = HotpatchManifestCodec.signManifest(bytes, HotpatchTestFixtures.LEGACY_TEST_PRIVATE_KEY_BASE64)
+        assertFalse(
+            HotpatchManifestCodec.verifyManifestSignature(
+                bytes, legacySignature, HotpatchTestFixtures.LEGACY_TEST_PUBLIC_KEY_BASE64,
+            ),
+        )
+        assertFalse(
+            HotpatchManifestCodec.verifyManifestSignature(
+                bytes, legacySignature, HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64,
+            ),
+        )
+        assertTrue(
+            HotpatchManifestCodec.verifyManifestSignature(
+                bytes,
+                HotpatchManifestCodec.signManifest(bytes, HotpatchTestFixtures.TEST_PRIVATE_KEY_BASE64),
+                HotpatchTestFixtures.TEST_PUBLIC_KEY_BASE64,
+            ),
+        )
+    }
+
+    @Test
+    fun missingOrLegacyTrustConfigDisablesHotpatchButKeepsVerifiedMsiBaseLaunchable() {
+        HotpatchTestFixtures.withTemp { root ->
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val slot = HotpatchTestFixtures.createSlot(fixture)
+            val state = HotpatchManifestCodec.ActiveState(slot.slotName, "", 1)
+            HotpatchTestFixtures.writeActive(fixture, state)
+            for (configured in listOf("", "   ", "not-base64", HotpatchTestFixtures.LEGACY_TEST_PUBLIC_KEY_BASE64)) {
+                val plan = WindowsBootstrapMain.prepare(
+                    fixture.appDir.toPath(),
+                    fixture.updatesRoot.toPath(),
+                    arrayOf("--help"),
+                    configured,
+                )
+                assertEquals(WindowsBootstrapMain.LaunchPlan.MODE_BASE, plan.mode())
+                assertEquals("", plan.slotName())
+                assertEquals(
+                    listOf(
+                        File(fixture.appDir, "windows-bootstrap.jar").toPath(),
+                        File(fixture.appDir, "libs/base-a.jar").toPath(),
+                        File(fixture.appDir, "libs/base-b.jar").toPath(),
+                    ),
+                    plan.classpath(),
+                )
+                assertTrue(slot.directory.isDirectory)
+                assertEquals(state, HotpatchTestFixtures.readActive(fixture))
+                assertNull(failureReason(fixture))
+            }
+            // The MSI-owned base is still verified even when hotpatch trust is absent.
+            File(fixture.appDir, "libs/base-a.jar").writeText("corrupt")
+            val failure = assertFailsWith<HotpatchVerifier.VerificationException> {
+                WindowsBootstrapMain.prepare(
+                    fixture.appDir.toPath(),
+                    fixture.updatesRoot.toPath(),
+                    emptyArray(),
+                    "",
+                )
+            }
+            assertEquals(HotpatchManifestCodec.FAILURE_REASON_BOOT, failure.reason())
+        }
+    }
 }

@@ -49,15 +49,18 @@ internal class WindowsHotpatchUpdater(
             .start()
         Unit
     },
+    /** Test seam that runs immediately before every signature/hash verification step. */
+    private val verificationHook: (String) -> Unit = {},
 ) {
     private val hotpatchDirectory = File(updatesRoot, "hotpatch")
     private val slotsDirectory = File(hotpatchDirectory, "slots")
     private val stagingDirectory = File(hotpatchDirectory, "staging")
     private val activeFile = File(hotpatchDirectory, "active.properties")
     private val baseManifest: HotpatchManifestCodec.Manifest? = loadBaseManifest()
+    private val trustUsable: Boolean = HotpatchManifestCodec.isUsableHotpatchPublicKey(publicKeyBase64)
 
     val supported: Boolean
-        get() = bootstrapped && appDir?.isDirectory == true && baseManifest != null &&
+        get() = trustUsable && bootstrapped && appDir?.isDirectory == true && baseManifest != null &&
             installedApp != null && File(appDir, "libs").isDirectory
 
     val runtimeFingerprint: String? get() = baseManifest?.runtimeFingerprint()
@@ -78,6 +81,7 @@ internal class WindowsHotpatchUpdater(
 
     /** Finds an already staged, still fully valid slot without activating it. */
     fun findReadySlot(tag: String, expectedBuild: Int? = null): HotpatchReady? {
+        if (!trustUsable) return null
         val app = appDir ?: return null
         val base = baseManifest ?: return null
         val safeTag = validateTagOrNull(tag) ?: return null
@@ -98,6 +102,7 @@ internal class WindowsHotpatchUpdater(
         }
         for (slotDir in candidates) {
             try {
+                verificationHook("find")
                 val manifest = HotpatchVerifier.validateSlot(
                     slotDir.toPath(),
                     app.toPath(),
@@ -126,6 +131,10 @@ internal class WindowsHotpatchUpdater(
         expectedTag: String,
         expectedBuild: Int? = null,
     ): HotpatchPrepareResult {
+        if (!trustUsable) {
+            archive.delete()
+            return HotpatchPrepareResult.Rejected("trust_not_configured")
+        }
         val app = appDir ?: return HotpatchPrepareResult.Rejected("not_bootstrapped")
         val base = baseManifest ?: return HotpatchPrepareResult.Rejected("base_manifest_missing")
         val safeTag = validateTagOrNull(expectedTag) ?: return HotpatchPrepareResult.Rejected("invalid_tag")
@@ -160,6 +169,7 @@ internal class WindowsHotpatchUpdater(
                     ?: return HotpatchPrepareResult.Rejected("manifest_too_large")
                 val signature = readBounded(zip, signatureEntry, HotpatchManifestCodec.SIGNATURE_BYTES)
                     ?: return HotpatchPrepareResult.Rejected("signature_invalid")
+                verificationHook("prepare")
                 if (signature.size != HotpatchManifestCodec.SIGNATURE_BYTES ||
                     !HotpatchManifestCodec.verifyManifestSignature(manifestBytes, signature, publicKeyBase64)
                 ) {
@@ -266,6 +276,7 @@ internal class WindowsHotpatchUpdater(
      * is responsible for invoking the normal exit path after Started.
      */
     fun activateAndRestart(tag: String, expectedBuild: Int? = null): HotpatchRestartResult {
+        if (!trustUsable) return HotpatchRestartResult.Failed("当前构建未配置有效的更新信任配置，请使用完整安装包更新。")
         if (!supported) return HotpatchRestartResult.Failed("当前安装不是支持增量更新的引导版本。")
         val app = appDir ?: return HotpatchRestartResult.Failed("增量更新目录不可用。")
         val base = baseManifest ?: return HotpatchRestartResult.Failed("基座清单不可用。")
@@ -280,6 +291,7 @@ internal class WindowsHotpatchUpdater(
                 ?: return HotpatchRestartResult.Failed("增量更新校验失败，已保留当前版本。请重新下载更新。")
         }
         val manifest = try {
+            verificationHook("activate")
             HotpatchVerifier.validateSlot(
                 slotDir.toPath(), app.toPath(), base, safeTag, expectedBuild, publicKeyBase64,
             )
@@ -434,8 +446,10 @@ internal class WindowsHotpatchUpdater(
             val hotpatchDir = currentHotpatchDirectory() ?: return
             val slot = System.getProperty(HOTPATCH_SLOT_PROPERTY) ?: return
             if (!finishBootAttempt(hotpatchDir, slot, windowOpened = true)) return
+            val appDir = defaultBootstrapAppDir()
+            val publicKey = HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64
             Thread({
-                runCatching { cleanupObsoleteSlots(hotpatchDir) }
+                runCatching { cleanupObsoleteSlots(hotpatchDir, appDir, publicKey) }
             }, "bjtu-hotpatch-cleanup").apply {
                 isDaemon = true
                 start()
@@ -452,8 +466,15 @@ internal class WindowsHotpatchUpdater(
             System.getProperty(HOTPATCH_DIR_PROPERTY)?.takeIf { it.isNotBlank() }?.let(::File)
 
         /** Deterministic variant used by tests; resets and collects synchronously. */
-        internal fun markCurrentBootHealthy(hotpatchDir: File, slot: String) {
-            if (finishBootAttempt(hotpatchDir, slot, windowOpened = true)) cleanupObsoleteSlots(hotpatchDir)
+        internal fun markCurrentBootHealthy(
+            hotpatchDir: File,
+            slot: String,
+            appDir: File? = null,
+            publicKeyBase64: String = HotpatchManifestCodec.DEFAULT_PUBLIC_KEY_BASE64,
+        ) {
+            if (finishBootAttempt(hotpatchDir, slot, windowOpened = true)) {
+                cleanupObsoleteSlots(hotpatchDir, appDir, publicKeyBase64)
+            }
         }
 
         internal fun finishBootAttempt(hotpatchDir: File, slot: String, windowOpened: Boolean): Boolean {
@@ -480,17 +501,56 @@ internal class WindowsHotpatchUpdater(
             }
         }
 
-        private fun cleanupObsoleteSlots(hotpatchDir: File) {
+        /**
+         * Removes old/abandoned slot directories on a healthy start while
+         * distinguishing them from a downloaded patch that is still waiting
+         * for the user to restart into it. A slot is preserved only when it is
+         * a complete, signed slot for the same base/runtime whose build is
+         * strictly newer than both the base and the currently active slot.
+         */
+        private fun cleanupObsoleteSlots(hotpatchDir: File, appDir: File?, publicKeyBase64: String) {
             val activeFile = File(hotpatchDir, "active.properties")
             val state = runCatching { HotpatchManifestCodec.readActiveState(activeFile.toPath()) }.getOrNull()
-            val keep = setOfNotNull(
-                state?.activeSlot()?.takeIf { it.isNotEmpty() },
-                state?.previousSlot()?.takeIf { it.isNotEmpty() },
-            )
+            val activeSlot = state?.activeSlot()?.takeIf { it.isNotEmpty() }
+            val previousSlot = state?.previousSlot()?.takeIf { it.isNotEmpty() }
+            val keep = setOfNotNull(activeSlot, previousSlot)
             val slotsDir = File(hotpatchDir, "slots")
             val children = slotsDir.listFiles().orEmpty()
+            if (children.isEmpty()) return
+            val baseManifest = appDir?.takeIf { it.isDirectory }?.let { app ->
+                runCatching {
+                    val bytes = HotpatchManifestCodec.readBoundedRegularFile(
+                        File(app, "base-manifest.txt").toPath(),
+                        HotpatchManifestCodec.MAX_MANIFEST_BYTES,
+                    )
+                    val manifest = HotpatchManifestCodec.parseManifest(bytes)
+                    require(manifest.entries().all { !it.isPatch() }) { "base manifest contains patch entries" }
+                    manifest
+                }.getOrNull()
+            }
+            val trustUsable = HotpatchManifestCodec.isUsableHotpatchPublicKey(publicKeyBase64)
+            val activeBuild = if (activeSlot != null && appDir != null && baseManifest != null && trustUsable) {
+                runCatching {
+                    val manifest = HotpatchVerifier.readAndVerifySignedManifest(
+                        File(slotsDir, activeSlot).toPath(),
+                        publicKeyBase64,
+                    )
+                    if (manifest.build() > baseManifest.build()) manifest.build() else 0
+                }.getOrDefault(0)
+            } else {
+                0
+            }
             for (child in children) {
                 if (child.name in keep) continue
+                val preservePending = appDir != null && baseManifest != null && trustUsable && child.isDirectory &&
+                    HotpatchVerifier.isValidFutureSlot(
+                        child.toPath(),
+                        appDir.toPath(),
+                        baseManifest,
+                        activeBuild,
+                        publicKeyBase64,
+                    )
+                if (preservePending) continue
                 runCatching { HotpatchVerifier.deleteRecursively(child.toPath()) }
             }
         }

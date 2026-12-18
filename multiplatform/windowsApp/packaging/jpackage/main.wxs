@@ -128,6 +128,21 @@
 
     <UIRef Id="JpUI"/>
 
+    <!--
+      per-user 产品使用独立升级码（见 build.gradle.kts upgradeUuid），因此跨安装范围不会进入
+      RemoveExistingProducts；旧默认整机安装（Program Files，per-machine）→ 当前用户标准 per-user 的一次性迁移：
+      在新版安装提交（InstallFinalize）后以当前标准用户异步启动随包脚本，
+      由已安装的新版通过隐藏参数 bjtu-migrate-install 精确识别 MSI 注册状态、加密备份数据、
+      再最多请求一次前台 UAC 卸载旧整机产品并恢复/校验数据。
+      asyncNoWait 让父 msiexec 先退出并释放安装互斥量；返回码不影响安装结果。
+    -->
+    <CustomAction Id="BjtuRunInstallMigration"
+                  Directory="INSTALLDIR"
+                  ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLDIR]app\install-migration.ps1&quot; -InstallDir &quot;[INSTALLDIR].&quot;"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+
     <InstallExecuteSequence>
       <Custom Action="JpSetARPINSTALLLOCATION" After="CostFinalize">Not Installed</Custom>
       <Custom Action="JpSetARPCOMMENTS" After="CostFinalize">Not Installed</Custom>
@@ -151,7 +166,8 @@
       <?endif?>
       <RemoveExistingProducts Before="CostInitialize"/>
       <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
-      <Custom Action="CleanupUserData" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CleanupUserData" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND NOT BJTU_KEEP_USER_DATA</Custom>
+      <Custom Action="BjtuRunInstallMigration" After="InstallFinalize">NOT (REMOVE="ALL")</Custom>
     </InstallExecuteSequence>
 
     <InstallUISequence>

@@ -10,7 +10,8 @@ on:
     paths:
       - "multiplatform/**"
       - "docs/releases/**"
-      - "scripts/sync-bundled-changelog.py"
+      - "scripts/**"
+      - ".github/workflows/kmp-package.yml"
       - ".github/workflows/kmp-security-check.yml"
   workflow_dispatch:
 
@@ -60,10 +61,22 @@ jobs:
               modules = {"androidApp": ("android",), "iosApp": ("apple",),
                          "desktopApp": ("apple",), "windowsApp": ("windows", "agent")}
               agent_dirs = ("shared/src/desktopMain/", "shared/src/commonMain/")
+              hotpatch_script_files = {
+                  ".github/workflows/kmp-package.yml",
+                  "scripts/generate-windows-hotpatch-keys.py",
+                  "scripts/windows-hotpatch-release-metadata.py",
+                  "scripts/mirror-gitee-release.py",
+                  "scripts/tests/test_generate_windows_hotpatch_keys.py",
+                  "scripts/tests/test_windows_hotpatch_release_metadata.py",
+                  "scripts/tests/test_windows_hotpatch_workflow.py",
+                  "scripts/tests/test_mirror_gitee_release.py",
+              }
               for f in files:
                   if f == ".github/workflows/kmp-security-check.yml":
                       flags = dict.fromkeys(flags, True)
                       continue
+                  if f in hotpatch_script_files:
+                      flags["windows"] = True
                   if not f.startswith("multiplatform/"):
                       continue  # docs/releases、更新日志脚本只影响 changelog 任务
                   rel = f.removeprefix("multiplatform/")
@@ -363,6 +376,66 @@ jobs:
           & $jpackage --version
           "JBR_HOME=$jbrHome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Run Windows hotpatch and update security regression tests
+        # 真实执行 Windows 热更与共享更新安全回归；--rerun 避免命中上次构建缓存，
+        # 下一步再逐份核对 XML 报告，确保不是空跑、被过滤为空或有跳过。
+        run: |
+          @'
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                  testLogging {
+                      events 'failed'
+                      exceptionFormat 'full'
+                      showExceptions = true
+                      showCauses = true
+                      showStackTraces = true
+                  }
+              }
+          }
+          '@ | Set-Content -Path "$env:RUNNER_TEMP/bjtu-test-diagnostics.gradle" -Encoding utf8
+          .\gradlew.bat --no-configuration-cache -I "$env:RUNNER_TEMP/bjtu-test-diagnostics.gradle" `
+            :windowsApp:windowsTest --rerun --tests "*.windows.update.*" `
+            :shared:desktopTest --rerun --tests "*.shared.update.*" --tests "*AppUpdateDownloadUiTest*" `
+            --stacktrace
+          if ($LASTEXITCODE -ne 0) { throw "Windows hotpatch/update regression tests failed" }
+
+      - name: Verify Windows hotpatch test reports are real and non-empty
+        run: |
+          $required = @(
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsBootstrapMainTest.xml",
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsHotpatchUpdaterTest.xml",
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsHotpatchSelectionTest.xml",
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsAppUpdateDownloadsTest.xml",
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsBootstrapLoaderLifecycleTest.xml",
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsMsiUpdaterTest.xml",
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsInstallMigrationTest.xml",
+            "shared/build/test-results/desktopTest/TEST-team.bjtuss.bjtuselfservice.shared.update.AppUpdateCheckerTest.xml",
+            "shared/build/test-results/desktopTest/TEST-team.bjtuss.bjtuselfservice.shared.update.UpdateSourceTest.xml",
+            "shared/build/test-results/desktopTest/TEST-team.bjtuss.bjtuselfservice.shared.update.AppUpdateCoordinatorTest.xml",
+            "shared/build/test-results/desktopTest/TEST-team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadUiTest.xml"
+          )
+          $total = 0
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath $file)) { throw "Required hotpatch/update test report missing: $file" }
+            [xml]$report = Get-Content -LiteralPath $file -Raw
+            $tests = [int]$report.testsuite.tests
+            $failures = [int]$report.testsuite.failures
+            $errors = [int]$report.testsuite.errors
+            $skipped = [int]$report.testsuite.skipped
+            if ($tests -le 0) { throw "No tests executed in $file" }
+            if ($failures -ne 0 -or $errors -ne 0) { throw "Test failures in ${file}: failures=$failures errors=$errors" }
+            if ($skipped -ne 0) { throw "Skipped hotpatch/update tests are not allowed: $file has $skipped skipped" }
+            $total += $tests
+          }
+          if ($total -lt 60) { throw "Unexpectedly low hotpatch/update test count: $total" }
+          Write-Host "Windows hotpatch/update security tests verified: $total executed tests across $($required.Count) required reports, 0 failed, 0 skipped."
+
+      - name: Verify Windows hotpatch scripts, workflow secret scope and release metadata
+        working-directory: .
+        run: |
+          python -B -m unittest -v scripts.tests.test_generate_windows_hotpatch_keys scripts.tests.test_windows_hotpatch_release_metadata scripts.tests.test_windows_hotpatch_workflow scripts.tests.test_mirror_gitee_release
+          if ($LASTEXITCODE -ne 0) { throw "Windows hotpatch script/workflow tests failed" }
+
       - name: Build Windows app image and report size
         env:
           WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
@@ -428,7 +501,7 @@ jobs:
           .\gradlew.bat --no-configuration-cache -I "$env:RUNNER_TEMP/bjtu-test-diagnostics.gradle" :shared:desktopTest --tests "*RefreshIpcTest*" --tests "*AppRefreshCoordinatorTest*" --tests "*agent.remote*" --tests "*AgentCacheUpdateTest*" :windowsApp:windowsTest --tests "*WindowsRemoteSecretStoreTest*" --stacktrace
 
       - name: Preserve Windows test reports even on failure
-        if: ${{ always() && needs.changes.outputs.agent == 'true' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: windows-cli-test-diagnostics
@@ -436,6 +509,7 @@ jobs:
             multiplatform/shared/build/test-results/desktopTest/**/*.xml
             multiplatform/shared/build/reports/tests/desktopTest/**
             multiplatform/windowsApp/build/test-results/windowsTest/**/*.xml
+            multiplatform/windowsApp/build/reports/tests/windowsTest/**
           if-no-files-found: warn
 
       - name: Run CLI with redirected handles (how agents spawn it)

@@ -409,4 +409,133 @@ class WindowsHotpatchUpdaterTest {
             assertEquals("v2.0.6-KMP-b52", ready.slotDirectory.name)
         }
     }
+
+    @Test
+    fun missingTrustConfigDisablesHotpatchAndProductionKeyRejectsTestSignedPatch() {
+        HotpatchTestFixtures.withTemp { root ->
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val slot = HotpatchTestFixtures.createSlot(fixture, writeDirectory = false)
+            val zip = archiveFor(fixture, slot, "download/patch.zip")
+            for (configured in listOf("", " ", "not-base64", HotpatchTestFixtures.LEGACY_TEST_PUBLIC_KEY_BASE64)) {
+                val untrusted = updaterWithKey(fixture, configured)
+                assertFalse(untrusted.supported, "key=$configured")
+                assertNull(untrusted.findReadySlot(slot.tag, slot.build))
+                val rejected = assertIs<HotpatchPrepareResult.Rejected>(
+                    untrusted.prepareDownloadedPatch(zip.copyTo(File(root, "copy-${configured.hashCode()}.zip"), overwrite = true), slot.tag, slot.build),
+                )
+                assertEquals("trust_not_configured", rejected.reason)
+                assertFalse(File(root, "copy-${configured.hashCode()}.zip").exists())
+                val restart = assertIs<HotpatchRestartResult.Failed>(untrusted.activateAndRestart(slot.tag, slot.build))
+                assertTrue(restart.message.contains("信任"))
+                assertFalse(File(fixture.hotpatchDir, "active.properties").exists())
+            }
+            // A valid test-key signed patch must be rejected by the compiled production public key.
+            assertEquals("trust_not_configured", assertIs<HotpatchPrepareResult.Rejected>(
+                untrustedPrepare(fixture, zip, slot, " "),
+            ).reason)
+            val production = updaterWithKey(fixture, HotpatchTestFixtures.PRODUCTION_PUBLIC_KEY_BASE64)
+            assertTrue(production.supported)
+            assertNull(production.findReadySlot(slot.tag, slot.build))
+            val rejected = assertIs<HotpatchPrepareResult.Rejected>(
+                production.prepareDownloadedPatch(archiveFor(fixture, slot, "prod-reject.zip"), slot.tag, slot.build),
+            )
+            assertEquals(HotpatchManifestCodec.FAILURE_REASON_SIGNATURE, rejected.reason)
+            assertFalse(slot.directory.exists())
+            assertNull(production.findReadySlot(slot.tag, slot.build))
+        }
+    }
+
+    private fun updaterWithKey(fixture: HotpatchTestFixtures.Fixture, key: String): WindowsHotpatchUpdater =
+        WindowsHotpatchUpdater(
+            appDir = fixture.appDir,
+            updatesRoot = fixture.updatesRoot,
+            installedApp = installedApp(fixture),
+            publicKeyBase64 = key,
+            bootstrapped = true,
+            currentRunningBuild = HotpatchTestFixtures.BASE_BUILD,
+            processId = 4242,
+            launchReplacement = { _, _ -> },
+        )
+
+    private fun untrustedPrepare(
+        fixture: HotpatchTestFixtures.Fixture,
+        zip: File,
+        slot: HotpatchTestFixtures.Slot,
+        key: String,
+    ): HotpatchPrepareResult {
+        val copy = zip.copyTo(File(fixture.root, "trust-copy.zip"), overwrite = true)
+        return updaterWithKey(fixture, key).prepareDownloadedPatch(copy, slot.tag, slot.build)
+    }
+
+    @Test
+    fun healthyCleanupKeepsDownloadedPendingPatchAndDeletesObsoleteSlots() {
+        HotpatchTestFixtures.withTemp { root ->
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val active = HotpatchTestFixtures.createSlot(
+                fixture, tag = "v2.0.6-KMP", version = "2.0.6-KMP", build = 51,
+            )
+            val previous = HotpatchTestFixtures.createSlot(
+                fixture, tag = "v2.0.5-KMP", version = "2.0.5-KMP", build = 50,
+            )
+            val pending = HotpatchTestFixtures.createSlot(
+                fixture, tag = "v2.0.7-KMP", version = "2.0.7-KMP", build = 52,
+            )
+            val notNewer = HotpatchTestFixtures.createSlot(
+                fixture, tag = "v2.0.4-KMP", version = "2.0.4-KMP", build = 50,
+            )
+            val obsolete = File(fixture.hotpatchDir, "slots/legacy-garbage").apply { mkdirs() }
+            File(obsolete, "old.jar").writeText("old")
+            val tamperedPending = HotpatchTestFixtures.createSlot(
+                fixture, tag = "v2.0.8-KMP", version = "2.0.8-KMP", build = 53,
+            )
+            File(tamperedPending.directory, "jars/shared-desktop-2.0.6.jar").writeText("tampered")
+            HotpatchTestFixtures.writeActive(
+                fixture,
+                HotpatchManifestCodec.ActiveState(active.slotName, previous.slotName, 2),
+            )
+
+            WindowsHotpatchUpdater.markCurrentBootHealthy(
+                fixture.hotpatchDir,
+                active.slotName,
+                fixture.appDir,
+                HotpatchTestFixtures.TEST_PUBLIC_KEY_BASE64,
+            )
+
+            assertEquals(
+                HotpatchManifestCodec.ActiveState(active.slotName, previous.slotName, 0),
+                HotpatchTestFixtures.readActive(fixture),
+            )
+            assertTrue(active.directory.isDirectory)
+            assertTrue(previous.directory.isDirectory)
+            assertTrue(pending.directory.isDirectory, "downloaded patch waiting for activation must be kept")
+            assertFalse(notNewer.directory.exists(), "signed slot not newer than base/active must be removed")
+            assertFalse(obsolete.exists())
+            assertFalse(tamperedPending.directory.exists())
+        }
+    }
+
+    @Test
+    fun healthyCleanupWithoutConfiguredBaseTrustOnlyKeepsActiveAndPrevious() {
+        HotpatchTestFixtures.withTemp { root ->
+            val fixture = HotpatchTestFixtures.createBase(root)
+            val active = HotpatchTestFixtures.createSlot(
+                fixture, tag = "v2.0.6-KMP", version = "2.0.6-KMP", build = 51,
+            )
+            val pending = HotpatchTestFixtures.createSlot(
+                fixture, tag = "v2.0.7-KMP", version = "2.0.7-KMP", build = 52,
+            )
+            HotpatchTestFixtures.writeActive(
+                fixture,
+                HotpatchManifestCodec.ActiveState(active.slotName, "", 1),
+            )
+            WindowsHotpatchUpdater.markCurrentBootHealthy(
+                fixture.hotpatchDir,
+                active.slotName,
+                fixture.appDir,
+                "",
+            )
+            assertTrue(active.directory.isDirectory)
+            assertFalse(pending.directory.exists(), "unverified candidates are not trusted without a usable key")
+        }
+    }
 }
