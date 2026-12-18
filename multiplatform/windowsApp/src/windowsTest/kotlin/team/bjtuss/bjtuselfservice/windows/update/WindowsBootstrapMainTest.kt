@@ -11,6 +11,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchArtifactTool
 import team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchManifestCodec
 import team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchVerifier
 import team.bjtuss.bjtuselfservice.windows.bootstrap.WindowsBootstrapMain
@@ -566,6 +567,53 @@ class WindowsBootstrapMainTest {
                 )
             }
             assertEquals(HotpatchManifestCodec.FAILURE_REASON_BOOT, failure.reason())
+        }
+    }
+
+    @Test
+    fun artifactToolArgsFileHandlesChinesePathsWithoutCodepageCorruption() {
+        HotpatchTestFixtures.withTemp { root ->
+            val chineseRoot = File(root, "交大自由行 KMP").apply { mkdirs() }
+            val appDir = File(chineseRoot, "app").apply { mkdirs() }
+            val libsDir = File(appDir, "libs").apply { mkdirs() }
+            File(chineseRoot, "runtime/bin/server").mkdirs()
+            File(chineseRoot, "runtime/lib").mkdirs()
+            File(chineseRoot, "runtime/release").writeText("JAVA_VERSION=\"21.0.11\"\n", Charsets.UTF_8)
+            File(chineseRoot, "runtime/bin/server/jvm.dll").writeText("dummy-jvm", Charsets.UTF_8)
+            File(chineseRoot, "runtime/lib/modules").writeText("dummy-modules", Charsets.UTF_8)
+            File(appDir, "skiko-windows-x64.dll").writeText("dummy-skiko", Charsets.UTF_8)
+            File(appDir, "icudtl.dat").writeText("dummy-icu", Charsets.UTF_8)
+            File(appDir, "windows-bootstrap.jar").writeText("bootstrap-placeholder", Charsets.UTF_8)
+            File(libsDir, "shared-desktop-2.0.5.jar").writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 1, 2, 3))
+            val cfgFile = File(appDir, "交大自由行 KMP.cfg").apply {
+                writeText(
+                    "[Application]\napp.classpath=\$APPDIR\\windows-bootstrap.jar\n\n[JavaOptions]\njava-options=-Djpackage.app-version=2.0.5\n",
+                    Charsets.UTF_8,
+                )
+            }
+            val manifestOut = File(appDir, "base-manifest.txt")
+            val argsFile = File(root, "ascii-args.txt").apply {
+                writeText(
+                    listOf(
+                        "write-base-manifest",
+                        appDir.absolutePath,
+                        cfgFile.absolutePath,
+                        manifestOut.absolutePath,
+                        "v2.0.5-Alpha",
+                        "2.0.5-Alpha",
+                        "50",
+                        "team.bjtuss.bjtuselfservice.windows.MainKt",
+                    ).joinToString("\n"),
+                    Charsets.UTF_8,
+                )
+            }
+            val exitCode = HotpatchArtifactTool.run(arrayOf("--args-file", argsFile.absolutePath))
+            assertEquals(0, exitCode)
+            assertTrue(manifestOut.isFile, "base-manifest.txt should be written inside Chinese appDir")
+            val parsed = HotpatchManifestCodec.parseManifest(manifestOut.readBytes())
+            assertEquals("v2.0.5-Alpha", parsed.tag())
+            assertEquals(50, parsed.build())
+            assertEquals(1, parsed.entries().size)
         }
     }
 }

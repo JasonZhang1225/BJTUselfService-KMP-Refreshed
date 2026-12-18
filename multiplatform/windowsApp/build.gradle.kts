@@ -349,6 +349,7 @@ afterEvaluate {
     // 共用同一份带 WindowsBootstrapMain、base-manifest.txt 与 app/libs 的镜像。
     val windowsBootstrapJarPath = layout.buildDirectory.file("bootstrap/windows-bootstrap.jar").get().asFile.absolutePath
     val windowsBootstrapClassesPath = bootstrapClassesDir.get().asFile.absolutePath
+    val windowsHotpatchWorkPath = layout.buildDirectory.dir("tmp/hotpatch").get().asFile.absolutePath
     val windowsInstallMigrationScriptPath = file("packaging/windows-install-migration.ps1").absolutePath
     val windowsBaseTag = "v$currentUpdateVersion"
     val windowsBaseVersion = currentUpdateVersion
@@ -421,24 +422,41 @@ afterEvaluate {
                 File(System.getProperty("java.home"), "bin/java"),
             ).firstOrNull { it.isFile }?.absolutePath
                 ?: error("找不到用于运行 HotpatchArtifactTool 的 java 可执行文件")
-            val command = listOf(
-                javaExecutable,
-                "-Dfile.encoding=UTF-8",
-                "-cp",
-                windowsBootstrapClassesPath,
-                "team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchArtifactTool",
-                "write-base-manifest",
-                appDir.absolutePath,
-                cfgFiles.first().absolutePath,
-                File(appDir, "base-manifest.txt").absolutePath,
-                windowsBaseTag,
-                windowsBaseVersion,
-                windowsBaseBuild.toString(),
-                windowsBaseMainClass,
-            )
-            val process = ProcessBuilder(command).redirectErrorStream(true).start()
-            val output = process.inputStream.readBytes().toString(Charsets.UTF_8).trim()
-            val exitCode = process.waitFor()
+            val argsDir = File(windowsHotpatchWorkPath).apply { mkdirs() }
+            val argsFile = Files.createTempFile(argsDir.toPath(), "base-manifest-args-", ".txt").toFile()
+            val output: String
+            val exitCode: Int
+            try {
+                // Pass paths through a UTF-8 file in an ASCII directory so English Windows runners
+                // (CP1252 system ACP) never corrupt Chinese appDir/.cfg paths into '?????' in java.exe argv.
+                argsFile.writeText(
+                    listOf(
+                        "write-base-manifest",
+                        appDir.absolutePath,
+                        cfgFiles.first().absolutePath,
+                        File(appDir, "base-manifest.txt").absolutePath,
+                        windowsBaseTag,
+                        windowsBaseVersion,
+                        windowsBaseBuild.toString(),
+                        windowsBaseMainClass,
+                    ).joinToString("\n"),
+                    Charsets.UTF_8,
+                )
+                val command = listOf(
+                    javaExecutable,
+                    "-Dfile.encoding=UTF-8",
+                    "-cp",
+                    windowsBootstrapClassesPath,
+                    "team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchArtifactTool",
+                    "--args-file",
+                    argsFile.absolutePath,
+                )
+                val process = ProcessBuilder(command).redirectErrorStream(true).start()
+                output = process.inputStream.readBytes().toString(Charsets.UTF_8).trim()
+                exitCode = process.waitFor()
+            } finally {
+                argsFile.delete()
+            }
             check(exitCode == 0) { "生成 Windows 基座清单失败（退出码 $exitCode）：$output" }
             val outputFingerprint = output.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
             logger.lifecycle("[windows] 基座引导布局就绪：${appDir.absolutePath}；runtimeFingerprint=$outputFingerprint")
@@ -450,7 +468,6 @@ afterEvaluate {
     // -----------------------------------------------------------------------------------------
     val windowsHotpatchBaselineFile = file("packaging/hotpatch-baseline.json")
     val windowsHotpatchOutputPath = layout.buildDirectory.dir("hotpatch").get().asFile.absolutePath
-    val windowsHotpatchWorkPath = layout.buildDirectory.dir("tmp/hotpatch").get().asFile.absolutePath
     val windowsHotpatchVersion = (providers.gradleProperty("hotpatchVersion").orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: currentUpdateVersion).also {
         check(Regex("[A-Za-z0-9._+-]+").matches(it)) { "无效的 hotpatchVersion：$it" }
@@ -553,15 +570,23 @@ afterEvaluate {
                 "team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchArtifactTool",
             )
 
-            val fingerprintProcess = ProcessBuilder(
-                toolPrefix + listOf(
-                    "fingerprint",
-                    appDir.absolutePath,
-                    cfgFiles.first().absolutePath,
+            val fpArgsDir = File(windowsHotpatchWorkPath).apply { mkdirs() }
+            val fpArgsFile = Files.createTempFile(fpArgsDir.toPath(), "fingerprint-args-", ".txt").toFile()
+            val fingerprintOutput: String
+            val fingerprintExit: Int
+            try {
+                fpArgsFile.writeText(
+                    listOf("fingerprint", appDir.absolutePath, cfgFiles.first().absolutePath).joinToString("\n"),
+                    Charsets.UTF_8,
                 )
-            ).redirectErrorStream(true).start()
-            val fingerprintOutput = fingerprintProcess.inputStream.readBytes().toString(Charsets.UTF_8)
-            val fingerprintExit = fingerprintProcess.waitFor()
+                val fingerprintProcess = ProcessBuilder(
+                    toolPrefix + listOf("--args-file", fpArgsFile.absolutePath)
+                ).redirectErrorStream(true).start()
+                fingerprintOutput = fingerprintProcess.inputStream.readBytes().toString(Charsets.UTF_8)
+                fingerprintExit = fingerprintProcess.waitFor()
+            } finally {
+                fpArgsFile.delete()
+            }
             check(fingerprintExit == 0) { "计算 Windows runtimeFingerprint 失败：$fingerprintOutput" }
             // JAVA_TOOL_OPTIONS makes the JVM print a notice to stderr; it is merged above for diagnostics.
             // The tool itself prints only the lowercase fingerprint as its final stdout line.

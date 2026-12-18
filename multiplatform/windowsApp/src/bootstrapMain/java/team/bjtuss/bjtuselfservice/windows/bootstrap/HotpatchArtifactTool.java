@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.windows.bootstrap;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,9 +27,16 @@ public final class HotpatchArtifactTool {
         }
     }
 
-    static int run(String[] args) throws Exception {
+    public static int run(String[] args) throws Exception {
         if (args == null || args.length == 0) {
             throw new IllegalArgumentException("Missing command");
+        }
+        if (args.length == 2 && "--args-file".equals(args[0])) {
+            List<String> lines = Files.readAllLines(Paths.get(args[1]), StandardCharsets.UTF_8);
+            args = lines.toArray(new String[0]);
+            if (args.length == 0) {
+                throw new IllegalArgumentException("Missing command in args file");
+            }
         }
         switch (args[0]) {
             case "write-base-manifest" -> {
