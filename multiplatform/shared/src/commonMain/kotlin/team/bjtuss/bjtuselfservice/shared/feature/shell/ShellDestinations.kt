@@ -160,6 +160,8 @@ internal fun ShellDestination(
     val flowerQuotes = homeModel.flowerQuotes
     val flowerQuoteState = flowerQuotes?.state?.collectAsState()?.value
     val flowerAiConfigured = settingsState.preferences.flowerAiEnabled && flowerQuoteState?.hasApiKey == true
+    val publicDataSource = session.publicDataSource
+    val publicDataState = publicDataSource?.state?.collectAsState()?.value
     val homeChangeFeed = session.homeChangeFeed
     val homeScheduleEvents = data.homeScheduleEvents
     val homeChanges = data.homeChanges
@@ -191,6 +193,9 @@ internal fun ShellDestination(
             // 回到首页时按 15 分钟冷却与跨天判断静默检查远端，后台执行、不阻塞首帧。
             homeModel.refreshQuotesIfDue()
         }
+    }
+    LaunchedEffect(publicDataSource, route) {
+        if (route == AppSection.SETTINGS) publicDataSource?.refreshIfDue(scope)
     }
     LaunchedEffect(remoteAgent, route) {
         if (route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, AppSection.MANUAL_ASSIGNMENTS,
@@ -1230,6 +1235,14 @@ internal fun ShellDestination(
                 },
                 // 更新日志仍按「更多」子页处理：返回一定回到更多目录，不会把设置挤成两级。
                 onOpenChangelog = { navigateToSection(AppSection.CHANGELOG) },
+                publicDataCard = publicDataState?.let { state ->
+                    {
+                        team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceCard(
+                            state = state,
+                            onRefresh = { scope.launch { publicDataSource?.refresh() } },
+                        )
+                    }
+                },
             )
         }
         AppSection.MAILBOX -> DestinationPage(

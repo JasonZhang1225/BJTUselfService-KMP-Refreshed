@@ -903,6 +903,20 @@ internal fun HomeSyncDetailRow(item: HomeSyncItem, onEnterCaptcha: (() -> Unit)?
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            item.lastSuccessText?.let { lastSuccess ->
+                Text(
+                    lastSuccess,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item.failureReason?.let { reason ->
+                Text(
+                    "失败原因：$reason",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         if (onEnterCaptcha != null) {
             androidx.compose.material3.TextButton(onClick = onEnterCaptcha) { Text("输入验证码") }

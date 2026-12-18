@@ -1,0 +1,231 @@
+package team.bjtuss.bjtuselfservice.shared.feature.publicdata
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
+import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
+import kotlin.time.Clock
+
+internal const val PUBLIC_DATA_REFRESH_INTERVAL_SECONDS = 15 * 60L
+internal const val PUBLIC_DATA_FAILURE_BACKOFF_SECONDS = 5 * 60L
+
+/** 公开数据 source 的界面/状态模型：只含公开内容与刷新元数据，不含任何账号信息。 */
+internal data class PublicDataState(
+    val payload: PublicDataPayload? = null,
+    val lastSuccessAtEpochSeconds: Long? = null,
+    val failureReason: String? = null,
+    val isRefreshing: Boolean = false,
+) {
+    val hasContent: Boolean get() = payload != null
+
+    /** 无内容时按非官方处理，保证界面不会在未知来源时显示「官方」。 */
+    val origin: PublicDataOrigin get() = payload?.originType ?: PublicDataOrigin.COMMUNITY
+
+    val announcements: List<PublicDataAnnouncement> get() = payload?.announcements.orEmpty()
+    val holidays: List<PublicDataHoliday> get() = payload?.holidays.orEmpty()
+}
+
+internal sealed interface PublicDataRefreshResult {
+    data class Updated(val revision: String) : PublicDataRefreshResult
+    data object UpToDate : PublicDataRefreshResult
+    data class Failure(val reason: String) : PublicDataRefreshResult
+}
+
+/**
+ * 只读公开数据源：刷新、严格校验、缓存与上次有效内容保留。
+ *
+ * - 不依赖 MIS/学校会话，离线或待登录状态仍可刷新；
+ * - 成功时写入规范化内容与最近成功时间；失败时保留上次有效内容与成功时间，只更新失败原因；
+ * - JSON 解析放到后台调度器；缓存写入使用设备级设置键，不包含账号或凭据。
+ */
+internal class PublicDataSourceRepository(
+    private val cache: CacheStore,
+    private val fetcher: PublicDataSourceFetcher,
+    private val nowEpochSeconds: () -> Long = { Clock.System.now().epochSeconds },
+    private val refreshIntervalSeconds: Long = PUBLIC_DATA_REFRESH_INTERVAL_SECONDS,
+    private val failureBackoffSeconds: Long = PUBLIC_DATA_FAILURE_BACKOFF_SECONDS,
+) {
+    private val mutex = Mutex()
+    private var etag: String? = cache.setting(KEY_ETAG)?.takeIf(String::isNotBlank)
+    private var lastFailureAtEpochSeconds: Long = cache.setting(KEY_LAST_FAILURE_AT)?.toLongOrNull() ?: 0L
+    private val refreshJobState = MutableStateFlow<Job?>(null)
+
+    private val mutableState = MutableStateFlow(loadCachedState())
+    val state: StateFlow<PublicDataState> = mutableState.asStateFlow()
+
+    internal suspend fun awaitCurrentRefresh() {
+        refreshJobState.value?.join()
+    }
+
+    /** 手动/自动刷新；并发调用串行执行。失败不会清空上次有效内容。 */
+    suspend fun refresh(): PublicDataRefreshResult = mutex.withLock { refreshLocked() }
+
+    /**
+     * 启动/回到前台/空闲点击时的静默刷新：按 15 分钟间隔与失败 5 分钟退避判断。
+     * 返回当前在途任务或新任务；不阻塞调用方。
+     */
+    fun refreshIfDue(scope: CoroutineScope): Job? {
+        val active = refreshJobState.value
+        if (active != null && !active.isCompleted) return active
+        if (!refreshDue()) return null
+        val candidate = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 单次失败已记录在状态里，静默刷新不向上抛。
+            }
+        }
+        while (true) {
+            val current = refreshJobState.value
+            if (current != null && !current.isCompleted) {
+                candidate.cancel()
+                return current
+            }
+            if (refreshJobState.compareAndSet(current, candidate)) {
+                candidate.invokeOnCompletion { refreshJobState.compareAndSet(candidate, null) }
+                candidate.start()
+                return candidate
+            }
+        }
+    }
+
+    private fun refreshDue(): Boolean {
+        val now = nowEpochSeconds()
+        if (lastFailureAtEpochSeconds > 0L && now - lastFailureAtEpochSeconds < failureBackoffSeconds) return false
+        val current = mutableState.value
+        if (current.payload == null) return true
+        val lastSuccess = current.lastSuccessAtEpochSeconds ?: return true
+        return now - lastSuccess >= refreshIntervalSeconds
+    }
+
+    private suspend fun refreshLocked(): PublicDataRefreshResult {
+        updateState { it.copy(isRefreshing = true) }
+        return try {
+            fetchAndApply()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            recordFailure("刷新失败（${error::class.simpleName ?: "未知异常"}）")
+        } finally {
+            updateState { it.copy(isRefreshing = false) }
+        }
+    }
+
+    private suspend fun fetchAndApply(): PublicDataRefreshResult {
+        var fetched = fetcher.fetch(etag)
+        if (fetched is PublicDataSourceFetchResult.NotModified && mutableState.value.payload == null) {
+            // 本地没有有效正文却收到 304（如旧 ETag 残留）：清掉 ETag 后无条件补拉一次。
+            etag = null
+            runCatching { cache.deleteSetting(KEY_ETAG) }
+            fetched = fetcher.fetch(null)
+        }
+        return when (fetched) {
+            is PublicDataSourceFetchResult.Failure -> recordFailure(fetched.reason)
+            is PublicDataSourceFetchResult.NotModified -> applyNotModified(fetched.etag)
+            is PublicDataSourceFetchResult.Updated -> applyUpdated(fetched)
+        }
+    }
+
+    private suspend fun applyUpdated(fetched: PublicDataSourceFetchResult.Updated): PublicDataRefreshResult {
+        val parsed = parseOffMain { parsePublicDataSourceJson(fetched.body) }
+        val payload = when (parsed) {
+            is PublicDataParseResult.Invalid -> return recordFailure(parsed.reason)
+            is PublicDataParseResult.Valid -> parsed.payload
+        }
+        val previous = mutableState.value.payload
+        if (previous != null && payload.updatedAt < previous.updatedAt) {
+            return recordFailure("数据源内容早于本机缓存，已保留上次有效内容")
+        }
+        val now = nowEpochSeconds()
+        val revision = payload.effectiveRevision()
+        val changed = previous == null ||
+            previous.updatedAt != payload.updatedAt ||
+            previous.effectiveRevision() != revision
+        val newEtag = fetched.etag?.takeIf(String::isNotBlank)
+        runCatching {
+            cache.putSetting(KEY_PAYLOAD, encodePublicDataPayload(payload))
+            cache.putSetting(KEY_LAST_SUCCESS_AT, now.toString())
+            cache.deleteSetting(KEY_FAILURE_REASON)
+            cache.deleteSetting(KEY_LAST_FAILURE_AT)
+            if (newEtag != null) {
+                etag = newEtag
+                cache.putSetting(KEY_ETAG, newEtag)
+            } else {
+                etag = null
+                cache.deleteSetting(KEY_ETAG)
+            }
+        }
+        lastFailureAtEpochSeconds = 0L
+        updateState {
+            it.copy(
+                payload = payload,
+                lastSuccessAtEpochSeconds = now,
+                failureReason = null,
+            )
+        }
+        return if (changed) PublicDataRefreshResult.Updated(revision) else PublicDataRefreshResult.UpToDate
+    }
+
+    private fun applyNotModified(newEtag: String?): PublicDataRefreshResult {
+        if (mutableState.value.payload == null) return recordFailure("服务端返回未修改但本地没有缓存")
+        val now = nowEpochSeconds()
+        val effectiveEtag = newEtag?.takeIf(String::isNotBlank) ?: etag
+        runCatching {
+            cache.putSetting(KEY_LAST_SUCCESS_AT, now.toString())
+            cache.deleteSetting(KEY_FAILURE_REASON)
+            cache.deleteSetting(KEY_LAST_FAILURE_AT)
+            if (effectiveEtag != null) {
+                etag = effectiveEtag
+                cache.putSetting(KEY_ETAG, effectiveEtag)
+            }
+        }
+        lastFailureAtEpochSeconds = 0L
+        updateState { it.copy(lastSuccessAtEpochSeconds = now, failureReason = null) }
+        return PublicDataRefreshResult.UpToDate
+    }
+
+    private fun recordFailure(reason: String): PublicDataRefreshResult.Failure {
+        val now = nowEpochSeconds()
+        lastFailureAtEpochSeconds = now
+        runCatching {
+            cache.putSetting(KEY_FAILURE_REASON, reason)
+            cache.putSetting(KEY_LAST_FAILURE_AT, now.toString())
+        }
+        updateState { it.copy(failureReason = reason) }
+        return PublicDataRefreshResult.Failure(reason)
+    }
+
+    private fun loadCachedState(): PublicDataState {
+        val payload = decodeCachedPublicDataPayload(cache.setting(KEY_PAYLOAD))
+        val lastSuccess = cache.setting(KEY_LAST_SUCCESS_AT)?.toLongOrNull()?.takeIf { it > 0L }
+        val failureReason = cache.setting(KEY_FAILURE_REASON)?.takeIf(String::isNotBlank)
+        return PublicDataState(
+            payload = payload,
+            lastSuccessAtEpochSeconds = if (payload != null) lastSuccess else null,
+            failureReason = failureReason,
+        )
+    }
+
+    private fun updateState(transform: (PublicDataState) -> PublicDataState) {
+        mutableState.update(transform)
+    }
+
+    private companion object {
+        const val KEY_PAYLOAD = "public_data.v1.payload"
+        const val KEY_ETAG = "public_data.v1.etag"
+        const val KEY_LAST_SUCCESS_AT = "public_data.v1.last_success_at"
+        const val KEY_FAILURE_REASON = "public_data.v1.last_failure_reason"
+        const val KEY_LAST_FAILURE_AT = "public_data.v1.last_failure_at"
+    }
+}

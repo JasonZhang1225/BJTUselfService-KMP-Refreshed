@@ -94,6 +94,8 @@ class AuthenticatedSession(
     val accountWork: team.bjtuss.bjtuselfservice.shared.runtime.AccountWork? = null,
 ) {
     internal var manualAssignmentModel: team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel? = null
+    /** 公开数据源（公告 + 节假日，只读原型）：与账号/MIS 会话解耦，离线或待登录状态也可刷新。 */
+    internal var publicDataSource: team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository? = null
     /**
      * 聚合作业详情的选中项。放会话上而不是页面里：iPhone 玻璃壳的每个一级 Tab 是独立
      * Compose 根，首页与「作业」Tab 只能通过会话共享同一个选择。

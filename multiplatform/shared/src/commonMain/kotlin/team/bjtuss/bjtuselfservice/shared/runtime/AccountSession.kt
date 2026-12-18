@@ -29,6 +29,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGui
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MobileSessionHolder
 import team.bjtuss.bjtuselfservice.shared.feature.shell.createMobileRemoteAgent
 import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
@@ -155,6 +156,8 @@ internal fun AppRuntime.obtainAccountSession(
     flowerQuoteHttpClient: io.ktor.client.HttpClient? = null,
     flowerQuoteRemoteUrls: List<String>? = null,
     flowerQuoteNowMillis: (() -> Long)? = null,
+    publicDataSourceFetcher: PublicDataSourceFetcher? = null,
+    publicDataSourceNowSeconds: (() -> Long)? = null,
 ): AccountSession = obtainAccount(profile.studentId) { id ->
     val bindings = AccountSessionBindings(credentials, onPreferencesChanged, onLogout, onPurgeLogout)
     val graphWork = AccountWork()
@@ -184,6 +187,8 @@ internal fun AppRuntime.obtainAccountSession(
         flowerQuoteClient = flowerQuoteHttpClient,
         flowerQuoteRemoteUrls = flowerQuoteRemoteUrls,
         flowerQuoteNowMillis = flowerQuoteNowMillis,
+        publicDataSourceFetcher = publicDataSourceFetcher,
+        publicDataSourceNowSeconds = publicDataSourceNowSeconds,
     )
     val holder = MobileSessionHolder()
     val mobileRemote = createMobileRemoteAgent(platform, graph.cacheStore, securityCoordinator, graph.refreshCoordinator, holder, graphWork)
@@ -272,6 +277,7 @@ internal fun AppRuntime.obtainAccountSession(
                 graph.cacheStore, profile.studentId, graph.homeChangeFeed, graphWork.scope(Dispatchers.Default),
             )
             it.hostRemoteAgent = this@obtainAccountSession.boundRemoteAgent()
+            it.publicDataSource = graph.publicDataSource
         }
         presentationRef = presentation
         presentation.accountGuide = IndependentAccountGuide(graph.cacheStore, graph.accountScope)
