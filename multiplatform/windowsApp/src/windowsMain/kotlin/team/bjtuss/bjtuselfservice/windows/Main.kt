@@ -53,6 +53,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
 import team.bjtuss.bjtuselfservice.windows.update.WindowsAppUpdateDownloads
+import team.bjtuss.bjtuselfservice.windows.update.WindowsHotpatchUpdater
 import team.bjtuss.bjtuselfservice.windows.update.WindowsUpdateHost
 
 
@@ -76,6 +77,8 @@ fun main(args: Array<String>) {
     if (BACKGROUND_LAUNCH_ARGUMENT !in args &&
         team.bjtuss.bjtuselfservice.shared.agent.host.AppRefreshHost.showExistingWindow(windowsAgentCliPlatform().cacheDirectory)
     ) {
+        // 只撤销本次引导预记的一次尝试，保留此前 GUI 启动失败记录。
+        WindowsHotpatchUpdater.cancelWindowLaunchAttempt()
         return
     }
     val accountSecurityStore = createWindowsAccountSecurityStore()
@@ -187,6 +190,8 @@ fun main(args: Array<String>) {
                         }
                     }
                     chromeReady = true
+                    // 首帧与自定义标题栏已就绪：完成两振出局健康握手并清理旧槽位。
+                    WindowsHotpatchUpdater.markCurrentBootHealthy()
                 }
                 LaunchedEffect(window) {
                     while (isActive) {

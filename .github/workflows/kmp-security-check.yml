@@ -369,7 +369,8 @@ jobs:
           # ASCII 目录名，下面的 Agent CLI 冒烟按固定路径找 exe。
           WINDOWS_PACKAGE_NAME: BJTUselfServiceKMP
         run: |
-          .\gradlew.bat :windowsApp:createDistributable --stacktrace
+          # Compose 的 downloadWix 与自绘 jpackage 后处理会访问 Project，Windows 打包统一关闭配置缓存。
+          .\gradlew.bat --no-configuration-cache :windowsApp:createDistributable --stacktrace
           if ($LASTEXITCODE -ne 0) { throw "Windows app image build failed" }
           $apps = @(Get-ChildItem "windowsApp/build/compose/binaries/main/app" -Directory)
           if ($apps.Count -ne 1) { throw "Expected one Windows app image" }
@@ -424,7 +425,7 @@ jobs:
               }
           }
           '@ | Set-Content -Path "$env:RUNNER_TEMP/bjtu-test-diagnostics.gradle" -Encoding utf8
-          .\gradlew.bat -I "$env:RUNNER_TEMP/bjtu-test-diagnostics.gradle" :shared:desktopTest --tests "*RefreshIpcTest*" --tests "*AppRefreshCoordinatorTest*" --tests "*agent.remote*" --tests "*AgentCacheUpdateTest*" :windowsApp:windowsTest --tests "*WindowsRemoteSecretStoreTest*" --stacktrace
+          .\gradlew.bat --no-configuration-cache -I "$env:RUNNER_TEMP/bjtu-test-diagnostics.gradle" :shared:desktopTest --tests "*RefreshIpcTest*" --tests "*AppRefreshCoordinatorTest*" --tests "*agent.remote*" --tests "*AgentCacheUpdateTest*" :windowsApp:windowsTest --tests "*WindowsRemoteSecretStoreTest*" --stacktrace
 
       - name: Preserve Windows test reports even on failure
         if: ${{ always() && needs.changes.outputs.agent == 'true' }}

@@ -13,14 +13,68 @@ spec.loader.exec_module(m)
 
 
 class MirrorTest(unittest.TestCase):
-    def assets(self):
-        return [dict(name='app' + ext, size=42) for ext in ['.apk', '.ipa', '.dmg', '.msi']]
+    def assets(self, with_patch=False):
+        assets = [dict(name='app' + ext, size=42) for ext in ['.apk', '.ipa', '.dmg', '.msi']]
+        if with_patch:
+            assets.append(dict(name='BJTUselfServiceKMP-2.0.5-KMP-build51-win-patch.zip', size=42))
+        return assets
 
     def test_four_platforms_required_before_mutation(self):
         m.validate_assets(self.assets())
         for assets in [self.assets()[:3], self.assets() + [dict(name='extra.apk', size=1)]]:
             with self.assertRaises(m.MirrorError):
                 m.validate_assets(assets)
+
+    def test_optional_win_patch_may_appear_once_or_not_at_all(self):
+        m.validate_assets(self.assets())
+        m.validate_assets(self.assets(with_patch=True))
+        with_patch = self.assets(with_patch=True)
+        for missing in range(4):
+            assets = [a for index, a in enumerate(with_patch) if index != missing]
+            with self.subTest(missing=with_patch[missing]['name']), self.assertRaises(m.MirrorError):
+                m.validate_assets(assets)
+
+    def test_two_optional_win_patches_are_rejected(self):
+        distinct = self.assets(with_patch=True) + [dict(name='another-win-patch.zip', size=42)]
+        duplicate = self.assets(with_patch=True)
+        duplicate.append(dict(duplicate[-1]))
+        for assets in [distinct, duplicate]:
+            with self.assertRaises(m.MirrorError):
+                m.validate_assets(assets)
+
+    def test_misnamed_or_unsafe_win_patch_assets_are_rejected(self):
+        for name in ['app-win-patch.ZIP', 'app-windows-patch.zip', 'app-win-patch.zip.exe',
+                     'app-win-patch.zip.zip', 'app-patch.zip', 'win-patch.zip', '-win-patch.zip',
+                     '../app-win-patch.zip', 'app win-patch.zip']:
+            with self.subTest(name=name), self.assertRaises(m.MirrorError):
+                m.validate_assets(self.assets() + [dict(name=name, size=42)])
+
+    def test_unknown_assets_are_rejected(self):
+        for name in ['notes.txt', 'checksums.sha256', 'extra.exe', 'extra.zip', 'extra.dmg.bak']:
+            with self.subTest(name=name), self.assertRaises(m.MirrorError):
+                m.validate_assets(self.assets(with_patch=True) + [dict(name=name, size=1)])
+
+    def test_duplicate_platform_installers_are_rejected(self):
+        for index, extension in enumerate(['.apk', '.ipa', '.dmg', '.msi']):
+            assets = self.assets(with_patch=True)
+            for duplicate in [dict(name='copy' + extension, size=1), dict(assets[index])]:
+                with self.subTest(extension=extension, duplicate=duplicate['name']), self.assertRaises(m.MirrorError):
+                    m.validate_assets(assets + [duplicate])
+
+    def test_optional_patch_obeys_size_limit_and_counts_toward_budget(self):
+        for size in [0, m.MAX_FILE + 1]:
+            assets = self.assets(with_patch=True)
+            assets[-1]['size'] = size
+            with self.subTest(size=size), self.assertRaises(m.MirrorError):
+                m.validate_assets(assets)
+        for with_patch in [False, True]:
+            assets = self.assets(with_patch=with_patch)
+            assets[-1]['size'] = m.MAX_FILE
+            m.validate_assets(assets)
+        patch = self.assets(with_patch=True)[-1]
+        m.check_budget(m.RELEASE_BUDGET - patch['size'], [patch])
+        with self.assertRaises(m.MirrorError):
+            m.check_budget(m.RELEASE_BUDGET - patch['size'] + 1, [patch])
 
     def test_size_and_path_limits(self):
         for name, size in [('../app.apk', 1), ('app.apk', m.MAX_FILE + 1), ('app.apk', 0)]:
@@ -44,10 +98,10 @@ class MirrorTest(unittest.TestCase):
                 with patch.object(m, 'request', return_value=body), self.assertRaises(m.MirrorError):
                     m.anonymous_verify('https://gitee.com/download', path)
 
-    def run_mirror(self, existing=False, fail_download=False, oversized=False, draft=False, tag="v9.0.0-KMP", promote=False, ready=True, already_promoted=False):
-        assets = [dict(a, browser_download_url='https://github.com/' + a['name'], url=f'https://api.github.com/repos/{m.GITHUB_REPO}/releases/assets/{index}') for index, a in enumerate(self.assets())]
+    def run_mirror(self, existing=False, fail_download=False, oversized=False, draft=False, tag="v9.0.0-KMP", promote=False, ready=True, already_promoted=False, with_patch=False, fail_suffix='.msi'):
+        assets = [dict(a, browser_download_url='https://github.com/' + a['name'], url=f'https://api.github.com/repos/{m.GITHUB_REPO}/releases/assets/{index}') for index, a in enumerate(self.assets(with_patch=with_patch))]
         if oversized:
-            assets[0]['size'] = m.MAX_FILE + 1
+            assets[-1 if with_patch else 0]['size'] = m.MAX_FILE + 1
         release = dict(tag_name=tag, name='Release', body='Notes', prerelease=True, draft=draft, assets=assets)
         calls = []
         class Api:
@@ -63,8 +117,8 @@ class MirrorTest(unittest.TestCase):
                 return json.dumps([dict(release, tag_name='unrelated'), release]).encode()
             if '/releases/tags/' in url:
                 return json.dumps(release).encode()
-            if fail_download and 'gitee.com' in url and url.endswith('.msi'):
-                return b'<html>login</html>'
+            if fail_download and 'gitee.com' in url and url.endswith(fail_suffix):
+                return b'y' * 42
             return b'x' * 42
         with patch.dict(m.os.environ, {'GITEE_TOKEN': 'dummy', 'GH_TOKEN': 'dummy', 'RELEASE_TAG': tag}), \
                 patch.object(m, 'Gitee', return_value=Api()), patch.object(m, 'request', side_effect=download), \
@@ -83,6 +137,26 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(4, sum(method == 'POST' and path.endswith('/attach_files') for method, path, _ in calls))
         self.assertTrue(calls[-1][2]['body'].endswith(m.READY))
         self.assertTrue(all(m.READY not in str(fields) for _, _, fields in calls[:-1]))
+
+    def test_optional_patch_is_uploaded_and_verified_before_ready_marker(self):
+        calls, pushed, error = self.run_mirror(with_patch=True)
+        self.assertIsNone(error)
+        self.assertEqual(1, pushed)
+        self.assertEqual(5, sum(method == 'POST' and path.endswith('/attach_files') for method, path, _ in calls))
+        self.assertTrue(calls[-1][2]['body'].endswith(m.READY))
+        self.assertTrue(all(m.READY not in str(fields) for _, _, fields in calls[:-1]))
+
+    def test_corrupt_optional_patch_never_marks_mirror_ready(self):
+        calls, _, error = self.run_mirror(with_patch=True, fail_download=True, fail_suffix='-win-patch.zip')
+        self.assertIsInstance(error, m.MirrorError)
+        self.assertEqual(5, sum(method == 'POST' and path.endswith('/attach_files') for method, path, _ in calls))
+        self.assertTrue(all(m.READY not in str(fields) for _, _, fields in calls))
+
+    def test_oversized_optional_patch_fails_before_tag_or_release_mutation(self):
+        calls, pushed, error = self.run_mirror(with_patch=True, oversized=True)
+        self.assertIsInstance(error, m.MirrorError)
+        self.assertEqual([], calls)
+        self.assertEqual(0, pushed)
 
     def test_partial_failure_never_marks_complete(self):
         calls, _, error = self.run_mirror(fail_download=True)

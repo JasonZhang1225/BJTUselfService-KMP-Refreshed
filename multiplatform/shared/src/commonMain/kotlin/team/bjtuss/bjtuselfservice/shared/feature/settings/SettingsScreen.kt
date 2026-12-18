@@ -721,9 +721,13 @@ sealed interface AppUpdateDownloadUi {
         val source: UpdateSource,
         val onInstall: (() -> Unit)? = null,
         val detail: String = "安装包已下载",
+        val confirmLabel: String = "安装更新",
         val onClose: () -> Unit,
     ) : AppUpdateDownloadUi
 }
+
+internal fun appUpdateCompleteConfirmLabel(complete: AppUpdateDownloadUi.Complete): String? =
+    complete.onInstall?.let { complete.confirmLabel }
 
 data class AppUpdateDownloadPrompt(val release: AppUpdateChecker.Release, val ui: AppUpdateDownloadUi)
 
@@ -782,7 +786,7 @@ fun AppUpdateResultDialog(
                     },
                     confirmLabel = when {
                         downloading != null -> null
-                        complete != null -> complete.onInstall?.let { "安装更新" }
+                        complete != null -> appUpdateCompleteConfirmLabel(complete)
                         installerUrl != null -> "下载安装包"
                         else -> "前往发布页"
                     },

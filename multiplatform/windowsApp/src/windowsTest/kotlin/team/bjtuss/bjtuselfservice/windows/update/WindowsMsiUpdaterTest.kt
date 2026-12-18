@@ -125,7 +125,8 @@ class WindowsMsiUpdaterTest {
         assertTrue(script.contains("\$ErrorActionPreference = 'Stop'"))
         assertTrue(script.contains("Start-Process -FilePath 'msiexec.exe'"))
         assertTrue(script.contains("-Verb RunAs -Wait -PassThru"))
-        assertTrue(script.contains("'/i \"' + \$msiPath + '\" /passive /norestart'"))
+        assertTrue(script.contains("\$normalizedDir = \$installDirectory.TrimEnd('\\', '/')"))
+        assertTrue(script.contains("'/i \"' + \$msiPath + '\" INSTALLDIR=\"' + \$normalizedDir + '\" /passive /norestart'"))
         assertTrue(script.contains("\$waitIterations = 200"))
         assertTrue(script.contains("while (\$waited -lt \$waitIterations)"))
         assertTrue(script.contains("Start-Sleep -Milliseconds 100"))
@@ -237,6 +238,12 @@ class WindowsMsiUpdaterTest {
             assertEquals(failure, readInstallFailure(updates))
             assertTrue(failure.userMessage().contains("管理员"))
             assertTrue(failure.userMessage().contains("取消"))
+
+            val bootCrash = InstallFailure("v2.0.6-KMP", "hotpatch_boot_crash")
+            assertTrue(bootCrash.userMessage().contains("回退"))
+            val badSignature = InstallFailure("v2.0.6-KMP", "hotpatch_signature_invalid")
+            assertTrue(badSignature.userMessage().contains("签名"))
+            assertTrue(badSignature.userMessage().contains("回退"))
 
             // PowerShell 脚本写入的 UTF-8 标记文件可能带 BOM。
             marker.writeBytes(
