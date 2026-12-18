@@ -2,6 +2,7 @@
 
 > ## 顶部摘要（2026-12-18）
 >
+> - 2026-12-18 落地页（GitHub Pages）导航/外观/深浅双态截屏重构已上线：`origin/gh-pages` `bc2f1d7c`（GitHub Pages 构建 `built`，线上实测 HTTP 200，包含带白底徽章 Logo 的新导航、「外观」实色弹层、15 组浅/深双态截屏；旧 `phone-home-dark-iris.png` 已替换）；同步更新 `feat/2.0.5-dev` 的 `docs/promo/` 与 `README.md`，App 主代码、工作流与 `remote-site-template` 未改。Playwright 验收 1440×900 / 390×844 与 16 个宽度（320–1440）浅/深扫描无溢出、弹层不透明、三态主题实时跟随、`#download` 锚点可用、灯箱/海报模式正常。
 > - 2026-12-18 已合入本机全部待合并改动并推送 `feat/2.0.5-dev`：宣传网页重构（`docs/md3-expressive-promo`，`3676b62d`；已部署 `origin/gh-pages` `bd78bdaf` 并验证线上 HTTP 200 含新交互）、本地工作树 `t3/refine-violation-records-layout`（`89b35005`）与远端更新（`784101e5`、`dd0a06c8`），合并提交 `b6e12b48` / `ae1cdd59` / `54448743`；本地临时工作树与分支已清理。本机 JDK 21 离线 `:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 通过；`:shared:desktopTest` 全量重跑 2,282 项中仅 6 项既有 Windows 环境差异失败、1 跳过（首轮 `AppRuntimeTest` 单项 5s 超时，单独重跑与全量重跑均通过）。已触发并等待 `KMP package` 四端打包 CI（run `#50103332012`，提交 `54448743`）全部成功：Android arm64 APK 4.3 MB、Windows MSI 83.4 MB、macOS DMG 83.0 MB、iOS 未签名 IPA 27.3 MB，四端 Artifacts 均未过期；`workflow_dispatch` 默认未建 GitHub Release/Gitee 镜像。
 > - 2026-12-17 私人 Site 已从 `feat/2.0.5-dev` 原地升级至 Site 版本 13（源码 `05f6e69b`，发布版本 `2.0.5-Alpha`，模板 `2.0.4`）：合并 `00eec0bb` 数据总览升级（课表下周预览、作业 `status/unbooked/expand` URL 参数、`dl/dt/dd` 语义字段、只读 JSON 入口与 AI 读取引导）及版本号变更；保留原 `project_id`、D1 0007、owner-private 访问策略与机密，线上原插件 `2.0.6` 未动。
 >

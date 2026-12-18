@@ -19,7 +19,8 @@
         root.classList.add("poster-mode");
         return;
       }
-      // Resolve theme + palette before first paint (default follows prefers-color-scheme)
+      // Resolve theme mode + palette before first paint.
+      // Theme mode: auto (default, follows system live) / light / dark.
       var savedTheme = null;
       var savedPalette = null;
       try {
@@ -27,9 +28,9 @@
         savedPalette = localStorage.getItem("promo-palette");
       } catch (e) {}
       var systemDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      var theme = (savedTheme === "light" || savedTheme === "dark")
-        ? savedTheme
-        : (systemDark ? "dark" : "light");
+      var themeMode = (savedTheme === "auto" || savedTheme === "light" || savedTheme === "dark") ? savedTheme : "auto";
+      var theme = themeMode === "dark" || (themeMode === "auto" && systemDark) ? "dark" : "light";
+      root.setAttribute("data-theme-mode", themeMode);
       root.setAttribute("data-theme", theme);
       root.style.colorScheme = theme;
       var palettes = ["bjtublue", "lagoon", "sunrise", "camellia", "waterlily", "iris"];
@@ -385,7 +386,7 @@
     html:not(.poster-mode) #features,
     html:not(.poster-mode) #monet,
     html:not(.poster-mode) #download {
-      scroll-margin-top: 86px;
+      scroll-margin-top: var(--nav-scroll-margin, 96px);
     }
 
     /* =========================================================
@@ -448,7 +449,11 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+      transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, transform 0.24s ease;
+    }
+
+    .web-nav.nav-hidden {
+      transform: translateY(calc(-100% - 24px));
     }
 
     .web-nav-brand {
@@ -464,11 +469,31 @@
       white-space: nowrap;
     }
 
-    .web-nav-brand img {
-      width: 26px;
-      height: 26px;
-      object-fit: contain;
+    .web-nav-mark {
+      position: relative;
+      width: 30px;
+      height: 30px;
       flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 2px 6px rgba(15, 25, 42, 0.16));
+    }
+
+    .web-nav-mark svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .web-nav-mark img {
+      position: relative;
+      width: 68%;
+      height: 68%;
+      object-fit: contain;
+      display: block;
     }
 
     .web-nav-links {
@@ -501,60 +526,47 @@
       position: relative;
       display: flex;
       align-items: center;
-      gap: 2px;
+      gap: 8px;
     }
 
-    .nav-icon-btn {
-      width: 38px;
-      height: 38px;
+    .appearance-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 0;
-      border: 0;
-      border-radius: 50%;
-      background: transparent;
-      color: var(--on-surface-variant);
-      cursor: pointer;
-      text-decoration: none;
-      transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
-    }
-
-    .nav-icon-btn:hover {
+      gap: 6px;
+      height: 40px;
+      padding: 0 14px;
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--radius-pill);
       background: var(--surface-2);
       color: var(--on-surface);
+      font-size: 13.5px;
+      font-weight: 750;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
     }
 
-    .nav-icon-btn:active {
-      transform: scale(0.94);
+    .appearance-btn:hover {
+      background: var(--surface-3);
+      border-color: color-mix(in srgb, var(--primary) 36%, var(--outline-variant));
     }
 
-    .nav-icon-btn svg {
-      width: 19px;
-      height: 19px;
-      display: block;
+    .appearance-btn:active {
+      transform: scale(0.96);
     }
 
-    html[data-theme="light"] .nav-icon-btn .icon-sun { display: none; }
-    html[data-theme="dark"] .nav-icon-btn .icon-moon { display: none; }
-
-    .palette-popwrap {
-      position: relative;
-      display: inline-flex;
+    .appearance-btn svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
     }
 
-    .palette-trigger-dot {
-      width: 16px;
-      height: 16px;
-      border-radius: 5px;
-      transform: rotate(12deg);
-      background: var(--primary);
-      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.10), 0 2px 6px color-mix(in srgb, var(--primary) 35%, transparent);
-      transition: background-color 0.25s ease;
-    }
-
-    .nav-menu-btn {
-      display: none;
+    .appearance-btn[aria-expanded="true"] {
+      background: var(--primary-container);
+      border-color: transparent;
+      color: var(--on-primary-container);
     }
 
     .nav-popover {
@@ -562,13 +574,12 @@
       top: calc(100% + 12px);
       right: 0;
       z-index: 60;
-      padding: 10px;
+      padding: 12px;
       border-radius: 20px;
-      background: color-mix(in srgb, var(--surface-card) 92%, transparent);
-      backdrop-filter: blur(22px) saturate(180%);
-      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      /* 高不透明度实色底：滚动内容不会透出来干扰阅读 */
+      background: var(--surface-card);
       border: 1px solid var(--outline-variant);
-      box-shadow: 0 18px 44px var(--shadow-tint-2), inset 0 1px 0 var(--glass-highlight);
+      box-shadow: 0 18px 44px var(--shadow-tint-2), 0 2px 6px var(--shadow-tint-1), inset 0 1px 0 var(--glass-highlight);
       animation: popIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
@@ -581,8 +592,8 @@
       to { opacity: 1; transform: none; }
     }
 
-    .palette-popover {
-      width: 292px;
+    .appearance-popover {
+      width: min(308px, calc(100vw - 24px));
     }
 
     .popover-title {
@@ -590,8 +601,52 @@
       font-size: 11px;
       font-weight: 800;
       letter-spacing: 0.08em;
-      text-transform: uppercase;
       color: var(--on-surface-subtle);
+    }
+
+    .theme-seg {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .theme-seg-btn {
+      min-height: 38px;
+      padding: 0 6px;
+      border: 1px solid var(--outline-variant);
+      border-radius: 12px;
+      background: var(--surface-2);
+      color: var(--on-surface-variant);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .theme-seg-btn:hover {
+      background: var(--surface-3);
+      color: var(--on-surface);
+    }
+
+    .theme-seg-btn[aria-pressed="true"] {
+      background: var(--primary);
+      border-color: transparent;
+      color: var(--on-primary);
+      box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 30%, transparent);
+    }
+
+    .appearance-hint {
+      padding: 7px 8px 0;
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.45;
+      color: var(--on-surface-subtle);
+    }
+
+    .popover-divider {
+      height: 1px;
+      margin: 10px 2px 8px;
+      background: var(--outline-variant);
     }
 
     .palette-grid {
@@ -646,31 +701,6 @@
 
     .palette-option[aria-pressed="true"] .check {
       opacity: 1;
-    }
-
-    .nav-menu {
-      min-width: 184px;
-      padding: 6px;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .nav-menu[hidden] {
-      display: none;
-    }
-
-    .nav-menu-link {
-      padding: 11px 14px;
-      border-radius: 12px;
-      text-decoration: none;
-      color: var(--on-surface);
-      font-size: 14px;
-      font-weight: 700;
-    }
-
-    .nav-menu-link:hover {
-      background: var(--surface-2);
     }
 
     /* =========================================================
@@ -1098,7 +1128,7 @@
 
     .bento-grid {
       display: grid;
-      grid-template-columns: repeat(12, 1fr);
+      grid-template-columns: repeat(12, minmax(0, 1fr));
       gap: 16px;
     }
 
@@ -1256,6 +1286,8 @@
       display: flex;
       justify-content: center;
       align-items: center;
+      min-width: 0;
+      overflow: hidden;
       background: var(--surface-2);
       border-radius: 20px;
       padding: 16px 14px 14px;
@@ -1277,6 +1309,7 @@
     .phone-frame.gallery {
       width: 100%;
       max-width: 210px;
+      min-width: 0;
       border-radius: 27px;
       padding: 6px;
     }
@@ -1299,6 +1332,11 @@
 
     .phone-frame img { border-radius: 22px; }
     .phone-frame.split img { border-radius: 20.5px; }
+
+    /* Theme-aware screenshot pairs: light page uses light captures, dark page uses dark captures. */
+    .shot-dark { display: none !important; }
+    html[data-theme="dark"] .shot-light { display: none !important; }
+    html[data-theme="dark"] .shot-dark { display: block !important; }
 
     html:not(.poster-mode) .zoomable-shot {
       cursor: zoom-in;
@@ -1393,7 +1431,7 @@
 
     .monet-gallery-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 16px;
     }
 
@@ -1401,6 +1439,8 @@
       display: flex;
       flex-direction: column;
       align-items: center;
+      min-width: 0;
+      overflow: hidden;
       gap: 12px;
       padding: 16px 14px 14px;
       border-radius: 22px;
@@ -1910,7 +1950,7 @@
       border: none;
       border-radius: 24px;
       padding: 18px;
-      background: #141923;
+      background: #10151f;
       color: #ffffff;
       max-width: min(94vw, 980px);
       max-height: 92vh;
@@ -1918,7 +1958,7 @@
     }
 
     dialog.shot-lightbox::backdrop {
-      background: rgba(9, 15, 26, 0.72);
+      background: rgba(6, 10, 19, 0.9);
       backdrop-filter: blur(8px);
     }
 
@@ -1959,7 +1999,8 @@
 
     /* Focus visibility */
     .cta-btn:focus-visible,
-    .nav-icon-btn:focus-visible,
+    .appearance-btn:focus-visible,
+    .theme-seg-btn:focus-visible,
     .platform-tab:focus-visible,
     .swatch-chip:focus-visible,
     .palette-option:focus-visible,
@@ -1998,6 +2039,7 @@
     }
 
     html:not(.poster-mode) .cookie-badge {
+
       width: 76px;
       height: 76px;
     }
@@ -2092,7 +2134,7 @@
         grid-column: span 6;
       }
       html:not(.poster-mode) .monet-gallery-grid {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
       html:not(.poster-mode) .split-card {
         grid-column: span 12;
@@ -2107,17 +2149,27 @@
     }
 
     @media (max-width: 820px) {
-      .web-nav-links {
-        display: none;
+      .web-nav {
+        gap: 6px;
+        padding: 0 6px 0 12px;
       }
-      .nav-menu-btn {
-        display: inline-flex;
+      .web-nav-links {
+        gap: 0;
+      }
+      .web-nav-link {
+        padding: 8px 10px;
+        font-size: 13px;
+      }
+      .appearance-btn {
+        height: 38px;
+        padding: 0 12px;
+        font-size: 13px;
       }
     }
 
-    @media (min-width: 821px) {
-      .nav-menu {
-        display: none !important;
+    @media (max-width: 560px) {
+      .web-nav-link[href="#monet"] {
+        display: none;
       }
     }
 
@@ -2136,23 +2188,29 @@
         font-size: 14.5px;
         gap: 7px;
       }
-      .web-nav-brand img {
-        width: 24px;
-        height: 24px;
+      .web-nav-mark {
+        width: 27px;
+        height: 27px;
       }
       .web-nav-actions {
-        gap: 0;
+        gap: 6px;
       }
-      .nav-icon-btn {
-        width: 36px;
+      .web-nav-link {
+        padding: 8px 8px;
+        font-size: 12.5px;
+      }
+      .appearance-btn {
         height: 36px;
+        padding: 0 11px;
+        gap: 5px;
+        font-size: 12.5px;
       }
-      .nav-icon-btn svg {
-        width: 18px;
-        height: 18px;
+      .appearance-btn svg {
+        width: 15px;
+        height: 15px;
       }
-      .palette-popover {
-        width: min(292px, calc(100vw - 24px));
+      .appearance-popover {
+        width: min(300px, calc(100vw - 24px));
       }
       html:not(.poster-mode) .hero-card {
         padding: 22px 18px 18px;
@@ -2215,8 +2273,16 @@
         flex-wrap: wrap;
         row-gap: 6px;
       }
+      html:not(.poster-mode) .hero-stage {
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 14px;
+        height: auto;
+      }
       html:not(.poster-mode) .device-tablet-hero {
         width: 100%;
+        max-width: 100%;
         border-radius: 20px;
         padding: 8px;
       }
@@ -2224,14 +2290,16 @@
         border-radius: 12px;
       }
       html:not(.poster-mode) .device-phone-hero {
-        width: 104px;
-        left: 0;
-        bottom: -4px;
-        border-radius: 20px;
-        padding: 4.5px;
+        position: relative;
+        left: auto;
+        bottom: auto;
+        width: min(190px, 58vw);
+        max-width: 100%;
+        border-radius: 24px;
+        padding: 5px;
       }
       html:not(.poster-mode) .device-phone-hero img {
-        border-radius: 15.5px;
+        border-radius: 19px;
       }
       html:not(.poster-mode) .section-header {
         margin: 30px 2px 14px;
@@ -2274,8 +2342,12 @@
         padding: 12px 10px 10px;
         border-radius: 16px;
       }
-      html:not(.poster-mode) .phone-frame {
+      html:not(.poster-mode) .shot-stage .phone-frame {
         width: min(206px, 70vw);
+      }
+      html:not(.poster-mode) .phone-frame.gallery {
+        width: 100%;
+        max-width: 100%;
       }
       html:not(.poster-mode) .monet-showcase {
         padding: 18px 14px 16px;
@@ -2366,8 +2438,48 @@
     }
 
     @media (max-width: 380px) {
+      .web-nav {
+        gap: 4px;
+        padding: 0 5px 0 10px;
+      }
+      .web-nav-brand {
+        gap: 5px;
+      }
+      .web-nav-mark {
+        width: 24px;
+        height: 24px;
+      }
       .web-nav-brand span {
-        font-size: 13.5px;
+        font-size: 13px;
+      }
+      .web-nav-link {
+        padding: 6px 6px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .appearance-btn {
+        height: 34px;
+        padding: 0 8px;
+        gap: 4px;
+        font-size: 12px;
+      }
+      .appearance-btn svg {
+        width: 14px;
+        height: 14px;
+      }
+      html:not(.poster-mode) .brand-lockup {
+        gap: 10px;
+      }
+      html:not(.poster-mode) .cookie-badge {
+        width: 54px;
+        height: 54px;
+      }
+      html:not(.poster-mode) .brand-name {
+        font-size: 26px;
+      }
+      html:not(.poster-mode) .version-pill {
+        font-size: 11px;
+        padding: 3px 8px;
       }
       .hero-secondary span {
         display: none;
@@ -2413,29 +2525,38 @@
       <!-- WEB ONLY: compact single-row glass nav -->
       <nav class="web-nav" data-web-only aria-label="页面导航">
         <a class="web-nav-brand" href="#top">
-          <img src="assets/app_mark.png" alt="" width="26" height="26" />
+          <span class="web-nav-mark" aria-hidden="true">
+            <svg viewBox="0 0 200 200"><path data-shape="scallop10" fill="#ffffff" stroke="rgba(0,104,183,0.16)" stroke-width="2.5" /></svg>
+            <img src="assets/app_mark.png" alt="" width="26" height="26" />
+          </span>
           <span>交大自由行</span>
         </a>
 
         <div class="web-nav-links">
-          <a class="web-nav-link" href="#features">核心功能</a>
+          <a class="web-nav-link" href="#features">功能</a>
           <a class="web-nav-link" href="#monet">莫奈画布</a>
           <a class="web-nav-link" href="#download">下载</a>
+          <a class="web-nav-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed" target="_blank" rel="noopener">GitHub</a>
         </div>
 
         <div class="web-nav-actions">
-          <button class="nav-icon-btn" id="themeToggle" type="button" aria-label="切换到深色模式" title="切换深浅色模式">
-            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>
-            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <button class="appearance-btn" id="appearanceToggle" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="appearancePopover" aria-label="外观设置：深浅模式与莫奈色盘" title="外观设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.4a2.1 2.1 0 0 0 0-4.2H12a2 2 0 0 1 0-4h3.6A5.4 5.4 0 0 0 21 7.4 9 9 0 0 0 12 3Z"/><circle cx="7.6" cy="10.2" r="1.1" fill="currentColor" stroke="none"/><circle cx="10.8" cy="6.9" r="1.1" fill="currentColor" stroke="none"/><circle cx="15.1" cy="7.4" r="1.1" fill="currentColor" stroke="none"/></svg>
+            <span>外观</span>
           </button>
 
-          <div class="palette-popwrap">
-            <button class="nav-icon-btn palette-trigger" id="paletteToggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="palettePopover" aria-label="切换莫奈配色" title="莫奈配色">
-              <span class="palette-trigger-dot" aria-hidden="true"></span>
-            </button>
-            <div class="nav-popover palette-popover" id="palettePopover" role="group" aria-label="莫奈情绪画布配色" hidden>
-              <div class="popover-title">莫奈情绪画布</div>
-              <div class="palette-grid">
+          <div class="nav-popover appearance-popover" id="appearancePopover" role="dialog" aria-label="外观设置" hidden>
+            <div class="popover-title">外观模式</div>
+            <div class="theme-seg" role="group" aria-label="深浅模式">
+              <button class="theme-seg-btn" type="button" data-theme-mode="auto" aria-pressed="true">自动</button>
+              <button class="theme-seg-btn" type="button" data-theme-mode="light" aria-pressed="false">浅色</button>
+              <button class="theme-seg-btn" type="button" data-theme-mode="dark" aria-pressed="false">深色</button>
+            </div>
+            <p class="appearance-hint" id="themeModeHint">跟随系统自动切换</p>
+
+            <div class="popover-divider" aria-hidden="true"></div>
+            <div class="popover-title">莫奈色盘</div>
+            <div class="palette-grid">
                 <button class="palette-option" type="button" data-palette="bjtublue" style="--sw:#0068b7;--sw-d:#9ecbff" aria-pressed="true">
                   <span class="palette-swatch" aria-hidden="true"></span><span>交大蓝</span>
                   <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
@@ -2460,22 +2581,7 @@
                   <span class="palette-swatch" aria-hidden="true"></span><span>鸢尾花</span>
                   <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
                 </button>
-              </div>
             </div>
-          </div>
-
-          <a class="nav-icon-btn" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="GitHub 仓库">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3Z"/></svg>
-          </a>
-
-          <button class="nav-icon-btn nav-menu-btn" id="navMenuToggle" type="button" aria-label="打开导航菜单" aria-haspopup="true" aria-expanded="false" aria-controls="navMenu" title="菜单">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-          </button>
-
-          <div class="nav-popover nav-menu" id="navMenu" hidden>
-            <a class="nav-menu-link" href="#features">核心功能</a>
-            <a class="nav-menu-link" href="#monet">莫奈画布</a>
-            <a class="nav-menu-link" href="#download">下载</a>
           </div>
         </div>
       </nav>
@@ -2559,10 +2665,12 @@
 
         <div class="hero-stage">
           <div class="device-tablet-hero zoomable-shot">
-            <img src="screenshots/tablet-home.png" alt="平板端首页并排课程卡与周日程" width="530" height="331" />
+            <img class="shot-light" src="screenshots/tablet-home.png" alt="平板端首页并排课程卡与周日程" width="530" height="331" />
+            <img class="shot-dark" src="screenshots/tablet-home-dark.png" alt="" width="530" height="331" aria-hidden="true" />
           </div>
           <div class="device-phone-hero zoomable-shot">
-            <img src="screenshots/phone-home.png" alt="手机端首页课程状态卡与液态玻璃底栏" width="196" height="435" />
+            <img class="shot-light" src="screenshots/phone-home.png" alt="手机端首页课程状态卡与液态玻璃底栏" width="196" height="435" />
+            <img class="shot-dark" src="screenshots/phone-home-dark.png" alt="" width="196" height="435" aria-hidden="true" />
           </div>
         </div>
       </section>
@@ -2580,7 +2688,7 @@
             <p class="section-subtitle">手机与平板自适应布局 · 分组圆角容器 · 实景液态玻璃底栏与深浅双色演示</p>
           </div>
         </div>
-        <div class="section-pill-note">演示账号脱敏截屏 · 全量数据</div>
+        <div class="section-pill-note">模拟数据截屏 · 深浅双态</div>
       </div>
 
       <section class="bento-grid">
@@ -2601,7 +2709,8 @@
           </div>
           <div class="shot-stage">
             <div class="phone-frame zoomable-shot">
-              <img loading="lazy" src="screenshots/phone-schedule.png" alt="手机端威尼斯礁湖配色课程表" />
+              <img class="shot-light" src="screenshots/phone-schedule.png" alt="手机端威尼斯礁湖配色课程表" loading="lazy" />
+              <img class="shot-dark" src="screenshots/phone-schedule-dark.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2622,7 +2731,8 @@
           </div>
           <div class="shot-stage">
             <div class="phone-frame zoomable-shot">
-              <img loading="lazy" src="screenshots/phone-homework.png" alt="手机端日出印象配色作业列表" />
+              <img class="shot-light" src="screenshots/phone-homework.png" alt="手机端日出印象配色作业列表" loading="lazy" />
+              <img class="shot-dark" src="screenshots/phone-homework-dark.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2643,7 +2753,8 @@
           </div>
           <div class="shot-stage">
             <div class="phone-frame zoomable-shot">
-              <img loading="lazy" src="screenshots/phone-grades-sunrise.png" alt="手机端成绩与详情弹窗" />
+              <img class="shot-light" src="screenshots/phone-grades-sunrise.png" alt="手机端成绩与详情弹窗" loading="lazy" />
+              <img class="shot-dark" src="screenshots/phone-grades-sunrise-dark.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2665,7 +2776,8 @@
           </div>
           <div class="shot-stage">
             <div class="tablet-frame zoomable-shot">
-              <img loading="lazy" src="screenshots/tablet-library-seat.png" alt="平板端自习室 2D 平面图选座" />
+              <img class="shot-light" src="screenshots/tablet-library-seat.png" alt="平板端自习室 2D 平面图选座" loading="lazy" />
+              <img class="shot-dark" src="screenshots/tablet-library-seat-dark.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2686,7 +2798,8 @@
           </div>
           <div class="shot-stage">
             <div class="tablet-frame zoomable-shot">
-              <img loading="lazy" src="screenshots/tablet-grades.png" alt="平板端鸢尾花配色成绩分析" />
+              <img class="shot-light" src="screenshots/tablet-grades.png" alt="平板端鸢尾花配色成绩分析" loading="lazy" />
+              <img class="shot-dark" src="screenshots/tablet-grades-dark.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2708,7 +2821,8 @@
           </div>
           <div class="shot-stage">
             <div class="tablet-frame zoomable-shot">
-              <img loading="lazy" src="screenshots/tablet-mailbox.png" alt="平板端校内邮箱三栏视图" />
+              <img class="shot-light" src="screenshots/tablet-mailbox.png" alt="平板端校内邮箱三栏视图" loading="lazy" />
+              <img class="shot-dark" src="screenshots/tablet-mailbox-dark.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2729,7 +2843,8 @@
           </div>
           <div class="shot-stage">
             <div class="tablet-frame zoomable-shot">
-              <img loading="lazy" src="screenshots/tablet-schedule-dark.png" alt="平板端深色模式总课表" />
+              <img class="shot-light" src="screenshots/tablet-schedule-dark.png" alt="平板端宽屏总课表" loading="lazy" />
+              <img class="shot-dark" src="screenshots/tablet-schedule.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2777,30 +2892,34 @@
           <div class="monet-gallery-grid">
             <div class="monet-slot slot-appearance">
               <div class="phone-frame gallery zoomable-shot">
-                <img loading="lazy" src="screenshots/phone-appearance.png" alt="外观设置与 15 套莫奈色卡" />
+                <img class="shot-light" src="screenshots/phone-appearance.png" alt="外观设置与 15 套莫奈色卡" loading="lazy" />
+                <img class="shot-dark" src="screenshots/phone-appearance-dark.png" alt="" loading="lazy" aria-hidden="true" />
               </div>
               <div class="monet-caption"><span class="dot dot-camellia"></span>15 套几何色卡与实时预览</div>
             </div>
 
             <div class="monet-slot slot-lagoon">
               <div class="phone-frame gallery zoomable-shot">
-                <img loading="lazy" src="screenshots/phone-home-lagoon.png" alt="威尼斯礁湖配色首页" />
+                <img class="shot-light" src="screenshots/phone-home-lagoon.png" alt="威尼斯礁湖配色首页" loading="lazy" />
+                <img class="shot-dark" src="screenshots/phone-home-lagoon-dark.png" alt="" loading="lazy" aria-hidden="true" />
               </div>
-              <div class="monet-caption"><span class="dot dot-lagoon"></span>威尼斯礁湖 · 浅色画布</div>
+              <div class="monet-caption"><span class="dot dot-lagoon"></span>威尼斯礁湖 · 清透湖绿</div>
             </div>
 
             <div class="monet-slot slot-camellia">
               <div class="phone-frame gallery zoomable-shot">
-                <img loading="lazy" src="screenshots/phone-home-camellia.png" alt="山茶粉紫配色首页" />
+                <img class="shot-light" src="screenshots/phone-home-camellia.png" alt="山茶粉紫配色首页" loading="lazy" />
+                <img class="shot-dark" src="screenshots/phone-home-camellia-dark.png" alt="" loading="lazy" aria-hidden="true" />
               </div>
               <div class="monet-caption"><span class="dot dot-camellia"></span>山茶粉紫 · 柔和质感</div>
             </div>
 
             <div class="monet-slot slot-dark-iris">
               <div class="phone-frame gallery zoomable-shot">
-                <img loading="lazy" src="screenshots/phone-home-dark-iris.png" alt="鸢尾花深色模式首页" />
+                <img class="shot-light" src="screenshots/phone-home-iris.png" alt="鸢尾花配色首页" loading="lazy" />
+                <img class="shot-dark" src="screenshots/phone-home-iris-dark.png" alt="" loading="lazy" aria-hidden="true" />
               </div>
-              <div class="monet-caption"><span class="dot dot-iris"></span>鸢尾花 · 深色模式与玻璃底栏</div>
+              <div class="monet-caption"><span class="dot dot-iris"></span>鸢尾花 · 蓝紫玻璃底栏</div>
             </div>
           </div>
         </article>
@@ -2828,7 +2947,8 @@
             </ul>
           </div>
           <div class="phone-frame split zoomable-shot">
-            <img loading="lazy" src="screenshots/phone-apps.png" alt="手机端睡莲配色应用中心" />
+            <img class="shot-light" src="screenshots/phone-apps.png" alt="手机端睡莲配色应用中心" loading="lazy" />
+            <img class="shot-dark" src="screenshots/phone-apps-dark.png" alt="" loading="lazy" aria-hidden="true" />
           </div>
         </article>
 
@@ -2854,7 +2974,8 @@
             </ul>
           </div>
           <div class="phone-frame split zoomable-shot">
-            <img loading="lazy" src="screenshots/phone-login.png" alt="手机端交大蓝品牌登录页" />
+            <img class="shot-light" src="screenshots/phone-login.png" alt="手机端交大蓝品牌登录页" loading="lazy" />
+            <img class="shot-dark" src="screenshots/phone-login-dark.png" alt="" loading="lazy" aria-hidden="true" />
           </div>
         </article>
       </section>
@@ -3107,14 +3228,13 @@
         img.removeAttribute("loading");
       });
     } else {
-      /* ---------------- Theme (light / dark, follows system by default) ---------------- */
-      const themeBtn = document.getElementById("themeToggle");
-      const paletteBtn = document.getElementById("paletteToggle");
-      const palettePop = document.getElementById("palettePopover");
-      const menuBtn = document.getElementById("navMenuToggle");
-      const navMenu = document.getElementById("navMenu");
+      /* ---------------- Appearance: theme mode (auto / light / dark) + Monet palette ---------------- */
+      const appearanceBtn = document.getElementById("appearanceToggle");
+      const appearancePop = document.getElementById("appearancePopover");
+      const appearanceHint = document.getElementById("themeModeHint");
       const metaTheme = document.getElementById("themeColorMeta");
       const mediaDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+      const themeModeButtons = Array.from(document.querySelectorAll("[data-theme-mode]"));
 
       const PALETTES = ["bjtublue", "lagoon", "sunrise", "camellia", "waterlily", "iris"];
       const CANVAS_COLORS = {
@@ -3125,12 +3245,14 @@
         waterlily: ["#f2f4ec", "#0c110a"],
         iris: ["#f1f1fb", "#0c0e18"],
       };
+      const THEME_MODE_LABELS = {
+        auto: "跟随系统自动切换",
+        light: "始终浅色",
+        dark: "始终深色",
+      };
 
-      let manualTheme = null;
-      try {
-        const saved = localStorage.getItem("promo-theme");
-        if (saved === "light" || saved === "dark") manualTheme = saved;
-      } catch (e) {}
+      let themeMode = root.getAttribute("data-theme-mode");
+      if (themeMode !== "auto" && themeMode !== "light" && themeMode !== "dark") themeMode = "auto";
 
       function currentPalette() {
         const key = root.getAttribute("data-palette") || "bjtublue";
@@ -3143,42 +3265,58 @@
         metaTheme.setAttribute("content", pair[root.getAttribute("data-theme") === "dark" ? 1 : 0]);
       }
 
-      function updateThemeToggle(theme) {
-        if (!themeBtn) return;
-        const isDark = theme === "dark";
-        const label = isDark ? "切换到浅色模式" : "切换到深色模式";
-        themeBtn.setAttribute("aria-label", label);
-        themeBtn.setAttribute("title", label);
-        themeBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+      function systemPrefersDark() {
+        return !!(mediaDark && mediaDark.matches);
       }
 
-      function applyTheme(theme, persist) {
+      function resolveTheme(mode) {
+        return mode === "dark" || (mode === "auto" && systemPrefersDark()) ? "dark" : "light";
+      }
+
+      function syncAppearanceUi(mode, theme) {
+        themeModeButtons.forEach((btn) => {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-theme-mode") === mode ? "true" : "false");
+        });
+        if (appearanceHint) {
+          appearanceHint.textContent = mode === "auto"
+            ? THEME_MODE_LABELS.auto + "（当前" + (theme === "dark" ? "深色" : "浅色") + "）"
+            : THEME_MODE_LABELS[mode];
+        }
+      }
+
+      function applyThemeMode(mode, persist) {
+        if (mode !== "auto" && mode !== "light" && mode !== "dark") mode = "auto";
+        const theme = resolveTheme(mode);
+        themeMode = mode;
+        root.setAttribute("data-theme-mode", mode);
         root.setAttribute("data-theme", theme);
         root.style.colorScheme = theme;
         if (persist) {
-          manualTheme = theme;
-          try { localStorage.setItem("promo-theme", theme); } catch (e) {}
+          try { localStorage.setItem("promo-theme", mode); } catch (e) {}
         }
-        updateThemeToggle(theme);
+        syncAppearanceUi(mode, theme);
         updateMetaThemeColor();
       }
 
-      if (themeBtn) {
-        themeBtn.addEventListener("click", () => {
-          const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-          applyTheme(next, true);
-        });
-      }
+      themeModeButtons.forEach((btn) => {
+        btn.addEventListener("click", () => applyThemeMode(btn.getAttribute("data-theme-mode"), true));
+      });
 
       if (mediaDark) {
-        const onSystemChange = (event) => {
-          if (!manualTheme) applyTheme(event.matches ? "dark" : "light", false);
+        const onSystemThemeChange = () => {
+          if (themeMode === "auto") applyThemeMode("auto", false);
         };
-        if (mediaDark.addEventListener) mediaDark.addEventListener("change", onSystemChange);
-        else if (mediaDark.addListener) mediaDark.addListener(onSystemChange);
+        if (mediaDark.addEventListener) mediaDark.addEventListener("change", onSystemThemeChange);
+        else if (mediaDark.addListener) mediaDark.addListener(onSystemThemeChange);
       }
 
       /* ---------------- Monet palette switching ---------------- */
+      function closePopover(pop, btn) {
+        if (!pop) return;
+        pop.hidden = true;
+        if (btn) btn.setAttribute("aria-expanded", "false");
+      }
+
       function applyPalette(key, persist) {
         if (PALETTES.indexOf(key) === -1) key = "bjtublue";
         root.setAttribute("data-palette", key);
@@ -3196,57 +3334,69 @@
       document.querySelectorAll("button[data-palette]").forEach((btn) => {
         btn.addEventListener("click", () => {
           applyPalette(btn.getAttribute("data-palette"), true);
-          closePopover(palettePop, paletteBtn);
+          closePopover(appearancePop, appearanceBtn);
         });
       });
 
-      /* ---------------- Popovers (palette panel + mobile menu) ---------------- */
-      function closePopover(pop, btn) {
-        if (!pop) return;
-        pop.hidden = true;
-        if (btn) btn.setAttribute("aria-expanded", "false");
-      }
-
+      /* ---------------- Appearance popover ---------------- */
       function togglePopover(pop, btn) {
         if (!pop || !btn) return;
         const willOpen = pop.hidden;
-        closePopover(palettePop, paletteBtn);
-        closePopover(navMenu, menuBtn);
-        if (willOpen) {
-          pop.hidden = false;
-          btn.setAttribute("aria-expanded", "true");
-        }
+        pop.hidden = !willOpen;
+        btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
       }
 
-      if (paletteBtn && palettePop) {
-        paletteBtn.addEventListener("click", (event) => {
+      if (appearanceBtn && appearancePop) {
+        appearanceBtn.addEventListener("click", (event) => {
           event.stopPropagation();
-          togglePopover(palettePop, paletteBtn);
+          togglePopover(appearancePop, appearanceBtn);
         });
-      }
-      if (menuBtn && navMenu) {
-        menuBtn.addEventListener("click", (event) => {
-          event.stopPropagation();
-          togglePopover(navMenu, menuBtn);
-        });
-        navMenu.querySelectorAll("a").forEach((link) => {
-          link.addEventListener("click", () => closePopover(navMenu, menuBtn));
-        });
+        appearancePop.addEventListener("click", (event) => event.stopPropagation());
       }
       document.addEventListener("click", (event) => {
-        if (palettePop && !palettePop.hidden && !palettePop.contains(event.target) && event.target !== paletteBtn && !paletteBtn.contains(event.target)) {
-          closePopover(palettePop, paletteBtn);
-        }
-        if (navMenu && !navMenu.hidden && !navMenu.contains(event.target) && event.target !== menuBtn && !menuBtn.contains(event.target)) {
-          closePopover(navMenu, menuBtn);
+        if (appearancePop && !appearancePop.hidden && !appearancePop.contains(event.target) && event.target !== appearanceBtn && !appearanceBtn.contains(event.target)) {
+          closePopover(appearancePop, appearanceBtn);
         }
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") {
-          closePopover(palettePop, paletteBtn);
-          closePopover(navMenu, menuBtn);
-        }
+        if (event.key === "Escape") closePopover(appearancePop, appearanceBtn);
       });
+
+      /* ---------------- Sticky nav: stay off the hero logo while scrolling down ---------------- */
+      const webNav = document.querySelector(".web-nav");
+      function syncNavMetrics() {
+        if (!webNav) return;
+        const navHeight = webNav.offsetHeight || 56;
+        const navTop = parseInt(window.getComputedStyle(webNav).top, 10) || 10;
+        root.style.setProperty("--nav-scroll-margin", (navHeight + navTop + 24) + "px");
+      }
+      if (webNav) {
+        let lastScrollY = Math.max(0, window.scrollY || 0);
+        let navTicking = false;
+        const updateNavVisibility = () => {
+          navTicking = false;
+          const y = Math.max(0, window.scrollY || 0);
+          const delta = y - lastScrollY;
+          if (y < 24) {
+            webNav.classList.remove("nav-hidden");
+          } else if (delta > 6) {
+            if (!webNav.classList.contains("nav-hidden")) {
+              webNav.classList.add("nav-hidden");
+              closePopover(appearancePop, appearanceBtn);
+            }
+          } else if (delta < -6) {
+            webNav.classList.remove("nav-hidden");
+          }
+          lastScrollY = y;
+        };
+        window.addEventListener("scroll", () => {
+          if (!navTicking) {
+            navTicking = true;
+            window.requestAnimationFrame(updateNavVisibility);
+          }
+        }, { passive: true });
+        window.addEventListener("resize", syncNavMetrics);
+      }
 
       /* ---------------- Platform detection & download tabs ---------------- */
       const PLATFORM_LABELS = { android: "Android", ios: "iOS", macos: "macOS", windows: "Windows" };
@@ -3335,7 +3485,8 @@
 
       /* ---------------- Apply stored state + sync UI ---------------- */
       applyPalette(currentPalette(), false);
-      applyTheme(root.getAttribute("data-theme") === "dark" ? "dark" : "light", false);
+      applyThemeMode(themeMode, false);
+      syncNavMetrics();
 
       /* ---------------- Screenshot lightbox ---------------- */
       const dialog = document.getElementById("shotLightbox");
@@ -3343,11 +3494,15 @@
       const lbCap = document.getElementById("lightboxCaption");
       const lbClose = document.getElementById("lightboxClose");
 
-      document.querySelectorAll(".zoomable-shot img").forEach((img) => {
-        img.addEventListener("click", () => {
-          lbImg.src = img.src;
-          lbImg.alt = img.alt;
-          lbCap.textContent = img.alt || "截屏预览";
+      document.querySelectorAll(".zoomable-shot").forEach((shot) => {
+        shot.addEventListener("click", () => {
+          const imgs = Array.from(shot.querySelectorAll("img"));
+          const visible = imgs.find((img) => getComputedStyle(img).display !== "none") || imgs[0];
+          if (!visible) return;
+          lbImg.src = visible.src;
+          lbImg.alt = visible.alt;
+          const caption = visible.alt || (imgs.find((img) => img.alt) || {}).alt || "";
+          lbCap.textContent = caption || "截屏预览";
           dialog.showModal();
         });
       });
