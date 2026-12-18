@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.verticalScroll
@@ -80,6 +84,62 @@ internal fun TopScrollLazyColumn(
                 contentPadding = contentPadding,
                 verticalArrangement = verticalArrangement,
                 horizontalAlignment = horizontalAlignment,
+                overscrollEffect = effect,
+                userScrollEnabled = nativeReporter == null,
+                content = content,
+            )
+        }
+    }
+}
+
+/**
+ * [TopScrollLazyColumn] 的网格同款：应用页自由排序需要按条目 key 复用卡片，
+ * 同时保留壳层顶栏浓度上报、iOS 原生滚动桥接和顶部栏净空重置逻辑。
+ */
+@Composable
+internal fun TopScrollLazyVerticalGrid(
+    columns: GridCells,
+    state: LazyGridState,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
+    content: LazyGridScope.() -> Unit,
+) {
+    val nativeReporter = LocalNativeScrollControllerReporter.current
+    val nativeTranslation = remember(state) { mutableFloatStateOf(0f) }
+    val translateNativeScroll = remember(state) { { px: Float -> nativeTranslation.floatValue = px } }
+    val consumeNativeScroll = remember(state) { { delta: Float -> state.dispatchRawDelta(delta) } }
+    if (nativeReporter != null) {
+        val controller = NativeScrollController(-1f, state.canScrollBackward, state.canScrollForward, consumeNativeScroll,
+            remember(state) { { state.requestScrollToItem(0) } }, translateNativeScroll)
+        SideEffect { nativeReporter(controller) }
+        DisposableEffect(nativeReporter, state) { onDispose { nativeReporter(null) } }
+    }
+    val topClearance = LocalTopBarClearance.current
+    var previousClearance by remember { mutableStateOf(topClearance) }
+    if (previousClearance != topClearance) {
+        val wasAtTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+        SideEffect {
+            if (wasAtTop) state.requestScrollToItem(0)
+            previousClearance = topClearance
+        }
+    }
+    VisualTopScrollContainer(
+        modifier = modifier.graphicsLayer { translationY = if (nativeReporter != null) nativeTranslation.floatValue else 0f },
+        logicalOffset = {
+            if (state.firstVisibleItemIndex > 0) Float.MAX_VALUE
+            else state.firstVisibleItemScrollOffset.toFloat()
+        },
+    ) { viewportModifier, effect ->
+        CompositionLocalProvider(LocalNativeScrollControllerReporter provides null) {
+            LazyVerticalGrid(
+                columns = columns,
+                state = state,
+                modifier = viewportModifier,
+                contentPadding = contentPadding,
+                verticalArrangement = verticalArrangement,
+                horizontalArrangement = horizontalArrangement,
                 overscrollEffect = effect,
                 userScrollEnabled = nativeReporter == null,
                 content = content,

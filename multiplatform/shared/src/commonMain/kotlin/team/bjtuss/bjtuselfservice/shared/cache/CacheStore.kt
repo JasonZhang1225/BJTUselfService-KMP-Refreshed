@@ -85,6 +85,10 @@ data class AppPreferences(
     val agentGradesAllowed: Boolean = false,
     /** “Agent 和 ChatGPT 插件”（手机端为“ChatGPT 插件”）功能开关；默认开，方便用户发现（不配对不会上传任何数据）。 */
     val agentPluginEnabled: Boolean? = null,
+    /** 「应用」页用户拖动后的入口显示顺序 ID；null 表示默认顺序。 */
+    val applicationOrder: List<String>? = null,
+    /** 「应用」页已隐藏的入口 ID 集合；只保存入口 ID，不保存任何账号数据。 */
+    val hiddenApplications: Set<String> = emptySet(),
 ) {
     val isAgentPluginEnabled: Boolean get() = agentPluginEnabled ?: true
     val isPhysicsLabEnabled: Boolean get() = physicsLabEnabled == true
@@ -658,6 +662,8 @@ class CacheStore(
         theme = setting(SettingKey.THEME)?.takeIf(String::isNotBlank) ?: "System",
         showPhyVlabInBottomNav = booleanSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, true),
         bottomNavigationItems = setting(SettingKey.BOTTOM_NAVIGATION_ITEMS)?.takeUnless { it == "*" }?.split(',')?.filter(String::isNotBlank),
+        applicationOrder = decodeApplicationSetting(setting(SettingKey.APPLICATION_ORDER_ITEMS)),
+        hiddenApplications = decodeApplicationSetting(setting(SettingKey.HIDDEN_APPLICATION_ITEMS))?.toSet().orEmpty(),
         pinSettingsInNavigation = booleanSetting(SettingKey.PIN_SETTINGS_IN_NAVIGATION, true),
         redesignGuideAcknowledged = booleanSetting(SettingKey.REDESIGN_GUIDE_ACKNOWLEDGED, false),
         citelGuideAcknowledged = booleanSetting(SettingKey.CITEL_GUIDE_ACKNOWLEDGED, false),
@@ -704,6 +710,11 @@ class CacheStore(
             putSetting(SettingKey.THEME, preferences.theme.ifBlank { "System" })
             putSetting(SettingKey.SHOW_PHYVLAB_IN_BOTTOM_NAV, preferences.showPhyVlabInBottomNav.toString())
             putSetting(SettingKey.BOTTOM_NAVIGATION_ITEMS, preferences.bottomNavigationItems?.joinToString(",") ?: "*")
+            putSetting(
+                SettingKey.APPLICATION_ORDER_ITEMS,
+                preferences.applicationOrder?.takeIf { it.isNotEmpty() }?.joinToString(",") ?: "*",
+            )
+            putSetting(SettingKey.HIDDEN_APPLICATION_ITEMS, preferences.hiddenApplications.sorted().joinToString(","))
             putSetting(SettingKey.PIN_SETTINGS_IN_NAVIGATION, preferences.pinSettingsInNavigation.toString())
             putSetting(SettingKey.REDESIGN_GUIDE_ACKNOWLEDGED, preferences.redesignGuideAcknowledged.toString())
             putSetting(SettingKey.CITEL_GUIDE_ACKNOWLEDGED, preferences.citelGuideAcknowledged.toString())
@@ -1056,6 +1067,8 @@ private object SettingKey {
     const val WINDOW_MATERIAL_ENABLED = "window_material_enabled"
     const val THEME = "theme"
     const val BOTTOM_NAVIGATION_ITEMS = "bottom_navigation_items"
+    const val APPLICATION_ORDER_ITEMS = "application_order_items"
+    const val HIDDEN_APPLICATION_ITEMS = "hidden_application_items"
     const val PIN_SETTINGS_IN_NAVIGATION = "pin_settings_in_navigation"
     const val REDESIGN_NAVIGATION_MIGRATED = "redesign_navigation_migrated"
     const val REDESIGN_GUIDE_ACKNOWLEDGED = "redesign_guide_acknowledged"
@@ -1077,6 +1090,24 @@ private const val HOMEWORK_FILTER_UNTIL_DATE_KEY = "homework_filter_until_date"
 private const val HOMEWORK_FILTER_UNTIL_EPOCH_KEY = "homework_filter_until_epoch"
 private const val COURSE_CURRENT_WEEK_KEY = "course_current_week"
 private const val COURSE_MAX_WEEK = 30
+private const val APPLICATION_SETTING_MAX_LENGTH = 4096
+private val APPLICATION_ID_PATTERN = Regex("[A-Z][A-Z0-9_]{0,63}")
+
+/**
+ * 「应用」页顺序 / 已隐藏集合的本地设置解码。
+ *
+ * 存储格式与底栏自定义一致：英文逗号分隔的 ID；"*" 或空串表示未设置。
+ * 任何结构损坏（空项、非法字符、超长内容）都整体视为未设置，调用方据此回退默认顺序；
+ * 结构合法但当前版本不认识的失效 ID 由界面解析层逐个忽略。
+ */
+internal fun decodeApplicationSetting(raw: String?): List<String>? {
+    if (raw == null) return null
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed == "*" || trimmed.length > APPLICATION_SETTING_MAX_LENGTH) return null
+    val tokens = trimmed.split(',').map { it.trim() }
+    if (tokens.any { it.isEmpty() || !APPLICATION_ID_PATTERN.matches(it) }) return null
+    return tokens.distinct()
+}
 private const val PROFILE_NAME_KEY = "profile_name"
 private const val PROFILE_IDENTITY_KEY = "profile_identity"
 private const val PROFILE_DEPARTMENT_KEY = "profile_department"

@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ADD_MANUAL_ASSIGNMENT_LABEL
 import androidx.compose.runtime.rememberUpdatedState
@@ -1569,30 +1570,130 @@ internal fun ShellDestination(
                     }, onCleared = { settingsModel.setCitelEnabled(false) })
             }
         }
-        AppSection.MORE -> DestinationPage(
-            title = AppSection.MORE.title,
-            expanded = expanded,
-            refreshable = false,
-            isRefreshing = false,
-            showBack = isPushedHostDestination || route !in compactBottomNavSections,
-            modifier = modifier,
-            scrollUnderTopBar = true,
-        ) {
-            MoreWorkspace(
-                agentPluginTitle = team.bjtuss.bjtuselfservice.shared.feature.settings.agentPluginTitle(platform),
-                onOpenAgentPlugins = if (settingsState.preferences.isAgentPluginEnabled &&
-                    (platform.family == PlatformFamily.MacOS || remoteAgent != null)) ({
-                    navigator.pushOrOpen(AiAssistantSettingsRoute, AI_ASSISTANT_SETTINGS_ROUTE_ID)
-                }) else null,
-                preferences = settingsState.preferences,
-                physicsLabModel = session.physicsLabModel,
-                onOpenPhysicsDemo = session.physicsDemoModel?.takeIf { physicsDemoState.enabled }?.let { {
-                    navigator.pushOrOpen(PhysicsDemoRoute, PHYSICS_DEMO_ROUTE_ID)
-                } },
-                onOpenSection = { target -> navigateToSection(target) },
-                modifier = Modifier.fillMaxSize(),
-                platformFamily = platform.family,
-            )
+        AppSection.MORE -> {
+            var moreEditing by remember { mutableStateOf(false) }
+            var moreHiddenSheetVisible by remember { mutableStateOf(false) }
+            var moreResetConfirmVisible by remember { mutableStateOf(false) }
+            val moreAgentPluginTitle = team.bjtuss.bjtuselfservice.shared.feature.settings.agentPluginTitle(platform)
+            val moreIncludeAgentPlugins = settingsState.preferences.isAgentPluginEnabled &&
+                (platform.family == PlatformFamily.MacOS || remoteAgent != null)
+            val moreIncludePhysicsDemo = session.physicsDemoModel?.let { physicsDemoState.enabled } == true
+            val moreShowPhysicsLabTile = session.physicsLabModel != null
+            val moreTileSpecs = remember(
+                settingsState.preferences,
+                moreShowPhysicsLabTile,
+                moreIncludePhysicsDemo,
+                moreIncludeAgentPlugins,
+                moreAgentPluginTitle,
+            ) {
+                applicationTiles(
+                    preferences = settingsState.preferences,
+                    showPhysicsLabTile = moreShowPhysicsLabTile,
+                    includePhysicsDemo = moreIncludePhysicsDemo,
+                    includeAgentPlugins = moreIncludeAgentPlugins,
+                    agentPluginTitle = moreAgentPluginTitle,
+                )
+            }
+            val moreHiddenTiles = remember(
+                moreTileSpecs,
+                settingsState.preferences.applicationOrder,
+                settingsState.preferences.hiddenApplications,
+            ) {
+                val layout = resolveApplicationLayout(
+                    availableIds = moreTileSpecs.map { it.id },
+                    savedOrder = settingsState.preferences.applicationOrder,
+                    savedHidden = settingsState.preferences.hiddenApplications,
+                )
+                val specs = moreTileSpecs.associateBy { it.id }
+                layout.hiddenOrder.mapNotNull { specs[it] }
+            }
+            DestinationPage(
+                title = AppSection.MORE.title,
+                expanded = expanded,
+                refreshable = false,
+                isRefreshing = false,
+                showBack = isPushedHostDestination || route !in compactBottomNavSections,
+                modifier = modifier,
+                scrollUnderTopBar = true,
+                // 与作业页相同的顶栏组合：右上页面级动作（编辑↔完成）+「更多（三点）」溢出菜单。
+                topBarActionLabel = if (moreEditing) "完成" else "编辑",
+                onTopBarActionClick = { moreEditing = !moreEditing },
+                topBarOverflowItems = listOf(
+                    TopBarOverflowAction(
+                        title = "已隐藏",
+                        subtitle = if (moreHiddenTiles.isEmpty()) {
+                            "查看并恢复已隐藏的应用"
+                        } else {
+                            "已隐藏 ${moreHiddenTiles.size} 个应用，可一键恢复"
+                        },
+                        glyph = TopBarMenuGlyph.HIDDEN,
+                        iconKey = "hidden",
+                        onClick = { moreHiddenSheetVisible = true },
+                    ),
+                    TopBarOverflowAction(
+                        title = "恢复默认",
+                        subtitle = "还原默认显示顺序并显示全部应用",
+                        glyph = TopBarMenuGlyph.RESTORE,
+                        iconKey = "restore",
+                        onClick = { moreResetConfirmVisible = true },
+                    ),
+                ),
+            ) {
+                MoreWorkspace(
+                    agentPluginTitle = moreAgentPluginTitle,
+                    onOpenAgentPlugins = if (moreIncludeAgentPlugins) ({
+                        navigator.pushOrOpen(AiAssistantSettingsRoute, AI_ASSISTANT_SETTINGS_ROUTE_ID)
+                    }) else null,
+                    preferences = settingsState.preferences,
+                    physicsLabModel = session.physicsLabModel,
+                    showPhysicsLabTile = moreShowPhysicsLabTile,
+                    onOpenPhysicsDemo = session.physicsDemoModel?.takeIf { physicsDemoState.enabled }?.let { {
+                        navigator.pushOrOpen(PhysicsDemoRoute, PHYSICS_DEMO_ROUTE_ID)
+                    } },
+                    onOpenSection = { target -> navigateToSection(target) },
+                    modifier = Modifier.fillMaxSize(),
+                    platformFamily = platform.family,
+                    editMode = moreEditing,
+                    onPersistApplications = { order, hidden, orderChanged ->
+                        if (orderChanged) {
+                            settingsModel.setApplicationLayout(order, hidden)
+                        } else {
+                            settingsModel.setHiddenApplications(hidden)
+                        }
+                    },
+                )
+            }
+            if (moreHiddenSheetVisible) {
+                ApplicationHiddenApplicationsSheet(
+                    hiddenTiles = moreHiddenTiles,
+                    onDismissRequest = { moreHiddenSheetVisible = false },
+                    onRestore = { id ->
+                        val currentHidden = settingsState.preferences.hiddenApplications
+                        if (id in currentHidden) settingsModel.setHiddenApplications(currentHidden - id)
+                    },
+                    onRestoreAll = {
+                        settingsModel.setHiddenApplications(emptySet())
+                        moreHiddenSheetVisible = false
+                    },
+                )
+            }
+            if (moreResetConfirmVisible) {
+                AppleAlert(
+                    title = "恢复默认应用布局？",
+                    message = "将恢复默认显示顺序，并显示所有已隐藏的应用。",
+                    actions = listOf(
+                        AppleAlertAction(label = "取消", role = AppleAlertRole.Cancel) {
+                            moreResetConfirmVisible = false
+                        },
+                        AppleAlertAction(label = "恢复默认", role = AppleAlertRole.Destructive) {
+                            moreResetConfirmVisible = false
+                            moreEditing = false
+                            settingsModel.resetApplicationLayout()
+                        },
+                    ),
+                    onDismissRequest = { moreResetConfirmVisible = false },
+                )
+            }
         }
     }
 }

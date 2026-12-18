@@ -158,6 +158,27 @@ class SettingsScreenModel(
         return setBottomNavigationOrder(selected, layout)
     }
 
+    /**
+     * 保存「应用」页的显示顺序与已隐藏集合。
+     * 调用方只在松手 / 隐藏等单次动作结束后调用，拖动过程中不触碰这里。
+     */
+    internal fun setApplicationLayout(order: List<String>, hidden: Set<String>): Boolean {
+        updatePreferences { copy(applicationOrder = order, hiddenApplications = hidden) }
+        return !mutableState.value.saveFailed
+    }
+
+    /** 只更新已隐藏集合（隐藏/恢复单个入口时保留默认顺序或既有自定义顺序）。 */
+    internal fun setHiddenApplications(hidden: Set<String>): Boolean {
+        updatePreferences { copy(hiddenApplications = hidden) }
+        return !mutableState.value.saveFailed
+    }
+
+    /** 「恢复默认」：清除自定义顺序并恢复显示全部应用入口。 */
+    internal fun resetApplicationLayout(): Boolean {
+        updatePreferences { copy(applicationOrder = null, hiddenApplications = emptySet()) }
+        return !mutableState.value.saveFailed
+    }
+
     fun setAutoSyncPhyVlab(enabled: Boolean) = updatePreferences {
         copy(autoSyncPhyVlab = enabled)
     }
