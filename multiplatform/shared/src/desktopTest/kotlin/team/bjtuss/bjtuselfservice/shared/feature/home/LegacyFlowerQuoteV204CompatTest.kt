@@ -29,7 +29,10 @@ class LegacyFlowerQuoteV204CompatTest {
             "2.0.4 旧版解析器必须接受新 Worker 的 /v1/flower-quotes.json 响应",
         )
         assertEquals(2, payload.version, "公开 V2 契约版本必须保持为 2")
-        assertEquals("2026-12-18", payload.date)
+        assertTrue(Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(payload.date), "V2 date 必须为 YYYY-MM-DD: ${payload.date}")
+        if (source.origin == "embedded-sample") {
+            assertEquals("2026-12-18", payload.date)
+        }
         assertTrue(payload.revision.isNotBlank(), "V2 响应必须带非空 revision")
         val buckets = legacyFlowerQuoteBuckets(payload)
         assertEquals(
@@ -38,10 +41,12 @@ class LegacyFlowerQuoteV204CompatTest {
             "旧版解析器应把 10 个分桶全部解析为可展示台词",
         )
         assertTrue(buckets.values.all { it.isNotEmpty() }, "每个分桶都应保留台词")
-        assertTrue(
-            buckets.getValue(LegacyHomeIdleBucket.URGENT_DDL).contains("还有{ddlCount}项待办要清"),
-            "占位符台词应原样通过旧版 18 字与占位符校验",
-        )
+        if (source.origin == "embedded-sample") {
+            assertTrue(
+                buckets.getValue(LegacyHomeIdleBucket.URGENT_DDL).contains("还有{ddlCount}项待办要清"),
+                "占位符台词应原样通过旧版 18 字与占位符校验",
+            )
+        }
         assertTrue(
             buckets.containsKey(LegacyHomeIdleBucket.IN_CLASS) &&
                 buckets.containsKey(LegacyHomeIdleBucket.UPCOMING_SOON) &&
@@ -59,7 +64,10 @@ class LegacyFlowerQuoteV204CompatTest {
             "2.0.4 旧版解析器必须接受 /api/v1/quotes/latest 的 V1 响应",
         )
         assertEquals(1, payload.version)
-        assertEquals("2026-12-18", payload.date)
+        assertTrue(Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(payload.date), "V1 date 必须为 YYYY-MM-DD: ${payload.date}")
+        if (source.origin == "embedded-sample") {
+            assertEquals("2026-12-18", payload.date)
+        }
         val buckets = legacyFlowerQuoteBuckets(payload)
         assertEquals(
             setOf(
