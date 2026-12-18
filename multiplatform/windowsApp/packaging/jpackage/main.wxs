@@ -141,7 +141,7 @@
                   ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLDIR]app\install-migration.ps1&quot; -InstallDir &quot;[INSTALLDIR].&quot;"
                   Execute="immediate"
                   Impersonate="yes"
-                  Return="ignore" />
+                  Return="asyncNoWait" />
 
     <InstallExecuteSequence>
       <Custom Action="JpSetARPINSTALLLOCATION" After="CostFinalize">Not Installed</Custom>

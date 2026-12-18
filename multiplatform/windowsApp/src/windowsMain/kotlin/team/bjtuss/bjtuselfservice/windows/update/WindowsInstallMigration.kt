@@ -649,7 +649,7 @@ internal fun runElevatedMsiUninstall(productCode: String): MsiUninstallOutcome {
     val script = """
         ${'$'}ErrorActionPreference = 'Stop'
         try {
-            ${'$'}p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x','$productCode','/passive','/norestart') -Verb RunAs -Wait -PassThru
+            ${'$'}p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x','$productCode','/passive','/norestart','BJTU_KEEP_USER_DATA=1') -Verb RunAs -Wait -PassThru
             exit ${'$'}p.ExitCode
         } catch {
             ${'$'}e = ${'$'}_.Exception
@@ -1003,8 +1003,8 @@ internal class WindowsInstallMigration(
         val dataPlain = dataCipher?.let { backupCrypto.decrypt(it) }
         val prefsPlain = prefsCipher?.let { backupCrypto.decrypt(it) }
         val entries = dataPlain?.let { readZipEntries(it) }.orEmpty()
-        if (entries.isNotEmpty() && !verifyDataUsable()) {
-            restoreDataEntries(entries)
+        if (entries.isNotEmpty()) {
+            restoreMissingDataEntries(entries)
         }
         val prefsOk = when {
             prefsPlain == null -> true
@@ -1013,7 +1013,7 @@ internal class WindowsInstallMigration(
         }
         dataPlain?.fill(0)
         prefsPlain?.fill(0)
-        (entries.isEmpty() || verifyDataUsable()) && prefsOk
+        (entries.isEmpty() || (verifyDataUsable() && allDataEntriesPresent(entries))) && prefsOk
     }.getOrDefault(false)
 
     private enum class RecoveryResult { NONE, RECOVERED, Completed }
@@ -1148,14 +1148,23 @@ internal class WindowsInstallMigration(
         return entries
     }
 
-    private fun restoreDataEntries(entries: List<Pair<String, ByteArray>>) {
+    private fun restoreMissingDataEntries(entries: List<Pair<String, ByteArray>>) {
         val root = dataDirectory.toPath().toAbsolutePath().normalize()
         for ((name, bytes) in entries) {
             val target = root.resolve(name).normalize()
             if (!target.startsWith(root)) throw IOException("backup entry escapes data directory")
+            if (Files.isRegularFile(target) && Files.isReadable(target)) continue
             val parent = target.parent
             if (parent != null) Files.createDirectories(parent)
             Files.write(target, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
+        }
+    }
+
+    private fun allDataEntriesPresent(entries: List<Pair<String, ByteArray>>): Boolean {
+        val root = dataDirectory.toPath().toAbsolutePath().normalize()
+        return entries.all { (name, _) ->
+            val target = root.resolve(name).normalize()
+            target.startsWith(root) && Files.isRegularFile(target) && Files.isReadable(target)
         }
     }
 

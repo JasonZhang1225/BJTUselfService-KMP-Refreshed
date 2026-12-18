@@ -621,4 +621,24 @@ class WindowsInstallMigrationTest {
             deleteRegistryTree(approvedKey)
         }
     }
+
+    @Test
+    fun partialUninstallDeletingCacheDbStillRestoresMissingFilesWithoutOverwritingExistingOnes() {
+        withFixture { fixture ->
+            val settingsFile = File(fixture.dataDirectory, "settings-test.txt")
+            val migration = migration(fixture) {
+                // Simulate a legacy uninstaller that deletes the cache DB while leaving the directory and another file behind.
+                assertTrue(fixture.dataFile.delete())
+                settingsFile.writeText("setting=newer-value")
+                fixture.registry.removeProduct(MsiInstallScope.PER_MACHINE, fixture.oldProductCode)
+                MsiUninstallOutcome.Removed
+            }
+
+            val outcome = migration.run(MigrationTrigger.INSTALLER_MANUAL)
+            assertIs<MigrationOutcome.Completed>(outcome)
+            assertTrue(fixture.dataFile.isFile, "deleted cache DB must be restored even when dataDirectory remained")
+            assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+            assertEquals("setting=newer-value", settingsFile.readText(), "existing newer file must not be overwritten")
+        }
+    }
 }
