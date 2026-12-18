@@ -1304,3 +1304,31 @@
 - 原因/决策：用户要求在 README 增加 Star 趋势板；直接提交并推送到 `main`。
 - 验证：star-history SVG 接口（默认/深色主题）返回 HTTP 200、`image/svg+xml`；README 保持 CRLF；`git diff --check` 通过。文档改动未运行构建或测试。
 - 未验证：未在 GitHub 页面实际目视 README 渲染（依赖 GitHub 的 HTML `<picture>` 渲染及 star-history 服务可用性）。
+
+## 2026-12-16 2.0.4-Expressive 正式发布（PR #114，标签 `v2.0.4-Expressive`，Build 189.1）
+
+- 改动：`feat/2.0.4-dev` 经 PR #114 合入 `main`（合并提交 `e9bee6cd`），打标签 `v2.0.4-Expressive` 并发布 GitHub Release。对外新增 Material 3 Expressive 外观（15 组配色、壁纸取色、液态玻璃、侧栏模糊）、首页小花、手动添加作业、ChatGPT Site 跨设备同步、空间管理、登录账号配置引导与测试性应用内更新；优化 B 站式课程回放、离线查看与日程作业排序；修复图书馆续借登录失效与物理在线完成态。四端产物：Android arm64 APK、Windows MSI、macOS DMG、iOS 未签名 IPA。
+- 原因/决策：按 `docs/releases/v2.0.4-Expressive.md` 与 Release 正文对外发布；macOS 包未经 Developer ID 公证、iOS 需自签侧载，均在发布说明中写明。同步升 Site 模板至 2.0.4（`UPGRADE.md`）。
+- 验证：发布说明与应用内离线更新日志由 `scripts/sync-bundled-changelog.py --check` 校验；四端包由 `kmp-package.yml` 构建并上传 Release（APK 7,857,815 字节 / IPA 27,071,618 / DMG 82,079,733 / MSI 83,603,456）。2026-12-18 复核四个 `releases/download/v2.0.4-Expressive/...` 直链均返回 HTTP 200。
+- 未验证：未在真机逐项执行 `docs/plans/2.0.4-pending.md` 的真实环境验收清单（窗口材质、课程回放锁屏/全屏、iOS 导航壳玻璃、低端机色卡耗时等）。
+
+## 2026-12-18 宣传页与海报改为 main:/docs 发布，2.0.5 站点留在开发分支（PR #115）
+
+- 改动：把宣传页从独立 `gh-pages` 分支迁到 `main:/docs`。`main` 侧新增 `docs/index.html`、`docs/.nojekyll`、`docs/assets/`（`poster.jpg`、`share.jpg`、`app_mark.png`、30 张截屏），同步更新 README 引用的 `docs/images/promo.jpg`（PR #115，提交 `8328e040`，合并 `3108eb9f`）。页面保持原布局与视觉，版本改为 `v2.0.4`；移除「自习室 2D 选座 / 2.0.5 NEW」卡片与相关文案，改为 2.0.4 的「首页小花」卡片；替换含 2.0.5 信息的截屏（删 `tablet-library-seat`、登录页版本标签改为 `v2.0.4`、应用中心「自习室座位/电费缴纳」瓦片改为 2.0.4 已有入口）；四个平台下载按钮固定指向 `releases/download/v2.0.4-Expressive/...`，不再用 `/releases/latest`；分享预览改为 1200×630 `share.jpg` 并补齐 OG/Twitter 元数据；实际渲染导出 2200×6895 新海报。`feat/2.0.5-dev` 侧同步对齐同一目录结构（`517fe91f` 合入 main、`9b4d353f` 迁移 2.0.5 页面与素材），2.0.5 可编辑脚本与说明移到 `scripts/promo/`，移除旧 `docs/promo/` 与 `.github/workflows/pages.yml`。
+- 原因/决策：只让正式版 2.0.4 对外可见，2.0.5 未发版内容不提前公开；不新建长期发布分支，Pages 来源改为 `Deploy from a branch → main → /docs`。旧 `gh-pages`（`0b2959b4`）35 个文件与备份的 `docs/promo` 逐文件 blob 完全一致，确认无独有内容、无未合 PR、无 workflow 依赖后删除。本地可恢复备份在 `.artifacts/promo-backup-20261218/`（Git bundle、源码/站点 tar、Pages 配置与 PR 快照）。
+- 验证：Pages 构建 `built`（commit `3108eb9f`）；线上 https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ 首页 HTTP 200、标题含 2.0.4-Expressive，正文 `v2.0.4` 命中、`2.0.5`/`自习室`/`/releases/latest` 均 0 命中；29 个本地引用、海报、分享图与 4 个安装包直链全部 HTTP 200；Playwright 实测 1440×900 / 390×844、浅/深色，无横向溢出、无 JS 报错、32 张图片全部加载、平台 Tab 与外观弹层可用。
+- 未验证：手机侧为移动视口模拟而非真机浏览器；微信/社交平台分享卡片缓存未做外部抓取验证。
+
+## 2026-12-18 合入图书馆座位小花 V3 并清理本地分支与工作树
+
+- 改动：`t3/library-seat-flower-v3` 合入 `feat/2.0.5-dev`（`b114c8f9`，45 个文件）：新增 `LibrarySeatCheckIn`（签到窗口与跨午夜判定）与预约缓存入口、Agent 数据集 schema 3 可选 `library` 与 `library` CLI 查询、远端可选 `RemoteScope.LIBRARY`（默认关闭）、Site 协议/查询/MCP `get_library`、Worker 与 KMP 小花 V3（个人图书馆桶仅本地生成、公开投影剥除 `libraryBuckets`）。随后把 `t3/public-data-encrypted-sync` 工作树未提交的 `memory.md` 内容并入主线并提交（`9339eacc`）。
+- 原因/决策：按用户要求把所有本地分支收口到 2.0.5 主线后删除工作树与引用，`feat/encrypted-personal-sync` 与 `feat/public-data-source` 保持原样不动。删除 `t3/public-data-encrypted-sync`（其提交已在主线，仅剩 `memory.md`）、`t3/library-seat-flower-v3`（已合入）、`t3/landing-page-theme-nav-fix`（旧 gh-pages 孤儿历史，已被新站点替代，未合并）、`chore/promo-2.0.4`（PR #115 已合并）；远端删除 `chore/promo-2.0.4`，本地 `main` 快进至 `origin/main` `3108eb9f`。
+- 验证：合并无冲突；`git status --short` 为空；远端只剩 `main` 与 `feat/2.0.5-dev`；保留的两个原型分支工作树与未提交改动未被触碰。
+- 未验证：合入后未重跑 Gradle 全量测试，沿用 library-seat 原分支的验证记录（Worker `npm test` 94/94、Site `npm test` 141/141、KMP 定向 9 个测试类通过）；iOS/macOS 原生目标未在本机验证。
+
+## 2026-12-18 2.0.4 阶段文档全部完成归档，清理 docs 与 memory 历史堆积
+
+- 改动：`docs/plans/2.0.4-pending.md` 按用户确认**全部完成**后删除；`2.0.4-appearance-plan.md`、`m3-expressive-research.md`、`m3-expressive-redesign.md`、`wave-d-audit-and-plan.md`、`wave6-playback-and-storage.md` 归档至 `docs/archive/2.0.4-plans/`（新增 README 标记全部完成），`docs/plans/` 只保留说明 README。更新 `docs/README.md` 索引与 `DESIGN.md` 中的两处设计文档链接（由 `docs/plans/` 改为 `docs/archive/2.0.4-plans/`）。`memory.md` 从 195 行重写为当前状态摘要，2.0.4 已完成事项移入本日志。`docs/releases/v2.0.4-Expressive.md` 及 `docs/releases/` 全部保留（由 `kmp-package.yml`、`sync-bundled-changelog.py`、`BundledChangelogTest` 消费，禁止重命名或删除）。
+- 原因/决策：`memory.md` 长期追加已堆成历史账本；2.0.4 已发布，2.0.4 阶段单独计划应只作归档参考；按用户要求文档标记为全部完成。
+- 验证：`docs/plans/` 无残留 2.0.4 计划文件；`git diff --check` 通过；归档文件仍在同目录内互链有效；未运行构建或测试（仅文档改动）。
+- 未验证：本轮改动尚未提交，待用户审阅后提交。
