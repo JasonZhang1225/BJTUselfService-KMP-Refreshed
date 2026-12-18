@@ -227,10 +227,21 @@ class WindowsInstallMigrationTest {
 
     private fun assertRestrictedToCurrentUser(target: File) {
         // The ACL must contain only the current user's ALLOW entry.
-        val acl = Files.getFileAttributeView(target.toPath(), AclFileAttributeView::class.java).acl
+        // Note: on elevated Windows runners (e.g. GitHub Actions), newly created files have
+        // BUILTIN\Administrators as FileOwner even when the DACL is locked strictly to the
+        // current user principal, so compare against the current user principal rather than owner.
+        val path = target.toPath()
+        val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java).acl
         assertTrue(acl.isNotEmpty(), "$target has an empty ACL")
-        val owner = Files.getFileAttributeView(target.toPath(), java.nio.file.attribute.FileOwnerAttributeView::class.java).owner.name
-        assertTrue(acl.all { it.principal().name.equals(owner, ignoreCase = true) }, "ACL is not current-user-only: $acl")
+        val currentUser = path.fileSystem.userPrincipalLookupService
+            .lookupPrincipalByName(System.getProperty("user.name"))
+        assertTrue(
+            acl.all {
+                it.type() == java.nio.file.attribute.AclEntryType.ALLOW &&
+                    it.principal().name.equals(currentUser.name, ignoreCase = true)
+            },
+            "ACL is not current-user-only (expected ${currentUser.name}): $acl",
+        )
     }
 
     @Test
