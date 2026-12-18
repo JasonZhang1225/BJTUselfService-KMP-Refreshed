@@ -30,6 +30,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.MobileSessionHolder
 import team.bjtuss.bjtuselfservice.shared.feature.shell.createMobileRemoteAgent
 import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
 import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
@@ -158,6 +159,7 @@ internal fun AppRuntime.obtainAccountSession(
     flowerQuoteNowMillis: (() -> Long)? = null,
     publicDataSourceFetcher: PublicDataSourceFetcher? = null,
     publicDataSourceNowSeconds: (() -> Long)? = null,
+    publicDataSourceRepository: PublicDataSourceRepository? = null,
 ): AccountSession = obtainAccount(profile.studentId) { id ->
     val bindings = AccountSessionBindings(credentials, onPreferencesChanged, onLogout, onPurgeLogout)
     val graphWork = AccountWork()
@@ -189,6 +191,7 @@ internal fun AppRuntime.obtainAccountSession(
         flowerQuoteNowMillis = flowerQuoteNowMillis,
         publicDataSourceFetcher = publicDataSourceFetcher,
         publicDataSourceNowSeconds = publicDataSourceNowSeconds,
+        publicDataSourceRepository = publicDataSourceRepository,
     )
     val holder = MobileSessionHolder()
     val mobileRemote = createMobileRemoteAgent(platform, graph.cacheStore, securityCoordinator, graph.refreshCoordinator, holder, graphWork)

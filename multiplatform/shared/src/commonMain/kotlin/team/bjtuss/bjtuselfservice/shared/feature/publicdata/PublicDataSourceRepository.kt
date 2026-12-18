@@ -24,6 +24,8 @@ internal data class PublicDataState(
     val lastSuccessAtEpochSeconds: Long? = null,
     val failureReason: String? = null,
     val isRefreshing: Boolean = false,
+    /** 用户临时关闭过活动主题的活动 ID；只影响主题覆盖，不隐藏公告，也不改外观偏好。 */
+    val dismissedActivityThemeIds: Set<String> = emptySet(),
 ) {
     val hasContent: Boolean get() = payload != null
 
@@ -32,6 +34,7 @@ internal data class PublicDataState(
 
     val announcements: List<PublicDataAnnouncement> get() = payload?.announcements.orEmpty()
     val holidays: List<PublicDataHoliday> get() = payload?.holidays.orEmpty()
+    val activities: List<PublicDataActivity> get() = payload?.activities.orEmpty()
 }
 
 internal sealed interface PublicDataRefreshResult {
@@ -61,6 +64,34 @@ internal class PublicDataSourceRepository(
 
     private val mutableState = MutableStateFlow(loadCachedState())
     val state: StateFlow<PublicDataState> = mutableState.asStateFlow()
+
+    /** 关闭当前活动主题：只恢复原外观，活动公告仍保留；不写入 AppPreferences。 */
+    fun dismissActivityTheme(activityId: String) {
+        val id = activityId.trim().takeIf(String::isNotBlank) ?: return
+        val updated = (mutableState.value.dismissedActivityThemeIds + id).take(MAX_DISMISSED_ACTIVITY_THEMES).toSet()
+        persistDismissedActivityThemes(updated)
+        updateState { it.copy(dismissedActivityThemeIds = updated) }
+    }
+
+    /** 恢复被关闭的活动主题（同一活动 ID）。 */
+    fun restoreActivityTheme(activityId: String) {
+        val id = activityId.trim().takeIf(String::isNotBlank) ?: return
+        val current = mutableState.value.dismissedActivityThemeIds
+        if (id !in current) return
+        val updated = current - id
+        persistDismissedActivityThemes(updated)
+        updateState { it.copy(dismissedActivityThemeIds = updated) }
+    }
+
+    private fun persistDismissedActivityThemes(ids: Set<String>) {
+        runCatching {
+            if (ids.isEmpty()) {
+                cache.deleteSetting(KEY_DISMISSED_ACTIVITY_THEMES)
+            } else {
+                cache.putSetting(KEY_DISMISSED_ACTIVITY_THEMES, ids.sorted().joinToString("\n"))
+            }
+        }
+    }
 
     internal suspend fun awaitCurrentRefresh() {
         refreshJobState.value?.join()
@@ -210,10 +241,18 @@ internal class PublicDataSourceRepository(
         val payload = decodeCachedPublicDataPayload(cache.setting(KEY_PAYLOAD))
         val lastSuccess = cache.setting(KEY_LAST_SUCCESS_AT)?.toLongOrNull()?.takeIf { it > 0L }
         val failureReason = cache.setting(KEY_FAILURE_REASON)?.takeIf(String::isNotBlank)
+        val dismissed = cache.setting(KEY_DISMISSED_ACTIVITY_THEMES)
+            ?.split('\n')
+            ?.map(String::trim)
+            ?.filter(String::isNotBlank)
+            ?.take(MAX_DISMISSED_ACTIVITY_THEMES)
+            ?.toSet()
+            .orEmpty()
         return PublicDataState(
             payload = payload,
             lastSuccessAtEpochSeconds = if (payload != null) lastSuccess else null,
             failureReason = failureReason,
+            dismissedActivityThemeIds = dismissed,
         )
     }
 
@@ -227,5 +266,7 @@ internal class PublicDataSourceRepository(
         const val KEY_LAST_SUCCESS_AT = "public_data.v1.last_success_at"
         const val KEY_FAILURE_REASON = "public_data.v1.last_failure_reason"
         const val KEY_LAST_FAILURE_AT = "public_data.v1.last_failure_at"
+        const val KEY_DISMISSED_ACTIVITY_THEMES = "public_data.v1.dismissed_activity_themes"
+        const val MAX_DISMISSED_ACTIVITY_THEMES = 32
     }
 }

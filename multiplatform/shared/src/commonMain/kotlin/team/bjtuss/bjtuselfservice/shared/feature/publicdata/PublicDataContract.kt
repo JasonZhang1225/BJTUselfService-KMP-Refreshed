@@ -64,6 +64,8 @@ internal data class PublicDataPayload(
     val origin: String = PublicDataOrigin.COMMUNITY.wire,
     val announcements: List<PublicDataAnnouncement> = emptyList(),
     val holidays: List<PublicDataHoliday> = emptyList(),
+    /** v1 可选活动主题；旧 JSON 不带此字段时为空列表，不影响公告与节假日。 */
+    val activities: List<PublicDataActivity> = emptyList(),
 ) {
     /** 内容修订标识；v1 起允许省略 `revision`，由版本与更新时间派生。 */
     fun effectiveRevision(): String = revision.ifBlank { "v$version-$updatedAt" }
@@ -149,8 +151,8 @@ internal fun parsePublicDataSourceJson(text: String): PublicDataParseResult {
 
     val normalized = normalizePublicDataPayload(decoded)
         ?: return PublicDataParseResult.Invalid(INVALID_PAYLOAD_MESSAGE)
-    if (normalized.announcements.isEmpty() && normalized.holidays.isEmpty()) {
-        return PublicDataParseResult.Invalid("返回内容没有可用的公告或节假日")
+    if (normalized.announcements.isEmpty() && normalized.holidays.isEmpty() && normalized.activities.isEmpty()) {
+        return PublicDataParseResult.Invalid("返回内容没有可用的公告、节假日或活动")
     }
     return PublicDataParseResult.Valid(normalized)
 }
@@ -182,11 +184,13 @@ private fun normalizePublicDataPayload(raw: PublicDataPayload): PublicDataPayloa
         .sortedWith(compareBy({ it.date }, { it.name }))
         .take(PUBLIC_DATA_MAX_HOLIDAYS)
         .toList()
+    val activities = normalizePublicDataActivities(raw.activities)
     return raw.copy(
         revision = revision,
         origin = resolvePublicDataOrigin(raw.origin).wire,
         announcements = announcements,
         holidays = holidays,
+        activities = activities,
     )
 }
 
@@ -227,14 +231,14 @@ private fun normalizeHttpsUrl(raw: String?): String? {
     return value
 }
 
-private fun cleanSingleLine(raw: String, maxChars: Int): String? {
+internal fun cleanSingleLine(raw: String, maxChars: Int): String? {
     if (containsForbiddenControlChar(raw, allowLineBreaks = false)) return null
     val collapsed = WHITESPACE_RUN.replace(raw, " ").trim()
     if (collapsed.isEmpty()) return ""
     return if (collapsed.length > maxChars) collapsed.take(maxChars).trimEnd() else collapsed
 }
 
-private fun cleanMultiline(raw: String, maxChars: Int): String? {
+internal fun cleanMultiline(raw: String, maxChars: Int): String? {
     if (containsForbiddenControlChar(raw, allowLineBreaks = true)) return null
     val normalized = raw.replace("\r\n", "\n").replace('\r', '\n').trim()
     if (normalized.isEmpty()) return ""

@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.publicdata
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -14,9 +15,9 @@ import kotlinx.coroutines.withTimeout
 /**
  * 公开数据源的取数边界。
  *
- * 同一份版本化 JSON 将来既可由 Git 静态托管，也可由 Worker 返回；两者都只通过 HTTP GET
- * 返回纯数据，客户端不加载/执行任何远程代码。原型阶段默认使用仓库脱敏 fixture
- * （[FixturePublicDataSourceFetcher]），尚未配置任何真实远端地址，不部署。
+ * 同一份版本化 JSON 既可由 Git 静态托管，也可由 Worker 返回；两者都只通过 HTTP GET
+ * 返回纯数据，客户端不加载/执行任何远程代码。默认读取本分支的独立测试 Worker
+ * （[PUBLIC_DATA_REMOTE_URLS]）；测试/离线场景可注入 [FixturePublicDataSourceFetcher]。
  */
 public sealed interface PublicDataSourceFetchResult {
     /** 返回了新的正文（或同一正文），并附带可选 ETag。 */
@@ -37,15 +38,41 @@ public interface PublicDataSourceFetcher {
 }
 
 /**
- * 将来接入真实来源时的有序 HTTPS 地址（主地址在前）。原型阶段故意留空：
- * 默认走仓库 fixture，不访问网络。
+ * 公开数据源的有序 HTTPS 地址（主地址在前）。
+ *
+ * 当前指向本分支独立测试 Worker（`bjtu-public-data-test`），正式发版前应替换为已获准的
+ * 公开生产地址；只读 GET，不发送任何 Cookie/凭据，不依赖 MIS 登录。
  */
-internal val PUBLIC_DATA_REMOTE_URLS: List<String> = emptyList()
+internal const val PUBLIC_DATA_TEST_REMOTE_URL =
+    "https://bjtu-public-data-test.zjgworkpsn.workers.dev/public-data/v1.json"
+
+internal val PUBLIC_DATA_REMOTE_URLS: List<String> = listOf(PUBLIC_DATA_TEST_REMOTE_URL)
 
 internal const val PUBLIC_DATA_FETCH_TIMEOUT_MS = 6_000L
 internal const val PUBLIC_DATA_MAX_BODY_CHARS = PUBLIC_DATA_MAX_RAW_CHARS
 
 private const val PUBLIC_DATA_ACCEPT = "application/json"
+
+private fun createPublicDataHttpClient(): HttpClient = HttpClient {
+    expectSuccess = false
+    followRedirects = false
+    install(HttpTimeout) {
+        connectTimeoutMillis = 12_000
+        requestTimeoutMillis = 30_000
+        socketTimeoutMillis = 30_000
+    }
+}
+
+/** 全 App 共享一个只读客户端；不随账号切换重复创建连接池。 */
+internal val sharedPublicDataHttpClient: HttpClient by lazy { createPublicDataHttpClient() }
+
+/** 设备级默认取数器：配置了远端地址就严格走 HTTPS，否则回退仓库 fixture。 */
+internal fun defaultPublicDataSourceFetcher(): PublicDataSourceFetcher =
+    if (PUBLIC_DATA_REMOTE_URLS.isEmpty()) {
+        FixturePublicDataSourceFetcher()
+    } else {
+        HttpPublicDataSourceFetcher()
+    }
 
 /**
  * 原型取数器：返回仓库内脱敏 fixture。支持 ETag 语义（第二次相同 ETag 返回 304），
@@ -71,7 +98,7 @@ internal class FixturePublicDataSourceFetcher(
  * 响应正文超过上限直接失败；格式与版本由仓库在后台线程严格校验。
  */
 internal class HttpPublicDataSourceFetcher(
-    private val client: HttpClient,
+    private val client: HttpClient = sharedPublicDataHttpClient,
     private val urls: List<String> = PUBLIC_DATA_REMOTE_URLS,
     private val timeoutMillis: Long = PUBLIC_DATA_FETCH_TIMEOUT_MS,
 ) : PublicDataSourceFetcher {

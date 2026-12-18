@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityTheme
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
@@ -68,6 +69,8 @@ data class SettingsUiState(
     val saveFailed: Boolean = false,
     val updateCheck: UpdateCheckState = UpdateCheckState.Idle,
     val storage: StorageMaintenanceState = StorageMaintenanceState(),
+    /** Debug 本地预览的活动主题 wireId；只存在内存，不改保存的外观偏好。 */
+    val activityThemePreviewId: String? = null,
 )
 
 /**
@@ -256,6 +259,12 @@ class SettingsScreenModel(
 
     /** 纯黑（OLED）：只影响深色。 */
     fun setPureBlack(enabled: Boolean) = updatePreferences { copy(pureBlack = enabled) }
+
+    /** Debug 本地预览活动主题；不改用户保存的色卡、壁纸取色或自定义配色。 */
+    fun setActivityThemePreview(themeId: String?) {
+        val resolved = PublicDataActivityTheme.fromWire(themeId)?.wireId
+        mutableState.value = mutableState.value.copy(activityThemePreviewId = resolved)
+    }
 
     suspend fun clearOfflineCache() = accountWork.inAccount { clearOfflineCacheInAccount() }
 

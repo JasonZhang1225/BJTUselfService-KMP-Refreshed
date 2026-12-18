@@ -21,6 +21,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,7 +37,14 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.feature.theme.expressiveShapes
 import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 import team.bjtuss.bjtuselfservice.shared.feature.theme.expressiveTypography
+import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.LocalPublicDataActivityPalette
+import team.bjtuss.bjtuselfservice.shared.feature.theme.publicDataActivityPalette
 import team.bjtuss.bjtuselfservice.shared.feature.theme.resolveColorScheme
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityTheme
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataState
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.rememberPublicDataActivityView
+import kotlinx.coroutines.flow.collect
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalNativeSheetPresenter
 import team.bjtuss.bjtuselfservice.shared.feature.shell.NativeSheetPresenter
@@ -90,6 +98,8 @@ fun App(
         runtime.bindCleanupResources(cacheStore, accountSecurityStore, services.playbackRecovery,
             cacheAvailable = cacheStoreHandle.state != team.bjtuss.bjtuselfservice.shared.cache.CacheOpenState.UNAVAILABLE)
     }
+    // 公开数据源是设备级只读数据：未登录 MIS 时也由 LoginRoute 启动刷新，不挂在账号会话上。
+    remember(runtime, cacheStore) { runtime.bindPublicDataSource(cacheStore) }
     DisposableEffect(services, fileGateway, directoryGateway, systemCalendarGateway) {
         val release = services.attach(fileGateway, directoryGateway, systemCalendarGateway)
         onDispose { release() }
@@ -106,6 +116,23 @@ fun App(
         }
     }
 
+    val publicDataRepository = runtime.publicDataSourceRepository
+    val publicDataState by produceState(
+        initialValue = publicDataRepository?.state?.value ?: PublicDataState(),
+        publicDataRepository,
+    ) {
+        val repo = publicDataRepository
+        if (repo == null) value = PublicDataState() else repo.state.collect { value = it }
+    }
+    val activeSession by runtime.session.collectAsState()
+    val previewThemeId by produceState<String?>(initialValue = null, activeSession) {
+        val model = activeSession?.settingsModel
+        if (model == null) value = null else model.state.collect { value = it.activityThemePreviewId }
+    }
+    val activityView = rememberPublicDataActivityView(
+        state = publicDataState,
+        previewTheme = PublicDataActivityTheme.fromWire(previewThemeId),
+    )
     PlatformAppTheme(
         useDarkTheme = useDarkTheme,
         dynamicColorEnabled = appPreferences.dynamicColor,
@@ -115,6 +142,7 @@ fun App(
         liquidGlassEnabled = appPreferences.liquidGlassEnabled,
         windowMaterialEnabled = appPreferences.windowMaterialEnabled,
         themeMode = themeMode,
+        activityTheme = activityView.theme,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
             // 材质生效时根画布不铺实色：macOS 上侧栏遮罩才能叠在 NSVisualEffectView 上，
@@ -186,6 +214,18 @@ fun AuthenticatedDestinationApp(
     // 跟设置页开关同一 StateFlow，切换动态取色时原生二级页也会立刻换色。
     val settingsState by session.settingsModel.state.collectAsState()
     val themeMode = ThemeMode.fromSetting(settingsState.preferences.theme)
+    val publicDataRepository = session.publicDataSource
+    val publicDataState by produceState(
+        initialValue = publicDataRepository?.state?.value ?: PublicDataState(),
+        publicDataRepository,
+    ) {
+        val repo = publicDataRepository
+        if (repo == null) value = PublicDataState() else repo.state.collect { value = it }
+    }
+    val activityView = rememberPublicDataActivityView(
+        state = publicDataState,
+        previewTheme = PublicDataActivityTheme.fromWire(settingsState.activityThemePreviewId),
+    )
     PlatformAppTheme(
         useDarkTheme = themeMode.isDark(isSystemInDarkTheme()),
         dynamicColorEnabled = settingsState.preferences.dynamicColor,
@@ -195,6 +235,7 @@ fun AuthenticatedDestinationApp(
         liquidGlassEnabled = settingsState.preferences.liquidGlassEnabled,
         windowMaterialEnabled = settingsState.preferences.windowMaterialEnabled,
         themeMode = themeMode,
+        activityTheme = activityView.theme,
     ) { effectiveFontScale ->
         CompositionLocalProvider(LocalNativeSheetPresenter provides nativeSheetPresenter) {
             // 材质生效时根画布不铺实色：macOS 上侧栏遮罩才能叠在 NSVisualEffectView 上，
@@ -255,6 +296,8 @@ internal fun PlatformAppTheme(
     liquidGlassEnabled: Boolean = true,
     /** 桌面端原生窗口材质开关（macOS 侧边栏模糊 / Windows 11 云母）；移动端忽略。 */
     windowMaterialEnabled: Boolean = true,
+    /** 临时活动主题覆盖（只改强调色与活动公告卡容器色，不改已保存外观偏好）。 */
+    activityTheme: PublicDataActivityTheme? = null,
     content: @Composable (effectiveFontScale: Float) -> Unit,
 ) {
     val systemDensity = LocalDensity.current
@@ -262,6 +305,7 @@ internal fun PlatformAppTheme(
     val increasedContrast = rememberPlatformIncreasedContrast()
     val reduceMotion = rememberPlatformReduceMotion()
     val reduceTransparency = rememberPlatformReduceTransparency()
+    val effectiveActivityTheme = activityTheme?.takeUnless { increasedContrast }
     val colorScheme = resolveColorScheme(
         paletteId = paletteId,
         darkTheme = useDarkTheme,
@@ -269,7 +313,11 @@ internal fun PlatformAppTheme(
         increasedContrast = increasedContrast,
         pureBlack = pureBlack,
         paletteVariant = paletteVariant,
+        activityTheme = effectiveActivityTheme,
     )
+    val activityPalette = effectiveActivityTheme?.let {
+        publicDataActivityPalette(it, colorScheme.isDarkSurface)
+    }
     // 减少透明度/增强对比度是系统级可访问性要求，此时不启用原生材质，侧栏保持实色。
     val windowMaterialActive = ApplyPlatformSystemBarAppearance(
         background = colorScheme.pageCanvas,
@@ -286,6 +334,7 @@ internal fun PlatformAppTheme(
         LocalReduceTransparency provides reduceTransparency,
         LocalLiquidGlassEnabled provides liquidGlassEnabled,
         LocalWindowMaterialActive provides windowMaterialActive,
+        LocalPublicDataActivityPalette provides activityPalette,
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

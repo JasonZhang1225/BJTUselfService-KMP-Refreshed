@@ -93,7 +93,7 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
  * 都用它装配同一套 Repository/ScreenModel 和 [refreshCoordinator]，不复制第二套同步协议。
  * 构造本身不访问网络；[close] 取消在途刷新（退出登录、切换账号、宿主结束）。
  */
-class AppDataGraph(
+class AppDataGraph internal constructor(
     val profile: StudentProfile,
     transport: SchoolHttpTransport,
     val loginProtocol: SchoolLoginProtocol,
@@ -126,6 +126,7 @@ class AppDataGraph(
     /** 测试/联调可注入公开数据源取数器；生产默认使用仓库内脱敏 fixture（原型阶段不部署远端）。 */
     publicDataSourceFetcher: PublicDataSourceFetcher? = null,
     publicDataSourceNowSeconds: (() -> Long)? = null,
+    publicDataSourceRepository: PublicDataSourceRepository? = null,
 ) {
     private val appCacheStore = cacheStore
     internal val cleanupCache get() = appCacheStore
@@ -370,8 +371,8 @@ class AppDataGraph(
         nowMillis = flowerQuoteNowMillis ?: { kotlin.time.Clock.System.now().toEpochMilliseconds() },
         libraryContextProvider = { _, nowMillis -> loadFlowerLibraryContext(appCacheStore, accountScope, nowMillis) },
     )
-    /** 公开数据源（公告 + 节假日，只读原型）：离线/待登录也可刷新，不依赖学校会话。 */
-    internal val publicDataSource = PublicDataSourceRepository(
+    /** 公开数据源（公告 + 节假日 + 可选活动主题）：离线/待登录也可刷新，不依赖学校会话。 */
+    internal val publicDataSource = publicDataSourceRepository ?: PublicDataSourceRepository(
         cache = appCacheStore,
         fetcher = publicDataSourceFetcher ?: FixturePublicDataSourceFetcher(),
         nowEpochSeconds = publicDataSourceNowSeconds ?: { kotlin.time.Clock.System.now().epochSeconds },

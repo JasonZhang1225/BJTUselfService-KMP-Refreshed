@@ -891,6 +891,7 @@ test("admin console uses a nonce CSP and contains no secrets", async () => {
   assert.equal(body.includes("sk-test-SECRET-123456"), false);
   assert.equal(body.includes("admin-test-SECRET-7890"), false);
   assert.match(body, /<script nonce="[a-f0-9]+">/);
+  assert.match(body, /交大自由行公有后端/);
   assert.match(body, /小花台词池/);
 });
 

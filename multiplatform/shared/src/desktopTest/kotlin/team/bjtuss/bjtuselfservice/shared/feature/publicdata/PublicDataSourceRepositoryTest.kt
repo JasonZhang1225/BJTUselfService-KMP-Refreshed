@@ -45,7 +45,11 @@ class PublicDataSourceRepositoryTest {
     @Test
     fun repositoryFixtureMatchesCanonicalRepoFile() {
         val fixtureText = repoFile("docs/public-data/public-data.v1.fixture.json").readText()
-        assertEquals(fixtureText.trim(), PUBLIC_DATA_FIXTURE_V1_JSON.trim())
+        // Windows checkout may convert the tracked LF file to CRLF; canonical comparison stays LF-based.
+        assertEquals(
+            fixtureText.replace("\r\n", "\n").trim(),
+            PUBLIC_DATA_FIXTURE_V1_JSON.trim(),
+        )
         val payload = assertIs<PublicDataParseResult.Valid>(parsePublicDataSourceJson(fixtureText)).payload
         assertEquals(2, payload.announcements.size)
         assertEquals(4, payload.holidays.size)

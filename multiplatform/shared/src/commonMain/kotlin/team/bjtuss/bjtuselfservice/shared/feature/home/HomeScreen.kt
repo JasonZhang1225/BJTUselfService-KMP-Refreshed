@@ -226,6 +226,11 @@ fun HomeWorkspace(
     hasCourseSchedule: Boolean = true,
     /** 关闭后只显示事实主行；小花保留动效与点按彩蛋，但不切台词。 */
     flowerQuotesEnabled: Boolean = true,
+    /** 当前优先级最高的活动（可选）；卡片作为普通列表项插入，不遮小花、课表或作业。 */
+    publicDataActivity: team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivity? = null,
+    publicDataActivityThemeApplied: Boolean = true,
+    onDismissPublicDataActivityTheme: (String) -> Unit = {},
+    onRestorePublicDataActivityTheme: (String) -> Unit = {},
 ) {
     val state by model.state.collectAsState()
     val pageListState = rememberLazyListState()
@@ -476,6 +481,19 @@ fun HomeWorkspace(
                                 idleScene = dueSoonHostSceneValue,
                                 idleDeck = if (dueSoonHostSceneValue != null) model.idleQuotes else null,
                                 quotesEnabled = flowerQuotesEnabled,
+                            )
+                        }
+                    }
+                }
+                publicDataActivity?.let { activity ->
+                    val activityGap = gap()
+                    item(key = "home-public-data-activity") {
+                        Box(Modifier.fillMaxWidth().padding(top = activityGap)) {
+                            team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityCard(
+                                activity = activity,
+                                themeApplied = publicDataActivityThemeApplied,
+                                onDismissTheme = { onDismissPublicDataActivityTheme(activity.id) },
+                                onRestoreTheme = { onRestorePublicDataActivityTheme(activity.id) },
                             )
                         }
                     }

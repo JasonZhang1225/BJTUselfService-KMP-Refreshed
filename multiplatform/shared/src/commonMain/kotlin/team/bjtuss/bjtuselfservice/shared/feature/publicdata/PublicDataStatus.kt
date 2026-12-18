@@ -54,6 +54,7 @@ internal fun publicDataSourceSyncItem(state: PublicDataState): HomeSyncItem {
         payload != null -> HomeSyncItem(
             title = "公开数据源",
             detail = "公告 ${payload.announcements.size} 条、节假日 ${payload.holidays.size} 项" +
+                (if (payload.activities.isNotEmpty()) "、活动 ${payload.activities.size} 项" else "") +
                 "（${payload.originType.label}）",
             state = HomeSyncItemState.SUCCESS,
             primary = false,

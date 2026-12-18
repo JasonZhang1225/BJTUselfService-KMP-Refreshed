@@ -37,6 +37,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -88,7 +89,12 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetShapeFamily
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
 import team.bjtuss.bjtuselfservice.shared.feature.theme.SemanticRole
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityCard
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityTheme
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.debugPreviewPublicDataActivity
+import team.bjtuss.bjtuselfservice.shared.feature.theme.LocalPublicDataActivityPalette
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.publicDataActivityPalette
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsChevron
 import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.heroCardColors
@@ -212,12 +218,22 @@ private val ThemeMode.label: String
 
 private enum class LoadingDemo(val label: String) { INDETERMINATE("未知进度"), DETERMINATE("已知进度") }
 
+private enum class ActivityPreviewOption(val label: String, val themeId: String?) {
+    FOLLOW("跟随线上", null),
+    CHRISTMAS("圣诞", PublicDataActivityTheme.CHRISTMAS.wireId),
+    CHANGJINHU("长津湖纪念", PublicDataActivityTheme.CHANGJINHU.wireId),
+    ;
+
+    val theme: PublicDataActivityTheme? get() = PublicDataActivityTheme.fromWire(themeId)
+}
+
 @Composable
 internal fun AppearanceScreen(
     model: SettingsScreenModel,
     wallpaperColorAvailable: Boolean,
     increasedContrast: Boolean,
     modifier: Modifier = Modifier,
+    debugActivityPreviewAvailable: Boolean = currentPlatform().isDebugBuild,
 ) {
     val state by model.state.collectAsState()
     val preferences = state.preferences
@@ -225,9 +241,11 @@ internal fun AppearanceScreen(
     val dark = themeMode.isDark(isSystemInDarkTheme())
     val selectedId = selectedPaletteId(preferences.paletteId, preferences.dynamicColor, wallpaperColorAvailable)
     val variant = preferences.paletteVariant
+    val previewActivityTheme = PublicDataActivityTheme.fromWire(state.activityThemePreviewId)
     var page by remember { mutableStateOf(PreviewPage.HOME) }
     val previewScheme = resolveColorScheme(
         preferences.paletteId, dark, preferences.dynamicColor, increasedContrast, preferences.pureBlack, variant,
+        activityTheme = previewActivityTheme,
     )
     val wallpaperScheme = if (wallpaperColorAvailable) {
         resolveColorScheme(
@@ -295,6 +313,15 @@ internal fun AppearanceScreen(
                             selectedId == null -> Text("选用色卡后会应用此风格", style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    if (debugActivityPreviewAvailable) {
+                        ActivityThemePreviewControls(
+                            previewTheme = previewActivityTheme,
+                            preferences = preferences,
+                            dark = dark,
+                            increasedContrast = increasedContrast,
+                            onSelect = model::setActivityThemePreview,
+                        )
+                    }
                     if (state.saveFailed) Text("外观设置保存失败，请重试", color = MaterialTheme.colorScheme.error)
                     MotionDemo()
                 }
@@ -308,6 +335,53 @@ internal fun AppearanceScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     stage()
                     controls()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityThemePreviewControls(
+    previewTheme: PublicDataActivityTheme?,
+    preferences: team.bjtuss.bjtuselfservice.shared.cache.AppPreferences,
+    dark: Boolean,
+    increasedContrast: Boolean,
+    onSelect: (String?) -> Unit,
+) {
+    val selected = ActivityPreviewOption.entries.firstOrNull { it.theme == previewTheme } ?: ActivityPreviewOption.FOLLOW
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("活动主题预览（Debug）", style = MaterialTheme.typography.titleSmall)
+        ConnectedChoiceRow(
+            options = ActivityPreviewOption.entries,
+            selected = selected,
+            label = ActivityPreviewOption::label,
+            onSelect = { option -> onSelect(option.themeId) },
+        )
+        Text(
+            "仅临时覆盖当前预览，不改已保存的色卡、壁纸取色或自定义配色。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (previewTheme != null) {
+            val scheme = resolveColorScheme(
+                preferences.paletteId,
+                dark,
+                preferences.dynamicColor,
+                increasedContrast,
+                preferences.pureBlack,
+                preferences.paletteVariant,
+                activityTheme = previewTheme,
+            )
+            val palette = publicDataActivityPalette(previewTheme, scheme.isDarkSurface)
+            CompositionLocalProvider(LocalPublicDataActivityPalette provides palette) {
+                MaterialExpressiveTheme(colorScheme = scheme) {
+                    PublicDataActivityCard(
+                        activity = debugPreviewPublicDataActivity(previewTheme),
+                        themeApplied = true,
+                        onDismissTheme = { onSelect(null) },
+                        onRestoreTheme = { onSelect(previewTheme.wireId) },
+                    )
                 }
             }
         }

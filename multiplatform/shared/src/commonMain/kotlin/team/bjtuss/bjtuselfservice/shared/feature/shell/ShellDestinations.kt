@@ -162,6 +162,10 @@ internal fun ShellDestination(
     val flowerAiConfigured = settingsState.preferences.flowerAiEnabled && flowerQuoteState?.hasApiKey == true
     val publicDataSource = session.publicDataSource
     val publicDataState = publicDataSource?.state?.collectAsState()?.value
+    val previewActivityTheme = team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityTheme
+        .fromWire(settingsState.activityThemePreviewId)
+    val publicDataActivityView = team.bjtuss.bjtuselfservice.shared.feature.publicdata
+        .rememberPublicDataActivityView(publicDataState, previewTheme = previewActivityTheme)
     val homeChangeFeed = session.homeChangeFeed
     val homeScheduleEvents = data.homeScheduleEvents
     val homeChanges = data.homeChanges
@@ -457,6 +461,22 @@ internal fun ShellDestination(
                     animateAgendaChanges = !homeSyncInProgress &&
                         homeSyncItems.none { it.state == HomeSyncItemState.SYNCING },
                     flowerQuotesEnabled = settingsState.preferences.flowerQuotesEnabled,
+                    publicDataActivity = publicDataActivityView.activity,
+                    publicDataActivityThemeApplied = publicDataActivityView.themeApplied,
+                    onDismissPublicDataActivityTheme = { activityId ->
+                        if (previewActivityTheme != null) {
+                            settingsModel.setActivityThemePreview(null)
+                        } else {
+                            publicDataSource?.dismissActivityTheme(activityId)
+                        }
+                    },
+                    onRestorePublicDataActivityTheme = { activityId ->
+                        if (previewActivityTheme != null) {
+                            settingsModel.setActivityThemePreview(previewActivityTheme.wireId)
+                        } else {
+                            publicDataSource?.restoreActivityTheme(activityId)
+                        }
+                    },
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
                     onOpenHomework = { navigateToSection(AppSection.HOMEWORK) },
                     onOpenHomeworkDetail = { homework ->

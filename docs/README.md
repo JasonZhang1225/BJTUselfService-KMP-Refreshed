@@ -11,7 +11,7 @@
 | [`images/`](images/) | README 宣传图等静态资源 | 保持路径稳定 |
 | [`releases/`](releases/) | 各版本发版说明与内嵌更新日志数据源 | **禁止重命名已有文件**：由 `scripts/sync-bundled-changelog.py`、`.github/workflows/kmp-package.yml` 与 `BundledChangelogTest` 消费 |
 | [`agent/`](agent/) | AI 助手（本机 CLI / Skill 与私人远程 Site / MCP）现行契约与搭建指南 | `agent-query-contract.md` 与 `multiplatform/remote-site-template/agent-query-contract.md` 保持一致 |
-| [`public-data/`](public-data/) | 只读公开数据源（公告 + 节假日）版本化 JSON 契约与脱敏 fixture | 与客户端 `feature/publicdata` 校验规则保持同步；不写真实账号或未脱敏通知 |
+| [`public-data/`](public-data/) | 只读公开数据源（公告 + 节假日 + 可选活动主题）版本化 JSON 契约与脱敏 fixture；测试 Worker 见 [`cloudflare/public-data-worker/`](../cloudflare/public-data-worker/README.md) | 与客户端 `feature/publicdata` 校验规则保持同步；不写真实账号或未脱敏通知 |
 | [`build/`](build/) | 构建、打包与分发机制说明（macOS SDK 启动器、双更新源、Gitee 镜像） | 随打包脚本与工作流演进更新 |
 | [`security/`](security/) | 安全审计报告、修复汇总与真机核验记录 | 按日期归档备查；由根 `README.md` 引用 |
 | [`plans/`](plans/) | 现行计划与待办看板（当前无进行中计划） | 只保留**未完成**的工作；做完即删或移入 `archive/`，不写进度与验证结果 |

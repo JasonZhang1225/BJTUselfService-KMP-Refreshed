@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "updatedAt": 1797581160000,
+  "revision": "2026-12-18-public-data-test-4",
+  "origin": "community",
+  "announcements": [
+    {
+      "id": "fixture-announcement-1",
+      "title": "【示例】期末考试周日程提醒",
+      "body": "这是一条脱敏示例公告，用于本地演示公告解析与展示，不代表学校实际通知。",
+      "publishedAt": "2026-12-16T09:00:00+08:00",
+      "expiresAt": "2027-01-10",
+      "url": "https://example.invalid/notices/fixture-1"
+    },
+    {
+      "id": "fixture-announcement-2",
+      "title": "【示例】寒假离校与返校安排",
+      "body": "请以学校官网和辅导员通知为准；本条目仅用于演示公开数据源的读取与展示。",
+      "publishedAt": "2026-12-17T15:30:00+08:00",
+      "expiresAt": "2027-02-20",
+      "url": "https://example.invalid/notices/fixture-2"
+    }
+  ],
+  "holidays": [
+    {
+      "date": "2027-01-01",
+      "name": "元旦",
+      "kind": "holiday",
+      "note": "示例：放假安排以学校通知为准"
+    },
+    {
+      "date": "2027-01-16",
+      "name": "寒假开始（示例）",
+      "kind": "holiday",
+      "note": "示例条目，非真实校历"
+    },
+    {
+      "date": "2027-02-22",
+      "name": "春季学期开学（示例）",
+      "kind": "school_event",
+      "note": "示例条目，非真实校历"
+    },
+    {
+      "date": "2027-02-28",
+      "name": "调休上班（示例）",
+      "kind": "makeup",
+      "note": "示例条目，仅演示调休标记"
+    }
+  ],
+  "activities": [
+    {
+      "id": "christmas-2026-test",
+      "announcement": "圣诞快乐！愿这个冬天有热饮、好梦和如期而至的好消息。",
+      "startsAt": "2026-12-18T00:00:00+08:00",
+      "endsAt": "2026-12-28T00:00:00+08:00",
+      "priority": 20,
+      "themeId": "christmas",
+      "decorationId": "snowflake"
+    },
+    {
+      "id": "changjinhu-2026-test",
+      "announcement": "铭记长津湖，致敬最可爱的人。愿山河无恙，吾辈自强。",
+      "startsAt": "2026-12-18T00:00:00+08:00",
+      "endsAt": "2026-12-28T00:00:00+08:00",
+      "priority": 10,
+      "themeId": "changjinhu",
+      "decorationId": "snow_mountain"
+    }
+  ]
+}

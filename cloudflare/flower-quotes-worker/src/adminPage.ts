@@ -14,7 +14,7 @@ export function renderAdminPage(nonce: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>小花台词池 · 运营后台</title>
+<title>交大自由行公有后端 · 小花台词池</title>
 <style nonce="${nonce}">
 :root {
   color-scheme: light dark;
@@ -162,8 +162,8 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
 <header class="top">
   <div>
     <p class="eyebrow">交大自由行 · Cloudflare Worker</p>
-    <h1>小花台词池</h1>
-    <p class="sub">协议 v2：每日按星期分流生成，未生成的分桶继承上一版；公开接口只读 KV，模型调用只发生在定时任务或这里的后台操作中。</p>
+    <h1>交大自由行公有后端</h1>
+    <p class="sub">小花台词池运营控制台 · 协议 v2：每日按星期分流生成，未生成的分桶继承上一版；公开接口只读 KV，模型调用只发生在定时任务或这里的后台操作中。</p>
   </div>
   <div class="conn">
     <label class="field" for="token">管理口令</label>
