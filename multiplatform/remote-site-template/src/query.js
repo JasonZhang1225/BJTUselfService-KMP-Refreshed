@@ -5,14 +5,14 @@ import { AgentQueryError, COMMANDS, agentQueryError, parseAgentQuery, runAgentQu
 export const SCOPE_SOURCES = Object.freeze({
   schedule: ["courses", "physicsLab", "physicsDemo"], exams: ["exams"],
   assignments: ["homework", "phyvlab", "citel", "physicsLab"],
-  grades: ["grades"], mail: ["mailUnread"], playback: [],
+  grades: ["grades"], mail: ["mailUnread"], library: [], playback: [],
 });
 
 /** 每个查询至少需要其中一个上云范围（与 KMP remoteCommandScopes 一致）。 */
 export const COMMAND_SCOPES = Object.freeze({
-  status: ["schedule", "exams", "assignments", "grades", "mail"],
-  calendar: ["schedule", "exams", "assignments"],
-  homework: ["assignments"], exams: ["exams"], grades: ["grades"], mail: ["mail"],
+  status: ["schedule", "exams", "assignments", "grades", "mail", "library"],
+  calendar: ["schedule", "exams", "assignments", "library"],
+  homework: ["assignments"], exams: ["exams"], grades: ["grades"], mail: ["mail"], library: ["library"],
 });
 
 export function permittedSources(scopes) {

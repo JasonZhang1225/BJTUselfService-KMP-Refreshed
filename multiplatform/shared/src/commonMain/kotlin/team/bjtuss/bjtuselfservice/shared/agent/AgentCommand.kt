@@ -58,6 +58,7 @@ val AGENT_USAGE = """
       exams [--status upcoming|all] [--course 关键词]
       grades [--course 关键词] [--term 学期]   需要在 App 里允许
       mail [--unread] [--keyword 关键词] [--limit N]   收件箱最近邮件摘要
+      library [范围]               图书馆座位预约与签到窗口（默认今天和明天）
       citel                        CITEL 任务元数据
       citel show <id> [--fetch] [--json]   缓存题面与用例；--fetch 才联网
       citel export <id> --out <新目录> [--fetch]
@@ -67,7 +68,7 @@ val AGENT_USAGE = """
       cache update [all|来源,...]  全量刷新（App 开着时交给 App 执行）
       install [--no-claude] | uninstall | doctor   安装/移除 Skill 与启动脚本（仅桌面端）
       uninstall-app [--yes]        Mac 卸载清理：默认预览
-    范围（calendar、courses，以及 homework 按截止日筛选；只能选一种）:
+    范围（calendar、courses、library，以及 homework 按截止日筛选；只能选一种）:
       --range today|tomorrow|this_week|next_week|next_7_days   （--today/--tomorrow/--week/--next-week 是简写）
       --date YYYY-MM-DD | --from YYYY-MM-DD --to YYYY-MM-DD | --week N（第 N 教学周）
     筛选:
@@ -146,7 +147,7 @@ fun localAgentQuery(snapshot: AgentSnapshot, query: AgentQuery, now: Instant, gr
 /** citel show/export 等桌面子命令的参数错误。 */
 class AgentUsageException(message: String) : IllegalArgumentException(message)
 
-private val KNOWN_COMMANDS = setOf("status", "calendar", "courses", "homework", "exams", "grades", "mail", "citel", "help", "--help", "-h")
+private val KNOWN_COMMANDS = setOf("status", "calendar", "courses", "homework", "exams", "grades", "mail", "library", "citel", "help", "--help", "-h")
 
 private fun render(result: JsonObject): String = prettyJson.encodeToString(JsonObject.serializer(), result) + "\n"
 

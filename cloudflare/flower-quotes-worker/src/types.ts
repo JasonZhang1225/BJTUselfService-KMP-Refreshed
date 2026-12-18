@@ -30,9 +30,24 @@ export const BUCKET_NAMES = [
 
 export type BucketName = (typeof BUCKET_NAMES)[number];
 
+/**
+ * Personal library-seat reminder buckets added in v3. They are only produced
+ * in local / authenticated contexts and never included in public projections.
+ */
+export const LIBRARY_BUCKET_NAMES = [
+  "LIBRARY_MORNING",
+  "LIBRARY_CHECKIN",
+] as const;
+
+export type LibraryBucketName = (typeof LIBRARY_BUCKET_NAMES)[number];
+
+export type QuoteBucketName = BucketName | LibraryBucketName;
+
 export type LegacyBucketName = (typeof LEGACY_BUCKET_NAMES)[number];
 
 export type QuoteBuckets = Record<BucketName, string[]>;
+
+export type LibraryQuoteBuckets = Partial<Record<LibraryBucketName, string[]>>;
 
 export type LegacyQuoteBuckets = Record<LegacyBucketName, string[]>;
 
@@ -46,12 +61,16 @@ export const QUOTE_SOURCES = [
 export type QuoteSource = (typeof QUOTE_SOURCES)[number];
 
 /**
- * Public JSON contract v2. `version` is the contract version; content
+ * Public JSON contract v3. `version` is the contract version; content
  * freshness is expressed by `date`, `updatedAt` and `revision`.
  * `revision` is `${date}-${updatedAt}` and is also the strong ETag seed.
+ *
+ * v2 rows remain readable and upgrade in memory to v3. Optional
+ * `libraryBuckets` carry personalized library-seat reminders for local /
+ * authenticated contexts only and are stripped from public JSON.
  */
 export interface FlowerQuotes {
-  version: 2;
+  version: 3;
   date: string;
   updatedAt: number;
   revision: string;
@@ -66,6 +85,11 @@ export interface FlowerQuotes {
   corpusUsed: string[];
   /** Model that actually produced this payload; omitted for manual overrides. */
   model?: string;
+  /**
+   * Personal library-seat reminders; only generated locally or in an
+   * authenticated context, never projected to public/shared responses.
+   */
+  libraryBuckets?: LibraryQuoteBuckets;
   buckets: QuoteBuckets;
 }
 

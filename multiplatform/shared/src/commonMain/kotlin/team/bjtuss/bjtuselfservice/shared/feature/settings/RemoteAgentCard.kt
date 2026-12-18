@@ -249,6 +249,7 @@ internal fun remoteScopeDetail(scope: RemoteScope): String = when (scope) {
     RemoteScope.ASSIGNMENTS -> "课程平台、物理在线、CITEL 的作业与截止时间"
     RemoteScope.GRADES -> "全部成绩（默认关闭）"
     RemoteScope.MAIL -> "收件箱最近邮件的发件人、主题与摘要；可按需读取正文（默认关闭）"
+    RemoteScope.LIBRARY -> "图书馆座位预约、座位号与签到窗口起止时刻（默认关闭）"
     RemoteScope.PLAYBACK -> "课程回放的课节标识与观看位置，用于跨设备续播（默认关闭）"
 }
 

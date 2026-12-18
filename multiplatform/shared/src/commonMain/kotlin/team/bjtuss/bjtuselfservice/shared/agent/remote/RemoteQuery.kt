@@ -21,11 +21,12 @@ data class RemoteLiveQuery(val query: AgentQuery, val latest: Boolean)
 
 /** 每个查询至少需要其中一个上云范围；calendar 用已授权的部分拼出日程。 */
 fun remoteCommandScopes(command: String): Set<RemoteScope> = when (command) {
-    AgentQueryCommand.CALENDAR -> setOf(RemoteScope.SCHEDULE, RemoteScope.EXAMS, RemoteScope.ASSIGNMENTS)
+    AgentQueryCommand.CALENDAR -> setOf(RemoteScope.SCHEDULE, RemoteScope.EXAMS, RemoteScope.ASSIGNMENTS, RemoteScope.LIBRARY)
     AgentQueryCommand.HOMEWORK -> setOf(RemoteScope.ASSIGNMENTS)
     AgentQueryCommand.EXAMS -> setOf(RemoteScope.EXAMS)
     AgentQueryCommand.GRADES -> setOf(RemoteScope.GRADES)
     AgentQueryCommand.MAIL -> setOf(RemoteScope.MAIL)
+    AgentQueryCommand.LIBRARY -> setOf(RemoteScope.LIBRARY)
     else -> RemoteScope.entries.toSet() - RemoteScope.PLAYBACK
 }
 
@@ -36,6 +37,7 @@ fun remoteDatasetParts(scopes: Set<RemoteScope>): Set<AgentDatasetPart> = scopes
         RemoteScope.ASSIGNMENTS -> AgentDatasetPart.ASSIGNMENTS
         RemoteScope.GRADES -> AgentDatasetPart.GRADES
         RemoteScope.MAIL -> AgentDatasetPart.MAIL
+        RemoteScope.LIBRARY -> AgentDatasetPart.LIBRARY
         RemoteScope.PLAYBACK -> null
     }
 }.toSet()

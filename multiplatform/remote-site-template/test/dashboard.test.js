@@ -10,7 +10,7 @@ import { renderDashboard } from "../src/dashboard-view.js";
 import { page } from "../src/page.js";
 import { RELEASE_VERSION, TEMPLATE_VERSION } from "../src/protocol.js";
 
-const ALL_SCOPES = ["schedule", "exams", "assignments", "grades", "mail"];
+const ALL_SCOPES = ["schedule", "exams", "assignments", "grades", "mail", "library"];
 
 /** 用 agent-query 的契约数据集做一份含成绩与邮箱的快照（全部为虚构数据）。 */
 function fullSnapshot(device) {

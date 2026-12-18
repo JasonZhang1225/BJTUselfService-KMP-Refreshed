@@ -23,6 +23,7 @@
 | `exams` | `get_exams` | `status`（upcoming/all）、`course` |
 | `grades` | `get_grades` | `course`、`term` |
 | `mail` | `get_mail` | `unread`、`keyword`、`limit` |
+| `library` | `get_library` | `range`/`date`/`from`+`to`（默认今明两天）；`get_calendar` 可用 `kinds: [library]`，`get_status` 给出 library 概况 |
 | `status` | `get_status`（外加 Site 设备与快照信息） | 无 |
 | `cache update` | `request_refresh_all` / `request_live_query` 的 `freshness: latest` | — |
 | `citel show <id>` | `request_citel_problem` | `taskId`、`includeFullText` |
@@ -69,6 +70,10 @@
 
 远程 `request_assignment_detail` 通过 `get_request_result` 返回任务结果。详情受阻时任务状态为 `failed`，`result.error.code` 为 `captcha_required`。详情已取得、附件受阻时，状态为 `partial`，`result.data` 保留作业详情及 `onlineAttachmentIds`（已上传的附件 ID），`result.error.code` 同样为 `captcha_required`。用户完成验证后，使用新的 `idempotencyKey` 发起查询。
 
+### 图书馆座位预约（`library`）
+
+返回指定日期范围（默认今天和明天）的预约与签到窗口。`summary` 给出 `available`、`total`、`shown`、`waitCheckIn`、`withCheckInWindow`；每项含 `id`、`room`、`seat`、`date`、`weekday`、`time`、`start`、`end`、`startEpoch`、`endEpoch`、`status`、`statusLabel`、`timing`（`advance`/`immediate`）、`timingLabel`，以及待签到预约的 `checkInStart`/`checkInEnd`（完整北京时间原文）、`checkInWindow`、`checkInStartEpoch`/`checkInEndEpoch`、`checkInSource`（`system_window`/`system_expire`/`advance_rule`/`immediate_rule`）、`checkInState`（`upcoming`/`open`/`closed`）与可选 `checkInRemaining`。签到窗口优先采用系统字段；缺失时提前预约按开始时间 ±20 分钟、现约按预约创建时刻 +20 分钟兜底。个人预约事实仅在用户开启 `library` 上云范围后才进入快照。
+
 ### 日期规则（只在电脑端换算一次）
 
 - 所有时间都是北京时间文字，例如 `2026-10-25（周日）24:00`。
@@ -78,7 +83,7 @@
 
 ## 远程快照
 
-快照 `schemaVersion: 2`，`data` 是数据集 schema 3 的 JSON，不含手动作业；Site 查询时另外读取 owner 资源与轻量用户态。快照键为已授权的上云范围：`schedule`（课表、物理/演示实验，覆盖前 7 天到后 56 天）、`exams`、`assignments`、`grades`、`mail`（收件箱最近最多 99 封摘要）。作业条目新增可选 `overrideKey`（来源+课程 ID+作业 ID，CITEL 含题型），Site 用它匹配用户覆盖；旧快照没有该字段时退回作业 `id`。
+快照 `schemaVersion: 2`，`data` 是数据集 schema 3 的 JSON，不含手动作业；Site 查询时另外读取 owner 资源与轻量用户态。快照键为已授权的上云范围：`schedule`（课表、物理/演示实验，覆盖前 7 天到后 56 天）、`exams`、`assignments`、`grades`、`mail`（收件箱最近最多 99 封摘要）、`library`（图书馆座位预约与签到窗口，可选、默认关闭；旧 V2 快照缺少该键仍兼容）。作业条目新增可选 `overrideKey`（来源+课程 ID+作业 ID，CITEL 含题型），Site 用它匹配用户覆盖；旧快照没有该字段时退回作业 `id`。
 超出课表覆盖范围的日期，`get_calendar` 会在 `notes` 说明，需要时用 `request_live_query`。
 旧版（schema 1）快照会被 Site 拒绝（`schema_mismatch`），电脑端和 Site 模板需要一起升级到模板 0.3.0。
 

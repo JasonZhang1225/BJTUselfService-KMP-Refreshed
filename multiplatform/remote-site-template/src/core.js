@@ -895,6 +895,19 @@ export class RemoteService {
     const scopePicks = new Map();
 
     for (const scope of SCOPES) {
+      // 图书馆座位预约不是刷新来源，按快照生成时间取最新一份，不经来源状态合并。
+      if (scope === "library") {
+        const candidates = snaps.filter((s) => s.allowed.includes(scope) && (s.body.scopes ?? []).includes(scope) && s.body.data?.library !== undefined);
+        if (!candidates.length) continue;
+        candidates.sort((x, y) => (y.row.generated_at - x.row.generated_at) || (y.row.received_at - x.row.received_at));
+        const snap = candidates[0];
+        data.library = snap.body.data.library;
+        used.add(snap);
+        sourceOrigins.push({ scope, source: scope, deviceName: snap.device.device_name });
+        origins[scope] = snap.device.device_name;
+        scopePicks.set(scope, [{ source: scope, snap }]);
+        continue;
+      }
       const picks = SCOPE_SOURCES[scope].map((source) => ({ source, snap: pick(scope, source) })).filter((p) => p.snap);
       if (!picks.length) continue;
       // 所有来源都来自同一份快照时直接保留原对象，避免丢失该范围里未来新增的字段。

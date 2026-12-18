@@ -16,6 +16,8 @@ val REMOTE_SCOPE_SOURCES: Map<RemoteScope, List<RefreshSource>> = mapOf(
     RemoteScope.ASSIGNMENTS to listOf(RefreshSource.HOMEWORK, RefreshSource.PHYVLAB, RefreshSource.CITEL, RefreshSource.PHYSICS_LAB),
     RemoteScope.GRADES to listOf(RefreshSource.GRADES),
     RemoteScope.MAIL to listOf(RefreshSource.MAIL_UNREAD),
+    /** 图书馆座位预约不是刷新来源，快照只携带已授权的本机预约事实与签到窗口。 */
+    RemoteScope.LIBRARY to emptyList(),
 )
 
 data class RemoteSnapshotContent(

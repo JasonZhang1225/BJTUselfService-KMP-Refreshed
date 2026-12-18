@@ -108,6 +108,28 @@
     }
   },
   {
+    "name": "今明图书馆座位预约与签到窗",
+    "command": "library",
+    "args": {}
+  },
+  {
+    "name": "按日期查看图书馆座位预约",
+    "command": "library",
+    "args": {
+      "date": "2026-10-22"
+    }
+  },
+  {
+    "name": "日程只看图书馆座位预约",
+    "command": "calendar",
+    "args": {
+      "date": "2026-10-22",
+      "kinds": [
+        "library"
+      ]
+    }
+  },
+  {
     "name": "总体状态",
     "command": "status",
     "args": {}

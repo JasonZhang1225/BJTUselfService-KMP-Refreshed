@@ -69,6 +69,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.FlowerQuoteRepository
+import team.bjtuss.bjtuselfservice.shared.feature.home.loadFlowerLibraryContext
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.OtherFunctionScreenModel
@@ -361,6 +362,7 @@ class AppDataGraph(
         client = flowerQuoteClient ?: team.bjtuss.bjtuselfservice.shared.feature.home.sharedFlowerQuoteHttpClient,
         remoteUrls = flowerQuoteRemoteUrls ?: team.bjtuss.bjtuselfservice.shared.feature.home.FLOWER_QUOTES_REMOTE_URLS,
         nowMillis = flowerQuoteNowMillis ?: { kotlin.time.Clock.System.now().toEpochMilliseconds() },
+        libraryContextProvider = { _, nowMillis -> loadFlowerLibraryContext(appCacheStore, accountScope, nowMillis) },
     )
     val homeModel = HomeScreenModel(homeStatusRepository,
         accountWork = accountWork,

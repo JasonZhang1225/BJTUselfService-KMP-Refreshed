@@ -109,6 +109,40 @@
         { "id": "1:1tbiAQAABmd", "from": "示例教师甲", "subject": "第 6 次作业说明", "received": "2026-10-20（周二）09:15", "receivedDate": "2026-10-20", "unread": false, "hasAttachments": false },
         { "id": "1:1tbiAQAABme", "from": "图书馆", "subject": "借阅到期提醒", "preview": "您借阅的图书将于 3 天后到期", "unread": true, "hasAttachments": false }
       ]
+    },
+    "library": {
+      "items": [
+        {
+          "id": 9001, "room": "第一自习室（5层）", "seat": "042", "date": "2026-10-22",
+          "start": "14:00", "end": "16:00", "startEpoch": 1792648800, "endEpoch": 1792656000,
+          "status": "wait_check_in", "statusLabel": "待签到", "timing": "advance",
+          "checkIn": {
+            "start": { "date": "2026-10-22", "time": "13:40", "text": "2026-10-22（周四）13:40", "epoch": 1792647600 },
+            "end": { "date": "2026-10-22", "time": "14:20", "text": "2026-10-22（周四）14:20", "epoch": 1792650000 },
+            "timing": "advance", "source": "advance_rule"
+          }
+        },
+        {
+          "id": 9002, "room": "第二自习室", "seat": "007", "date": "2026-10-22",
+          "start": "08:00", "end": "10:00", "startEpoch": 1792627200, "endEpoch": 1792634400,
+          "status": "wait_check_in", "statusLabel": "待签到", "timing": "immediate",
+          "checkIn": {
+            "start": { "date": "2026-10-22", "time": "08:05", "text": "2026-10-22（周四）08:05", "epoch": 1792627500 },
+            "end": { "date": "2026-10-22", "time": "08:25", "text": "2026-10-22（周四）08:25", "epoch": 1792628700 },
+            "timing": "immediate", "source": "immediate_rule"
+          }
+        },
+        {
+          "id": 9003, "room": "第一自习室（5层）", "seat": "101", "date": "2026-10-22",
+          "start": "00:10", "end": "01:10", "startEpoch": 1792599000, "endEpoch": 1792602600,
+          "status": "wait_check_in", "statusLabel": "待签到", "timing": "advance",
+          "checkIn": {
+            "start": { "date": "2026-10-21", "time": "23:50", "text": "2026-10-21（周三）23:50", "epoch": 1792597800 },
+            "end": { "date": "2026-10-22", "time": "00:30", "text": "2026-10-22（周四）00:30", "epoch": 1792600200 },
+            "timing": "advance", "source": "advance_rule"
+          }
+        }
+      ]
     }
   }
 }
