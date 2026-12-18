@@ -1183,6 +1183,11 @@
     .invert-card .card-title { color: var(--inv-text); }
     .invert-card .card-desc { color: var(--inv-text-2); }
 
+    /* 反差卡文案随页面主题对应其展示的截屏：浅色页展示深色模式，深色页展示浅色模式 */
+    .invert-card .inv-label-dark { display: none; }
+    html[data-theme="dark"] .invert-card .inv-label-light { display: none; }
+    html[data-theme="dark"] .invert-card .inv-label-dark { display: inline; }
+
     .invert-card .shot-stage {
       background: var(--inv-stage-bg);
       border-color: var(--inv-stage-border);
@@ -2835,11 +2840,11 @@
                   <svg viewBox="0 0 200 200"><path data-shape="burst10" fill="#6fd8be" /></svg>
                   <span>7</span>
                 </span>
-                <h3 class="card-title">宽屏总课表 · 深色模式</h3>
+                <h3 class="card-title"><span class="inv-label-light">宽屏总课表 · 深色模式</span><span class="inv-label-dark">宽屏总课表 · 浅色模式</span></h3>
               </div>
-              <span class="card-tag tag-invert">威尼斯礁湖 · 深色</span>
+              <span class="card-tag tag-invert"><span class="inv-label-light">威尼斯礁湖 · 深色</span><span class="inv-label-dark">威尼斯礁湖 · 浅色</span></span>
             </div>
-            <p class="card-desc">夜间自习不刺眼的低亮阶梯表面，整周课程与右侧思源西楼错峰上课细节一屏同览。</p>
+            <p class="card-desc"><span class="inv-label-light">夜间自习不刺眼的低亮阶梯表面，整周课程与右侧思源西楼错峰上课细节一屏同览。</span><span class="inv-label-dark">白天强光下清晰通透的明亮阶梯表面，整周课程与右侧思源西楼错峰上课细节一屏同览。</span></p>
           </div>
           <div class="shot-stage">
             <div class="tablet-frame zoomable-shot">
