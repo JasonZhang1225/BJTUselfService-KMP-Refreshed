@@ -37,6 +37,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.WindowMaterialSupport
+import team.bjtuss.bjtuselfservice.shared.accessibleAlpha
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.platformWindowMaterialSupport
 import team.bjtuss.bjtuselfservice.shared.feature.common.ConnectedChoiceRow
@@ -89,9 +91,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsChevron
 import team.bjtuss.bjtuselfservice.shared.feature.theme.isDarkSurface
-import team.bjtuss.bjtuselfservice.shared.feature.theme.heroCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.heroCardColors
 import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
-import team.bjtuss.bjtuselfservice.shared.feature.theme.relativeLuminance
 import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 import team.bjtuss.bjtuselfservice.shared.feature.theme.resolveColorScheme
 
@@ -106,11 +107,101 @@ internal fun selectedPaletteId(
     else -> MonetPalettes.BRAND_ID
 }
 
-private enum class PreviewPage(val label: String, val summary: String) {
-    HOME("首页", "下一节课 18 分钟后开始，2 项作业即将截止"),
-    ASSIGNMENT("作业", "2 项待完成，1 项已完成"),
-    GRADE("成绩", "样例加权平均分 91.6，12 门参与统计"),
+internal data class PreviewAnchorContent(
+    val label: String,
+    val value: String,
+    val title: String,
+    val detail: String,
+)
+
+internal data class PreviewEventContent(
+    val position: GroupedCardPosition,
+    val title: String,
+    val detail: String,
+    val role: SemanticRole? = null,
+)
+
+internal enum class PreviewPage(
+    val label: String,
+    val summary: String,
+    val anchor: PreviewAnchorContent,
+    val events: List<PreviewEventContent>,
+) {
+    HOME(
+        "首页",
+        "下一节课 18 分钟后开始，2 项作业即将截止",
+        PreviewAnchorContent("下一节课", "18 分钟", "概率论与数理统计", "10:10 · 思源楼"),
+        listOf(
+            PreviewEventContent(GroupedCardPosition.FIRST, "48 小时内截止", "2 项", SemanticRole.DEADLINE),
+            PreviewEventContent(GroupedCardPosition.LAST, "今天已完成", "1 项", SemanticRole.SUBMITTED),
+        ),
+    ),
+    ASSIGNMENT(
+        "作业",
+        "2 项待完成，1 项已完成",
+        PreviewAnchorContent("未来 48 小时", "2 项", "待完成作业", "最近截止 20:00"),
+        listOf(
+            PreviewEventContent(GroupedCardPosition.FIRST, "算法设计 · 练习三", "今晚截止", SemanticRole.DEADLINE),
+            PreviewEventContent(GroupedCardPosition.LAST, "线性代数 · 第四章", "已完成", SemanticRole.SUBMITTED),
+        ),
+    ),
+    GRADE(
+        "成绩",
+        "样例加权平均分 91.6，12 门参与统计",
+        PreviewAnchorContent("加权平均分", "91.6", "12 门参与统计", "本学期"),
+        listOf(
+            PreviewEventContent(GroupedCardPosition.FIRST, "程序设计", "96", SemanticRole.SUBMITTED),
+            PreviewEventContent(GroupedCardPosition.LAST, "概率论与数理统计", "92"),
+        ),
+    ),
 }
+
+/**
+ * 预览锚点卡与真实成绩页 Hero 卡（`GradeHeroAnchorPreview`）使用同一套成对 token：
+ * 容器 [background] 是 `heroCard`（`primaryContainer`），前景必须是配对的 `onPrimaryContainer`；
+ * 角标与成绩页 Hero 卡上的筛选 pill 一致，走 `contentCard` / `onSurface`。
+ */
+@Immutable
+internal data class PreviewAnchorPalette(
+    val background: Color,
+    val foreground: Color,
+    val badgeBackground: Color,
+    val badgeForeground: Color,
+)
+
+internal fun previewAnchorPalette(scheme: ColorScheme): PreviewAnchorPalette {
+    // 与成绩页 Hero 卡（`GradeHeroAnchorPreview`）共用主题层的成对 token，不在预览里另起一套。
+    val anchor = scheme.heroCardColors
+    return PreviewAnchorPalette(
+        background = anchor.container,
+        foreground = anchor.content,
+        badgeBackground = scheme.contentCard,
+        badgeForeground = scheme.onSurface,
+    )
+}
+
+/** 预览条目与真实列表行一致：`contentCard` 底 + `onSurface` 标题；语义色按实际卡片底求解。 */
+@Immutable
+internal data class PreviewEventPalette(
+    val background: Color,
+    val title: Color,
+    val detail: Color,
+    val mark: Color?,
+)
+
+internal fun previewEventPalette(scheme: ColorScheme, role: SemanticRole?): PreviewEventPalette {
+    val background = scheme.contentCard
+    val tone = role?.toneOn(background)
+    return PreviewEventPalette(
+        background = background,
+        title = scheme.onSurface,
+        detail = tone?.text ?: scheme.onSurface,
+        mark = tone?.mark,
+    )
+}
+
+/** 与成绩页 Hero 卡说明文字一致的次级前景透明度；减少透明度时由 [accessibleAlpha] 退回实色。 */
+internal const val PREVIEW_ANCHOR_MUTED_ALPHA = 0.78f
 
 private val ThemeMode.label: String
     get() = when (this) {
@@ -139,7 +230,14 @@ internal fun AppearanceScreen(
         preferences.paletteId, dark, preferences.dynamicColor, increasedContrast, preferences.pureBlack, variant,
     )
     val wallpaperScheme = if (wallpaperColorAvailable) {
-        resolveColorScheme(null, dark, dynamicColorEnabled = true, increasedContrast = increasedContrast)
+        resolveColorScheme(
+            paletteId = null,
+            darkTheme = dark,
+            dynamicColorEnabled = true,
+            increasedContrast = increasedContrast,
+            pureBlack = preferences.pureBlack,
+            paletteVariant = variant,
+        )
     } else null
     val scroll = rememberScrollState()
 
@@ -218,7 +316,7 @@ internal fun AppearanceScreen(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PreviewStage(page: PreviewPage, scheme: ColorScheme) {
+internal fun PreviewStage(page: PreviewPage, scheme: ColorScheme) {
     val motion = rememberContentMotion()
     // Keep the foreground readable when changing between light and dark. Color fades stay within each mode.
     val canvas = key(scheme.isDarkSurface) {
@@ -243,27 +341,14 @@ private fun PreviewStage(page: PreviewPage, scheme: ColorScheme) {
                         .clearAndSetSemantics { contentDescription = target.summary },
                     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
-                    when (target) {
-                        PreviewPage.HOME -> {
-                            PreviewAnchor("下一节课", "18 分钟", "概率论与数理统计", "10:10 · 思源楼")
-                            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
-                                PreviewEvent(GroupedCardPosition.FIRST, "48 小时内截止", "2 项", SemanticRole.DEADLINE)
-                                PreviewEvent(GroupedCardPosition.LAST, "今天已完成", "1 项", SemanticRole.SUBMITTED)
-                            }
-                        }
-                        PreviewPage.ASSIGNMENT -> {
-                            PreviewAnchor("未来 48 小时", "2 项", "待完成作业", "最近截止 20:00")
-                            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
-                                PreviewEvent(GroupedCardPosition.FIRST, "算法设计 · 练习三", "今晚截止", SemanticRole.DEADLINE)
-                                PreviewEvent(GroupedCardPosition.LAST, "线性代数 · 第四章", "已完成", SemanticRole.SUBMITTED)
-                            }
-                        }
-                        PreviewPage.GRADE -> {
-                            PreviewAnchor("加权平均分", "91.6", "12 门参与统计", "本学期")
-                            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
-                                PreviewEvent(GroupedCardPosition.FIRST, "程序设计", "96", SemanticRole.SUBMITTED)
-                                PreviewEvent(GroupedCardPosition.LAST, "概率论与数理统计", "92")
-                            }
+                    val anchor = target.anchor
+                    PreviewAnchor(
+                        anchor.label, anchor.value, anchor.title, anchor.detail,
+                        modifier = Modifier.testTag("appearance-preview-anchor"),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
+                        target.events.forEach { event ->
+                            PreviewEvent(event.position, event.title, event.detail, event.role)
                         }
                     }
                 }
@@ -273,24 +358,31 @@ private fun PreviewStage(page: PreviewPage, scheme: ColorScheme) {
 }
 
 @Composable
-private fun PreviewAnchor(label: String, value: String, title: String, detail: String) {
-    val colors = MaterialTheme.colorScheme
+internal fun PreviewAnchor(
+    label: String,
+    value: String,
+    title: String,
+    detail: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = previewAnchorPalette(MaterialTheme.colorScheme)
     val type = MaterialTheme.typography
-    GroupedCardRow(GroupedCardPosition.SINGLE, color = colors.heroCard) {
+    val muted = palette.foreground.accessibleAlpha(PREVIEW_ANCHOR_MUTED_ALPHA)
+    GroupedCardRow(GroupedCardPosition.SINGLE, modifier = modifier, color = palette.background) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(label, style = type.labelLargeEmphasized, color = colors.onSurfaceVariant)
-            Text(value, style = type.displaySmallEmphasized, color = colors.primary)
+            Text(label, style = type.labelLargeEmphasized, color = muted)
+            Text(value, style = type.displaySmallEmphasized, color = palette.foreground)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val chip: @Composable () -> Unit = {
                     Text(
-                        detail, Modifier.clip(ExpressiveCorners.capsule).background(colors.tertiaryContainer)
+                        detail, Modifier.clip(ExpressiveCorners.capsule).background(palette.badgeBackground)
                             .padding(horizontal = 8.dp, vertical = 4.dp),
-                        color = colors.onTertiaryContainer, style = type.labelMedium,
+                        color = palette.badgeForeground, style = type.labelMedium,
                     )
                 }
                 if (maxWidth / LocalDensity.current.fontScale < 280.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(title, style = type.titleSmall, color = colors.onSurface)
+                        Text(title, style = type.titleSmall, color = palette.foreground)
                         chip()
                     }
                 } else {
@@ -298,7 +390,7 @@ private fun PreviewAnchor(label: String, value: String, title: String, detail: S
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(title, Modifier.weight(1f), style = type.titleSmall, color = colors.onSurface)
+                        Text(title, Modifier.weight(1f), style = type.titleSmall, color = palette.foreground)
                         chip()
                     }
                 }
@@ -308,12 +400,11 @@ private fun PreviewAnchor(label: String, value: String, title: String, detail: S
 }
 
 @Composable
-private fun PreviewEvent(position: GroupedCardPosition, title: String, detail: String, role: SemanticRole? = null) {
+internal fun PreviewEvent(position: GroupedCardPosition, title: String, detail: String, role: SemanticRole? = null) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val background = colors.contentCard
-    val tone = remember(role, background) { role?.toneOn(background) }
-    GroupedCardRow(position, color = background) {
+    val palette = remember(colors, role) { previewEventPalette(colors, role) }
+    GroupedCardRow(position, color = palette.background) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -322,14 +413,14 @@ private fun PreviewEvent(position: GroupedCardPosition, title: String, detail: S
             Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
                 when (role) {
                     SemanticRole.DEADLINE -> Box(
-                        Modifier.fillMaxWidth().height(4.dp).background(tone!!.mark, ExpressiveCorners.capsule),
+                        Modifier.fillMaxWidth().height(4.dp).background(palette.mark!!, ExpressiveCorners.capsule),
                     )
-                    SemanticRole.SUBMITTED -> CheckGlyph(tone!!.mark, Modifier.size(16.dp))
+                    SemanticRole.SUBMITTED -> CheckGlyph(palette.mark!!, Modifier.size(16.dp))
                     else -> Unit
                 }
             }
-            Text(title, Modifier.weight(1f), style = type.bodyMedium, color = colors.onSurface)
-            Text(detail, style = type.labelLargeEmphasized, color = tone?.text ?: colors.onSurface)
+            Text(title, Modifier.weight(1f), style = type.bodyMedium, color = palette.title)
+            Text(detail, style = type.labelLargeEmphasized, color = palette.detail)
         }
     }
 }
