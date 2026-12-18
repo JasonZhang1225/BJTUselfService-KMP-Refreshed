@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>交大自由行 KMP 2.0.4-Expressive · 北京交通大学校园服务客户端</title>
-  <meta name="description" content="交大自由行 KMP（BJTU Self Service）2.0.4-Expressive：基于 Kotlin Multiplatform 与 Material 3 Expressive 重构的北京交通大学校园服务客户端，支持 Android / iOS / macOS / Windows，集成课表、手动作业、成绩分析、校内邮箱、首页小花与 15 套莫奈情绪画布。" />
-  <meta property="og:title" content="交大自由行 KMP 2.0.4-Expressive · 校园服务客户端" />
-  <meta property="og:description" content="一个 App，多端同步。课表、手动作业、成绩算分、校内邮箱与 15 套莫奈色卡一站整合，Material 3 Expressive 焕新外观与液态玻璃，凭据与解析全程本地完成。" />
+  <title>交大自由行 KMP · 北京交通大学校园服务客户端</title>
+  <meta name="description" content="交大自由行 KMP（BJTU Self Service）：基于 Kotlin Multiplatform 与 Material 3 Expressive 重构的北京交通大学校园服务客户端，支持 Android / iOS / macOS / Windows，集成课表、自习室 2D 选座、作业聚合、成绩分析、校内邮箱与 15 套莫奈情绪画布。" />
+  <meta property="og:title" content="交大自由行 KMP · Material 3 Expressive 校园服务客户端" />
+  <meta property="og:description" content="一个 App，多端同步。课表、自习室 2D 选座、作业聚合、成绩算分与校内邮箱一站整合，凭据与解析全程本地完成。" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:site_name" content="交大自由行 KMP" />
@@ -14,10 +14,10 @@
   <meta property="og:image" content="https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/assets/share.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="交大自由行 KMP 2.0.4-Expressive 宣传海报" />
+  <meta property="og:image:alt" content="交大自由行 KMP 2.0.5 宣传海报" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="交大自由行 KMP 2.0.4-Expressive" />
-  <meta name="twitter:description" content="Material 3 Expressive 校园服务客户端：课表、手动作业、成绩、校内邮箱与 15 套莫奈色卡，一个 App，多端同步。" />
+  <meta name="twitter:title" content="交大自由行 KMP · Material 3 Expressive 校园服务客户端" />
+  <meta name="twitter:description" content="一个 App，多端同步。课表、自习室 2D 选座、作业聚合、成绩算分与校内邮箱一站整合，凭据与解析全程本地完成。" />
   <meta name="twitter:image" content="https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/assets/share.jpg" />
   <meta name="theme-color" content="#eef2f9" id="themeColorMeta" />
   <link rel="icon" type="image/png" href="assets/app_mark.png" />
@@ -2621,7 +2621,7 @@
             <div class="brand-title-col">
               <div class="brand-name-row">
                 <h1 class="brand-name">交大自由行</h1>
-                <span class="version-pill">v2.0.4</span>
+                <span class="version-pill">v2.0.5</span>
               </div>
               <div class="brand-sub">BJTU SELF SERVICE · KMP</div>
             </div>
@@ -2633,17 +2633,17 @@
           </div>
 
           <p class="hero-desc" data-web-only>
-            Material 3 Expressive 校园服务客户端 —— 课表、手动作业、成绩、校内邮箱与 15 套莫奈色卡一站整合，四端同步、数据全程本地处理。
+            Material 3 Expressive 校园服务客户端 —— 课表、自习室 2D 选座、作业、成绩与校内邮箱一站整合，四端同步、数据全程本地处理。
           </p>
           <p class="hero-desc" data-poster-only>
             采用 Material 3 Expressive 设计语言、实时 AGSL 液态玻璃底栏与 15 套莫奈情绪画布重构。<br />
-            课表、手动作业、成绩与邮箱一站整合，凭据与解析全程本地完成。
+            课表、自习室选座、作业、成绩与邮箱一站整合，凭据与解析全程本地完成。
           </p>
 
           <div class="hero-actions" data-web-only>
             <a class="cta-btn primary hero-primary" href="#download" id="heroDownloadBtn">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-              <span>下载 2.0.4 正式版</span>
+              <span>下载最新版本</span>
             </a>
             <a class="cta-btn outlined hero-secondary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed" target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3Z"/></svg>
@@ -2653,20 +2653,20 @@
           <div class="hero-hint" id="heroHint" data-web-only>支持 Android · iOS · macOS · Windows · 四端同步</div>
 
           <ul class="hero-facts" data-web-only aria-label="核心亮点">
-            <li>首页小花陪伴</li>
+            <li>自习室 2D 选座</li>
             <li>15 套莫奈色卡</li>
             <li>四端同步</li>
             <li>全程本地解析</li>
           </ul>
 
           <div class="pill-cloud" data-poster-only>
-            <span class="feature-pill highlight"><span class="dot dot-blue"></span>首页小花陪伴</span>
+            <span class="feature-pill highlight"><span class="dot dot-blue"></span>自习室 2D 选座</span>
             <span class="feature-pill"><span class="dot dot-lagoon"></span>智能课程表</span>
-            <span class="feature-pill"><span class="dot dot-sunrise"></span>手动作业聚合</span>
+            <span class="feature-pill"><span class="dot dot-sunrise"></span>作业聚合与搜索</span>
             <span class="feature-pill"><span class="dot dot-iris"></span>成绩分析算分</span>
             <span class="feature-pill"><span class="dot dot-camellia"></span>15 套莫奈色卡</span>
             <span class="feature-pill"><span class="dot dot-blue"></span>校内邮箱三栏</span>
-            <span class="feature-pill"><span class="dot dot-lagoon"></span>跨设备同步</span>
+            <span class="feature-pill"><span class="dot dot-lagoon"></span>深色 / 纯黑 OLED</span>
             <span class="feature-pill"><span class="dot dot-sunrise"></span>物理实验 / CITEL</span>
           </div>
 
@@ -2742,7 +2742,7 @@
               </div>
               <span class="card-tag tag-sunrise">日出·印象</span>
             </div>
-            <p class="card-desc">智慧课程、物理在线与 CITEL 三源合一，支持手动添加作业，48 小时截止优先置顶。</p>
+            <p class="card-desc">智慧课程、物理在线与 CITEL 三源合一，48 小时截止优先置顶与提交评分一览无余。</p>
           </div>
           <div class="shot-stage">
             <div class="phone-frame zoomable-shot">
@@ -2783,16 +2783,16 @@
                   <svg viewBox="0 0 200 200"><path data-shape="cookie9" fill="#0068b7" /></svg>
                   <span>4</span>
                 </span>
-                <h3 class="card-title">首页小花 · 会陪伴的课程搭子</h3>
+                <h3 class="card-title">自习室座位 · 2D 平面图选座</h3>
               </div>
-              <span class="card-tag tag-new">2.0.4 NEW</span>
+              <span class="card-tag tag-new">2.0.5 NEW</span>
             </div>
-            <p class="card-desc">小花在课前、上课和空闲时用一句话陪伴，轻点即可换一句；支持共享 AI 台词与离线内置台词。</p>
+            <p class="card-desc">全馆三时段余座分布、2D 真实平面图缩放选座、跨时段连选与预约签到全流程覆盖。</p>
           </div>
           <div class="shot-stage">
             <div class="tablet-frame zoomable-shot">
-              <img class="shot-light" src="assets/screenshots/tablet-home.png" alt="平板端首页课程卡与小花陪伴台词" loading="lazy" />
-              <img class="shot-dark" src="assets/screenshots/tablet-home-dark.png" alt="" loading="lazy" aria-hidden="true" />
+              <img class="shot-light" src="assets/screenshots/tablet-library-seat.png" alt="平板端自习室 2D 平面图选座" loading="lazy" />
+              <img class="shot-dark" src="assets/screenshots/tablet-library-seat-dark.png" alt="" loading="lazy" aria-hidden="true" />
             </div>
           </div>
         </article>
@@ -2874,7 +2874,7 @@
           </svg>
           <div>
             <h2 class="section-title">15 套莫奈情绪画布 · 深浅模式与本地安全</h2>
-            <p class="section-subtitle">HCT 动态色彩阶梯、有机形状选卡、AGSL 液态玻璃折射与平台级凭据安全</p>
+            <p class="section-subtitle">HCT 动态色彩阶梯、有机形状选卡、AGSL 液态玻璃折射与端到端本地加密</p>
           </div>
         </div>
         <div class="section-pill-note">ColorScheme · 撞色 / 浓郁 / 纯黑</div>
@@ -2956,7 +2956,7 @@
               <p class="card-desc">高频校园功能分块收拢，液态玻璃悬浮底栏支持按需固定常用入口。</p>
             </div>
             <ul class="mini-points">
-              <li><span class="mini-dot" style="background:#65814d;"></span>考试安排、教室人数占用与图书借阅直达</li>
+              <li><span class="mini-dot" style="background:#65814d;"></span>考试安排、教室人数占用与自习室选座直达</li>
               <li><span class="mini-dot" style="background:#0068b7;"></span>课程回放观看、课件整课导出与校历下载</li>
               <li><span class="mini-dot" style="background:#ad328b;"></span>校园卡付款码与校园网状态快捷卡片</li>
             </ul>
@@ -3005,7 +3005,7 @@
             </svg>
             <div>
               <h2 class="section-title">下载交大自由行</h2>
-              <p class="section-subtitle">v2.0.4-Expressive · 选择你的设备，四端同步开始使用</p>
+              <p class="section-subtitle">v2.0.5 · 选择你的设备，四端同步开始使用</p>
             </div>
           </div>
           <div class="section-pill-note">Android · iOS · macOS · Windows</div>
@@ -3042,16 +3042,16 @@
                 <h3 class="panel-title">Android arm64-v8a 安装包</h3>
                 <p class="panel-desc">Android 9.0 及以上 · 覆盖安装保留数据 · 与原版包名不同，可与原版共存；支持 GitHub / Gitee 双更新源。</p>
                 <div class="panel-actions">
-                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/download/v2.0.4-Expressive/BJTUSelfService-KMP-2.0.4-Expressive-build189.1-arm64-v8a.apk" target="_blank" rel="noopener">
+                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/latest" target="_blank" rel="noopener">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
                     <span>下载 Android APK</span>
                   </a>
-                  <a class="panel-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/tag/v2.0.4-Expressive" target="_blank" rel="noopener">查看版本说明</a>
+                  <a class="panel-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases" target="_blank" rel="noopener">查看版本说明</a>
                 </div>
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.4</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*-arm64-v8a.apk</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">Android 9.0+</span></li>
                   <li><span class="spec-key">下载源</span><span class="spec-val">GitHub Releases / Gitee</span></li>
@@ -3069,7 +3069,7 @@
                 <h3 class="panel-title">iOS 未签名 IPA</h3>
                 <p class="panel-desc">iOS 18.0 及以上 · 需自行签名侧载（如 SideStore）· 签名时须保留 App 扩展，否则小组件无法读取课表。</p>
                 <div class="panel-actions">
-                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/download/v2.0.4-Expressive/BJTUSelfService-KMP-2.0.4-Expressive-build189.1-iOS-unsigned.ipa" target="_blank" rel="noopener">
+                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/latest" target="_blank" rel="noopener">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
                     <span>下载 iOS IPA（未签名）</span>
                   </a>
@@ -3078,7 +3078,7 @@
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.4</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*-iOS-unsigned.ipa</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">iOS 18.0+</span></li>
                   <li><span class="spec-key">安装方式</span><span class="spec-val">自签侧载 · 保留扩展</span></li>
@@ -3096,16 +3096,16 @@
                 <h3 class="panel-title">macOS Apple Silicon DMG</h3>
                 <p class="panel-desc">macOS 12 及以上 · 仅支持 Apple Silicon（arm64）· ad-hoc 签名未公证，首次打开如被拦截请按提示移除隔离属性。</p>
                 <div class="panel-actions">
-                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/download/v2.0.4-Expressive/BJTUselfServiceKMP-2.0.4-Expressive-build189.1.dmg" target="_blank" rel="noopener">
+                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/latest" target="_blank" rel="noopener">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
                     <span>下载 macOS DMG</span>
                   </a>
-                  <a class="panel-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/tag/v2.0.4-Expressive" target="_blank" rel="noopener">查看版本说明</a>
+                  <a class="panel-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases" target="_blank" rel="noopener">查看版本说明</a>
                 </div>
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.4</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*.dmg · arm64</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">macOS 12+</span></li>
                   <li><span class="spec-key">芯片</span><span class="spec-val">Apple Silicon</span></li>
@@ -3123,16 +3123,16 @@
                 <h3 class="panel-title">Windows x64 安装包</h3>
                 <p class="panel-desc">Windows 10 / 11 x64 · MSI 系统级安装 · 支持开机启动、后台静默启动与托盘最小化。</p>
                 <div class="panel-actions">
-                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/download/v2.0.4-Expressive/BJTUselfServiceKMP-2.0.4-Expressive-build189.1.msi" target="_blank" rel="noopener">
+                  <a class="cta-btn primary" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/latest" target="_blank" rel="noopener">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
                     <span>下载 Windows MSI</span>
                   </a>
-                  <a class="panel-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/tag/v2.0.4-Expressive" target="_blank" rel="noopener">查看版本说明</a>
+                  <a class="panel-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases" target="_blank" rel="noopener">查看版本说明</a>
                 </div>
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.4</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*.msi · x64</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">Windows 10 / 11</span></li>
                   <li><span class="spec-key">特性</span><span class="spec-val">托盘 · 后台静默启动</span></li>
@@ -3142,7 +3142,7 @@
           </div>
 
           <div class="download-links-row">
-            <a class="dl-all-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases/tag/v2.0.4-Expressive" target="_blank" rel="noopener">
+            <a class="dl-all-link" href="https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/releases" target="_blank" rel="noopener">
               <span>前往 GitHub Releases 查看全部文件</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
             </a>
