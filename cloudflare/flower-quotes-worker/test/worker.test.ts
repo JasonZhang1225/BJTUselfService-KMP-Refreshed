@@ -121,7 +121,7 @@ test("public quotes return the exact contract with ETag and CORS", async () => {
       "buckets",
     ]);
     assert.equal("corpusUsed" in body, false);
-    assert.equal(body.version, 3);
+    assert.equal(body.version, 2);
     assert.equal(body.date, "2026-12-11");
     assert.equal(body.updatedAt, 1_766_000_000_000);
     assert.equal(body.revision, "2026-12-11-1766000000000");
@@ -442,7 +442,7 @@ test("admin generation publishes and stores a draft without leaking the key", as
     const publicBody = await readJson<FlowerQuotes>(
       await fetchWorker(request("/v1/flower-quotes.json"), env),
     );
-    assert.equal(publicBody.version, 3);
+    assert.equal(publicBody.version, 2);
     assert.equal(publicBody.buckets.URGENT_DDL.length, 5);
     assert.equal(publicBody.model, "test-model");
     assert.equal("corpusUsed" in publicBody, false);
@@ -837,7 +837,7 @@ test("legacy v1 KV rows are served as v2 and ETag tracks revisions", async () =>
   const first = await fetchWorker(request("/v1/flower-quotes.json"), env);
   assert.equal(first.status, 200);
   const firstBody = await readJson<FlowerQuotes>(first);
-  assert.equal(firstBody.version, 3);
+  assert.equal(firstBody.version, 2);
   assert.equal(firstBody.source, "worker_fallback");
   assert.equal(firstBody.revision, "2026-12-11-1766000000000");
   const firstEtag = first.headers.get("etag");
@@ -1080,7 +1080,7 @@ test("legacy v1 KV with 19-char quotes serves 200 on v1/v2 endpoints and cron he
   const v2Res = await fetchWorker(request("/v1/flower-quotes.json"), env);
   assert.equal(v2Res.status, 200);
   const v2Body = await readJson<FlowerQuotes>(v2Res);
-  assert.equal(v2Body.version, 3);
+  assert.equal(v2Body.version, 2);
   assert.equal(v2Body.buckets.FREE_WEEKEND.length, 1);
 
   // Scheduled cron run must succeed and overwrite KV with strict <=18-char v2.
@@ -1103,7 +1103,7 @@ test("legacy v1 KV with 19-char quotes serves 200 on v1/v2 endpoints and cron he
     const healed = await readJson<FlowerQuotes>(
       await fetchWorker(request("/v1/flower-quotes.json"), env),
     );
-    assert.equal(healed.version, 3);
+    assert.equal(healed.version, 2);
     assert.equal(healed.date, "2026-12-12");
     for (const lines of Object.values(healed.buckets)) {
       assert.ok(lines.length >= 5);
@@ -1172,7 +1172,7 @@ test("rollback after cron heals legacy 19-char v1 KV succeeds with strict 7-buck
   const healed = await readJson<FlowerQuotes>(
     await fetchWorker(request("/v1/flower-quotes.json"), env),
   );
-  assert.equal(healed.version, 3);
+  assert.equal(healed.version, 2);
 
   // Rollback must succeed, increment updatedAt, and pass strict 18-char validation for all 7 buckets.
   const rollbackRes = await fetchWorker(

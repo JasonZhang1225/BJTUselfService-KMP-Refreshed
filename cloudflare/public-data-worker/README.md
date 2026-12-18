@@ -1,13 +1,13 @@
-# 公开数据源测试 Worker（交大自由行公有后端）
+# 公开数据源测试 Worker（仅隔离测试，不是生产后端）
 
-面向「交大自由行」的**只读公开数据源**测试 Worker。它只提供：
+面向「交大自由行」的**只读公开数据源**测试 Worker，仅用于本地/隔离 fixture 验证。**生产客户端默认读取的正式公有后端是 `cloudflare/flower-quotes-worker` 的 `GET /v3/public-data.json`**（同生产域名、独立 KV key `config:public-data`，由后台 `/admin/api/public-data` 校验发布）；生产构建绝不连接本测试 Worker 地址 `bjtu-public-data-test.zjgworkpsn.workers.dev`。本目录测试 Worker 只提供：
 
 ```http
 GET /public-data/v1.json
 ```
 
 - 配置源是 Git 中的 [`config/public-data.v1.json`](config/public-data.v1.json)，Worker 打包时按原始文本引入并**原样返回**；不读写 KV/R2/D1，没有后台、cron 或账户逻辑。
-- 不修改、不部署生产 `flower-quotes-worker`，不占用其域名；本目录是独立测试 Worker `bjtu-public-data-test`（仅 `workers.dev` 测试地址）。
+- 不修改、不部署生产 `flower-quotes-worker`，不占用其域名；本目录是独立测试 Worker `bjtu-public-data-test`（仅 `workers.dev` 测试地址）。生产使用的 V3 公开数据入口与后台管理见 [`cloudflare/flower-quotes-worker/`](../flower-quotes-worker/README.md)。
 - 响应带短缓存 `Cache-Control: public, max-age=60, must-revalidate`、基于正文 SHA-256 的强 `ETag`，支持 `If-None-Match` → `304`。
 - 支持 `GET`/`HEAD`/`OPTIONS`；其它方法 `405`，其它路径 `404`。
 - 活动数据只允许 `id`、`announcement`、`startsAt`、`endsAt`、`priority`、`themeId`、`decorationId`；不下发任意 CSS、代码、远程图片或账户数据。时间必须带明确时区（如 `+08:00` 或 `Z`）。

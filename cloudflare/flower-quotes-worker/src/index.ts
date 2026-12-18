@@ -12,6 +12,7 @@ import {
   notFound,
   textResponse,
 } from "./http.ts";
+import { handlePublicDataRequest, PUBLIC_DATA_PATH } from "./publicData.ts";
 import { beijingDate, projectToPublicV2, projectToV1 } from "./quotes.ts";
 import {
   etagFor,
@@ -134,6 +135,7 @@ function handleRoot(): Response {
       health: PUBLIC_HEALTH,
       latest: PUBLIC_LATEST,
       latestLegacy: PUBLIC_LATEST_LEGACY,
+      publicData: PUBLIC_DATA_PATH,
     },
   });
 }
@@ -192,6 +194,9 @@ async function handleRequest(
   }
   if (path === PUBLIC_LATEST_LEGACY) {
     return handlePublicLatest(request, env, "v1");
+  }
+  if (path === PUBLIC_DATA_PATH) {
+    return handlePublicDataRequest(request, env);
   }
   if (path === "/robots.txt") {
     if (method !== "GET" && method !== "HEAD") {

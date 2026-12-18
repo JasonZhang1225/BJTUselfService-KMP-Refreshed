@@ -15,9 +15,10 @@ import kotlinx.coroutines.withTimeout
 /**
  * 公开数据源的取数边界。
  *
- * 同一份版本化 JSON 既可由 Git 静态托管，也可由 Worker 返回；两者都只通过 HTTP GET
- * 返回纯数据，客户端不加载/执行任何远程代码。默认读取本分支的独立测试 Worker
- * （[PUBLIC_DATA_REMOTE_URLS]）；测试/离线场景可注入 [FixturePublicDataSourceFetcher]。
+ * 同一份版本化 JSON 由正式公有后端（「交大自由行公有后端」flower-quotes-worker）的 V3
+ * 入口返回；只通过 HTTP GET 返回纯数据，客户端不加载/执行任何远程代码。默认读取
+ * [PUBLIC_DATA_REMOTE_URLS]；测试/离线场景可注入 [FixturePublicDataSourceFetcher]。
+ * 生产构建绝不连接测试 Worker（bjtu-public-data-test / public-data-worker）。
  */
 public sealed interface PublicDataSourceFetchResult {
     /** 返回了新的正文（或同一正文），并附带可选 ETag。 */
@@ -40,13 +41,14 @@ public interface PublicDataSourceFetcher {
 /**
  * 公开数据源的有序 HTTPS 地址（主地址在前）。
  *
- * 当前指向本分支独立测试 Worker（`bjtu-public-data-test`），正式发版前应替换为已获准的
- * 公开生产地址；只读 GET，不发送任何 Cookie/凭据，不依赖 MIS 登录。
+ * 指向正式公有后端 flower-quotes-worker 的 V3 公开数据入口（与 V1/V2 小花台词接口同域名、
+ * 共用 KV 绑定但使用独立 key config:public-data）；只读 GET，不发送任何 Cookie/凭据，
+ * 不依赖 MIS 登录。测试 Worker 地址不得出现在生产默认配置中。
  */
-internal const val PUBLIC_DATA_TEST_REMOTE_URL =
-    "https://bjtu-public-data-test.zjgworkpsn.workers.dev/public-data/v1.json"
+internal const val PUBLIC_DATA_PRODUCTION_REMOTE_URL =
+    "https://flower-quotes-worker.zjgworkpsn.workers.dev/v3/public-data.json"
 
-internal val PUBLIC_DATA_REMOTE_URLS: List<String> = listOf(PUBLIC_DATA_TEST_REMOTE_URL)
+internal val PUBLIC_DATA_REMOTE_URLS: List<String> = listOf(PUBLIC_DATA_PRODUCTION_REMOTE_URL)
 
 internal const val PUBLIC_DATA_FETCH_TIMEOUT_MS = 6_000L
 internal const val PUBLIC_DATA_MAX_BODY_CHARS = PUBLIC_DATA_MAX_RAW_CHARS

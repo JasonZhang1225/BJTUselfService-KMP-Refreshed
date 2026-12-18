@@ -301,7 +301,7 @@ export function renderPromptTemplate(
     .replaceAll("{{corpus}}", () => corpus);
 }
 
-function outputShape(activeBuckets: readonly BucketName[]): string {
+function outputShape(activeBuckets: readonly QuoteBucketName[]): string {
   const entries = activeBuckets
     .map((bucket) => `"${bucket}":["..."]`)
     .join(",");

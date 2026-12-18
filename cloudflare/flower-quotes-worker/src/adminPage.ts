@@ -14,7 +14,7 @@ export function renderAdminPage(nonce: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>交大自由行公有后端 · 小花台词池</title>
+<title>交大自由行公有后端</title>
 <style nonce="${nonce}">
 :root {
   color-scheme: light dark;
@@ -92,6 +92,7 @@ input:focus, textarea:focus, select:focus {
 textarea { resize: vertical; min-height: 130px; font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.55; }
 textarea.tall { min-height: 340px; }
 textarea.corpus { min-height: 180px; }
+textarea.publicData { min-height: 210px; }
 label.field { display: block; font-size: 12px; color: var(--muted); margin: 0 0 6px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 label.checkline { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 14px; }
 label.checkline input { width: auto; }
@@ -163,7 +164,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   <div>
     <p class="eyebrow">交大自由行 · Cloudflare Worker</p>
     <h1>交大自由行公有后端</h1>
-    <p class="sub">小花台词池运营控制台 · 协议 v2：每日按星期分流生成，未生成的分桶继承上一版；公开接口只读 KV，模型调用只发生在定时任务或这里的后台操作中。</p>
+    <p class="sub">「交大自由行公有后端」运营控制台 · 协议 v2 小花台词池 + V3 公开数据（公告 / 节假日 / 活动主题）：公开接口只读 KV，模型调用只发生在定时任务或这里的后台操作中。</p>
   </div>
   <div class="conn">
     <label class="field" for="token">管理口令</label>
@@ -206,6 +207,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
       <button class="tab active" type="button" data-tab="prompt">提示词与时点</button>
       <button class="tab" type="button" data-tab="corpus">语料库</button>
       <button class="tab" type="button" data-tab="generate">生成与覆盖</button>
+      <button class="tab" type="button" data-tab="publicData">公开数据</button>
     </div>
   </section>
 
@@ -370,9 +372,50 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     </div>
     <p id="manualStatus" class="status"></p>
   </section>
+
+  <section id="publicDataPanel" class="card hidden">
+    <div class="cardHead">
+      <h2>公开数据（公告 / 节假日 / 活动主题）</h2>
+      <p>发布到 GET /v3/public-data.json（KV config:public-data）；旧版 /v1/flower-quotes.json 与 /api/v1/quotes/latest 保持原样</p>
+    </div>
+    <div class="grid">
+      <div>
+        <label class="field" for="publicDataOrigin">内容来源 origin</label>
+        <select id="publicDataOrigin">
+          <option value="community">非官方 · 社区整理（community）</option>
+          <option value="official">官方发布（official）</option>
+        </select>
+      </div>
+      <div>
+        <label class="field">当前发布状态</label>
+        <pre id="publicDataMeta">连接后显示</pre>
+      </div>
+    </div>
+    <div class="two">
+      <div>
+        <label class="field" for="publicDataAnnouncements">announcements · 公告（JSON 数组，最多 30 条）</label>
+        <textarea id="publicDataAnnouncements" class="publicData" spellcheck="false" placeholder="[]"></textarea>
+      </div>
+      <div>
+        <label class="field" for="publicDataHolidays">holidays · 节假日（JSON 数组，最多 120 条）</label>
+        <textarea id="publicDataHolidays" class="publicData" spellcheck="false" placeholder="[]"></textarea>
+      </div>
+    </div>
+    <div>
+      <label class="field" for="publicDataActivities">activities · 活动主题（JSON 数组，最多 12 条；仅允许 id、announcement、startsAt、endsAt、priority、themeId、decorationId）</label>
+      <textarea id="publicDataActivities" class="publicData" spellcheck="false" placeholder="[]"></textarea>
+    </div>
+    <p class="hint">主题白名单：christmas（snowflake / pine_branch）、changjinhu（snow_mountain / ice_pattern）。startsAt / endsAt 必须带明确时区（如 +08:00 或 Z），且 endsAt 晚于 startsAt；非法 JSON、未知主题、不匹配装饰或缺少时区会被服务端拒绝并保留上一次有效内容。</p>
+    <div class="actions">
+      <button id="savePublicData" class="primary" type="button">校验并发布公开数据</button>
+      <button id="reloadPublicData" type="button">重新载入</button>
+      <button id="clearPublicData" class="danger" type="button">清空公开数据</button>
+    </div>
+    <p id="publicDataStatus" class="status"></p>
+  </section>
 </main>
 <div class="footer">
-  公开读取：<code>GET /v1/flower-quotes.json</code>（兼容 <code>/api/v1/quotes/latest</code>） · 健康检查：<code>GET /api/v1/health</code> · 本页不包含任何密钥
+  公开读取：<code>GET /v1/flower-quotes.json</code>（兼容 <code>/api/v1/quotes/latest</code>） · 公开数据：<code>GET /v3/public-data.json</code> · 健康检查：<code>GET /api/v1/health</code> · 本页不包含任何密钥
 </div>
 <script nonce="${nonce}">
 (function () {
@@ -412,6 +455,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   var envDefaults = { maxTokens: 65536, timeoutMs: 600000 };
   var stateTodayDate = "";
   var liveTodayContextText = "";
+  var publicDataLoaded = false;
   var effortLabels = {
     "": "模型默认",
     "none": "none（关闭思考）",
@@ -450,7 +494,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     btn.disabled = busy || !canPublish;
   }
   function setDisabled(value) {
-    ["connect", "savePrompt", "resetPrompt", "reloadPrompt", "previewContext", "saveProviderKey", "deleteProviderKey", "addCorpus", "saveCorpus", "reloadCorpus", "generate", "reloadDraftPreview", "rollback", "loadLatest", "loadDraft", "publishManual"].forEach(function (id) {
+    ["connect", "savePrompt", "resetPrompt", "reloadPrompt", "previewContext", "saveProviderKey", "deleteProviderKey", "addCorpus", "saveCorpus", "reloadCorpus", "generate", "reloadDraftPreview", "rollback", "loadLatest", "loadDraft", "publishManual", "savePublicData", "reloadPublicData", "clearPublicData"].forEach(function (id) {
       var el = byId(id);
       if (el) el.disabled = value;
     });
@@ -887,6 +931,83 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     setStatus("corpusWarning", response.warning || (response.isDefault ? "当前使用内置示例语料；保存后会写入 config:corpus。" : ""), "warn");
     setStatus("corpusStatus", "已载入 " + (response.entries || []).length + " 条语料。", "ok");
   }
+  function publicDataArrayText(value) {
+    if (!Array.isArray(value) || value.length === 0) return "[]";
+    return JSON.stringify(value, null, 2);
+  }
+  function renderPublicData(response) {
+    var payload = response && response.payload ? response.payload : null;
+    publicDataLoaded = true;
+    byId("publicDataOrigin").value = payload && payload.origin === "official" ? "official" : "community";
+    byId("publicDataAnnouncements").value = publicDataArrayText(payload ? payload.announcements : []);
+    byId("publicDataHolidays").value = publicDataArrayText(payload ? payload.holidays : []);
+    byId("publicDataActivities").value = publicDataArrayText(payload ? payload.activities : []);
+    if (payload) {
+      var meta = "已发布 · revision " + (payload.revision || "—") + " · 更新 " + formatTime(payload.updatedAt)
+        + "；公告 " + (payload.announcements || []).length + " 条 · 节假日 " + (payload.holidays || []).length + " 条 · 活动 " + (payload.activities || []).length + " 条";
+      setText("publicDataMeta", meta);
+    } else {
+      setText("publicDataMeta", "尚未发布；保存后会写入 KV config:public-data。");
+    }
+  }
+  async function loadPublicData() {
+    var response = await api("/admin/api/public-data");
+    renderPublicData(response);
+    setStatus("publicDataStatus", response && response.payload ? "已载入当前公开数据。" : "尚未发布公开数据，可直接编辑并发布。", "ok");
+  }
+  function parsePublicDataArray(id, label) {
+    var raw = byId(id).value.trim();
+    if (raw === "") return [];
+    var parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      throw new Error(label + " 不是合法 JSON：" + (error && error.message ? error.message : String(error)));
+    }
+    if (!Array.isArray(parsed)) throw new Error(label + " 必须是 JSON 数组");
+    return parsed;
+  }
+  async function savePublicData() {
+    if (busy) return;
+    busy = true;
+    setDisabled(true);
+    setStatus("publicDataStatus", "校验并发布中…", "warn");
+    try {
+      var body = {
+        origin: byId("publicDataOrigin").value,
+        announcements: parsePublicDataArray("publicDataAnnouncements", "announcements"),
+        holidays: parsePublicDataArray("publicDataHolidays", "holidays"),
+        activities: parsePublicDataArray("publicDataActivities", "activities")
+      };
+      var response = await api("/admin/api/public-data", { method: "PUT", body: body });
+      renderPublicData(response);
+      setStatus("publicDataStatus", "公开数据已发布，客户端将在下次刷新获取；旧版接口不受影响。", "ok");
+      await refreshState().catch(function () {});
+    } catch (error) {
+      setStatus("publicDataStatus", errorText(error), "bad");
+    } finally {
+      busy = false;
+      setDisabled(false);
+    }
+  }
+  async function clearPublicData() {
+    if (busy) return;
+    if (!window.confirm("确定清空已发布的公开数据？客户端将无法拉取新的公开数据，但保留上次有效缓存。")) return;
+    busy = true;
+    setDisabled(true);
+    setStatus("publicDataStatus", "清空中…", "warn");
+    try {
+      await api("/admin/api/public-data", { method: "DELETE" });
+      renderPublicData({ payload: null });
+      setStatus("publicDataStatus", "公开数据已清空。", "ok");
+      await refreshState().catch(function () {});
+    } catch (error) {
+      setStatus("publicDataStatus", errorText(error), "bad");
+    } finally {
+      busy = false;
+      setDisabled(false);
+    }
+  }
   async function connect() {
     token = byId("token").value.trim();
     byId("token").value = "";
@@ -897,7 +1018,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     setDisabled(true);
     setStatus("connStatus", "连接中…", "warn");
     try {
-      await Promise.all([refreshState(), loadPrompt(), loadLatest(), loadCorpus()]);
+      await Promise.all([refreshState(), loadPrompt(), loadLatest(), loadCorpus(), loadPublicData()]);
       setStatus("connStatus", "已连接。口令仅在本页内存中。", "ok");
       byId("genDate").value = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
       selectTab("prompt");
@@ -1334,7 +1455,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
   }
 
   function selectTab(name) {
-    ["prompt", "corpus", "generate"].forEach(function (item) {
+    ["prompt", "corpus", "generate", "publicData"].forEach(function (item) {
       var panel = byId(item + "Panel");
       if (panel) panel.classList.toggle("hidden", item !== name);
       var tab = document.querySelector('[data-tab="' + item + '"]');
@@ -1433,6 +1554,11 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     }
   });
   byId("publishManual").addEventListener("click", publishManual);
+  byId("savePublicData").addEventListener("click", savePublicData);
+  byId("reloadPublicData").addEventListener("click", function () {
+    loadPublicData().catch(function (error) { setStatus("publicDataStatus", errorText(error), "bad"); });
+  });
+  byId("clearPublicData").addEventListener("click", clearPublicData);
   byId("token").focus();
 })();
 </script>

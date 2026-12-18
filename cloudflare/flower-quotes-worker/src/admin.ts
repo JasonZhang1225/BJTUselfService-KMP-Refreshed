@@ -34,6 +34,14 @@ import {
   validateThinkingEnabled,
 } from "./prompt.ts";
 import {
+  PUBLIC_DATA_MAX_JSON_BYTES,
+  PUBLIC_DATA_PATH,
+  deletePublicData,
+  publishPublicData,
+  readPublicDataOrNull,
+  summarizePublicData,
+} from "./publicData.ts";
+import {
   activeBucketsForDate,
   assertDateString,
   beijingDate,
@@ -203,6 +211,7 @@ async function handleState(env: Env): Promise<Response> {
   const promptResult = await tryRead(() => readPromptConfig(env), env);
   const lastRunResult = await tryRead(() => readLastRun(env), env);
   const corpusResult = await tryRead(() => readCorpus(env), env);
+  const publicDataResult = await tryRead(() => readPublicDataOrNull(env), env);
   const prompt = promptResult.value?.config;
   const effectiveProvider = prompt?.provider ?? config.llmProvider;
   const preset =
@@ -285,6 +294,11 @@ async function handleState(env: Env): Promise<Response> {
         }
       : null,
     corpusError: corpusResult.error ?? null,
+    publicData: publicDataResult.value
+      ? summarizePublicData(publicDataResult.value)
+      : null,
+    publicDataError: publicDataResult.error ?? null,
+    publicDataPath: PUBLIC_DATA_PATH,
     config: {
       provider: effectiveProvider,
       model: effectiveModel,
@@ -307,6 +321,39 @@ async function handleState(env: Env): Promise<Response> {
         adminTokenConfigured: Boolean(config.adminToken),
       },
     },
+  });
+}
+
+async function handleGetPublicData(env: Env): Promise<Response> {
+  const payload = await readPublicDataOrNull(env);
+  return jsonResponse({
+    ok: true,
+    path: PUBLIC_DATA_PATH,
+    payload,
+  });
+}
+
+async function handlePutPublicData(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonObject(request, {
+    maxBytes: PUBLIC_DATA_MAX_JSON_BYTES,
+  });
+  const payload = await publishPublicData(env, body);
+  return jsonResponse({
+    ok: true,
+    path: PUBLIC_DATA_PATH,
+    payload,
+  });
+}
+
+async function handleDeletePublicData(env: Env): Promise<Response> {
+  await deletePublicData(env);
+  return jsonResponse({
+    ok: true,
+    path: PUBLIC_DATA_PATH,
+    payload: null,
   });
 }
 
@@ -902,6 +949,12 @@ export async function handleAdminApi(
   if (path === "/admin/api/state") {
     if (method !== "GET") return methodNotAllowed("GET");
     return handleState(env);
+  }
+  if (path === "/admin/api/public-data") {
+    if (method === "GET") return handleGetPublicData(env);
+    if (method === "PUT") return handlePutPublicData(request, env);
+    if (method === "DELETE") return handleDeletePublicData(env);
+    return methodNotAllowed("GET, PUT, DELETE");
   }
   if (path === "/admin/api/quotes") {
     if (method === "GET") return handleGetQuotes(env);

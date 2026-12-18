@@ -152,15 +152,20 @@ export function projectToV1(payload: FlowerQuotes): FlowerQuotesV1 {
 }
 
 /**
- * Public v3 representation: identical to the stored payload except that the
- * reference corpus list and personal library buckets are intentionally
- * omitted. Shared/public dicts never carry personal reservation context.
+ * Public v2 representation (route `/v1/flower-quotes.json`): identical to the
+ * stored payload except that the reference corpus list and personal library
+ * buckets are intentionally omitted. `version` stays at the published v2
+ * contract value (2) so older 2.0.4 clients keep accepting the response while
+ * the stored/admin schema may be v3 (personal library buckets never go public).
  */
-export function projectToPublicV2(
-  payload: FlowerQuotes,
-): Omit<FlowerQuotes, "corpusUsed" | "libraryBuckets"> {
+export interface PublicFlowerQuotesV2
+  extends Omit<FlowerQuotes, "version" | "corpusUsed" | "libraryBuckets"> {
+  version: 2;
+}
+
+export function projectToPublicV2(payload: FlowerQuotes): PublicFlowerQuotesV2 {
   return {
-    version: SCHEMA_VERSION,
+    version: PREVIOUS_SCHEMA_VERSION,
     date: payload.date,
     updatedAt: payload.updatedAt,
     revision: payload.revision,

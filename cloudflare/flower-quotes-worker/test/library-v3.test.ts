@@ -32,7 +32,7 @@ function bjEpoch(text: string): number {
   return Date.UTC(y, mo - 1, d, h, mi) / 1000 - 8 * 3600;
 }
 
-test("V3 validates, upgrades V2 payloads and strips personal library buckets from public projection", () => {
+test("V3 validates, upgrades V2 payloads and keeps the public V2 contract version while stripping personal library buckets", () => {
   const personal = buildFlowerQuotes(makeBuckets(1), "2026-12-18", 1_792_330_000_000, {
     source: "ai_generated",
     libraryBuckets: {
@@ -45,7 +45,8 @@ test("V3 validates, upgrades V2 payloads and strips personal library buckets fro
   assert.deepEqual(validateFlowerQuotes(personal), personal);
 
   const publicPayload = projectToPublicV2(personal);
-  assert.equal(publicPayload.version, 3);
+  // Public route stays on the published v2 response contract for older clients.
+  assert.equal(publicPayload.version, 2);
   assert.equal("libraryBuckets" in publicPayload, false);
   assert.equal("corpusUsed" in publicPayload, false);
 

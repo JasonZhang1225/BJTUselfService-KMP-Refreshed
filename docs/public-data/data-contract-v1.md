@@ -9,11 +9,13 @@
 
 ## 1. 来源边界
 
-同一份 UTF-8 JSON 既可由 **Git 静态托管**（如 GitHub Pages / 对象存储的只读文件）提供，也可由 **Cloudflare Worker** 的只读 GET 接口返回；两者只是传输方式不同，客户端按同一契约严格校验。当前分支默认读取独立测试 Worker：
+同一份 UTF-8 JSON 既可由 **Git 静态托管**（如 GitHub Pages / 对象存储的只读文件）提供，也可由 **Cloudflare Worker** 的只读 GET 接口返回；两者只是传输方式不同，客户端按同一契约严格校验。生产构建默认读取正式公有后端「交大自由行公有后端」的 **V3 入口**（与旧小花接口同一生产域名）：
 
-- 测试地址：`https://bjtu-public-data-test.zjgworkpsn.workers.dev/public-data/v1.json`
-- Worker 目录：[`cloudflare/public-data-worker/`](../../cloudflare/public-data-worker/README.md)；Git 中的 JSON 是唯一配置源，Worker 原样返回，不读写 KV/R2/D1，不触碰生产 Worker、域名或 Sites 同步。
-- Worker 返回短缓存 `Cache-Control: public, max-age=60, must-revalidate` 与基于正文的强 `ETag`，支持 `If-None-Match` → `304`。
+- 生产地址（V3 入口）：`https://flower-quotes-worker.zjgworkpsn.workers.dev/v3/public-data.json`
+- Worker 目录：[`cloudflare/flower-quotes-worker/`](../../cloudflare/flower-quotes-worker/README.md)；管理员通过 `PUT /admin/api/public-data`（`Authorization: Bearer <ADMIN_TOKEN>`）分别提交 `announcements` / `holidays` / `activities` 与 `origin`，服务端严格校验后写入独立 KV key `config:public-data`，并自动生成单调递增的 `updatedAt` 与 `revision`；公开读取只读该 key，不调用模型。
+- 存储与兼容边界：V3 使用独立 KV key，不迁移、不重写、不清空既有小花 KV（`quotes:latest`、`quotes:draft`、`quotes:previous`、`config:prompt`、`config:corpus`、`meta:last-run`）；`/v1/flower-quotes.json`（公开 V2 契约，`version: 2`）、`/api/v1/quotes/latest`（V1 投影，`version: 1`）、独立 ETag/304 与定时任务 cron 保持不变；尚未发布或 KV 数据损坏时 V3 返回通用 `503`（不泄露 KV 细节）。
+- 隔离测试 Worker：`https://bjtu-public-data-test.zjgworkpsn.workers.dev/public-data/v1.json`（[`cloudflare/public-data-worker/`](../../cloudflare/public-data-worker/README.md)）仅用于 fixture 测试与本地演示，**生产客户端默认配置绝不连接该地址**；测试/离线场景在客户端注入 `FixturePublicDataSourceFetcher`。
+- Worker 返回短缓存 `Cache-Control: public, max-age=60, must-revalidate` 与基于正文的强 `ETag`，支持 `If-None-Match` → `304`、`HEAD`、`OPTIONS`。
 
 客户端只做 `GET` 读取 JSON：
 
@@ -21,7 +23,7 @@
 - 不发送 Cookie、账号凭据或学校会话；公开数据源是设备级只读数据，在登录页即可刷新，不依赖 MIS 登录或账号会话（离线/待登录状态可用）。
 - 只接受 `https://` 地址；不跟随重定向；单地址约 6 秒超时；请求体上限约 256 KiB。
 - 校验失败、HTTP 错误、超时或断网时保留上次有效内容，只记录失败原因；缓存的公告与活动主题按本机当前时刻继续判断是否到期。
-- 测试 Worker 的 JSON 修改后需递增 `updatedAt`（客户端不会用更旧的 `updatedAt` 覆盖本机缓存）；App 在 设置 → 公开信息 → 刷新 即可无重装切换。
+- 生产后台每次发布都会自动递增 `updatedAt`（客户端不会用更旧的 `updatedAt` 覆盖本机缓存）；App 在 设置 → 公开信息 → 刷新 即可无重装切换。测试 Worker 的静态 JSON 修改后仍需手动递增 `updatedAt`。
 
 ## 2. JSON 结构
 
