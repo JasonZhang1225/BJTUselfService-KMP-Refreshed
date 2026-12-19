@@ -104,7 +104,7 @@ class AccountCleanupPlaybackTest {
             override suspend fun clear() { attempted += key; check(key != "device_token") { "Fixture failure" } }
         } }
         assertFails { secrets.clear() }
-        assertEquals(listOf("device_token", "platform_access", "platform_site"), attempted)
+        assertEquals(listOf("private_vault_v1", "device_token", "platform_access", "platform_site"), attempted)
     }
 
     @Test fun managerCacheClearKeepsPausedWorkAndAccountClearCannotResurrectRecordsInFinalizer() = runBlocking {

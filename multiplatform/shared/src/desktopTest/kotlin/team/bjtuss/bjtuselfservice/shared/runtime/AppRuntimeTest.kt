@@ -622,7 +622,7 @@ class AppRuntimeTest {
         assertEquals(preferences, cache.preferences())
         assertNull(remote.loadConfig().accountScope)
         assertNull(remote.loadConfig().deviceId)
-        assertEquals(setOf("lab:fixture-a", "demo:fixture-a", "vlab:fixture-a", "vlab:fixture-a.moodle-session", "citel:fixture-a", "primary", "remote:device_token", "remote:platform_access", "remote:platform_site"), clearedVaults.toSet())
+        assertEquals(setOf("lab:fixture-a", "demo:fixture-a", "vlab:fixture-a", "vlab:fixture-a.moodle-session", "citel:fixture-a", "primary", "remote:private_vault_v1", "remote:device_token", "remote:platform_access", "remote:platform_site"), clearedVaults.toSet())
         assertEquals(listOf("temp", "presentation:false", "web"), platformCalls)
     } }
 

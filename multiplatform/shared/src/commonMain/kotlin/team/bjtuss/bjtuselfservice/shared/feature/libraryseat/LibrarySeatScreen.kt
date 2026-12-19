@@ -210,12 +210,12 @@ fun LibrarySeatWorkspace(
         if (state.bookingSuccessSeq > lastHandledBookingSeq) {
             lastHandledBookingSeq = state.bookingSuccessSeq
             pendingPostBookingTopAlign = true
-            listState.scrollToItem(0, 0)
+            listState.requestScrollToItem(0, 0)
         }
     }
     LaunchedEffect(listState, pendingPostBookingTopAlign, state.refreshing, state.loading, state.currentReservations.size) {
         if (pendingPostBookingTopAlign && !state.refreshing && !state.loading) {
-            listState.scrollToItem(0, 0)
+            listState.requestScrollToItem(0, 0)
             pendingPostBookingTopAlign = false
         }
     }

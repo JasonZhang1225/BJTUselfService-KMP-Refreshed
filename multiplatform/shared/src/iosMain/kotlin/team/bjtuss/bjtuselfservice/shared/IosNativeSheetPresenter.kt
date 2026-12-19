@@ -432,7 +432,7 @@ class IosNativeSheetPresenter private constructor(
         }
     }
 
-    private class SheetDelegate(
+    internal class SheetDelegate(
         private val onDidDismiss: () -> Unit,
     ) : NSObject(), UIAdaptivePresentationControllerDelegateProtocol {
         override fun presentationControllerDidDismiss(presentationController: UIPresentationController) {
