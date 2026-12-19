@@ -21,6 +21,7 @@ MAX_FILE = 100_000_000
 # Leave headroom for ordinary repository attachments, which are not listed here.
 RELEASE_BUDGET = 900_000_000
 EXTENSIONS = {'.apk', '.ipa', '.dmg', '.msi'}
+WINDOWS_PATCH_NAME = re.compile(r'[A-Za-z0-9._-]+-win-patch\.zip')
 
 
 class MirrorError(Exception):
@@ -97,10 +98,14 @@ class Gitee:
 
 def validate_assets(assets):
     names = [a['name'] for a in assets]
-    if len(assets) != 4 or {Path(n).suffix for n in names} != EXTENSIONS:
-        raise MirrorError('Expected exactly four platform installers: APK, IPA, DMG, MSI')
     if any(not re.fullmatch(r'[A-Za-z0-9._-]+', n) for n in names):
         raise MirrorError('Unsafe asset filename')
+    installers = [n for n in names if Path(n).suffix in EXTENSIONS]
+    optional_assets = [n for n in names if Path(n).suffix not in EXTENSIONS]
+    if len(installers) != 4 or {Path(n).suffix for n in installers} != EXTENSIONS:
+        raise MirrorError('Expected exactly four platform installers: APK, IPA, DMG, MSI')
+    if len(optional_assets) > 1 or any(not WINDOWS_PATCH_NAME.fullmatch(n) for n in optional_assets):
+        raise MirrorError('Expected at most one optional Windows hotpatch named *-win-patch.zip')
     if any(not 0 < a['size'] <= MAX_FILE for a in assets):
         raise MirrorError('An installer exceeds the conservative Gitee 100 MB limit')
 

@@ -3,6 +3,8 @@ package team.bjtuss.bjtuselfservice.shared.update
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 
 class AppUpdateCheckerTest {
     @Test
@@ -70,5 +72,67 @@ class AppUpdateCheckerTest {
         assertTrue(AppUpdateChecker.compareVersions(AppUpdateChecker.CURRENT_VERSION, "1.7.4-KMP") > 0)
         assertTrue(AppUpdateChecker.compareVersions("1.8.3-alpha-ci", "1.8.3-KMP") > 0)
         assertTrue(AppUpdateChecker.compareVersions("1.8.3-beta-ci", "1.8.3-KMP") > 0)
+    }
+
+    private fun release(tag: String, build: Int? = null, runtime: String? = null) =
+        AppUpdateChecker.Release(
+            tagName = tag,
+            htmlUrl = "https://github.com/release",
+            winHotpatchBuild = build,
+            winHotpatchRuntime = runtime,
+        )
+
+    private val windowsPlatform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
+    private val macosPlatform = PlatformInfo(PlatformFamily.MacOS, "macOS", isWindows = false)
+    private val androidPlatform = PlatformInfo(PlatformFamily.Android, "Android", isWindows = false)
+    private val iosPlatform = PlatformInfo(PlatformFamily.IOS, "iOS", isWindows = false)
+
+    @Test
+    fun sameVersionOnlyNewerHotpatchBuildOffersUpdateOnWindows() {
+        val runtime = "0123456789abcdef".repeat(4)
+        assertTrue(AppUpdateChecker.isNewer(release("v2.0.5-Alpha", 51, runtime), platform = windowsPlatform))
+        assertTrue(AppUpdateChecker.isNewer(release("2.0.5-Alpha", 51), current = "v2.0.5-Alpha", currentBuild = 50, platform = windowsPlatform))
+        assertTrue(AppUpdateChecker.isNewer(release("v9.9.9", 1), current = "v9.9.9", currentBuild = 0, platform = windowsPlatform))
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.5-Alpha", 50, runtime), platform = windowsPlatform))
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.5-Alpha", 49, runtime), platform = windowsPlatform))
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.5-Alpha"), platform = windowsPlatform))
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.5-Alpha", 51), current = "v2.0.5-Alpha", currentBuild = 51, platform = windowsPlatform))
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.5-Alpha", 0), platform = windowsPlatform))
+    }
+
+    @Test
+    fun sameVersionHotpatchNeverPromptsOrTriggersUpdatesOnNonWindowsPlatforms() {
+        val runtime = "0123456789abcdef".repeat(4)
+        for (platform in listOf(macosPlatform, androidPlatform, iosPlatform)) {
+            val windowsPatch = release("v2.0.5-Alpha", 9999, runtime)
+            assertFalse(AppUpdateChecker.isNewer(windowsPatch, platform = platform))
+            assertFalse(AppUpdateChecker.isNewer(windowsPatch, current = "v2.0.5-Alpha", currentBuild = 0, platform = platform))
+            assertFalse(AppUpdateChecker.isNewerForPlatform(windowsPatch, platform))
+            // A genuinely newer tag still offers an update on every platform.
+            assertTrue(AppUpdateChecker.isNewer(release("v2.0.6-KMP", 1, runtime), platform = platform))
+        }
+    }
+
+    @Test
+    fun lowerVersionNeverOffersUpdateEvenWithHigherBuild() {
+        val runtime = "0123456789abcdef".repeat(4)
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.4-Expressive", 9999, runtime)))
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.0-KMP", Int.MAX_VALUE, runtime), current = "v2.0.5-Alpha", currentBuild = 50))
+        assertFalse(AppUpdateChecker.isNewer(release("v2.0.1-KMP", 51), current = "2.0.5-Alpha", currentBuild = 50))
+    }
+
+    @Test
+    fun newerVersionOffersUpdateRegardlessOfHotpatchBuild() {
+        assertTrue(AppUpdateChecker.isNewer(release("v2.0.5-KMP")))
+        assertTrue(AppUpdateChecker.isNewer(release("v2.0.5-KMP", 1)))
+        assertTrue(AppUpdateChecker.isNewer(release("v2.0.6-Alpha", 1), current = "v2.0.5-Alpha", currentBuild = 50))
+    }
+
+    @Test
+    fun releaseHotpatchFieldsDefaultToNullAndAreNotSerialized() {
+        val plain = AppUpdateChecker.Release("v2.0.5-Alpha", htmlUrl = "https://github.com/release")
+        assertTrue(plain.winHotpatchBuild == null)
+        assertTrue(plain.winHotpatchRuntime == null)
+        assertFalse(AppUpdateChecker.isNewer(plain))
     }
 }

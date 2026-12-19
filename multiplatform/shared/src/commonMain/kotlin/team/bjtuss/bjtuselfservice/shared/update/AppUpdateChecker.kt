@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.update
 
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -38,6 +39,15 @@ object AppUpdateChecker {
     const val MIRROR_READY = "<!-- bjtu-mirror-ready:v1 -->"
     const val MIRROR_TEST = "<!-- bjtu-mirror-test:v1 -->"
 
+    private val SAFE_TAG = Regex("[A-Za-z0-9._-]+")
+    private val SAFE_ASSET_NAME = Regex("[A-Za-z0-9._-]+")
+    private val WIN_HOTPATCH_ASSET_NAME = Regex("""[A-Za-z0-9._-]+-win-patch\.zip""")
+    private val WIN_HOTPATCH_COMMENT = Regex("""<!--\s*bjtu-win-hotpatch:v1(?=\s|-->)([\s\S]*?)-->""")
+    private val WIN_HOTPATCH_BUILD = Regex("[1-9][0-9]*")
+    private val WIN_HOTPATCH_RUNTIME = Regex("[0-9a-fA-F]{64}")
+    private val EQUALS_SPACING = Regex("""\s*=\s*""")
+    private val WHITESPACE = Regex("""\s+""")
+
     private const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases"
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -54,6 +64,8 @@ object AppUpdateChecker {
         @Transient val source: UpdateSource = UpdateSource.GITHUB,
         @Transient val disposableTest: Boolean = false,
         val assets: List<ReleaseAsset> = emptyList(),
+        @Transient val winHotpatchBuild: Int? = null,
+        @Transient val winHotpatchRuntime: String? = null,
     )
 
     sealed interface Result {
@@ -82,6 +94,48 @@ object AppUpdateChecker {
         val assets: List<ReleaseAsset> = emptyList(),
     )
 
+    private data class WinHotpatchMetadata(val build: Int, val runtime: String)
+
+    private fun parseWinHotpatchComment(content: String): WinHotpatchMetadata? {
+        val normalized = content.trim()
+            .replace(EQUALS_SPACING, "=")
+            .replace(WHITESPACE, " ")
+        if (normalized.isEmpty()) return null
+        val fields = mutableMapOf<String, String>()
+        for (token in normalized.split(' ')) {
+            val separator = token.indexOf('=')
+            if (separator <= 0) return null
+            val key = token.substring(0, separator)
+            val value = token.substring(separator + 1)
+            if ((key != "build" && key != "runtime") || fields.containsKey(key)) return null
+            fields[key] = value
+        }
+        val rawBuild = fields["build"] ?: return null
+        val rawRuntime = fields["runtime"] ?: return null
+        if (!WIN_HOTPATCH_BUILD.matches(rawBuild)) return null
+        val build = rawBuild.toIntOrNull() ?: return null
+        if (build <= 0 || !WIN_HOTPATCH_RUNTIME.matches(rawRuntime)) return null
+        return WinHotpatchMetadata(build, rawRuntime.lowercase())
+    }
+
+    /**
+     * 从 Release 正文提取 Windows 热更新元数据并从展示正文中移除所有 v1 元数据注释。
+     * 元数据畸形时仅忽略字段，不把机器注释泄漏给用户。
+     */
+    private fun Release.withWinHotpatchMetadata(): Release {
+        val rawBody = body ?: return this
+        val comments = WIN_HOTPATCH_COMMENT.findAll(rawBody).toList()
+        if (comments.isEmpty()) return this
+        val metadata = comments.firstNotNullOfOrNull { match ->
+            parseWinHotpatchComment(match.groupValues[1])
+        }
+        return copy(
+            body = WIN_HOTPATCH_COMMENT.replace(rawBody, "").trim(),
+            winHotpatchBuild = metadata?.build,
+            winHotpatchRuntime = metadata?.runtime,
+        )
+    }
+
     suspend fun fetchLatest(
         transport: SchoolHttpTransport,
         source: UpdateSource = UpdateSource.AUTO,
@@ -108,7 +162,9 @@ object AppUpdateChecker {
                 ))
                 if (response.statusCode !in 200..299) return@withTimeoutOrNull Result.Unavailable
                 if (source == UpdateSource.GITHUB) {
-                    val latest = json.decodeFromString<List<Release>>(response.bodyText()).firstOrNull { !it.draft }
+                    val latest = json.decodeFromString<List<Release>>(response.bodyText())
+                        .map { it.withWinHotpatchMetadata() }
+                        .firstOrNull { !it.draft }
                     // Preserve GitHub's existing first published release / emergency pre-release behavior.
                     latest?.let { Result.Success(it) } ?: Result.Unavailable
                 } else {
@@ -136,16 +192,20 @@ object AppUpdateChecker {
                 }
             }
 
-    private fun GiteeRelease.toRelease(): Release = Release(
-        tagName, name, body?.replace(MIRROR_READY, "")?.replace(MIRROR_TEST, "")?.trim(),
-        "https://gitee.com/$GITEE_REPO/releases/tag/$tagName", createdAt, prerelease,
-        source = UpdateSource.GITEE,
-        disposableTest = prerelease && body?.contains(MIRROR_TEST) == true,
-        assets = assets,
-    )
+    private fun GiteeRelease.toRelease(): Release {
+        val cleanedBody = body?.replace(MIRROR_READY, "")?.replace(MIRROR_TEST, "")?.trim()
+        return Release(
+            tagName, name, cleanedBody,
+            "https://gitee.com/$GITEE_REPO/releases/tag/$tagName", createdAt, prerelease,
+            source = UpdateSource.GITEE,
+            disposableTest = prerelease && body?.contains(MIRROR_TEST) == true,
+            assets = assets,
+        ).withWinHotpatchMetadata()
+    }
 
     internal fun decodeTaggedRelease(source: UpdateSource, tag: String, body: String): Release? = when (source) {
-        UpdateSource.GITHUB -> json.decodeFromString<Release>(body).takeIf { it.tagName == tag && !it.draft }
+        UpdateSource.GITHUB -> json.decodeFromString<Release>(body).withWinHotpatchMetadata()
+            .takeIf { it.tagName == tag && !it.draft }
         UpdateSource.GITEE -> json.decodeFromString<GiteeRelease>(body)
             .takeIf { it.tagName == tag && it.isComplete() }?.toRelease()
         UpdateSource.AUTO -> null
@@ -162,22 +222,64 @@ object AppUpdateChecker {
             platform.family == PlatformFamily.IOS -> ".ipa"
             else -> ".dmg"
         }
-        if (!release.tagName.matches(Regex("[A-Za-z0-9._-]+"))) return null
-        val base = when (release.source) {
-            UpdateSource.GITHUB -> "https://github.com/$REPO"
-            UpdateSource.GITEE -> "https://gitee.com/$GITEE_REPO"
-            UpdateSource.AUTO -> return null
-        }
         return release.assets.firstOrNull { asset ->
             (assetName == null || asset.name == assetName) && asset.name.endsWith(extension) &&
-                asset.name.matches(Regex("[A-Za-z0-9._-]+")) &&
-                asset.downloadUrl == "$base/releases/download/${release.tagName}/${asset.name}"
+                isStableReleaseAsset(release, asset)
         }
     }
 
-    /** 是否有更新：远端 tag 规范比较后严格高于 [CURRENT_VERSION]。 */
-    fun isNewer(release: Release, current: String = CURRENT_VERSION): Boolean =
-        compareVersions(release.tagName, current) > 0
+    /**
+     * Windows 增量热更新补丁资产：只接受当前源稳定下载地址下、与 tag 完全一致且名称规范为
+     * `[A-Za-z0-9._-]+-win-patch\.zip`（大小写严格）的资产。
+     */
+    fun winHotpatchAsset(release: Release): ReleaseAsset? {
+        if (!isSafeTag(release.tagName)) return null
+        if (release.source != UpdateSource.GITHUB && release.source != UpdateSource.GITEE) return null
+        return release.assets.firstOrNull { asset ->
+            WIN_HOTPATCH_ASSET_NAME.matches(asset.name) && isStableReleaseAsset(release, asset)
+        }
+    }
+
+    private fun isSafeTag(tag: String): Boolean =
+        tag != "." && tag != ".." && SAFE_TAG.matches(tag)
+
+    /** 校验资产名安全且下载地址严格等于当前来源、当前 tag 的稳定地址，禁止任意 URL。 */
+    internal fun isStableReleaseAsset(release: Release, asset: ReleaseAsset): Boolean {
+        if (!isSafeTag(release.tagName)) return false
+        val base = when (release.source) {
+            UpdateSource.GITHUB -> "https://github.com/$REPO"
+            UpdateSource.GITEE -> "https://gitee.com/$GITEE_REPO"
+            UpdateSource.AUTO -> return false
+        }
+        if (!SAFE_ASSET_NAME.matches(asset.name) || asset.name == "." || asset.name == "..") return false
+        return asset.downloadUrl == "$base/releases/download/${release.tagName}/${asset.name}"
+    }
+
+    /**
+     * 是否有更新：远端 tag 高于 [current]；相同版本仅在 Windows 平台且 Release 带
+     * 正数 [Release.winHotpatchBuild] 高于 [currentBuild] 时才提示。其他平台（Android、
+     * iOS、macOS）绝不能因 Windows 热更元数据显示同版本更新；较低版本永不因 build 更大而提示。
+     */
+    fun isNewer(
+        release: Release,
+        current: String = CURRENT_VERSION,
+        currentBuild: Int = CURRENT_BUILD,
+        platform: PlatformInfo = currentPlatform(),
+    ): Boolean {
+        val versionOrder = compareVersions(release.tagName, current)
+        if (versionOrder != 0) return versionOrder > 0
+        if (!platform.isWindows) return false
+        val build = release.winHotpatchBuild ?: return false
+        return build > 0 && build > currentBuild
+    }
+
+    /** 平台隔离的同版本热更判定入口，供协调器与设置页显式传入平台。 */
+    fun isNewerForPlatform(
+        release: Release,
+        platform: PlatformInfo,
+        current: String = CURRENT_VERSION,
+        currentBuild: Int = CURRENT_BUILD,
+    ): Boolean = isNewer(release, current, currentBuild, platform)
 
     /**
      * 语义化版本比较：忽略 `v` 前缀，逐段比较点号数字；数字段相同则按后缀

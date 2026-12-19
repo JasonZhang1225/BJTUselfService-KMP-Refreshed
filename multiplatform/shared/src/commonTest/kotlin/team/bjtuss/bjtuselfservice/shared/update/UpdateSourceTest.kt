@@ -9,13 +9,41 @@ import kotlin.test.*
 
 class UpdateSourceTest {
     private val github = """[{"tag_name":"v9.0.0-KMP","html_url":"https://github.com/release","prerelease":true}]"""
-    private fun mirror(tag: String = "v9.0.0-KMP", ready: Boolean = true, missing: String = "", unsafe: Boolean = false, test: Boolean = false): String {
-        val files = listOf("apk", "ipa", "dmg", "msi").filter { it != missing }.joinToString(",") { ext ->
+    private fun mirror(
+        tag: String = "v9.0.0-KMP",
+        ready: Boolean = true,
+        missing: String = "",
+        unsafe: Boolean = false,
+        test: Boolean = false,
+        notes: String = "Notes",
+        hotpatch: String? = null,
+        patch: Boolean = false,
+        patchName: String = "app-win-patch.zip",
+    ): String {
+        val installers = listOf("apk", "ipa", "dmg", "msi").filter { it != missing }.map { ext ->
             val url = if (unsafe) "https://example.com/app.$ext" else "https://gitee.com/${AppUpdateChecker.GITEE_REPO}/releases/download/$tag/app.$ext"
             """{"name":"app.$ext","browser_download_url":"$url"}"""
         }
-        val body = if (ready) "Notes ${AppUpdateChecker.MIRROR_READY}${if (test) " ${AppUpdateChecker.MIRROR_TEST}" else ""}" else "Notes"
-        return """{"tag_name":"$tag","body":"$body","created_at":"2026-10-22T15:00:00Z","prerelease":$test,"assets":[$files]}"""
+        val extras = if (patch) {
+            listOf("""{"name":"$patchName","browser_download_url":"https://gitee.com/${AppUpdateChecker.GITEE_REPO}/releases/download/$tag/$patchName"}""")
+        } else emptyList()
+        val files = (installers + extras).joinToString(",")
+        val markerBody = if (ready) "$notes ${AppUpdateChecker.MIRROR_READY}${if (test) " ${AppUpdateChecker.MIRROR_TEST}" else ""}" else notes
+        val body = if (hotpatch != null) "$hotpatch\n$markerBody" else markerBody
+        return """{"tag_name":"$tag","body":"${jsonEscape(body)}","created_at":"2026-10-22T15:00:00Z","prerelease":$test,"assets":[$files]}"""
+    }
+
+    private fun jsonEscape(value: String): String = buildString {
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
     }
     private class Transport(val respond: suspend (SchoolHttpRequest) -> SchoolHttpResponse) : SchoolHttpTransport {
         val urls = mutableListOf<String>()
@@ -127,5 +155,178 @@ class UpdateSourceTest {
         val transport = Transport { throw CancellationException("closed") }
         assertFailsWith<CancellationException> { AppUpdateChecker.fetchLatest(transport) }
         assertEquals(1, transport.urls.size)
+    }
+
+    private val runtimeHex = "0123456789abcdef".repeat(4)
+
+    private fun hotpatchComment(build: Int = 51, runtime: String = runtimeHex): String =
+        "<!-- bjtu-win-hotpatch:v1 build=$build runtime=$runtime -->"
+
+    private fun githubReleaseJson(
+        tag: String = "v9.0.0-KMP",
+        body: String? = null,
+        assetsJson: String = "",
+    ): String {
+        val bodyField = if (body != null) ",\"body\":\"" + jsonEscape(body) + "\"" else ""
+        return "{\"tag_name\":\"$tag\",\"html_url\":\"https://github.com/release\"$bodyField,\"assets\":[$assetsJson]}"
+    }
+
+    @Test fun githubListExtractsHotpatchMetadataAndStripsComment() = runBlocking {
+        val comment = hotpatchComment(runtime = runtimeHex.uppercase())
+        val body = "$comment\nREADME 说明\n\n- 修复内容\n"
+        val json = "[" + githubReleaseJson(body = body) + "]"
+        val release = assertIs<AppUpdateChecker.Result.Success>(
+            AppUpdateChecker.fetchLatest(Transport { response(json) }, UpdateSource.GITHUB),
+        ).release
+        assertEquals(51, release.winHotpatchBuild)
+        assertEquals(runtimeHex, release.winHotpatchRuntime)
+        assertEquals("README 说明\n\n- 修复内容", release.body)
+        assertFalse(release.body!!.contains("bjtu-win-hotpatch"))
+    }
+
+    @Test fun giteeListExtractsHotpatchMetadataAndKeepsExtraPatchAsset() = runBlocking {
+        val json = mirror(hotpatch = hotpatchComment(build = 52), patch = true, notes = "README 说明")
+        val release = assertIs<AppUpdateChecker.Result.Success>(
+            AppUpdateChecker.fetchLatest(Transport { response("[$json]") }, UpdateSource.GITEE),
+        ).release
+        assertEquals(52, release.winHotpatchBuild)
+        assertEquals(runtimeHex, release.winHotpatchRuntime)
+        assertEquals("README 说明", release.body)
+        assertEquals(5, release.assets.size)
+        val patch = assertNotNull(AppUpdateChecker.winHotpatchAsset(release))
+        assertEquals("app-win-patch.zip", patch.name)
+        assertTrue(patch.downloadUrl.endsWith("/releases/download/v9.0.0-KMP/app-win-patch.zip"))
+    }
+
+    @Test fun decodeTaggedReleaseParsesGithubAndGiteeHotpatchMetadata() {
+        val spacedComment = "<!--\n  bjtu-win-hotpatch:v1\n  build = 53 \n  runtime = ${runtimeHex.uppercase()}\n-->"
+        val githubJson = githubReleaseJson(tag = "v2.0.5-Alpha", body = "$spacedComment\n\nREADME\n")
+        val github = assertNotNull(AppUpdateChecker.decodeTaggedRelease(UpdateSource.GITHUB, "v2.0.5-Alpha", githubJson))
+        assertEquals(53, github.winHotpatchBuild)
+        assertEquals(runtimeHex, github.winHotpatchRuntime)
+        assertEquals("README", github.body)
+
+        val giteeJson = mirror(tag = "v2.0.5-Alpha", hotpatch = hotpatchComment(build = 54), patch = true, notes = "README 说明")
+        val gitee = assertNotNull(AppUpdateChecker.decodeTaggedRelease(UpdateSource.GITEE, "v2.0.5-Alpha", giteeJson))
+        assertEquals(54, gitee.winHotpatchBuild)
+        assertEquals(runtimeHex, gitee.winHotpatchRuntime)
+        assertEquals("README 说明", gitee.body)
+        assertNotNull(AppUpdateChecker.winHotpatchAsset(gitee))
+        assertNull(AppUpdateChecker.decodeTaggedRelease(UpdateSource.AUTO, "v2.0.5-Alpha", giteeJson))
+    }
+
+    @Test fun malformedHotpatchMetadataIsStrippedAndIgnored() = runBlocking {
+        val malformed = listOf(
+            "<!-- bjtu-win-hotpatch:v1 build=0 runtime=$runtimeHex -->",
+            "<!-- bjtu-win-hotpatch:v1 build=abc runtime=$runtimeHex -->",
+            "<!-- bjtu-win-hotpatch:v1 build=-51 runtime=$runtimeHex -->",
+            "<!-- bjtu-win-hotpatch:v1 build=51 runtime=${runtimeHex.dropLast(1)} -->",
+            "<!-- bjtu-win-hotpatch:v1 build=51 runtime=${runtimeHex.dropLast(1)}z -->",
+            "<!-- bjtu-win-hotpatch:v1 build=51 -->",
+            "<!-- bjtu-win-hotpatch:v1 runtime=$runtimeHex -->",
+            "<!-- bjtu-win-hotpatch:v1 build=51 runtime=$runtimeHex extra=1 -->",
+            "<!-- bjtu-win-hotpatch:v1 build=51 build=52 runtime=$runtimeHex -->",
+            "<!-- bjtu-win-hotpatch:v1 -->",
+        )
+        for (comment in malformed) {
+            val body = "README 说明\n\n$comment\n"
+            val release = assertIs<AppUpdateChecker.Result.Success>(
+                AppUpdateChecker.fetchLatest(Transport { response("[" + githubReleaseJson(body = body) + "]") }, UpdateSource.GITHUB),
+            ).release
+            assertNull(release.winHotpatchBuild)
+            assertNull(release.winHotpatchRuntime)
+            assertEquals("README 说明", release.body)
+            val tagged = assertNotNull(AppUpdateChecker.decodeTaggedRelease(UpdateSource.GITHUB, "v9.0.0-KMP", githubReleaseJson(body = body)))
+            assertNull(tagged.winHotpatchBuild)
+            assertNull(tagged.winHotpatchRuntime)
+            assertEquals("README 说明", tagged.body)
+        }
+        val giteeJson = mirror(hotpatch = "<!-- bjtu-win-hotpatch:v1 build=0 runtime=xyz -->", patch = true, notes = "README 说明")
+        val gitee = assertIs<AppUpdateChecker.Result.Success>(
+            AppUpdateChecker.fetchLatest(Transport { response("[$giteeJson]") }, UpdateSource.GITEE),
+        ).release
+        assertNull(gitee.winHotpatchBuild)
+        assertNull(gitee.winHotpatchRuntime)
+        assertEquals("README 说明", gitee.body)
+        assertNotNull(AppUpdateChecker.winHotpatchAsset(gitee))
+        Unit
+    }
+
+    @Test fun onlyV1HotpatchMetadataIsAccepted() {
+        val v2 = "<!-- bjtu-win-hotpatch:v2 build=51 runtime=$runtimeHex -->\nREADME"
+        val release = assertNotNull(AppUpdateChecker.decodeTaggedRelease(UpdateSource.GITHUB, "v9.0.0-KMP", githubReleaseJson(body = v2)))
+        assertNull(release.winHotpatchBuild)
+        assertNull(release.winHotpatchRuntime)
+    }
+
+    @Test fun giteeExtraPatchAssetDoesNotBypassInstallerCompleteness() = runBlocking {
+        val missingMsi = mirror(missing = "msi", patch = true, hotpatch = hotpatchComment())
+        assertIs<AppUpdateChecker.Result.Unavailable>(AppUpdateChecker.fetchLatest(Transport { response("[$missingMsi]") }, UpdateSource.GITEE))
+        val notReady = mirror(ready = false, patch = true, hotpatch = hotpatchComment())
+        assertIs<AppUpdateChecker.Result.Unavailable>(AppUpdateChecker.fetchLatest(Transport { response("[$notReady]") }, UpdateSource.GITEE))
+        val complete = mirror(patch = true, hotpatch = hotpatchComment())
+        val release = assertIs<AppUpdateChecker.Result.Success>(
+            AppUpdateChecker.fetchLatest(Transport { response("[$complete]") }, UpdateSource.GITEE),
+        ).release
+        assertEquals(5, release.assets.size)
+        assertNotNull(AppUpdateChecker.winHotpatchAsset(release))
+        assertEquals(51, release.winHotpatchBuild)
+    }
+
+    @Test fun winHotpatchAssetRequiresStableUrlSafeNameAndMatchingTag() {
+        val name = "BJTUselfServiceKMP-2.0.5-Alpha-build51-win-patch.zip"
+        val tag = "v2.0.5-Alpha"
+        for ((source, base) in listOf(
+            UpdateSource.GITHUB to "https://github.com/${AppUpdateChecker.REPO}",
+            UpdateSource.GITEE to "https://gitee.com/${AppUpdateChecker.GITEE_REPO}",
+        )) {
+            val asset = AppUpdateChecker.ReleaseAsset(name, "$base/releases/download/$tag/$name", size = 42)
+            val release = AppUpdateChecker.Release(tag, htmlUrl = "$base/releases/tag/$tag", source = source, assets = listOf(asset))
+            assertEquals(asset, AppUpdateChecker.winHotpatchAsset(release))
+            assertEquals(
+                asset,
+                AppUpdateChecker.winHotpatchAsset(release.copy(assets = listOf(
+                    AppUpdateChecker.ReleaseAsset("app.msi", "$base/releases/download/$tag/app.msi"),
+                    asset,
+                ))),
+            )
+            assertNull(AppUpdateChecker.winHotpatchAsset(release.copy(assets = listOf(asset.copy(downloadUrl = "$base/releases/download/v2.0.5-KMP/$name")))))
+            assertNull(AppUpdateChecker.winHotpatchAsset(release.copy(source = UpdateSource.AUTO)))
+            val otherBase = if (source == UpdateSource.GITHUB) "https://gitee.com/${AppUpdateChecker.GITEE_REPO}" else "https://github.com/${AppUpdateChecker.REPO}"
+            assertNull(AppUpdateChecker.winHotpatchAsset(release.copy(assets = listOf(asset.copy(downloadUrl = "$otherBase/releases/download/$tag/$name")))))
+            for (url in listOf(
+                "https://example.com/releases/download/$tag/$name",
+                "http://${asset.downloadUrl.removePrefix("https://")}",
+                "${asset.downloadUrl}?download=1",
+                "${asset.downloadUrl}#fragment",
+                "${asset.downloadUrl}/",
+                "$base/releases/download/$tag/../$name",
+                "$base/releases/download/$tag/b64-$name",
+            )) {
+                assertNull(AppUpdateChecker.winHotpatchAsset(release.copy(assets = listOf(asset.copy(downloadUrl = url)))))
+            }
+            for (badTag in listOf("", "..", ".", "bad/tag", "bad tag", "v2.0.5+Alpha")) {
+                val badAsset = AppUpdateChecker.ReleaseAsset(name, "$base/releases/download/$badTag/$name")
+                assertNull(AppUpdateChecker.winHotpatchAsset(release.copy(tagName = badTag, assets = listOf(badAsset))))
+            }
+            val badNames = listOf(
+                "app-win-patch.ZIP",
+                "app-win-patch.zip.exe",
+                "app-win-patch.zip.zip",
+                "app-win-patch.zip ",
+                "win-patch.zip",
+                "-win-patch.zip",
+                "app windows-patch.zip",
+                "app_windows-patch.zip",
+                "app-win-patch.7z",
+                "app-win-patch.zip/extra",
+                "app-win-patch.zip\n",
+                "../app-win-patch.zip",
+            )
+            for (badName in badNames) {
+                val badAsset = AppUpdateChecker.ReleaseAsset(badName, "$base/releases/download/$tag/$badName")
+                assertNull(AppUpdateChecker.winHotpatchAsset(release.copy(assets = listOf(badAsset))))
+            }
+        }
     }
 }
