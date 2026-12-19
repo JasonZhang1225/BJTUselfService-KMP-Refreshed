@@ -8,7 +8,8 @@
 Windows电脑需下载iTunes（使用官网版而非微软商店版）  
 iTunes：https://www.apple.com.cn/itunes  
 iLoader：https://www.github.com/nab138/iloader/releases  
-localDevVPN（需使用外区商店下载）：https://apps.apple.com/ph/app/localdevvpn/id6755608044   
+localDevVPN（疑似已下架，之前下载过的用户可以继续使用）：https://apps.apple.com/ph/app/localdevvpn/id6755608044  
+Shadowrocket（替代localDevVPN）：https://apps.apple.com/us/app/shadowrocket/id932747118
 自动续签快捷指令：https://www.icloud.com/shortcuts/22480eac6bdc410f8e581cfc66eda96e  
 
 ### 操作步骤（在Mac演示）
@@ -37,7 +38,7 @@ localDevVPN（需使用外区商店下载）：https://apps.apple.com/ph/app/loc
 5.打开**梯子全局模式**，打开 LiveContainer，左上角紫色图标进入 SideStore。然后进入“Settings”，点击 Sign in with Apple ID 登录你的账号   
 <img width="1364" height="1334" alt="IMG_2014" src="https://github.com/user-attachments/assets/44bd7d03-c8d2-4c5f-90b4-b49f69fa47e6" />
 
-6.登录完成后,**关闭翻墙工具**，打开 LocalDevVPN 连接。再打开 SideStore，选择第四项“MyApps”，在左上角点击加号，选择保存到本地的 ipa 文件安装   
+6.登录完成后,**关闭翻墙工具**，打开 LocalDevVPN 连接（注意：如果是 Shadowrocket，点击底栏的设置，下滑找到“其他”，打开“包含路由 10.7.0.1/32”功能，回到首页，正常连接使用即可）。再打开 SideStore，选择第四项“MyApps”，在左上角点击加号，选择保存到本地的 ipa 文件安装   
 <img width="375" height="667" alt="IMG_0108" src="https://github.com/user-attachments/assets/7da17490-0fc0-433b-88c7-be777aa5c274" />
 
 7.进入快捷指令，确认自动化配置（iOS27 略有区别，需要在快捷指令本身配置。26 系统应该是独立的“自动化标签页配置）
