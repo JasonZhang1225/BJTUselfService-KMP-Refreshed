@@ -34,7 +34,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -198,6 +198,25 @@ fun LibrarySeatWorkspace(
                 listState.requestScrollToItem(0, 0)
             }
             initialTopRestored = true
+        }
+    }
+
+    // 预约成功后会紧接着刷新并把「我的预约」插入列表最顶部；用户在下面挑自习室时若不回顶，
+    // 新插入的预约卡会被锚点推到顶栏上方。这里仅在预约成功事件后回顶两次（立即一次 + 刷新落地后一次），
+    // 普通手动刷新仍保持用户当前滚动位置。
+    var lastHandledBookingSeq by remember(listState) { mutableLongStateOf(state.bookingSuccessSeq) }
+    var pendingPostBookingTopAlign by remember(listState) { mutableStateOf(false) }
+    LaunchedEffect(listState, state.bookingSuccessSeq) {
+        if (state.bookingSuccessSeq > lastHandledBookingSeq) {
+            lastHandledBookingSeq = state.bookingSuccessSeq
+            pendingPostBookingTopAlign = true
+            listState.scrollToItem(0, 0)
+        }
+    }
+    LaunchedEffect(listState, pendingPostBookingTopAlign, state.refreshing, state.loading, state.currentReservations.size) {
+        if (pendingPostBookingTopAlign && !state.refreshing && !state.loading) {
+            listState.scrollToItem(0, 0)
+            pendingPostBookingTopAlign = false
         }
     }
 
@@ -530,7 +549,6 @@ private fun LibrarySeatMainContent(
                         dayOption = state.dayOption,
                         selectedSlot = selectedSlot,
                         nowSchool = nowSchool,
-                        refreshing = state.refreshing || state.loading || state.actionInProgress,
                         expanded = expanded,
                         onSelectSlot = onSelectSlot,
                     )
@@ -957,7 +975,6 @@ private fun LibrarySeatOverviewCard(
     dayOption: LibrarySeatDayOption,
     selectedSlot: LibrarySeatTimeSlot?,
     nowSchool: LocalDateTime,
-    refreshing: Boolean,
     expanded: Boolean,
     onSelectSlot: (String) -> Unit,
 ) {
@@ -989,10 +1006,6 @@ private fun LibrarySeatOverviewCard(
 
             // 全页唯一的统一图例：与下方总数框、4 色数字胶囊及占比条像素级同色。
             SeatLegendBar(palette = palette)
-
-            if (refreshing) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
 
             Column(
                 modifier = Modifier.fillMaxWidth(),

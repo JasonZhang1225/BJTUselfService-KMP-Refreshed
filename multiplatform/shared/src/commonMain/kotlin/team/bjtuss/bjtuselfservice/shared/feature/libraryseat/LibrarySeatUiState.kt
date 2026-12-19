@@ -49,6 +49,7 @@ data class LibrarySeatResultDialog(
     val title: String,
     val message: String,
     val success: Boolean,
+    val id: Long = 0L,
 )
 
 /** 「违约与取消记录」面板中的记录筛选标签（顺序与分段控件一致）。 */
@@ -118,6 +119,8 @@ data class LibrarySeatUiState(
     val actionInProgress: Boolean = false,
     /** 主页面操作结果弹窗（预约/取消/签到/暂离/退座成功与失败统一使用居中警告框；为 null 时不显示）。 */
     val resultDialog: LibrarySeatResultDialog? = null,
+    /** 每次新预约成功递增，界面据此在预约卡插入后平滑回顶展示「我的预约」而不影响普通刷新位置。 */
+    val bookingSuccessSeq: Long = 0L,
     /** 顶栏「…」菜单打开的「违约与取消记录」面板状态。 */
     val rulePanel: LibrarySeatRulePanelState = LibrarySeatRulePanelState(),
     val failure: LibrarySeatFailure? = null,

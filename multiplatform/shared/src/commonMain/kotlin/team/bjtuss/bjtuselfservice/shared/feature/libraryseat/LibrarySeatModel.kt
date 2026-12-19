@@ -59,6 +59,7 @@ class LibrarySeatModel(
     private val ruleLoadLock = AccountMutationLock()
     private var inFlightRefresh: Refresh? = null
     private var inFlightRuleLoad: RuleLoad? = null
+    private var nextDialogId: Long = 0L
 
     private class Refresh(val day: LibrarySeatDayOption, var silent: Boolean) {
         var started = false
@@ -300,10 +301,12 @@ class LibrarySeatModel(
                         selectedRoomId = null,
                         bookingSlotKeys = emptySet(),
                         pickedSeatNum = null,
+                        bookingSuccessSeq = it.bookingSuccessSeq + 1L,
                         resultDialog = LibrarySeatResultDialog(
                             title = "预约成功",
                             message = "${room.name} ${seatNum}号（${range.label}）预约成功，请按时入馆签到。",
                             success = true,
+                            id = ++nextDialogId,
                         ),
                     )
                 }
@@ -316,6 +319,7 @@ class LibrarySeatModel(
                             title = "预约失败",
                             message = result.message.trim().ifBlank { "预约未成功，请稍后重试。" },
                             success = false,
+                            id = ++nextDialogId,
                         ),
                     )
                 }
@@ -332,6 +336,7 @@ class LibrarySeatModel(
                         title = "预约失败",
                         message = failure.userMessage,
                         success = false,
+                        id = ++nextDialogId,
                     ),
                 )
             }
@@ -373,6 +378,7 @@ class LibrarySeatModel(
                             if (result.success) kind.successTitle else "${kind.failureTitle}，请稍后重试。"
                         },
                         success = result.success,
+                        id = ++nextDialogId,
                     ),
                 )
             }
@@ -391,6 +397,7 @@ class LibrarySeatModel(
                         title = kind.failureTitle,
                         message = failure.userMessage,
                         success = false,
+                        id = ++nextDialogId,
                     ),
                 )
             }

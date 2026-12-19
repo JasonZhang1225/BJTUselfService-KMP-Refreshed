@@ -152,9 +152,10 @@ final class SafeAreaComposeHost: UIViewController, UIScrollViewDelegate {
         // minimization under UIKit's control. Negative rubber-band offsets
         // must remain clear as well.
         if #available(iOS 26.0, *), let scroller = nativeScrollView {
-            // Content is under the bar whenever UIKit's offset is positive, including an
-            // upward rubber band on a page too short to scroll in Compose.
-            scroller.topEdgeEffect.isHidden = !hasNativeScroller || scroller.contentOffset.y <= 0.5
+            // Content is under the bar whenever UIKit's offset is positive (including an
+            // upward rubber band) OR Compose still has content scrolled above the top.
+            let hasContentAbove = scrollController?.canScrollBackward == true
+            scroller.topEdgeEffect.isHidden = !hasNativeScroller || (!hasContentAbove && scroller.contentOffset.y <= 0.5)
         }
     }
 
@@ -237,6 +238,22 @@ final class SafeAreaComposeHost: UIViewController, UIScrollViewDelegate {
                 updatingRange = true
                 scrollView.contentSize.height = scrollView.bounds.height + nativeRange
                 updatingRange = false
+            } else if delta < 0 && consumed > delta + 0.5 {
+                // Compose reached its true origin before UIKit's synthetic offset did.
+                renderedOffset = 0
+            }
+        }
+        if renderedOffset <= 0.5 && scrollView.contentOffset.y < 0 &&
+            controller.maxOffsetPx < 0 && controller.canScrollBackward {
+            // Virtualized content grew above the viewport (e.g., a reservation card inserted at index 0).
+            // Consume negative pull-down deltas into Compose until its true top is reached instead of
+            // hitting a brick wall at UIKit offset 0.
+            let extraDelta = scrollView.contentOffset.y
+            let extraConsumed = CGFloat(controller.consumeScroll(deltaPx: Float(extraDelta * scale))) / scale
+            if abs(extraConsumed) > 0.001 {
+                updatingRange = true
+                scrollView.bounds.origin.y -= extraConsumed
+                updatingRange = false
             }
         }
         // The displacement comes directly from UIKit's rubber band, with no app timer,
@@ -249,5 +266,17 @@ final class SafeAreaComposeHost: UIViewController, UIScrollViewDelegate {
         if controller.maxOffsetPx < 0 && controller.canScrollForward && renderedOffset > nativeRange - scrollView.bounds.height {
             updateNativeRange()
         }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            alignNativeOriginIfNeeded()
+            updateTopEdgeEffect()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        alignNativeOriginIfNeeded()
+        updateTopEdgeEffect()
     }
 }

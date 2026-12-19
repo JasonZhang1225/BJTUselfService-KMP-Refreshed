@@ -353,7 +353,9 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
             view.bringSubviewToFront(navigationBar)
         }
         if let centeredTitleLabel { navigationBar.bringSubviewToFront(centeredTitleLabel) }
-        let ownsVisiblePage = !usesSystemBars || tabBarController?.selectedViewController === self
+        let ownsVisiblePage = (!usesSystemBars || tabBarController?.selectedViewController === self) &&
+            presentedViewController == nil &&
+            tabBarController?.presentedViewController == nil
         if view.window != nil, ownsVisiblePage,
            abs(topInset - pushedTopInset) > 0.5 || abs(Float(topInset) - nativeHostState.glassTopBarInsetDp) > 0.5 {
             pushedTopInset = topInset

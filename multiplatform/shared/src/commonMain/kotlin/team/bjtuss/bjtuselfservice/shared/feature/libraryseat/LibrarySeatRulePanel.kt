@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -182,14 +181,6 @@ private fun RulePanelWideSurface(
                     onClick = onDismiss,
                 )
             }
-            if (panel.refreshing && panel.overview != null) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = 6.dp),
-                )
-            }
             RulePanelHeaderDivider()
             val scrollState = rememberScrollState()
             Box(
@@ -290,9 +281,6 @@ private fun RulePanelContent(
                     enabled = !panel.loading && !panel.refreshing,
                     onClick = onRefresh,
                 )
-            }
-            if (panel.refreshing && panel.overview != null) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
 

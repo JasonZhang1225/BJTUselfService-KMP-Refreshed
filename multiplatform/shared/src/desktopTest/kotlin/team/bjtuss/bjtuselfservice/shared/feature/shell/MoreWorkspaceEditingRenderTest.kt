@@ -239,6 +239,9 @@ class MoreWorkspaceEditingRenderTest {
         try {
             pump(scene, 5)
             val anchorBefore = nodeWithText(scene, "课程表").boundsInRoot.top
+            val trackedBefore = listOf("课程表", "作业", "考试", "课件", "教室", "空教室", "邮箱", "图书馆")
+                .mapNotNull { label -> findAllText(scene, label).firstOrNull()?.let { label to it.boundsInRoot.top } }
+                .toMap()
             val start = nodeWithText(scene, "成绩").boundsInRoot.center
             val dropY = 260f // 460 - 160(底栏净空) - 72(热区) = 228：落在此处只有计入底栏净空才会自动滚动
             var timeMillis = 3_000L
@@ -252,8 +255,19 @@ class MoreWorkspaceEditingRenderTest {
             mouse(PointerEventType.Press, start, pressed = true)
             mouse(PointerEventType.Move, Offset(start.x, dropY), pressed = true)
             pump(scene, 14)
-            val anchorAfter = nodeWithText(scene, "课程表").boundsInRoot.top
-            assertTrue(anchorAfter < anchorBefore - 5f, "靠近底边热区应平滑向上滚动内容：$anchorBefore -> $anchorAfter")
+            // macOS 字体行高与滚动步长可能把首行「课程表」完整滚出视口并被 LazyVerticalGrid 回收；
+            // 同时校验「课程表」要么显著上移要么已滚出视口，且至少一个仍在视口内的参照卡片显著上移。
+            val anchorAfterNode = findAllText(scene, "课程表").firstOrNull()
+            val anchorMovedOrScrolledOut = anchorAfterNode == null || anchorAfterNode.boundsInRoot.top < anchorBefore - 5f
+            val movedRefs = trackedBefore.mapNotNull { (label, beforeTop) ->
+                findAllText(scene, label).firstOrNull()?.let { node ->
+                    Triple(label, beforeTop, node.boundsInRoot.top)
+                }
+            }
+            assertTrue(
+                anchorMovedOrScrolledOut && movedRefs.any { (_, before, after) -> after < before - 5f },
+                "靠近底边热区应平滑向上滚动内容：anchor=$anchorBefore->${anchorAfterNode?.boundsInRoot?.top}, refs=$movedRefs",
+            )
             assertEquals(emptyList(), persisted, "自动滚动期间仍不写存储")
             mouse(PointerEventType.Release, Offset(start.x, dropY), pressed = false)
             pump(scene, 4)

@@ -2,6 +2,11 @@ name = "flower-quotes-worker"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
+# 保留 workers.dev 作为长期兜底，同时绑定可直连的自定义域名；
+# 后续新增备用域名时直接向 routes 追加 { pattern = "...", custom_domain = true } 即可。
+routes = [
+  { pattern = "flower.myaiworkplatformzjg.xyz", custom_domain = true },
+]
 
 [observability]
 enabled = true

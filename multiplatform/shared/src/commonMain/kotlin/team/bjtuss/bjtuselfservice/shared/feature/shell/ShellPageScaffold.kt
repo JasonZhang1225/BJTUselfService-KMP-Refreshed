@@ -124,6 +124,8 @@ internal fun DestinationPage(
     staticTopBar: Boolean = false,
     /** 首页在各布局统一把同步横条覆盖在视图顶边。 */
     topEdgeRefreshProgress: Boolean = false,
+    /** 是否在刷新时显示页面级横向进度条；关闭时仅保留右上角刷新按钮的旋转指示。 */
+    showRefreshProgressBar: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val ui = LocalShellUi.current
@@ -507,7 +509,7 @@ internal fun DestinationPage(
                     overflowMenuItems = effectiveComposeOverflowItems,
                     overflowHasAlert = statusIsFailure,
                     mergedStatusAndRefresh = statusClickHandler != null && !usesOverflowMenu,
-                    showMergedBusySpinner = !topEdgeRefreshProgress,
+                    showMergedBusySpinner = !topEdgeRefreshProgress || !showRefreshProgressBar,
                     onRefresh = if (refreshable) effectiveRefreshAction else null,
                     onStatusClick = onStatusClick ?: failureStatusClick,
                     titleBarDrag = macDesktopTitleBar,
@@ -555,7 +557,7 @@ internal fun DestinationPage(
                 // busy indicator. Keep the Compose progress line only for
                 // fallback/self-drawn top bars; otherwise it duplicates the
                 // native spinner and makes the page look like a KMP overlay.
-                if (!topEdgeRefreshProgress && showInlineProgress &&
+                if (showRefreshProgressBar && !topEdgeRefreshProgress && showInlineProgress &&
                     (isRefreshing || sessionRecoveryInProgress) &&
                     !(nativeTitleBarActive && !keepsComposeTopBar)
                 ) {
@@ -583,7 +585,7 @@ internal fun DestinationPage(
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             renderComposeTopBar(true)
-                            if (!topEdgeRefreshProgress && syncBusy) {
+                            if (showRefreshProgressBar && !topEdgeRefreshProgress && syncBusy) {
                                 LinearProgressIndicator(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
@@ -611,7 +613,7 @@ internal fun DestinationPage(
                     renderBody(Modifier.weight(1f).fillMaxWidth(), true)
                 }
             }
-            if (topEdgeRefreshProgress && (entryLoggingIn || syncBusy)) {
+            if (showRefreshProgressBar && topEdgeRefreshProgress && (entryLoggingIn || syncBusy)) {
                 // 横条有独立绘制层，动画逐帧失效只发生在横条内部。
                 val progressModifier = Modifier
                     .align(Alignment.TopStart)

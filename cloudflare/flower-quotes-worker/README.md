@@ -222,15 +222,15 @@ Invoke-RestMethod -Uri "https://<worker-domain>/admin/api/generate" `
 
 ### 自定义域名（可选）
 
-在 `wrangler.toml` 增加：
+当前仓库已在 `wrangler.toml` 同时保留 `workers_dev = true` 与自定义域名 `flower.myaiworkplatformzjg.xyz`；后续新增绑在同一 Worker 上的备用域名时，只需向 `routes` 追加 `{ pattern = "...", custom_domain = true }` 并执行 `npm run deploy`：
 
 ```toml
 routes = [
-  { pattern = "flower.example.com", custom_domain = true }
+  { pattern = "flower.myaiworkplatformzjg.xyz", custom_domain = true },
 ]
 ```
 
-改完重新 `npm run deploy`。不要把管理口令放进任何 URL。
+客户端统一从 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 派生多域名降级列表（自定义域名优先、`workers.dev` 兜底）。不要把管理口令放进任何 URL。
 
 ## 6. 提示词与生成
 

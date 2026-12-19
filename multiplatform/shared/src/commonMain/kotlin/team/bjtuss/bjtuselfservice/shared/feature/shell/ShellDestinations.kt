@@ -976,6 +976,7 @@ internal fun ShellDestination(
             showBack = isPushedHostDestination || route !in compactBottomNavSections,
             modifier = modifier,
             scrollUnderTopBar = true,
+            showRefreshProgressBar = false,
             idleStatusText = when {
                 librarySeatState.failure != null -> "查询失败"
                 librarySeatState.lastSyncEpochSeconds != null -> "已更新"

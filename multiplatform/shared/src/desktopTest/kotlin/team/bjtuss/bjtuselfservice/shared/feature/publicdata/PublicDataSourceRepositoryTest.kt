@@ -445,4 +445,58 @@ class PublicDataSourceRepositoryTest {
             fixture.close()
         }
     }
+
+    @Test
+    fun httpFetcherFallsBackToSecondaryUrlOnHtmlParkingPageOrServerError() = runBlocking {
+        val requested = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            val url = request.url.toString()
+            requested += url
+            when {
+                url.startsWith("https://expired-custom.example/") -> respond(
+                    content = "<!DOCTYPE html><html><body>Domain expired</body></html>",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "text/html"),
+                )
+                url.startsWith("https://backup-2.example/") -> respond(
+                    content = "bad gateway",
+                    status = HttpStatusCode.BadGateway,
+                )
+                else -> respond(
+                    content = fixtureJson(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf("application/json; charset=utf-8"),
+                        HttpHeaders.ETag to listOf("\"fallback-etag\""),
+                    ),
+                )
+            }
+        }
+        val client = HttpClient(engine) {
+            expectSuccess = false
+            followRedirects = false
+        }
+        try {
+            val fetcher = HttpPublicDataSourceFetcher(
+                client = client,
+                urls = listOf(
+                    "https://expired-custom.example/v3/public-data.json",
+                    "https://backup-2.example/v3/public-data.json",
+                    "https://flower-quotes-worker.zjgworkpsn.workers.dev/v3/public-data.json",
+                ),
+            )
+            val result = assertIs<PublicDataSourceFetchResult.Updated>(fetcher.fetch(etag = null))
+            assertEquals("\"fallback-etag\"", result.etag)
+            assertEquals(
+                listOf(
+                    "https://expired-custom.example/v3/public-data.json",
+                    "https://backup-2.example/v3/public-data.json",
+                    "https://flower-quotes-worker.zjgworkpsn.workers.dev/v3/public-data.json",
+                ),
+                requested,
+            )
+        } finally {
+            client.close()
+        }
+    }
 }

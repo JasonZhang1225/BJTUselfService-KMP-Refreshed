@@ -39,16 +39,18 @@ public interface PublicDataSourceFetcher {
 }
 
 /**
- * 公开数据源的有序 HTTPS 地址（主地址在前）。
+ * 公开数据源的有序 HTTPS 地址（主自定义域名在前，`workers.dev` 长期兜底在后）。
  *
- * 指向正式公有后端 flower-quotes-worker 的 V3 公开数据入口（与 V1/V2 小花台词接口同域名、
- * 共用 KV 绑定但使用独立 key config:public-data）；只读 GET，不发送任何 Cookie/凭据，
- * 不依赖 MIS 登录。测试 Worker 地址不得出现在生产默认配置中。
+ * 统一由 [PUBLIC_BACKEND_ORIGINS] 派生，指向正式公有后端 flower-quotes-worker 的 V3 公开数据入口
+ * （与 V1/V2 小花台词接口共用同一套域名优先级、独立 KV key `config:public-data`）；只读 GET，
+ * 不发送任何 Cookie/凭据，不依赖 MIS 登录。测试 Worker 地址不得出现在生产默认配置中。
  */
-internal const val PUBLIC_DATA_PRODUCTION_REMOTE_URL =
-    "https://flower-quotes-worker.zjgworkpsn.workers.dev/v3/public-data.json"
+internal const val PUBLIC_DATA_V3_PATH = "/v3/public-data.json"
 
-internal val PUBLIC_DATA_REMOTE_URLS: List<String> = listOf(PUBLIC_DATA_PRODUCTION_REMOTE_URL)
+internal const val PUBLIC_DATA_PRODUCTION_REMOTE_URL =
+    "$PUBLIC_BACKEND_CUSTOM_ORIGIN$PUBLIC_DATA_V3_PATH"
+
+internal val PUBLIC_DATA_REMOTE_URLS: List<String> = publicBackendUrls(PUBLIC_DATA_V3_PATH)
 
 internal const val PUBLIC_DATA_FETCH_TIMEOUT_MS = 6_000L
 internal const val PUBLIC_DATA_MAX_BODY_CHARS = PUBLIC_DATA_MAX_RAW_CHARS
@@ -125,10 +127,15 @@ internal class HttpPublicDataSourceFetcher(
                         status == HttpStatusCode.NotModified -> PublicDataSourceFetchResult.NotModified(responseEtag ?: etag)
                         status.isSuccess() -> {
                             val body = response.bodyAsText()
-                            if (body.length > PUBLIC_DATA_MAX_BODY_CHARS) {
-                                PublicDataSourceFetchResult.Failure("返回内容过大")
-                            } else {
-                                PublicDataSourceFetchResult.Updated(body = body, etag = responseEtag)
+                            val trimmed = body.trim()
+                            when {
+                                body.length > PUBLIC_DATA_MAX_BODY_CHARS ->
+                                    PublicDataSourceFetchResult.Failure("返回内容过大")
+                                // 域名过期停靠页/网关 HTML 响应常返回 200；拒绝非 JSON 以便自动降级到下一个备用地址。
+                                !trimmed.startsWith("{") || !trimmed.endsWith("}") ->
+                                    PublicDataSourceFetchResult.Failure("返回内容不是 JSON")
+                                else ->
+                                    PublicDataSourceFetchResult.Updated(body = body, etag = responseEtag)
                             }
                         }
                         else -> PublicDataSourceFetchResult.Failure("HTTP ${status.value}")

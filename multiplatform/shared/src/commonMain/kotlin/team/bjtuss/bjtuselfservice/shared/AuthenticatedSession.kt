@@ -26,14 +26,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.OtherFunctionScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsScreenModel
-import team.bjtuss.bjtuselfservice.shared.feature.shell.AI_ASSISTANT_SETTINGS_ROUTE_ID
-import team.bjtuss.bjtuselfservice.shared.feature.shell.CITEL_BATCH_CACHE_ROUTE_ID
-import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYSICS_DEMO_ROUTE_ID
-import team.bjtuss.bjtuselfservice.shared.feature.shell.APPEARANCE_ROUTE_ID
-import team.bjtuss.bjtuselfservice.shared.feature.shell.NAVIGATION_SETTINGS_ROUTE_ID
-import team.bjtuss.bjtuselfservice.shared.feature.shell.STORAGE_USAGE_ROUTE_ID
-import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYSICS_DEMO_SETTINGS_ROUTE_ID
-import team.bjtuss.bjtuselfservice.shared.feature.shell.PHYVLAB_SETTINGS_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.calendar.SystemCalendarGateway
@@ -250,33 +242,11 @@ class AuthenticatedSession(
 
 /**
  * 可压入原生导航的页面，包括独立账号设置；是否实际压栈由窗口宽度与底栏配置决定。
- * Android 紧凑窗口会用此处校验 Activity 路由，遗漏会导致页面打开后立即关闭。
+ * Android 紧凑窗口会用此处校验 Activity 路由，直接复用 [toAppRoute] 作为唯一真源，
+ * 避免新增二级页时漏加第二份白名单导致点击后立即关闭。
  */
-fun isNativeDetailRoute(routeId: String): Boolean =
-    team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.entries.any {
-        it.name == routeId &&
-            it.campusEntry == null &&
-            it != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.HOME &&
-            it != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.MORE
-    } || routeId == "CLASSROOM_DETAIL" ||
-        routeId == "CLASSROOM_OCCUPANCY_DETAIL" ||
-        routeId == "HOMEWORK_DETAIL" ||
-        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.ASSIGNMENT_DETAIL_ROUTE_ID ||
-        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.MANUAL_ASSIGNMENT_DETAIL_ROUTE_ID ||
-        routeId == "EXAM_DETAIL" ||
-        routeId == "MAILBOX_DETAIL" ||
-        routeId == "MAILBOX_COMPOSE" ||
-        routeId == "CITEL_DETAIL" ||
-        routeId == "CITEL_SETTINGS" ||
-        routeId == CITEL_BATCH_CACHE_ROUTE_ID ||
-        routeId == AI_ASSISTANT_SETTINGS_ROUTE_ID ||
-        routeId == APPEARANCE_ROUTE_ID ||
-        routeId == NAVIGATION_SETTINGS_ROUTE_ID ||
-        routeId == STORAGE_USAGE_ROUTE_ID ||
-        routeId == "PHYVLAB_DETAIL" ||
-        routeId == PHYVLAB_SETTINGS_ROUTE_ID ||
-        routeId == PHYSICS_DEMO_SETTINGS_ROUTE_ID ||
-        routeId == PHYSICS_DEMO_ROUTE_ID ||
-        routeId == "PHYSICS_LAB_SETTINGS" ||
-        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_DETAIL_ROUTE_ID ||
-        routeId == team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_PLAYER_ROUTE_ID
+fun isNativeDetailRoute(routeId: String): Boolean {
+    val route = routeId.toAppRoute() ?: return false
+    return route != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.HOME &&
+        route != team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.MORE
+}

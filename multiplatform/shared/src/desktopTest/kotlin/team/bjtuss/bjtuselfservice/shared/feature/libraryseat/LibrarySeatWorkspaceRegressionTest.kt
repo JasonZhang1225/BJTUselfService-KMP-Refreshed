@@ -393,6 +393,112 @@ class LibrarySeatWorkspaceRegressionTest {
         }
     }
 
+    @Test
+    fun bookingMultiSlotAfterScrollingDownShowsSingleSuccessAlertAndScrollsToTopWithNewReservation() = onUiThread {
+        val repo = TestSeatRepository(reservations = emptyList(), roomCount = 6)
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        val host = RecordingAlertHost()
+        val scene = seatScene(width = 390, height = 560, host = host) {
+            LibrarySeatWorkspace(model = model, expanded = false, onOpenExternalUrl = {})
+        }
+        try {
+            val frames = Frames(scene)
+            frames.settle(8)
+
+            // 模拟用户先向下滚动到下面的自习室卡片，再选座并连选上午到晚间三个时段预约。
+            repeat(6) {
+                scene.sendPointerEvent(
+                    PointerEventType.Scroll,
+                    Offset(195f, 300f),
+                    scrollDelta = Offset(0f, 8f),
+                )
+                frames.settle(4)
+            }
+            val dayBeforeBook = scene.allSemanticsNodes().firstOrNull { node ->
+                node.ownTexts().any { it.startsWith("今天 12月16日") }
+            }
+            assertTrue(
+                dayBeforeBook == null || dayBeforeBook.boundsInRoot.top < 0f,
+                "预约前列表应已向下滚动离开顶部：dayTop=${dayBeforeBook?.boundsInRoot?.top}",
+            )
+
+            runBlocking {
+                model.openRoomDetail(12L)
+                model.toggleBookingSlot(DEFAULT_BJTU_SEAT_SLOTS.last().key)
+                model.pickSeat("001")
+                repo.reservations = listOf(testReservation())
+                model.bookPickedSeat()
+            }
+            frames.settle(12)
+
+            val successAlerts = host.alerts.filter { it.title == "预约成功" }
+            assertEquals(1, successAlerts.size, "连选 3 个时段提交预约只应弹出 1 次成功弹窗")
+            assertEquals(1, successAlerts.single().presentCalls)
+            successAlerts.single().actions.single().onClick()
+            frames.settle(8)
+            assertNull(model.state.value.resultDialog)
+
+            val nodes = scene.allSemanticsNodes()
+            val reservationsTitle = assertNotNull(
+                nodes.firstNotNullOfOrNull { it.ownText("我的预约") },
+                "预约成功后应自动回顶并展示新插入的「我的预约」卡片",
+            )
+            val dayAfterBook = assertNotNull(
+                nodes.firstOrNull { node -> node.ownTexts().any { it.startsWith("今天 12月16日") } },
+                "预约成功后日期切换器应完整位于视口内",
+            )
+            assertTrue(
+                reservationsTitle.boundsInRoot.top >= 0f,
+                "「我的预约」不能卡在顶栏上方：top=${reservationsTitle.boundsInRoot.top}",
+            )
+            assertTrue(
+                dayAfterBook.boundsInRoot.top > reservationsTitle.boundsInRoot.top,
+                "日期切换器应位于「我的预约」下方：day=${dayAfterBook.boundsInRoot.top} res=${reservationsTitle.boundsInRoot.top}",
+            )
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun overviewCardDoesNotRenderLinearProgressIndicatorWhileRefreshing() = onUiThread {
+        val gate = CompletableDeferred<Unit>()
+        val repo = TestSeatRepository(reservations = emptyList(), roomCount = 2)
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        val scene = seatScene {
+            LibrarySeatWorkspace(model = model, expanded = false, onOpenExternalUrl = {})
+        }
+        try {
+            val frames = Frames(scene)
+            frames.settle(8)
+            repo.nextRefreshGate = gate
+            val refreshThread = Thread {
+                runBlocking { model.refresh(silent = false) }
+            }
+            refreshThread.start()
+            repeat(20) {
+                frames.settle(2)
+                if (model.state.value.refreshing) return@repeat
+                Thread.sleep(15)
+            }
+            assertTrue(model.state.value.refreshing, "刷新应处于进行中")
+            val progressNodes = scene.allSemanticsNodes().filter { node ->
+                node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null
+            }
+            assertTrue(
+                progressNodes.isEmpty(),
+                "图书馆主页面刷新期间不应在卡片内渲染横向进度条，仅保留顶栏旋转指示：found=${progressNodes.size}",
+            )
+            gate.complete(Unit)
+            refreshThread.join(3_000)
+            frames.settle(8)
+            assertFalse(model.state.value.refreshing)
+        } finally {
+            gate.complete(Unit)
+            scene.close()
+        }
+    }
+
     private fun onUiThread(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
 
     @Composable
@@ -456,9 +562,10 @@ class LibrarySeatWorkspaceRegressionTest {
     )
 
     private class TestSeatRepository(
-        val reservations: List<LibrarySeatReservation>,
+        var reservations: List<LibrarySeatReservation>,
         val roomCount: Int = 2,
         val firstLoadGate: CompletableDeferred<Unit>? = null,
+        var nextRefreshGate: CompletableDeferred<Unit>? = null,
         var signInResult: LibrarySeatActionResult = LibrarySeatActionResult(true, "签到成功。"),
         var cancelResult: LibrarySeatActionResult = LibrarySeatActionResult(true, "已取消预约。"),
     ) : LibrarySeatRepository {
@@ -466,7 +573,12 @@ class LibrarySeatWorkspaceRegressionTest {
         private var snapshotLoads = 0
 
         override suspend fun loadDaySnapshot(date: LocalDate): LibrarySeatDaySnapshot {
-            if (snapshotLoads++ == 0) firstLoadGate?.await()
+            val callIndex = snapshotLoads++
+            if (callIndex == 0) {
+                firstLoadGate?.await()
+            } else {
+                nextRefreshGate?.await()
+            }
             val slots = DEFAULT_BJTU_SEAT_SLOTS
             val rooms = (1..roomCount).map { idx ->
                 LibrarySeatRoomOverview(
