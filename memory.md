@@ -2,8 +2,8 @@
 
 > ## 顶部摘要（2026-12-19）
 >
-> - **当前分支** `feat/2.0.5-dev`，版本 **2.0.5-Alpha / Build 50**（未推送 `origin`、未合入 `main`、未打标签）。已合入 `feat/encrypted-personal-sync`（`dd688d3d`）并修复局域网 Mac 验证暴露的 3 处问题（`2dd375ff`）；本地 `feat/encrypted-personal-sync` 已删除（远端 `origin/feat/encrypted-personal-sync` 仍为 `61cdb931`，待按需推送与清理）。
-> - **验证与四端打包**：基于 `2dd375ff` 已在本机 Windows 与局域网 Mac（Xcode 27.1 / macOS 27.3）完成跨平台验证与四端打包，产物位于 `.artifacts/packages-2.0.5/`（Android arm64 Release APK、Windows MSI、macOS SDK 27 DMG、iOS Release 侧载 IPA）。
+> - **当前分支** `feat/2.0.5-dev`，版本 **2.0.5-Alpha / Build 50**（已推送 `origin/feat/2.0.5-dev`，未合入 `main`、未打标签）。已合入 `feat/encrypted-personal-sync`（`dd688d3d`）并修复局域网 Mac 验证暴露的 3 处问题（`2dd375ff`）；本地 `feat/encrypted-personal-sync` 已删除（远端 `origin/feat/encrypted-personal-sync` 仍为 `61cdb931`，待按需清理）。
+> - **验证与四端打包**：基于 `2dd375ff` 已在本机 Windows 与局域网 Mac（Xcode 27.1 / macOS 27.3）完成跨平台验证与四端打包，产物存放在 `.artifacts/packages-2.0.5/` 并已各复制一份至 Windows 与 macOS 的 `Downloads` 目录（Android arm64 Release APK、Windows MSI、macOS SDK 27 DMG、iOS Release 侧载 IPA）。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
@@ -30,7 +30,7 @@
 
 ## 接下来要做的事
 
-1. 按需将 `feat/2.0.5-dev` 推送到 `origin`、清理远端 `origin/feat/encrypted-personal-sync`（`61cdb931`），并观察 GitHub Actions `kmp-security-check`（补齐解锁态 macOS Keychain 测试）。
+1. 按需清理远端 `origin/feat/encrypted-personal-sync`（`61cdb931`），并在开 PR / 手动触发 GitHub Actions `kmp-security-check` 时补齐解锁态 macOS Keychain 测试。
 2. 使用 `.artifacts/packages-2.0.5/` 四端包在真机抽查密码同步（含恢复码与扫码连接线上 Site v14）、图书馆预约回顶与 Android 华为/荣耀端表现。
 3. 核对并统一 `remote-site-template` 的 MCP 工具计数（18 vs 19）与插件工具清单；准备正式发布 2.0.5 时再同步四端版本号、`AppUpdateChecker`、发布说明 `docs/releases/v2.0.5*.md` 并合入 `main`。
 
