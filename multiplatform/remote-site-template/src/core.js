@@ -1037,6 +1037,9 @@ export class RemoteService {
       deletions.push(this.q("DELETE FROM playback_progress"));
       deletions.push(this.q("DELETE FROM template_meta WHERE key = 'assignment_tombstones_pruned'"));
     }
+    if (Number((await this.q("SELECT value FROM template_meta WHERE key='schema_migration'").first())?.value) >= 8) {
+      deletions.push(this.q("DELETE FROM vault_transfer"), this.q("DELETE FROM private_vault"));
+    }
     await this.db.batch(deletions);
     return { cleared: true };
   }
@@ -1045,6 +1048,9 @@ export class RemoteService {
   async cleanup() {
     const now = this.now();
     const n = LIMITS.cleanupBatch;
+    if (Number((await this.q("SELECT value FROM template_meta WHERE key='schema_migration'").first())?.value) >= 8) {
+      await this.q("DELETE FROM vault_transfer WHERE expires_at<=?", now).run();
+    }
     const results = await this.db.batch([
       this.q(`UPDATE tasks SET status = 'expired', completed_at = ? WHERE rowid IN (
           SELECT rowid FROM tasks WHERE (status = 'queued' AND expires_at <= ?)

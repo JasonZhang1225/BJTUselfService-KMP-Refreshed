@@ -26,13 +26,13 @@
 
 1. 仅创建一次 owner-private Site。确认返回的可见性和 `project_id`，写入实例副本。创建结果不明时先查原操作，不重复创建。
 2. 仅通过 Sites 机密配置设置 `OWNER_PRIVATE_BOOTSTRAP=true` 和 `SITE_DEVICE_ACCESS`。后者只使用本站 get_site 返回的 `siwc_bypass_bearer_token`，不得打印、落盘或发到聊天。拿不到就停止，不能用其他站点的值替代。不设置 `OWNER_TOKEN`。
-3. 空库由随包的 Drizzle 迁移按序初始化到 0007。最后两项为 `0006_manual_assignment_completion.sql` 和 `0007_user_sync_state.sql`。不要再手动执行另一套 SQL。用户首次可信登录时绑定身份。
+3. 空库由随包的 Drizzle 迁移按序初始化到 0008。其中包括 `0006_manual_assignment_completion.sql` 、`0007_user_sync_state.sql` 和 `0008_private_vault.sql`。不要再手动执行另一套 SQL。用户首次可信登录时绑定身份。
 
 ## 3. 构建、发布和验证
 
 1. 在实例目录运行 `npm test` 和 `npm run build`。失败就停。核对源清单与 `dist/.openai/hosting.json` 的 `project_id` 都等于目标 ID，并检查 `dist/server/index.js` 和 `dist/.openai/drizzle/`。
 2. 用 Sites 源码助手打包，按 owner-private 流程发布到已确认的同一站点。源码助手和备用脚本 `scripts/sync-site.mjs` 都可能提交并推送，先确认已获对应授权，只在该 Site 的源码仓库执行。不要向交大自由行维护仓库推送。保存时 `commit_sha` 必须是 Site 绑定源分支当前远端 HEAD，归档来自同一提交。不要填模板标签的 SHA。遇到 `stale_commit_sha` 或响应不明，先核实已有版本，禁止盲目重试。
-3. 核对 D1 的 `schema_migration=0007`、`manual_assignment_schema=2`、`user_sync_schema=1`。原站需验证设备、快照和手动作业保留。新站没有设备是正常的。
+3. 核对 D1 的 `schema_migration=0008`、`manual_assignment_schema=2`、`user_sync_schema=1`。原站需验证设备、快照和手动作业保留。新站没有设备是正常的。
 4. 按下表分别验证。401 或 403 表示本次请求未获授权，不代表版本过旧。不要重建、轮换机密、降低可见性或反复要求用户登录。
 
 | 验证项 | 通过条件 |

@@ -83,10 +83,10 @@ internal fun RemoteAgentCard(controller: RemoteAgentController, showStatus: Bool
             title = if (mobile) "ChatGPT 插件" else "远程查询（ChatGPT 插件）",
             subtitle = if (mobile) {
                 "在 ChatGPT 里查询课表、作业、考试和邮箱。每次在 App 里刷新后，把这台设备的缓存上传到你自己的私人 Site，" +
-                    "不会上传学校系统密码。手机不在后台常驻，也不执行“要最新数据”这类即时查询（那需要电脑端在线）。"
+                    "普通快照不含密码。子账号密文需另行开启。手机不在后台常驻，也不执行“要最新数据”这类即时查询（那需要电脑端在线）。"
             } else {
                 "在手机等设备的 ChatGPT 里查询课表、作业、考试和邮箱。电脑定时把本机缓存上传到你自己的私人 Site，" +
-                    "不会上传学校系统密码；电脑需要保持开机并运行交大自由行。"
+                    "普通快照不含密码。子账号密文需另行开启。电脑需要保持开机并运行交大自由行。"
             },
         ) {
             SetupSteps(paired = config.paired, copied = promptCopied, mobile = mobile) {

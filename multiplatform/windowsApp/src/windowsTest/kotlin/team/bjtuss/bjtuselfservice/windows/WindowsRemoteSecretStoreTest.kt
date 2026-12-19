@@ -29,7 +29,11 @@ class WindowsRemoteSecretStoreTest {
         assertFalse("bjtud_test" in raw, "偏好里只有 DPAPI 密文")
         store.savePlatformAccess(null)
         assertNull(store.loadPlatformAccess())
+        store.saveVaultState("fixture-vault-only")
+        assertEquals("fixture-vault-only", WindowsRemoteSecretStore(path).loadVaultState())
+        assertFalse("fixture-vault-only" in Preferences.userRoot().node(path).get("private_vault_v1", ""))
         store.clear()
+        assertNull(store.loadVaultState())
         assertNull(store.loadDeviceToken())
     }
 }

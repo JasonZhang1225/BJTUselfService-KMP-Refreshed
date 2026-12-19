@@ -3,6 +3,7 @@
 // 这里只做应用层的设备令牌与拥有者鉴权，二者都不能替代平台门槛。见 README“待验证事实”。
 
 import { LIMITS, PROTOCOL_VERSION, ProtocolError, requireProtocol, RELEASE_VERSION, TEMPLATE_VERSION } from "./protocol.js";
+import { vaultRequest } from "./private-vault.js";
 import { RemoteService, digestEquals, sha256Hex } from "./core.js";
 import { buildDashboard } from "./dashboard.js";
 import { dashboardPage } from "./dashboard-page.js";
@@ -145,6 +146,15 @@ export async function handle(request, env, options = {}) {
     }
     if (path.startsWith("/api/v1/device/")) {
       const device = await service.authenticateDevice(request.headers.get("authorization"), request.headers.get("x-bjtu-protocol"));
+      if (path === "/api/v1/device/private-vault" && ["GET", "PUT", "POST"].includes(method)) {
+        requireProtocol(Number(request.headers.get("x-bjtu-protocol")));
+        if (request.headers.get("x-bjtu-account-binding") !== device.account_binding_id ||
+            request.headers.get("x-bjtu-scopes-revision") !== String(device.scopes_revision)) {
+          throw new ProtocolError(403, "binding_mismatch", "请检查设备绑定");
+        }
+        const body = method === "GET" ? null : (await readBody(request, 65536)).body;
+        return json(200, await vaultRequest(service, device, method, body));
+      }
       if (path === "/api/v1/device/manual-assignments" && ["GET", "PUT", "DELETE"].includes(method)) {
         requireProtocol(Number(request.headers.get("x-bjtu-protocol")));
         // New clients pin the request to the configuration that queued it, even if credentials were replaced in flight.

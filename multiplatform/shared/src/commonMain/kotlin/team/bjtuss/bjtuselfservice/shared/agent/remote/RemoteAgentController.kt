@@ -230,6 +230,18 @@ class RemoteAgentController(
     private val configState = MutableStateFlow(store.loadConfig())
     val config: StateFlow<RemoteAgentConfig> = configState.asStateFlow()
 
+    internal val passwordSync = PasswordSync(
+        config = { configState.value },
+        currentAccount = { executor.currentAccountScope() },
+        load = { secrets.loadVaultState() },
+        save = { secrets.saveVaultState(it) },
+        api = { method, binding, body ->
+            (client() as? KtorRemoteSiteClient)?.vaultCall(method, binding, body)
+                ?: RemoteCall.Failure(RemoteFailureKind.CLIENT_ERROR)
+        },
+        clock = clock,
+    )
+
     private var cachedClient: Pair<String, RemoteSiteClient>? = null
 
     private fun client(): RemoteSiteClient? {
@@ -342,6 +354,21 @@ class RemoteAgentController(
     fun followLocalState(sessions: Flow<AuthenticatedSession?>) {
         scope.launch {
             sessions.flatMapLatest { session ->
+                session?.refreshCoordinator?.completed?.map { report ->
+                    if (report.origin == RefreshOrigin.APP &&
+                        (!mobile || session.settingsModel.state.value.preferences.isAgentPluginEnabled)
+                    ) session.passwordAccounts else null
+                } ?: emptyFlow()
+            }.collect { accounts ->
+                if (accounts != null) try {
+                    passwordSync.afterRefresh(accounts)
+                } catch (cancel: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw cancel
+                }
+            }
+        }
+        scope.launch {
+            sessions.flatMapLatest { session ->
                 if (session == null) emptyFlow()
                 else merge(
                     session.assignmentCompletionStore?.state?.drop(1)?.map { "assignments" } ?: emptyFlow(),
@@ -418,18 +445,21 @@ class RemoteAgentController(
             currentCoroutineContext().ensureActive()
             when (response) {
                 is RemoteCall.Ok -> {
-                    secrets.savePlatformAccess(info.platformAccess)
-                    secrets.savePlatformAccessSiteUrl(url)
-                    secrets.saveDeviceToken(response.value.deviceToken)
-                    accountCommit {
-                    store.resetBinding()
-                    cachedClient = null
-                    update {
-                        it.copy(enabled = true, siteUrl = url, deviceId = response.value.deviceId, accountBindingId = bindingId,
-                            accountScope = account, scopes = wireScopes, consentAtEpochSeconds = clock(), scopesRevision = response.value.scopesRevision)
-                    }
-                    runner.clearStopped()
-                    lightLock.withLock { lightPaused = false }
+                    passwordSync.clearSecrets {
+                        if (secrets.loadVaultState() != null) secrets.saveVaultState(null)
+                        secrets.savePlatformAccess(info.platformAccess)
+                        secrets.savePlatformAccessSiteUrl(url)
+                        secrets.saveDeviceToken(response.value.deviceToken)
+                        accountCommit {
+                            store.resetBinding()
+                            cachedClient = null
+                            update {
+                                it.copy(enabled = true, siteUrl = url, deviceId = response.value.deviceId, accountBindingId = bindingId,
+                                    accountScope = account, scopes = wireScopes, consentAtEpochSeconds = clock(), scopesRevision = response.value.scopesRevision)
+                            }
+                            runner.clearStopped()
+                            lightLock.withLock { lightPaused = false }
+                        }
                     }
                     null
                 }
@@ -473,7 +503,7 @@ class RemoteAgentController(
         runner.stopAndJoin()
         pending.forEach { it.join() }
     }
-    suspend fun clearCleanupSecrets() = secrets.clear()
+    suspend fun clearCleanupSecrets() = passwordSync.clearSecrets { secrets.clear() }
 
     internal fun clearCleanupRecords(cache: CacheStore? = null, all: Boolean = false) {
         val target = cache?.let(::RemoteAgentStore) ?: store

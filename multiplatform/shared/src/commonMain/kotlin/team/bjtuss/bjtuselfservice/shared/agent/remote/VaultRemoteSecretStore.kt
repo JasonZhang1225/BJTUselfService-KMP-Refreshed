@@ -14,6 +14,8 @@ class VaultRemoteSecretStore(private val vaultFor: (String) -> CredentialVault) 
         if (value.isNullOrEmpty()) vault.clear() else vault.save(Credentials(key, value))
     }
 
+    override suspend fun loadVaultState() = read("private_vault_v1")
+    override suspend fun saveVaultState(value: String?) = write("private_vault_v1", value)
     override suspend fun loadDeviceToken(): String? = read(DEVICE_TOKEN)
     override suspend fun saveDeviceToken(token: String) = write(DEVICE_TOKEN, token)
     override suspend fun loadPlatformAccess(): String? = read(PLATFORM_ACCESS)
@@ -22,7 +24,7 @@ class VaultRemoteSecretStore(private val vaultFor: (String) -> CredentialVault) 
     override suspend fun savePlatformAccessSiteUrl(siteUrl: String?) = write(PLATFORM_SITE, siteUrl)
     override suspend fun clear() {
         var failed = false
-        for (key in listOf(DEVICE_TOKEN, PLATFORM_ACCESS, PLATFORM_SITE)) {
+        for (key in listOf("private_vault_v1", DEVICE_TOKEN, PLATFORM_ACCESS, PLATFORM_SITE)) {
             if (runCatching { write(key, null) }.isFailure) failed = true
         }
         check(!failed) { "Remote secret cleanup failed" }

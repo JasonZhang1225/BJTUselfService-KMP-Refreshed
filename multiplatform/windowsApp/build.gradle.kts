@@ -247,6 +247,14 @@ java {
     targetCompatibility = JavaVersion.VERSION_21
 }
 
+// 个人同步加密原型（Windows DPAPI 安全存储/跨进程重启恢复）测试启动隔离本地 Node 测试服务。
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty(
+        "personalSyncTestServiceScript",
+        rootProject.file("tools/personal-sync-test-service/server.mjs").absolutePath,
+    )
+}
+
 // 安装包只面向 Windows x64：sqlite-jdbc/JNA 只保留 Windows x86_64 原生库。
 extra["desktopNativeFilter.configuration"] = "windowsRuntimeClasspath"
 extra["desktopNativeFilter.keep"] = listOf("org/sqlite/native/Windows/x86_64/", "com/sun/jna/win32-x86-64/")

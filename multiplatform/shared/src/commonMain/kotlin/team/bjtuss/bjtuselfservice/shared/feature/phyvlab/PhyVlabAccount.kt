@@ -60,6 +60,22 @@ class PhyVlabAccountModel(
     private val mutex = Mutex()
     private var initialized = false
 
+    internal suspend fun restorePassword(expected: Credentials?, next: Credentials) {
+        initialize()
+        loginMutex.withLock {
+            mutex.withLock {
+                val storage = checkNotNull(vault)
+                check(storage.load() == expected)
+                clearSession()
+                storage.save(next)
+                cache.putMetadata(scope, USERNAME_KEY, "")
+                cache.putMetadata(scope, CONFIGURED_KEY, "true")
+                mutableState.value = PhyVlabAccountState(next.username, configured = true)
+                onSessionChanged()
+            }
+        }
+    }
+
     suspend fun initialize() = accountWork.inAccount { initializeInAccount() }
 
     private suspend fun initializeInAccount() = mutex.withLock {

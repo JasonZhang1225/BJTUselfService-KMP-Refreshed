@@ -276,6 +276,9 @@ internal fun AppRuntime.obtainAccountSession(
             remoteAgent = mobileRemote?.controller,
             accountWork = graphWork,
         ).also {
+            it.passwordAccounts = team.bjtuss.bjtuselfservice.shared.agent.remote.DevicePasswordAccounts(
+                it, securityCoordinator, graph.cacheStore,
+            )
             it.manualAssignmentModel = ManualAssignmentModel(
                 graph.cacheStore, profile.studentId, graph.homeChangeFeed, graphWork.scope(Dispatchers.Default),
             )

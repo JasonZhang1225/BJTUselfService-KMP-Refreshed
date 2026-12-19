@@ -85,6 +85,7 @@ class AuthenticatedSession(
     val assignmentCompletionStore: team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentCompletionStore? = null,
     val accountWork: team.bjtuss.bjtuselfservice.shared.runtime.AccountWork? = null,
 ) {
+    internal var passwordAccounts: team.bjtuss.bjtuselfservice.shared.agent.remote.PasswordAccounts? = null
     internal var manualAssignmentModel: team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel? = null
     /** 公开数据源（公告 + 节假日，只读原型）：与账号/MIS 会话解耦，离线或待登录状态也可刷新。 */
     internal var publicDataSource: team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository? = null

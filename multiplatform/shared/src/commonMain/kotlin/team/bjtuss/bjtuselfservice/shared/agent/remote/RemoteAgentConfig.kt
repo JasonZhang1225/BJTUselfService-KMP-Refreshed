@@ -75,6 +75,8 @@ fun normalizeSiteUrl(input: String): String? {
 
 /** 设备令牌与平台访问材料：Windows 用 DPAPI；测试用内存实现。 */
 interface RemoteSecretStore {
+    suspend fun loadVaultState(): String? = null
+    suspend fun saveVaultState(value: String?) { error("Secure storage unavailable") }
     suspend fun loadDeviceToken(): String?
     suspend fun saveDeviceToken(token: String)
     /** 平台机器访问材料（如 Sites 的服务访问凭据）；平台不需要时为 null。 */

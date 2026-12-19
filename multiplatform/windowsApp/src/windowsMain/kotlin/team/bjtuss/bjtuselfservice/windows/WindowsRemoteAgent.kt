@@ -34,6 +34,8 @@ internal class WindowsRemoteSecretStore(
         node.flush()
     }
 
+    override suspend fun loadVaultState() = read("private_vault_v1")
+    override suspend fun saveVaultState(value: String?) = write("private_vault_v1", value)
     override suspend fun loadDeviceToken(): String? = read(DEVICE_TOKEN_KEY)
     override suspend fun saveDeviceToken(token: String) = write(DEVICE_TOKEN_KEY, token)
     override suspend fun loadPlatformAccess(): String? = read(PLATFORM_ACCESS_KEY)
@@ -42,7 +44,7 @@ internal class WindowsRemoteSecretStore(
     override suspend fun savePlatformAccessSiteUrl(siteUrl: String?) = write(PLATFORM_SITE_KEY, siteUrl)
     override suspend fun clear() {
         var failed = false
-        for (key in listOf(DEVICE_TOKEN_KEY, PLATFORM_ACCESS_KEY, PLATFORM_SITE_KEY)) {
+        for (key in listOf("private_vault_v1", DEVICE_TOKEN_KEY, PLATFORM_ACCESS_KEY, PLATFORM_SITE_KEY)) {
             if (runCatching { write(key, null) }.isFailure) failed = true
         }
         check(!failed) { "Remote secret cleanup failed" }

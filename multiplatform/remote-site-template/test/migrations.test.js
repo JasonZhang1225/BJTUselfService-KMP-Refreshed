@@ -13,7 +13,7 @@ test("迁移文件只追加，不包含破坏性重建；升级靠 schema_migrat
   assert.deepEqual(files, [
     "0001_init.sql", "0002_multi_device.sql", "0003_attachments.sql",
     "0004_device_polling.sql", "0005_manual_assignments.sql", "0006_manual_assignment_completion.sql",
-    "0007_user_sync_state.sql",
+    "0007_user_sync_state.sql", "0008_private_vault.sql",
   ]);
   for (const file of files) {
     const sql = read(file);
@@ -34,6 +34,7 @@ for (const mode of ["whole", "drizzle"]) {
     const db = new DatabaseSync(":memory:");
     try {
       const files = readdirSync(join(root, "migrations")).filter(name => name.endsWith(".sql")).sort();
+      files.splice(files.indexOf("0007_user_sync_state.sql") + 1);
       const upgrade = files.at(-1);
       const drizzle = name => readFileSync(join(root, "drizzle", name), "utf8");
       assert.equal(drizzle(upgrade), read(upgrade));

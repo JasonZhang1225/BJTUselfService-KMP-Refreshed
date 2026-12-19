@@ -46,6 +46,23 @@ class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
     private var initialized = false
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    internal suspend fun restorePassword(expected: Credentials?, next: Credentials) {
+        initialize()
+        mutex.withLock {
+            val storage = checkNotNull(vault)
+            check(storage.load() == expected)
+            storage.save(next)
+            cache.putMetadata(scope, "phydemo.configured", "true")
+            cache.putMetadata(scope, "phydemo.username", "")
+            if (state.value.username != next.username) {
+                cache.putMetadata(scope, "phydemo.results", "[]")
+                cache.putMetadata(scope, "phydemo.lastSync", "")
+                cache.putMetadata(scope, "refresh_synced_at_v1.${RefreshSource.PHYSICS_DEMO.wire}", "")
+                mutableState.value = PhysicsDemoState(next.username, configured = true, enabled = state.value.enabled)
+            } else mutableState.value = state.value.copy(configured = true, failed = false, message = null)
+        }
+    }
+
     suspend fun initialize() = accountWork.inAccount { initializeInAccount() }
 
     private suspend fun initializeInAccount() = initializationMutex.withLock {

@@ -56,6 +56,15 @@ class PhysicsLabModel(
     private var resetChangeBaseline = false
     private var twoWeekOverrides: Map<String, Boolean> = emptyMap()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    internal suspend fun restorePassword(expected: Credentials?, next: Credentials) {
+        initialize()
+        mutex.withLock {
+            val storage = checkNotNull(vault)
+            check(storage.load() == expected)
+            storeAccount(next, state.value.enabled, savePassword = true, imported = true)
+        }
+    }
+
     suspend fun initialize() = accountWork.inAccount { initializeInAccount() }
 
     private suspend fun initializeInAccount() = initializationMutex.withLock {
@@ -151,7 +160,7 @@ class PhysicsLabModel(
         }
     }
 
-    private suspend fun storeAccount(next: Credentials, enabled: Boolean, savePassword: Boolean) {
+    private suspend fun storeAccount(next: Credentials, enabled: Boolean, savePassword: Boolean, imported: Boolean = false) {
         syncedBeforeActivation = false
         if (savePassword) {
             val storage = vault ?: throw PhysicsLabFailure("当前平台安全存储不可用。")
@@ -167,7 +176,7 @@ class PhysicsLabModel(
             twoWeekOverrides = emptyMap()
         }
         cache.putMetadata(scope, "physicslab.enabled", enabled.toString())
-        cache.putMetadata(scope, "physicslab.username", next.username)
+        cache.putMetadata(scope, "physicslab.username", if (imported) "" else next.username)
         cache.putMetadata(scope, "physicslab.configured", "true")
         mutableState.value = mutableState.value.copy(enabled = enabled, username = next.username,
             labs = if (changedAccount) emptyList() else mutableState.value.labs, failed = false,

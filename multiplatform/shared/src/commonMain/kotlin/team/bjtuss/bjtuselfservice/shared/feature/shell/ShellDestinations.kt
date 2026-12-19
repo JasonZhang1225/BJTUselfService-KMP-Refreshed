@@ -1410,6 +1410,7 @@ internal fun ShellDestination(
             CompositionLocalProvider(team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController provides remoteAgent) {
                 team.bjtuss.bjtuselfservice.shared.feature.settings.AiAssistantSettingsScreen(
                     settingsModel, platform, Modifier.fillMaxSize(),
+                    passwordAccounts = session.passwordAccounts,
                     onOpenCitelCache = if (citelEnabled && citelState.enabled) ({
                         navigator.pushOrOpen(CitelBatchCacheRoute, CITEL_BATCH_CACHE_ROUTE_ID)
                     }) else null,
