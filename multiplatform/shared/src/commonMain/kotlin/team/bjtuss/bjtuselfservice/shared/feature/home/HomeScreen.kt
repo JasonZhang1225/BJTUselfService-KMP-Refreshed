@@ -797,6 +797,7 @@ private fun HomeDueSoonSection(
             val quote = if (deck != null && scene != null) rememberHomeIdleQuote(deck, scene) else null
             var tapSignal by remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (hero) ChristmasLights()
                 val tone = rememberSemanticTone(role, headerColor)
                 Row(
                     modifier = Modifier.fillMaxWidth(),

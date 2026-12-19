@@ -30,6 +30,26 @@ import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatSlotStats
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 
 class LibrarySeatModelTest {
+    @Test
+    fun midnightResetsTomorrowAndDropsYesterday() = runBlocking {
+        var time = fixedClock(2026, 12, 16, 23, 59)
+        val model = LibrarySeatModel(FakeLibrarySeatRepository(), clock = object : Clock {
+            override fun now() = time.now()
+        })
+        model.initialize()
+        model.selectDay(LibrarySeatDayOption.TOMORROW)
+        assertEquals(LibrarySeatDayOption.TOMORROW, model.state.value.dayOption)
+        time = fixedClock(2026, 12, 17, 0, 1)
+        model.initialize()
+        val state = model.state.value
+        assertEquals(LibrarySeatDayOption.TODAY, state.dayOption)
+        assertEquals(LocalDate(2026, 12, 17), state.activeSnapshot?.date)
+        assertFalse(state.tomorrowOpenNow)
+        model.selectDay(LibrarySeatDayOption.TOMORROW)
+        assertEquals(LibrarySeatDayOption.TODAY, model.state.value.dayOption)
+        assertEquals(setOf(LibrarySeatDayOption.TODAY), state.snapshotsByDay.keys)
+    }
+
 
     @Test
     fun initializeLoadsTodayAndFocusesActiveSlotAtMorning() = runBlocking {

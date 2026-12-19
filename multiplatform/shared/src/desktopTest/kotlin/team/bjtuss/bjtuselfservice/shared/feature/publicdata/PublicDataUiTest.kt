@@ -47,7 +47,7 @@ class PublicDataUiTest {
     private val successAt = 1_797_561_000L // 2026-12-18 10:30 北京时间
 
     @Test
-    fun cardShowsNonOfficialBadgeRiskNoticeContentAndFailureRetention() = SwingUtilities.invokeAndWait {
+    fun cardShowsSummaryContentAndFailureRetention() = SwingUtilities.invokeAndWait {
         for (dark in listOf(false, true)) for (scale in listOf(1f, 1.5f)) {
             var refreshClicks = 0
             val state = PublicDataState(
@@ -61,14 +61,12 @@ class PublicDataUiTest {
                 val texts = textValues(scene)
                 listOf(
                     "公开数据源",
-                    "公告与节假日",
-                    "非官方 · 社区整理",
-                    PublicDataOrigin.COMMUNITY.notice,
+                    "公告 2 条、校历日期 4 项",
                     "最近成功：12月18日 10:30",
                     "刷新失败：HTTP 503（已保留上次有效内容）",
                     "公告",
                     "2 条",
-                    "节假日",
+                    "校历日期",
                     "4 项",
                     "【示例】期末考试周日程提醒",
                     "【示例】寒假离校与返校安排",
@@ -105,7 +103,7 @@ class PublicDataUiTest {
             pump(loading)
             val loadingTexts = textValues(loading)
             assertTrue("刷新中…" in loadingTexts)
-            assertTrue(loadingTexts.any { it.startsWith("尚未获取公告与节假日") }, loadingTexts.toString())
+            assertTrue(loadingTexts.any { it.startsWith("公告、校历日期与活动主题") }, loadingTexts.toString())
             capture(loading, "card-loading-light.png")
         } finally {
             loading.close()
@@ -125,7 +123,7 @@ class PublicDataUiTest {
     }
 
     @Test
-    fun cardDistinguishesOfficialOrigin() = SwingUtilities.invokeAndWait {
+    fun cardDoesNotPresentCommunityFeedAsOfficialNotice() = SwingUtilities.invokeAndWait {
         val official = fixturePayload.copy(origin = "official")
         val scene = cardScene(
             PublicDataState(payload = official, lastSuccessAtEpochSeconds = successAt),
@@ -135,9 +133,8 @@ class PublicDataUiTest {
         try {
             pump(scene)
             val texts = textValues(scene)
-            assertTrue("官方发布" in texts)
-            assertTrue(PublicDataOrigin.OFFICIAL.notice in texts)
-            assertTrue("非官方 · 社区整理" !in texts, "官方内容不应显示非官方胶囊：$texts")
+            assertTrue("官方发布" !in texts)
+            assertTrue(texts.any { it.startsWith("由社区维护") })
             assertTrue(texts.none { it.contains("非学校官方发布") })
             capture(scene, "card-official-light.png")
         } finally {
@@ -246,12 +243,12 @@ class PublicDataUiTest {
         try {
             pump(scene)
             val courseTop = node(scene, "课程体验").boundsInRoot.top
-            val publicGroupTop = node(scene, "公开信息").boundsInRoot.top
+            val publicGroupTop = node(scene, "公开数据与小花").boundsInRoot.top
             val navTop = node(scene, "导航与本机行为").boundsInRoot.top
             assertTrue(courseTop < publicGroupTop && publicGroupTop < navTop, "公开信息分组应位于课程体验与导航之间")
             val texts = textValues(scene)
-            assertTrue("非官方 · 社区整理" in texts)
-            assertTrue(PublicDataOrigin.COMMUNITY.notice in texts)
+            assertTrue("非官方 · 社区整理" !in texts)
+            assertTrue(node(scene, "小花会说台词").boundsInRoot.top > node(scene, "公开数据源").boundsInRoot.top)
             assertTrue("【示例】期末考试周日程提醒" in texts)
             assertTrue("最近成功：12月18日 10:30" in texts)
             clickText(scene, "刷新")

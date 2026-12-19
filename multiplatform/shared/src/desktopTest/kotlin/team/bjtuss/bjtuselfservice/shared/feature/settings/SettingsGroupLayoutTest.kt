@@ -185,11 +185,11 @@ class SettingsGroupLayoutTest {
         }
     }
 
-    @Test fun flowerQuotesRowSitsAboveAggregationAndKeepsAssignmentDetail() = onUiThread {
+    @Test fun flowerQuotesRowFollowsAggregationAndKeepsAssignmentDetail() = onUiThread {
         withSettings { scene, _, _, _ ->
             val flower = scene.textNode("小花会说台词")
             val aggregate = scene.textNode("作业聚合")
-            assertTrue(flower.boundsInRoot.top < aggregate.boundsInRoot.top, "小花台词行位于作业聚合正上方")
+            assertTrue(flower.boundsInRoot.top > aggregate.boundsInRoot.top, "小花台词行位于课程体验下方")
             assertTrue(
                 scene.matchingText("配置").isNotEmpty(),
                 "小花台词行带独立配置入口",
@@ -205,7 +205,7 @@ class SettingsGroupLayoutTest {
         withSettings(dark = true, outputName = "groups-dark.png") { scene, _, _, _ ->
             val flower = scene.textNode("小花会说台词")
             val aggregate = scene.textNode("作业聚合")
-            assertTrue(flower.boundsInRoot.top < aggregate.boundsInRoot.top, "深色下同一行序")
+            assertTrue(flower.boundsInRoot.top > aggregate.boundsInRoot.top, "深色下同一行序")
             assertTrue(scene.matchingText("配置").isNotEmpty(), "深色下配置入口仍可见")
             assertTrue(
                 scene.matchingText("聚合课程平台、CITEL、物理在线和手动作业").isNotEmpty(),
@@ -219,7 +219,7 @@ class SettingsGroupLayoutTest {
             assertTrue(scene.matchingText("自定义 AI").isNotEmpty(), "已配置时显示轻量状态标签")
             val flower = scene.textNode("小花会说台词")
             val aggregate = scene.textNode("作业聚合")
-            assertTrue(flower.boundsInRoot.top < aggregate.boundsInRoot.top)
+            assertTrue(flower.boundsInRoot.top > aggregate.boundsInRoot.top)
         }
     }
 

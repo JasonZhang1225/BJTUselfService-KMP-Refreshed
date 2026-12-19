@@ -457,14 +457,6 @@ fun SettingsWorkspace(
         SettingsGroupLabel("课程体验")
         SettingsGroup(
             buildList {
-                add(SettingsRow("settings-flower-quotes") {
-                    FlowerQuotesRowContent(
-                        enabled = state.preferences.flowerQuotesEnabled,
-                        configured = flowerAiConfigured,
-                        onEnabled = model::setFlowerQuotesEnabled,
-                        onSettings = onOpenFlowerQuotesSettings,
-                    )
-                })
                 add(SettingsRow("settings-aggregate") { position ->
                     SettingsSwitchContent(
                         position = position,
@@ -509,10 +501,20 @@ fun SettingsWorkspace(
             },
         )
 
-        if (publicDataCard != null) {
-            SettingsGroupLabel("公开信息")
-            publicDataCard()
-        }
+        SettingsGroupLabel("公开数据与小花")
+        publicDataCard?.invoke()
+        SettingsGroup(
+            listOf(
+                SettingsRow("settings-flower-quotes") {
+                    FlowerQuotesRowContent(
+                        enabled = state.preferences.flowerQuotesEnabled,
+                        configured = flowerAiConfigured,
+                        onEnabled = model::setFlowerQuotesEnabled,
+                        onSettings = onOpenFlowerQuotesSettings,
+                    )
+                },
+            ),
+        )
 
         SettingsGroupLabel("导航与本机行为")
         val navigation = navigationLayout(platform, expanded)

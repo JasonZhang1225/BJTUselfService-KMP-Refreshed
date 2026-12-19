@@ -176,7 +176,7 @@ fun LibrarySeatWorkspace(
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val nowSchool = model.currentSchoolDateTime()
-    var pendingConfirm by remember { mutableStateOf<SeatPendingConfirmation?>(null) }
+    var pendingConfirm by remember(state.todayDate) { mutableStateOf<SeatPendingConfirmation?>(null) }
 
     // LazyColumn 默认按首个可见 item 的 key 锚定：首次加载前「日期切换器」是第 0 项，
     // 加载完成后在其上方插入「我的预约」会把列表锚回日期切换器，使预约卡被滚出顶栏上方。
@@ -227,8 +227,15 @@ fun LibrarySeatWorkspace(
         }
     }
 
-    LaunchedEffect(holdNetwork) {
-        if (!holdNetwork) model.initialize()
+    LaunchedEffect(model, holdNetwork) {
+        if (holdNetwork) return@LaunchedEffect
+        model.initialize()
+        while (true) {
+            kotlinx.coroutines.delay(1_000)
+            if (model.reconcileDate()) {
+                model.initialize()
+            }
+        }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {

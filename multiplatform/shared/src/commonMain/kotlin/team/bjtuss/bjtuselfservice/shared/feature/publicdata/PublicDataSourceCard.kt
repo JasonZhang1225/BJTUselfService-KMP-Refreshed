@@ -2,8 +2,6 @@ package team.bjtuss.bjtuselfservice.shared.feature.publicdata
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -23,13 +21,11 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 
 /**
- * 设置页「公开信息」分组的公开数据源卡片：公告 + 节假日（只读原型）。
+ * 设置页公开数据源摘要与校历明细。活动公告仅在首页按生效时间展示。
  *
- * - 来源胶囊清晰区分「官方发布」与「非官方 · 社区整理」，非官方附风险提示；
  * - 展示最近成功时间、刷新中状态与失败原因；失败时保留上次有效内容继续展示；
  * - 正文只作为纯文本渲染，不加载或执行任何远程代码。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PublicDataSourceCard(
     state: PublicDataState,
@@ -37,7 +33,6 @@ internal fun PublicDataSourceCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val origin = state.origin
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(ExpressiveCorners.group),
@@ -62,27 +57,6 @@ internal fun PublicDataSourceCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        PublicDataCapsule(
-                            label = "公告与节假日",
-                            container = colors.controlSurface,
-                            content = colors.onSurfaceVariant,
-                        )
-                        PublicDataCapsule(
-                            label = origin.label,
-                            container = when (origin) {
-                                PublicDataOrigin.OFFICIAL -> colors.primaryContainer
-                                PublicDataOrigin.COMMUNITY -> colors.tertiaryContainer
-                            },
-                            content = when (origin) {
-                                PublicDataOrigin.OFFICIAL -> colors.onPrimaryContainer
-                                PublicDataOrigin.COMMUNITY -> colors.onTertiaryContainer
-                            },
-                        )
-                    }
                 }
                 FilledTonalButton(
                     onClick = onRefresh,
@@ -92,15 +66,17 @@ internal fun PublicDataSourceCard(
                 }
             }
             Text(
-                origin.notice,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
+                state.payload?.summary() ?: "公告、校历日期与活动主题",
+                style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                formatLastSuccessText(state.lastSuccessAtEpochSeconds),
+                "由社区维护。校历日期包括放假、调休和校园活动当日，具体安排以学校通知为准。",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
+            state.lastSuccessAtEpochSeconds?.let {
+                Text(formatLastSuccessText(it), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
             state.failureReason?.takeIf { !state.isRefreshing }?.let { reason ->
                 Text(
                     text = if (state.hasContent) {
@@ -114,11 +90,7 @@ internal fun PublicDataSourceCard(
             }
             val payload = state.payload
             if (payload == null) {
-                Text(
-                    "尚未获取公告与节假日，点按“刷新”读取公开数据。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
+                if (!state.isRefreshing && state.failureReason == null) Text("点按“刷新”获取公开内容。")
                 return@Column
             }
             if (payload.announcements.isNotEmpty()) {
@@ -130,7 +102,7 @@ internal fun PublicDataSourceCard(
                 }
             }
             if (payload.holidays.isNotEmpty()) {
-                PublicDataSectionHeader(title = "节假日", count = "${payload.holidays.size} 项")
+                PublicDataSectionHeader(title = "校历日期", count = "${payload.holidays.size} 项")
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     payload.holidays.forEach { holiday ->
                         PublicDataHolidayItem(holiday)

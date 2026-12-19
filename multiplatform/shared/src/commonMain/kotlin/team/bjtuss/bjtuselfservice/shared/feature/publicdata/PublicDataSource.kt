@@ -110,6 +110,7 @@ internal class HttpPublicDataSourceFetcher(
         val usable = urls.map(String::trim).filter(String::isNotBlank).distinct()
         if (usable.isEmpty()) return PublicDataSourceFetchResult.Failure("公开数据源尚未配置地址")
         var lastError = "未知错误"
+        var receivedUnavailable = false
         for (url in usable) {
             if (!url.startsWith("https://", ignoreCase = true)) {
                 lastError = "地址必须使用 https"
@@ -142,6 +143,7 @@ internal class HttpPublicDataSourceFetcher(
                     }
                 }
                 if (result is PublicDataSourceFetchResult.Failure) {
+                    if (result.reason == "HTTP 503") receivedUnavailable = true
                     lastError = result.reason
                     continue
                 }
@@ -153,6 +155,9 @@ internal class HttpPublicDataSourceFetcher(
             } catch (_: Exception) {
                 lastError = "网络错误"
             }
+        }
+        if (receivedUnavailable) {
+            return PublicDataSourceFetchResult.Failure("服务器已响应，公开内容暂不可用（HTTP 503）")
         }
         return PublicDataSourceFetchResult.Failure(
             "无法获取公开数据源：$lastError（已依次尝试 ${usable.size} 个地址）",

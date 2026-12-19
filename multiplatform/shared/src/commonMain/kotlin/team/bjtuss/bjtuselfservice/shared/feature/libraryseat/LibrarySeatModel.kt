@@ -70,8 +70,35 @@ class LibrarySeatModel(
         lateinit var completion: Deferred<Unit>
     }
 
+    /** 相对日期缓存只在同一个北京时间自然日内有效。 */
+    internal fun reconcileDate(): Boolean = refreshLock.withLock {
+        val now = nowSchoolDateTime()
+        val changed = state.value.todayDate != now.date
+        if (changed) {
+            // 旧请求即使晚到，也不能写回新一天。
+            inFlightRefresh = null
+            mutableState.update { old ->
+                LibrarySeatUiState(
+                    todayDate = now.date,
+                    tomorrowOpenNow = isTomorrowOpenAt(now, null),
+                    actionInProgress = old.actionInProgress,
+                    resultDialog = old.resultDialog,
+                    bookingSuccessSeq = old.bookingSuccessSeq,
+                    rulePanel = old.rulePanel,
+                )
+            }
+        } else {
+            val reference = state.value.snapshotsByDay[LibrarySeatDayOption.TODAY]?.rooms
+                ?.firstNotNullOfOrNull { it.beforeOpenEpochMillis }
+            val open = isTomorrowOpenAt(now, reference)
+            if (open != state.value.tomorrowOpenNow) mutableState.update { it.copy(tomorrowOpenNow = open) }
+        }
+        changed
+    }
+
     /** 首次进入页面时拉取「今天」的全馆座位与个人预约；已有数据时不再重复联网。 */
     suspend fun initialize() {
+        reconcileDate()
         val currentDay = state.value.dayOption
         requestRefresh(day = currentDay, silent = true) {
             state.value.snapshotsByDay[currentDay] == null
@@ -80,6 +107,7 @@ class LibrarySeatModel(
 
     /** 主动刷新当前选中日期（今天或明天）的全馆座位数据与个人预约。 */
     suspend fun refresh(silent: Boolean = false) {
+        reconcileDate()
         requestRefresh(day = state.value.dayOption, silent = silent)
     }
 
@@ -90,6 +118,7 @@ class LibrarySeatModel(
 
     /** 切换「今天 / 明天」：未到放座时间（20:00 前）禁止切到明天；开放后首次切入自动拉取，已有则复用缓存。 */
     suspend fun selectDay(day: LibrarySeatDayOption) {
+        if (reconcileDate()) return initialize()
         if (day == LibrarySeatDayOption.TOMORROW && !state.value.canSelectTomorrow) return
         val now = nowSchoolDateTime()
         val nowMillis = clock.now().toEpochMilliseconds()
@@ -276,6 +305,10 @@ class LibrarySeatModel(
 
     /** 提交当前选定自习室 + 连续时段 + 空座号的预约（必须经界面弹窗二次确认后调用）。 */
     suspend fun bookPickedSeat() = accountWork.inAccount {
+        if (reconcileDate()) {
+            initialize()
+            return@inAccount
+        }
         val current = state.value
         val room = current.selectedRoom ?: return@inAccount
         val snapshot = current.activeSnapshot ?: return@inAccount
@@ -482,6 +515,7 @@ class LibrarySeatModel(
         val now = nowSchoolDateTime()
         val targetDate = dateFor(refresh.day, now.date)
         refreshLock.withLock {
+            if (inFlightRefresh !== refresh || state.value.todayDate != now.date) return@withLock
             refresh.started = true
             mutableState.update { before ->
                 val firstLoad = before.snapshotsByDay[refresh.day] == null
@@ -492,6 +526,10 @@ class LibrarySeatModel(
                     failure = null,
                 )
             }
+        }
+        if (!refresh.started) {
+            finishRefresh(refresh) { this }
+            return
         }
         try {
             val snapshot = repository.loadDaySnapshot(targetDate)

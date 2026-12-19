@@ -30,14 +30,20 @@ internal fun formatPublicDataTime(epochSeconds: Long?): String {
 internal fun formatLastSuccessText(epochSeconds: Long?): String =
     "最近成功：${formatPublicDataTime(epochSeconds)}"
 
+internal fun PublicDataPayload.summary(): String = buildList {
+    if (announcements.isNotEmpty()) add("公告 ${announcements.size} 条")
+    if (holidays.isNotEmpty()) add("校历日期 ${holidays.size} 项")
+    if (activities.isNotEmpty()) add("活动主题 ${activities.size} 项")
+}.joinToString("、").ifEmpty { "暂无公开内容" }
+
 /** 同步状态面板中的「公开数据源」独立行：显示最近成功时间与失败原因。 */
 internal fun publicDataSourceSyncItem(state: PublicDataState): HomeSyncItem {
-    val lastSuccessText = formatLastSuccessText(state.lastSuccessAtEpochSeconds)
+    val lastSuccessText = state.lastSuccessAtEpochSeconds?.let(::formatLastSuccessText)
     val payload = state.payload
     return when {
         state.isRefreshing -> HomeSyncItem(
             title = "公开数据源",
-            detail = "正在读取公开数据（公告与节假日）",
+            detail = "正在刷新公开数据",
             state = HomeSyncItemState.SYNCING,
             primary = false,
             lastSuccessText = lastSuccessText,
@@ -53,9 +59,7 @@ internal fun publicDataSourceSyncItem(state: PublicDataState): HomeSyncItem {
         )
         payload != null -> HomeSyncItem(
             title = "公开数据源",
-            detail = "公告 ${payload.announcements.size} 条、节假日 ${payload.holidays.size} 项" +
-                (if (payload.activities.isNotEmpty()) "、活动 ${payload.activities.size} 项" else "") +
-                "（${payload.originType.label}）",
+            detail = payload.summary(),
             state = HomeSyncItemState.SUCCESS,
             primary = false,
             lastSuccessText = lastSuccessText,

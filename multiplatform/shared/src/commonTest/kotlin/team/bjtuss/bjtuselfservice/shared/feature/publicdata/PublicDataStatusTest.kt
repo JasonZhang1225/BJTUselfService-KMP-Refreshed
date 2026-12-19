@@ -9,6 +9,16 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.HomeSyncItemState
 
 class PublicDataStatusTest {
     private val fixturePayload = (parsePublicDataSourceJson(PUBLIC_DATA_FIXTURE_V1_JSON) as PublicDataParseResult.Valid).payload
+    @Test
+    fun activityOnlyContentOmitsEmptyCategoriesAndSourceLabels() {
+        val payload = fixturePayload.copy(
+            announcements = emptyList(),
+            holidays = emptyList(),
+            activities = listOf(PublicDataActivity()),
+        )
+        assertEquals("活动主题 1 项", publicDataSourceSyncItem(PublicDataState(payload = payload)).detail)
+    }
+
     private val successAt = 1_797_561_000L // 2026-12-18 10:30 北京时间
 
     @Test
@@ -20,8 +30,8 @@ class PublicDataStatusTest {
         assertEquals(HomeSyncItemState.SUCCESS, publicOk.state)
         assertEquals("最近成功：12月18日 10:30", publicOk.lastSuccessText)
         assertNull(publicOk.failureReason)
-        assertTrue("公告 2 条、节假日 4 项" in publicOk.detail, publicOk.detail)
-        assertTrue("非官方 · 社区整理" in publicOk.detail, publicOk.detail)
+        assertTrue("公告 2 条、校历日期 4 项" in publicOk.detail, publicOk.detail)
+        assertTrue("非官方" !in publicOk.detail, publicOk.detail)
         assertEquals(false, publicOk.primary)
 
         val publicFailed = publicDataSourceSyncItem(
@@ -116,14 +126,14 @@ class PublicDataStatusTest {
         val waiting = publicDataSourceSyncItem(PublicDataState())
         assertEquals(HomeSyncItemState.WAITING, waiting.state)
         assertEquals("尚未刷新", waiting.detail)
-        assertEquals("最近成功：尚未成功", waiting.lastSuccessText)
+        assertNull(waiting.lastSuccessText)
         assertNull(waiting.failureReason)
 
         val refreshing = publicDataSourceSyncItem(
             PublicDataState(payload = fixturePayload, lastSuccessAtEpochSeconds = successAt, isRefreshing = true),
         )
         assertEquals(HomeSyncItemState.SYNCING, refreshing.state)
-        assertEquals("正在读取公开数据（公告与节假日）", refreshing.detail)
+        assertEquals("正在刷新公开数据", refreshing.detail)
         assertNull(refreshing.failureReason)
         assertEquals("最近成功：12月18日 10:30", refreshing.lastSuccessText)
 
@@ -134,7 +144,7 @@ class PublicDataStatusTest {
 
         val officialPayload = fixturePayload.copy(origin = "official")
         val official = publicDataSourceSyncItem(PublicDataState(payload = officialPayload, lastSuccessAtEpochSeconds = successAt))
-        assertTrue("官方发布" in official.detail, official.detail)
+        assertTrue("官方发布" !in official.detail, official.detail)
         assertTrue("非官方" !in official.detail, official.detail)
     }
 

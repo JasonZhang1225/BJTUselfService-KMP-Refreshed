@@ -50,7 +50,7 @@ private fun activityAccentSpec(theme: PublicDataActivityTheme): ActivityAccentSp
         primaryHue = 25.0, primaryChroma = 58.0,
         secondaryHue = 148.0, secondaryChroma = 40.0,
         tertiaryHue = 75.0, tertiaryChroma = 26.0,
-        cardHue = 80.0, cardChroma = 14.0,
+        cardHue = 161.0, cardChroma = 42.0,
         decorationHue = 148.0, decorationChroma = 36.0,
         decorationSecondaryHue = 25.0, decorationSecondaryChroma = 45.0,
         cardAccentHue = 25.0, cardAccentChroma = 52.0,
@@ -126,6 +126,18 @@ internal fun publicDataActivityPalette(
     dark: Boolean,
 ): PublicDataActivityPalette {
     val spec = activityAccentSpec(theme)
+    if (theme == PublicDataActivityTheme.CHRISTMAS) {
+        return PublicDataActivityPalette(
+            theme = theme,
+            dark = dark,
+            cardContainer = if (dark) Color(0xFF073E32) else Color(0xFF11604A),
+            onCardContainer = Color(0xFFFFF8E9),
+            cardAccent = Color(0xFFFFDF91),
+            onCardAccent = Color(0xFF632213),
+            decoration = Color(0xFFA7E4BE),
+            decorationSecondary = Color(0xFFFF6966),
+        )
+    }
     return if (dark) {
         PublicDataActivityPalette(
             theme = theme,

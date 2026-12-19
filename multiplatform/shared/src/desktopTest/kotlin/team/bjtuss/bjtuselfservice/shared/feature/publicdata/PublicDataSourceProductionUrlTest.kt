@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.publicdata
 
+import io.ktor.client.engine.mock.respond
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,6 +14,24 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.FLOWER_QUOTES_REMOTE_URLS
  * 不得包含任何测试 Worker 地址（public-data-worker / bjtu-public-data-test）。
  */
 class PublicDataSourceProductionUrlTest {
+    @Test
+    fun unavailableResponseSurvivesFallbackNetworkFailure() = kotlinx.coroutines.runBlocking {
+        val client = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { request ->
+            if (request.url.host == "backup.invalid") error("offline")
+            respond("{}", io.ktor.http.HttpStatusCode.ServiceUnavailable)
+        })
+        try {
+            val result = HttpPublicDataSourceFetcher(
+                client = client,
+                urls = listOf("https://first.invalid/", "https://backup.invalid/"),
+            ).fetch(null)
+            assertTrue(result is PublicDataSourceFetchResult.Failure)
+            assertTrue("服务器已响应" in result.reason && "503" in result.reason)
+        } finally {
+            client.close()
+        }
+    }
+
     @Test
     fun productionDefaultPublicDataUrlsPreferCustomDomainAndKeepWorkersDevFallback() {
         val expectedUrls = listOf(

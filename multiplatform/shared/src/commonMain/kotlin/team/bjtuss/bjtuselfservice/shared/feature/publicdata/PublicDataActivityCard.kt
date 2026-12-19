@@ -49,7 +49,7 @@ import kotlin.math.sin
 /**
  * 首页活动公告卡。
  *
- * 装饰只画在卡片内部右上角：圣诞是小雪花/松枝，长津湖纪念是静态雪山/冰纹；不遮挡小花、
+ * 装饰只画在卡片内部右上角：圣诞是彩灯松树与礼物，长津湖纪念是静态雪山/冰纹；不遮挡小花、
  * 课表或作业。关闭活动主题只恢复原外观与去掉装饰，公告文案仍保留，且可再次恢复。
  */
 @Composable
@@ -69,6 +69,7 @@ internal fun PublicDataActivityCard(
     } else {
         null
     }
+    val christmas = palette?.theme == PublicDataActivityTheme.CHRISTMAS
     val container = palette?.cardContainer ?: colors.contentCard
     val content = palette?.onCardContainer ?: colors.onSurface
     val secondary = palette?.onCardContainer?.copy(alpha = 0.86f) ?: colors.onSurfaceVariant
@@ -85,11 +86,11 @@ internal fun PublicDataActivityCard(
     ) {
         Box(Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = if (christmas) 108.dp else 16.dp, bottom = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(end = if (palette != null && decoration != null) 64.dp else 0.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = if (!christmas && palette != null && decoration != null) 64.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
@@ -108,7 +109,7 @@ internal fun PublicDataActivityCard(
                 Text(
                     activity.announcement,
                     modifier = Modifier.fillMaxWidth().padding(
-                        end = if (palette != null && decoration != null) 66.dp else 0.dp,
+                        end = if (!christmas && palette != null && decoration != null) 66.dp else 0.dp,
                     ),
                     style = MaterialTheme.typography.bodyLarge,
                     color = content,
@@ -126,7 +127,14 @@ internal fun PublicDataActivityCard(
                     Text(actionLabel, color = if (palette != null) palette.cardAccent else colors.primary)
                 }
             }
-            if (palette != null && decoration != null) {
+            if (christmas && palette != null) {
+                Canvas(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(102.dp)) {
+                    drawChristmasTree(palette)
+                }
+                if (decoration != null) {
+                    ActivityDecoration(decoration, palette, Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp))
+                }
+            } else if (palette != null && decoration != null) {
                 ActivityDecoration(
                     decoration = decoration,
                     palette = palette,
@@ -307,4 +315,46 @@ private fun DrawScope.drawIcePattern(primary: Color, secondary: Color) {
         drawLine(secondary, inner[index], inner[(index + 1) % inner.size], stroke * 0.66f, StrokeCap.Round)
     }
     drawCircle(secondary, radius * 0.1f, c)
+}
+
+private fun DrawScope.drawChristmasTree(palette: PublicDataActivityPalette) {
+    val unit = size.minDimension / 100f
+    fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
+    val gold = palette.cardAccent
+    val berry = palette.decorationSecondary
+    val snow = palette.onCardContainer
+    repeat(17) { i ->
+        drawCircle(snow.copy(alpha = 0.72f), unit * (0.6f + i % 3 * 0.4f),
+            point(5f + i * 37 % 90, 4f + i * 23 % 82))
+    }
+    drawLine(gold, point(50f, 75f), point(50f, 91f), 7 * unit)
+    for (level in 2 downTo 0) {
+        val y = 15f + level * 15
+        val span = 18f + level * 7
+        val branch = Path().apply {
+            moveTo(50 * unit, y * unit)
+            lineTo((50 + span) * unit, (y + 32) * unit)
+            quadraticTo(50 * unit, (y + 41) * unit, (50 - span) * unit, (y + 32) * unit)
+            close()
+        }
+        drawPath(branch, palette.decoration.copy(alpha = 0.6f + (2 - level) * 0.2f))
+        for (i in -2..2) {
+            drawCircle(if ((i + level) % 2 == 0) berry else gold, 2.6f * unit,
+                point(50 + i * span * 0.32f, y + 28 - i * i))
+        }
+    }
+    val star = Path()
+    repeat(10) { i ->
+        val angle = (i * 36 - 90) * PI / 180
+        val r = if (i % 2 == 0) 10f else 4.5f
+        val p = point(50 + r * cos(angle).toFloat(), 13 + r * sin(angle).toFloat())
+        if (i == 0) star.moveTo(p.x, p.y) else star.lineTo(p.x, p.y)
+    }
+    star.close()
+    drawPath(star, gold)
+    for (x in listOf(23f, 71f)) {
+        drawRect(berry, point(x - 10, 78f), androidx.compose.ui.geometry.Size(20 * unit, 16 * unit))
+        drawLine(gold, point(x, 78f), point(x, 94f), 3 * unit)
+        drawLine(gold, point(x - 10, 83f), point(x + 10, 83f), 2 * unit)
+    }
 }
