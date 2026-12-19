@@ -2,38 +2,37 @@
 
 > ## 顶部摘要（2026-12-19）
 >
-> - **当前分支** `feat/encrypted-personal-sync`，2.0.5-Alpha / Build 50。以 `origin/feat/2.0.5-dev` 的 `77020b24` 为基线，移入 `61cdb931` 实验，新增四个独立子账号的可选密码同步。仅本地，未推送、未合并、未部署，远端加密分支仍为 `61cdb931`。
-> - **验证** 共享定向 267/267、Windows 14/14、独立 Site 模板压缩包解压后 144/144；`:desktopApp:compileKotlin`、`:shared:compileAndroidMain`、`:androidApp:assembleDebug`（Debug 签名 `apksigner` 验签通过）、`:windowsApp:packageMsi`（`msiexec /a` 解包校验 + 隔离配置启动验默认关闭与回环服务 0 请求）全部通过。详见下方进行中。
+> - **当前分支** `feat/2.0.5-dev`，版本 **2.0.5-Alpha / Build 50**（未推送 `origin`、未合入 `main`、未打标签）。已合入 `feat/encrypted-personal-sync`（`dd688d3d`）并修复局域网 Mac 验证暴露的 3 处问题（`2dd375ff`）；本地 `feat/encrypted-personal-sync` 已删除（远端 `origin/feat/encrypted-personal-sync` 仍为 `61cdb931`，待按需推送与清理）。
+> - **验证与四端打包**：基于 `2dd375ff` 已在本机 Windows 与局域网 Mac（Xcode 27.1 / macOS 27.3）完成跨平台验证与四端打包，产物位于 `.artifacts/packages-2.0.5/`（Android arm64 Release APK、Windows MSI、macOS SDK 27 DMG、iOS Release 侧载 IPA）。
+> - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
 
-- **私人 Site 密码同步**（本地独立分支，2026-12-19）：[使用说明](docs/agent/encrypted-personal-sync-prototype.md)。默认关闭，密码和普通 Sites 快照分开。仅物理在线、物理实验、演示实验和 CITEL 的已保存登录凭据进入加密载荷。Site 模板的 0008 迁移新增密文、短期授权两张表。恢复码或两分钟一次性授权码可解锁。桌面端用本地二维码图片，移动端相机只在用户请求时启用。普通 Sites 手动作业路径不变，手动作业密文仍走独立回环实验。未触及小花、公有后端、图书馆或主线安全测试。
-  - `multiplatform` 下 `gradlew.bat --offline --continue :shared:desktopTest --tests '*PasswordSync*Test' --tests '*EncryptedPersonalSyncTest' --tests '*Remote*Test' --tests '*IndependentAccount*Test' --tests '*AccountSecurityCoordinatorTest' --tests '*SecurityReleaseConfigTest' --tests '*PhysicsDemoModelTest' --tests '*PhysicsLabModelTest' --tests '*CitelModelTest' --tests '*PhyVlabAccount*Test' :shared:compileAndroidMain :desktopApp:compileKotlin :windowsApp:windowsTest --tests '*PersonalSync*' --tests '*WindowsRemoteSecretStoreTest' --tests '*WindowsDpapiCredentialVaultTest' --tests '*WindowsCacheKeyTest'` 通过。含两个虚构设备接真实模板代码与临时 SQLite、扫码编解码、恢复码、错误/冲突、移除后不回传、浅/深色和大字入口、独立 JVM 重试。模板 `npm test`（144/144）、`npm run build` 成功。
-  - 本地测试包（均未使用生产签名 Secret）：Windows MSI（`:windowsApp:packageMsi`）已用 `msiexec /a` 解包校验引导器与 94 个依赖 JAR，并通过 `agent --help` 及隔离 `LOCALAPPDATA` + 内存 `PreferencesFactory` 的 GUI 启动实测，确认无异常崩溃、密码同步默认关闭、未加载手动作业加密原型类且回环测试服务收到 0 请求；Android arm64 Debug APK（`:androidApp:assembleDebug`）已用本机 Debug 密钥构建并通过 `apksigner` 验签。
-  - 早期 `685378bf` 加手动作业原型的全量 desktopTest 共 2422 项，2415 通过、1 跳过、6 失败。未修改基线复跑 DesktopAgentIntegrationTest、MacUninstallCleanerTest、StorageMaintenanceTest、SecurityReleaseConfigTest 共 50 项，前 3 组同样 6 项失败，涉及脚本和符号链接等。最终基线只跑上述定向集，SecurityReleaseConfigTest 14/14。
-  - 未部署真实私人 Site，未使用真实账号。相机真机实拍、Apple 工具链（iOS/macOS 原生编译与 cinterop）与真机安全存储、Android 模拟器/真机安装运行、系统重启/卸载、丢钥恢复后的回滚防护和独立安全审计仍未验证。旧站需迁移到 0008，不能依靠模板版本号推断支持。
-
-- **2.0.5 主线收尾与稳定性修复（`feat/2.0.5-dev`）**：
-  - 已合入内容：应用页自由排序与隐藏/恢复、公有后端 V3 公开数据入口（公告/节假日/活动主题）、Windows 增量热更/一次 UAC 迁移/正式 Ed25519 公钥/UTF-8 `@argfile` 修复、PR 自动打标签工作流 `.github/workflows/auto-label.yml`。
-  - 本轮收尾修复：
-    1. **CI 修复**：修正 `MoreWorkspaceEditingRenderTest.autoScrollNearBottomAccountsForFloatingBottomBarClearance` 在 macOS CI 上首行「课程表」滚出视口被回收导致失败的断言。
-    2. **图书馆座位页修复**：移除主页面顶栏、全馆概览卡片与违约/取消记录面板的所有横向 `LinearProgressIndicator`（仅保留右上角刷新按钮旋转指示）；预约成功后自动回顶展示新插入的「我的预约」卡（普通刷新仍保持位置）；修复 iOS `NativeScrollHost.swift` 上方新增卡片后下拉卡在 0 偏移且顶栏失糊、`TabRootNavigationController.swift` 弹 Sheet 时误覆写顶栏 inset；协调 `IosNativeSheetPresenter` 与 `IosNativeAlertPresentation` 避免关闭 Sheet 与弹出结果 Alert 竞态、加重试令牌与单次触发保护。
-    3. **Android 路由与公有后端双域名**：`isNativeDetailRoute` 改为直接复用 `toAppRoute()` 唯一真源，修复 Android 紧凑端点击「小花会说台词」（`FLOWER_QUOTES_SETTINGS`）被 `NativeDetailActivity` 静默拒绝的问题；Cloudflare 绑定 `flower.myaiworkplatformzjg.xyz` 并保留 `workers.dev` 兜底，客户端新增 `PublicBackendEndpoints.kt` 统一多域名按序降级并拦截域名过期停靠 HTML 页以便自动切换兜底源。
-  - 验证：`cloudflare/flower-quotes-worker` `npm test` 106/106 通过且 `wrangler deploy` 成功，实测自定义域名与 `workers.dev` 两路 `/v1/flower-quotes.json` 均返回 HTTP 200 且 ETag 一致；KMP 本机 `:shared:desktopTest` 覆盖定向与图书馆/公开数据/小花/安全/应用页 43 个测试类（242 项）全绿，`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 全部通过。未验证：iOS/macOS 原生编译（交由 CI）、真机 iOS 26/27 预约回顶/弹窗/模糊及华为/荣耀实机复核。
+- **2.0.5 主线收尾、私人 Site 密码同步与跨平台验证（`feat/2.0.5-dev`）**：
+  - 已合入内容：应用页自由排序与隐藏/恢复、公有后端 V3 公开数据入口与双域名降级、Windows 增量热更/一次 UAC 迁移/正式 Ed25519 公钥/UTF-8 `@argfile` 修复、PR 自动打标签工作流 `.github/workflows/auto-label.yml`、图书馆座位页回顶/弹窗/iOS 滚动与模糊修复、Android 路由唯一真源修复，以及**私人 Site 四个子账号端到端密码同步**（默认关闭，仅物理在线/物理实验/演示实验/CITEL 已保存登录凭据，含 0008 迁移与恢复码+2 分钟一次性扫码双通道恢复；手动作业密文实验仍独立于 App 启动路径，说明见 [docs/agent/encrypted-personal-sync-prototype.md](docs/agent/encrypted-personal-sync-prototype.md)）。
+  - 局域网 Mac 验证并顺手修复（`2dd375ff`）：
+    1. `IosNativeSheetPresenter.kt` 的 `SheetDelegate` 由 `private` 放宽为 `internal`，修复 `compileKotlinIosSimulatorArm64` / `compileKotlinIosArm64` 可见性错误；
+    2. `LibrarySeatScreen.kt` 预约成功回顶改用 `requestScrollToItem(0, 0)`，消除 macOS 下与滚轮动画抢占 `MutatorMutex` 导致 `LibrarySeatWorkspaceRegressionTest` 失败的问题；
+    3. `AccountCleanupPlaybackTest.kt` 与 `AppRuntimeTest.kt` 补充 `private_vault_v1` 远程密钥槽清理断言。
+  - 验证证据：
+    - Mac：`plutil -lint`、`IPHONEOS_DEPLOYMENT_TARGET=18.0`、`CourseScheduleWidget` 编译、`PlaybackDownloadCoordinator`/`CourseLiveActivityCoordinator` Swift typecheck、`CourseWidgetClockTests` 15/15、`:shared:iosSimulatorArm64Test` **1331/1331 通过**（0 失败 0 跳过）、`:desktopApp:compileKotlin`、`LibrarySeatWorkspaceRegressionTest` / `AccountCleanupPlaybackTest` / `AppRuntimeTest` / 密码同步与安全定向测试全绿；`linkReleaseFrameworkIosArm64`（`-Xmx6g`）+ `xcodebuild Release generic/platform=iOS` + `sign-ios-sideload-app.sh` + `codesign --verify --deep --strict` + `unzip -tq` 通过；macOS SDK 27 启动器重编 + `:desktopApp:packageDmg` + `vtool`（`sdk 27.0`/`minos 12.0`）与 native 校验通过。
+    - Windows：Python 打包/热更脚本单测、`remote-site-template` 144/144 + `npm run build`、全量 `:windowsApp:windowsTest`、共享定向测试全绿；`:androidApp:assembleRelease`（上传密钥签名、R8 mapping、无旧模型、`apksigner verify` 通过）；`:windowsApp:packageMsi`（`msiexec /a` 校验 `windows-bootstrap.jar`、`base-manifest.txt`、`WindowsBootstrapMain`、94 个 JAR 与 `BJTUPlaybackCompositor.exe` 通过）。
+    - 私人 Site v14：独立目录 144/144 + 构建后原地升级成功，D1 `schema_migration=0008`、`manual_assignment_schema=2`、`user_sync_schema=1`，`private_vault` / `vault_transfer` 建表，保留 8 设备 / 8 快照 / 12 手动作业；`GET /api/v1/health` HTTP 200（`2.0.5-Alpha` / `2.0.4`），原 canonical 插件 `plugin_asdk_app_sites_966721eea194819196243f9e6759b1a1`（`2.0.6`）`get_status` 通过且 `SKILL.md` 一致。
+  - 未验证边界：真机安装与交互（iOS 26/27 预约回顶/弹窗/模糊、Android/iOS 真机相机扫码与私人 Site v14 实测密码同步、华为/荣耀实机）；无头 SSH 下 Mac `login.keychain-db` 锁定导致 7 项 macOS Keychain 集成测试未在解锁态运行（待推送后由 GitHub Actions macOS CI 覆盖）；真机 Keychain/Keystore 跨重启与卸载清理、丢钥恢复后防回滚锚点与独立安全审计。
 
 ## 当前痛点与风险
 
-- **iOS/macOS 原生编译与真机交互在本机（Windows）无法验证**：本轮涉及 `NativeScrollHost.swift`、`TabRootNavigationController.swift`、`IosNativeAlertPresentation.kt`、`IosNativeSheetPresenter.kt`，需以 GitHub Actions macOS/iOS check 和真机复核为准。
+- **私人 Site 模板 MCP 工具计数文档不一致**：`remote-site-template/src/mcp.js` 的 `MCP_TOOLS` 含 19 个工具（多出 `get_library`），但 `PROMPT.md`/`SETUP.md`/`README.md` 与已连接插件仍为 18 个，直连 `/mcp` 返回 401（需用户 OAuth），未在本次顺手改写。
 - **自定义域名有效期**：`flower.myaiworkplatformzjg.xyz` 只有一年且不打算续期；客户端已在 `PublicBackendEndpoints.kt` 保留 `workers.dev` 长期兜底并预留插入新域名的位置。
-- **线上 Site 版本 13（发布版本 2.0.5-Alpha，模板 2.0.4，源码 `05f6e69b`，D1 0007）**：多设备完成/取消、冲突合并与旧版提示仍需真实实例验证；canonical 插件版本 2.0.6 未随模板同步。
+- **Windows 主工作区继承 ACL**：`C:\Users\zjg\BJTUselfService-KMP-Refreshed` 含 `Everyone:(CI)(DENY)(DC)`，导致本机 `jpackage` 判定目标目录不可写，需在干净 ACL 工作树配合短路径 `TEMP` 打包 MSI。
 
 ## 接下来要做的事
 
-1. 观察 `feat/2.0.5-dev` 推送后的 GitHub Actions `kmp-security-check`（确认 macOS `desktopTest` 与 iOS compile 全绿），并在真机抽查图书馆预约与 Android 华为/荣耀端打开与拉取表现。
-2. 若准备合入 `feat/encrypted-personal-sync`，需先在 macOS/CI 验证 iOS/macOS 编译、真机相机扫码与真实私人 Site 0008 迁移部署。
-3. 准备正式发布 2.0.5 时再同步四端版本号、`AppUpdateChecker`、发布说明 `docs/releases/v2.0.5*.md` 并合入 `main`。
+1. 按需将 `feat/2.0.5-dev` 推送到 `origin`、清理远端 `origin/feat/encrypted-personal-sync`（`61cdb931`），并观察 GitHub Actions `kmp-security-check`（补齐解锁态 macOS Keychain 测试）。
+2. 使用 `.artifacts/packages-2.0.5/` 四端包在真机抽查密码同步（含恢复码与扫码连接线上 Site v14）、图书馆预约回顶与 Android 华为/荣耀端表现。
+3. 核对并统一 `remote-site-template` 的 MCP 工具计数（18 vs 19）与插件工具清单；准备正式发布 2.0.5 时再同步四端版本号、`AppUpdateChecker`、发布说明 `docs/releases/v2.0.5*.md` 并合入 `main`。
 
 ## 日常维护备忘
 
