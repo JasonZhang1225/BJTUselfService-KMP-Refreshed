@@ -1448,7 +1448,8 @@ class AppRuntimeTest {
             val session = bind("fixture-a").presentation
             val platform = PlatformInfo(PlatformFamily.MacOS, "Fixture", isWindows = true)
             for ((window, width) in listOf(WindowClass.Compact to 390, WindowClass.Expanded to 1080)) {
-                val scene = ImageComposeScene(width, 1480, coroutineContext = Dispatchers.Unconfined) {
+                // 2.0.5 设置页新增导航与公开信息卡片后页面更长，放大视图高度让导航编辑入口保持可见。
+                val scene = ImageComposeScene(width, 2100, coroutineContext = Dispatchers.Unconfined) {
                     PlatformAppTheme(false, false) { AuthenticatedAppShell(session, platform, window) }
                 }
                 var frame = 0L
@@ -1828,6 +1829,13 @@ class AppRuntimeTest {
         val runtime = AppRuntime(Dispatchers.Unconfined, cleanupPlatform) { transport }
         private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         val cache = CacheStore(driver.also { CacheDatabaseSql.Schema.create(it).value })
+        init {
+            // 设备级公开数据源在测试夹具中固定使用离线 fixture，避免组合根组件触发真实网络请求。
+            runtime.bindPublicDataSource(
+                cache,
+                team.bjtuss.bjtuselfservice.shared.feature.publicdata.FixturePublicDataSourceFetcher(),
+            )
+        }
         private val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         private val workRoot = Files.createTempDirectory("account-runtime-fixture-")
         var transportCloses = 0

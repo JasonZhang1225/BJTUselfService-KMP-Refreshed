@@ -291,6 +291,10 @@ fun LoginRoute(
             publishSession(session)
         }
     }
+    // 公开数据源是设备级只读数据：应用启动即刷新，不等 MIS 登录或账号会话。
+    LaunchedEffect(runtime, cacheStoreHandle.state) {
+        runtime.publicDataSourceRepository?.refreshIfDue(scope)
+    }
 
     /**
      * 静默入场失败后切换到离线/待登录态：先写 EntryMode，再放开 entryLoggingIn，

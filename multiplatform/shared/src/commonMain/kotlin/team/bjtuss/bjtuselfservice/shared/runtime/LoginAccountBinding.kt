@@ -57,6 +57,7 @@ internal fun bindAuthenticatedSession(
         onLogout = onLogout,
         onPurgeLogout = onPurgeLogout,
         initialAutomaticUpdateChecked = initialAutomaticUpdateChecked,
+        publicDataSourceRepository = runtime.publicDataSourceRepository,
     )
     account.update(
         profile = profile,

@@ -122,6 +122,7 @@ internal class AccountSyncTasks(
                     // 若启动时因彻底断网导致静默查更新失败，回到前台时允许补查一次（成功后本轮不再重复）。
                     launch { settingsModel.checkForUpdate(silentOnMiss = true) }
                     session.homeModel.refreshQuotesIfDue()
+                    session.publicDataSource?.refreshIfDue(scope)
                     requestLightSync()
                     if (entryAutoRetryAllowed) {
                         refresher.refreshGlobal(false)
@@ -134,6 +135,7 @@ internal class AccountSyncTasks(
                 if (homeCacheReady.value && !entryLoggingIn && session.claimAppIdleClickRefresh(generation)) {
                     launch { settingsModel.checkForUpdate(silentOnMiss = true) }
                     session.homeModel.refreshQuotesIfDue()
+                    session.publicDataSource?.refreshIfDue(scope)
                     requestLightSync()
                     if (entryAutoRetryAllowed) {
                         refresher.refreshGlobal(true)
@@ -259,6 +261,7 @@ internal class AccountSyncTasks(
                     // 离线期间跳过了可选的校园网来源初始化；先补齐本地缓存，再跑一轮全局刷新。
                     restoreHomeCache()
                     session.homeModel.refreshQuotesIfDue()
+                    session.publicDataSource?.refreshIfDue(scope)
                     requestLightSync()
                     // 若离线入场时因设备断网未能完成自动更新检查，恢复在线后补查一次。
                     launch { settingsModel.checkForUpdate(silentOnMiss = true) }
@@ -372,11 +375,12 @@ internal class AccountSyncTasks(
         }
 
 
-        // 小花词库与 SitesGPT 轻量同步（手动作业/忽略/回放进度）独立于学校会话：
+        // 小花词库、公开数据源（公告/节假日）与 SitesGPT 轻量同步（手动作业/忽略/回放进度）独立于学校会话：
         // 离线/待登录启动后照常静默刷新，不触发任何 MIS 全量刷新。
         observeAfterHomeCache(login) {
             if (entryLoggingIn) return@observeAfterHomeCache
             session.homeModel.refreshQuotesIfDue()
+            session.publicDataSource?.refreshIfDue(scope)
             requestLightSync()
         }
 

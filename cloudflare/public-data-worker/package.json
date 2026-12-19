@@ -1,0 +1,20 @@
+{
+  "name": "bjtu-public-data-worker-test",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "交大自由行公开数据源只读测试 Worker：直接返回 Git 中的 v1 JSON 配置。",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --no-warnings --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.173.1"
+  }
+}

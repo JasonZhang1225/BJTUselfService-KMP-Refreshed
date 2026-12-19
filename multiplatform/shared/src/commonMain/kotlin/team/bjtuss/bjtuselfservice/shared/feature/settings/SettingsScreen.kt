@@ -346,6 +346,8 @@ fun SettingsWorkspace(
     onOpenNavigationSettings: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
     onOpenStorageUsage: () -> Unit = {},
+    /** 公开数据源（公告 + 节假日，只读原型）卡片插槽；null 时（预览/未接入宿主）隐藏「公开信息」分组。 */
+    publicDataCard: (@Composable () -> Unit)? = null,
 ) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -506,6 +508,11 @@ fun SettingsWorkspace(
                 featureRows.forEach { row -> add(SettingsRow(row.key) { position -> row.content(position) }) }
             },
         )
+
+        if (publicDataCard != null) {
+            SettingsGroupLabel("公开信息")
+            publicDataCard()
+        }
 
         SettingsGroupLabel("导航与本机行为")
         val navigation = navigationLayout(platform, expanded)

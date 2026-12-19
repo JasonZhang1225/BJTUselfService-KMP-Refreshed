@@ -1,0 +1,448 @@
+package team.bjtuss.bjtuselfservice.shared.feature.publicdata
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
+import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
+
+class PublicDataSourceRepositoryTest {
+    private class StoreFixture(val store: CacheStore, val driver: JdbcSqliteDriver) {
+        fun close() {
+            store.close()
+            runCatching { driver.close() }
+        }
+    }
+
+    private fun memoryStore(): StoreFixture {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { CacheDatabaseSql.Schema.create(it) }
+        return StoreFixture(CacheStore(driver), driver)
+    }
+
+    private fun repoFile(path: String): File = generateSequence(File("").absoluteFile) { it.parentFile }
+        .first { File(it, "AGENTS.md").isFile }
+        .resolve(path)
+
+    private fun fixtureJson(): String = PUBLIC_DATA_FIXTURE_V1_JSON
+
+    @Test
+    fun repositoryFixtureMatchesCanonicalRepoFile() {
+        val fixtureText = repoFile("docs/public-data/public-data.v1.fixture.json").readText()
+        // Windows checkout may convert the tracked LF file to CRLF; canonical comparison stays LF-based.
+        assertEquals(
+            fixtureText.replace("\r\n", "\n").trim(),
+            PUBLIC_DATA_FIXTURE_V1_JSON.trim(),
+        )
+        val payload = assertIs<PublicDataParseResult.Valid>(parsePublicDataSourceJson(fixtureText)).payload
+        assertEquals(2, payload.announcements.size)
+        assertEquals(4, payload.holidays.size)
+        assertEquals(PublicDataOrigin.COMMUNITY, payload.originType)
+        assertTrue(payload.announcements.none { it.url != null && !it.url.startsWith("https://") })
+    }
+
+    @Test
+    fun fixtureRefreshWorksWithoutLoginAndPersistsLastValidContent() = runBlocking {
+        val fixture = memoryStore()
+        try {
+            var now = 1_000L
+            val repository = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = FixturePublicDataSourceFetcher(),
+                nowEpochSeconds = { now },
+            )
+            assertEquals(PublicDataState(), repository.state.value)
+
+            val result = repository.refresh()
+            val updated = assertIs<PublicDataRefreshResult.Updated>(result, result.toString())
+            assertEquals("2026-12-18-fixture-1", updated.revision)
+            val state = repository.state.value
+            assertTrue(state.isRefreshing.not())
+            assertNull(state.failureReason)
+            assertEquals(now, state.lastSuccessAtEpochSeconds)
+            assertEquals(2, state.announcements.size)
+            assertEquals(4, state.holidays.size)
+            assertEquals(PublicDataOrigin.COMMUNITY, state.origin)
+            assertTrue(state.payload!!.announcements.first().title.contains("示例"))
+
+            // 另一个会话（仍无 MIS 账号）只靠设备缓存即可看到上次有效内容与成功时间。
+            now = 2_000L
+            val reloaded = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = FixturePublicDataSourceFetcher(failureReason = "不应被调用"),
+                nowEpochSeconds = { now },
+            )
+            val cached = reloaded.state.value
+            assertEquals(now - 1_000L, cached.lastSuccessAtEpochSeconds)
+            assertEquals(repository.state.value.payload, cached.payload)
+            assertNull(cached.failureReason)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun etagNotModifiedKeepsContentAndAdvancesSuccessTime() = runBlocking {
+        val fixture = memoryStore()
+        try {
+            var now = 1_000L
+            var sentIfNoneMatch: String? = null
+            var calls = 0
+            val fetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult {
+                    calls += 1
+                    sentIfNoneMatch = etag
+                    return if (etag == PUBLIC_DATA_FIXTURE_V1_ETAG) {
+                        PublicDataSourceFetchResult.NotModified(etag)
+                    } else {
+                        PublicDataSourceFetchResult.Updated(fixtureJson(), PUBLIC_DATA_FIXTURE_V1_ETAG)
+                    }
+                }
+            }
+            val repository = PublicDataSourceRepository(cache = fixture.store, fetcher = fetcher, nowEpochSeconds = { now })
+            assertIs<PublicDataRefreshResult.Updated>(repository.refresh())
+            val payload = repository.state.value.payload
+            now = 2_000L
+            val second = repository.refresh()
+            assertEquals(PublicDataRefreshResult.UpToDate, second)
+            assertEquals(2, calls)
+            assertEquals(PUBLIC_DATA_FIXTURE_V1_ETAG, sentIfNoneMatch)
+            assertEquals(payload, repository.state.value.payload)
+            assertEquals(now, repository.state.value.lastSuccessAtEpochSeconds)
+            assertNull(repository.state.value.failureReason)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun failureKeepsLastValidContentAndExposesFailureReason() = runBlocking {
+        val fixture = memoryStore()
+        try {
+            var now = 1_000L
+            var mode = "ok"
+            val fetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult = when (mode) {
+                    "ok" -> PublicDataSourceFetchResult.Updated(fixtureJson(), PUBLIC_DATA_FIXTURE_V1_ETAG)
+                    "http" -> PublicDataSourceFetchResult.Failure("HTTP 503")
+                    "bad-version" -> PublicDataSourceFetchResult.Updated(
+                        """{"version":2,"updatedAt":9,"holidays":[{"date":"2027-01-01","name":"元旦"}]}""",
+                        null,
+                    )
+                    "missing-fields" -> PublicDataSourceFetchResult.Updated(
+                        """{"version":1,"updatedAt":9,"announcements":[{"id":"x"}]}""",
+                        null,
+                    )
+                    "older" -> PublicDataSourceFetchResult.Updated(
+                        """{"version":1,"updatedAt":500,"holidays":[{"date":"2027-01-01","name":"旧内容"}]}""",
+                        null,
+                    )
+                    else -> error("unexpected mode $mode")
+                }
+            }
+            val repository = PublicDataSourceRepository(cache = fixture.store, fetcher = fetcher, nowEpochSeconds = { now })
+            assertIs<PublicDataRefreshResult.Updated>(repository.refresh())
+            val validPayload = repository.state.value.payload
+            assertNotNull(validPayload)
+
+            mode = "http"
+            now = 2_000L
+            val httpFailure = assertIs<PublicDataRefreshResult.Failure>(repository.refresh())
+            assertEquals("HTTP 503", httpFailure.reason)
+            repository.state.value.let { state ->
+                assertEquals(validPayload, state.payload, "失败时必须保留上次有效内容")
+                assertEquals(1_000L, state.lastSuccessAtEpochSeconds, "失败时不得篡改最近成功时间")
+                assertEquals("HTTP 503", state.failureReason)
+                assertTrue(state.isRefreshing.not())
+            }
+
+            // 失败状态也随缓存保留；重启后仍能看到上次有效内容、成功时间与失败原因。
+            val reloaded = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = FixturePublicDataSourceFetcher(),
+                nowEpochSeconds = { now },
+            )
+            assertEquals(validPayload, reloaded.state.value.payload)
+            assertEquals(1_000L, reloaded.state.value.lastSuccessAtEpochSeconds)
+            assertEquals("HTTP 503", reloaded.state.value.failureReason)
+
+            for (nextMode in listOf("bad-version", "missing-fields", "older")) {
+                mode = nextMode
+                now += 1_000L
+                val failure = assertIs<PublicDataRefreshResult.Failure>(repository.refresh(), nextMode)
+                assertEquals(validPayload, repository.state.value.payload, "$nextMode 不得覆盖上次有效内容")
+                assertEquals(1_000L, repository.state.value.lastSuccessAtEpochSeconds)
+                assertNotNull(repository.state.value.failureReason)
+                if (nextMode == "bad-version") {
+                    assertTrue("不支持的数据版本：2" in failure.reason, failure.reason)
+                }
+                if (nextMode == "missing-fields") {
+                    assertTrue("没有可用" in failure.reason, failure.reason)
+                }
+                if (nextMode == "older") {
+                    assertTrue("早于本机缓存" in failure.reason, failure.reason)
+                }
+            }
+
+            mode = "ok"
+            now = 9_000L
+            assertEquals(PublicDataRefreshResult.UpToDate, repository.refresh())
+            assertEquals(validPayload, repository.state.value.payload)
+            assertNull(repository.state.value.failureReason)
+            assertEquals(9_000L, repository.state.value.lastSuccessAtEpochSeconds)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun cachedInvalidJsonIsIgnoredAndNotShownAsContent() {
+        val fixture = memoryStore()
+        try {
+            fixture.store.putSetting("public_data.v1.payload", """{"version":99,"updatedAt":1}""")
+            fixture.store.putSetting("public_data.v1.last_success_at", "1234")
+            fixture.store.putSetting("public_data.v1.last_failure_reason", "HTTP 500")
+            val repository = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = FixturePublicDataSourceFetcher(),
+                nowEpochSeconds = { 5_000L },
+            )
+            val state = repository.state.value
+            assertNull(state.payload)
+            assertNull(state.lastSuccessAtEpochSeconds)
+            assertEquals("HTTP 500", state.failureReason)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun httpFetcherReadsTheSameJsonFromGitStaticHostingOrWorker() = runBlocking {
+        val urls = listOf(
+            "https://raw.githubusercontent.com/example/public-data/main/public-data.v1.json",
+            "https://public-data.example.workers.dev/v1/public-data.json",
+        )
+        for (url in urls) {
+            val fixture = memoryStore()
+            var requests = 0
+            var seenMethod: HttpMethod? = null
+            var seenAuth: String? = "unset"
+            var seenAccept: String? = null
+            var seenIfNoneMatch: String? = null
+            val engine = MockEngine { request ->
+                requests += 1
+                seenMethod = request.method
+                seenAuth = request.headers[HttpHeaders.Authorization]
+                seenAccept = request.headers[HttpHeaders.Accept]
+                seenIfNoneMatch = request.headers[HttpHeaders.IfNoneMatch]
+                if (seenIfNoneMatch == "\"fixture-v1\"") {
+                    respond("", HttpStatusCode.NotModified, headersOf(HttpHeaders.ETag, "\"fixture-v1\""))
+                } else {
+                    respond(
+                        content = fixtureJson(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf("application/json; charset=utf-8"),
+                            HttpHeaders.ETag to listOf("\"fixture-v1\""),
+                        ),
+                    )
+                }
+            }
+            val client = HttpClient(engine) {
+                expectSuccess = false
+                followRedirects = false
+            }
+            try {
+                var now = 1_000L
+                val repository = PublicDataSourceRepository(
+                    cache = fixture.store,
+                    fetcher = HttpPublicDataSourceFetcher(client, listOf(url)),
+                    nowEpochSeconds = { now },
+                )
+                val first = assertIs<PublicDataRefreshResult.Updated>(repository.refresh(), "$url first")
+                assertEquals("2026-12-18-fixture-1", first.revision)
+                assertEquals(HttpMethod.Get, seenMethod)
+                assertNull(seenAuth, "公开数据源不得携带 Authorization")
+                assertEquals("application/json", seenAccept)
+                assertEquals(2, repository.state.value.announcements.size)
+                assertEquals(PublicDataOrigin.COMMUNITY, repository.state.value.origin)
+
+                now = 2_000L
+                val second = repository.refresh()
+                assertEquals(PublicDataRefreshResult.UpToDate, second)
+                assertEquals("\"fixture-v1\"", seenIfNoneMatch)
+                assertEquals(now, repository.state.value.lastSuccessAtEpochSeconds)
+                assertEquals(1_000L + 1_000L, repository.state.value.lastSuccessAtEpochSeconds)
+                assertEquals(2, requests)
+            } finally {
+                client.close()
+                fixture.close()
+            }
+        }
+    }
+
+    @Test
+    fun httpFetcherFailurePathsKeepPreviousContentAndRejectInsecureUrls() = runBlocking {
+        val fixture = memoryStore()
+        var status = HttpStatusCode.OK
+        var body = fixtureJson()
+        var engineCalls = 0
+        val engine = MockEngine {
+            engineCalls += 1
+            respond(content = body, status = status, headers = headersOf(HttpHeaders.ETag, "\"e1\""))
+        }
+        val client = HttpClient(engine) {
+            expectSuccess = false
+            followRedirects = false
+        }
+        try {
+            var now = 1_000L
+            val urls = listOf("https://public-data.example.workers.dev/v1/public-data.json")
+            val repository = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = HttpPublicDataSourceFetcher(client, urls),
+                nowEpochSeconds = { now },
+            )
+            assertIs<PublicDataRefreshResult.Updated>(repository.refresh())
+            val validPayload = repository.state.value.payload
+
+            status = HttpStatusCode.ServiceUnavailable
+            body = "unavailable"
+            now = 2_000L
+            val httpFailure = assertIs<PublicDataRefreshResult.Failure>(repository.refresh())
+            assertTrue("HTTP 503" in httpFailure.reason, httpFailure.reason)
+            assertEquals(validPayload, repository.state.value.payload)
+            assertEquals(1_000L, repository.state.value.lastSuccessAtEpochSeconds)
+
+            status = HttpStatusCode.OK
+            body = """{"version":1,"updatedAt":1,"announcements":[{"title":"缺 id"}]}"""
+            now = 3_000L
+            val invalidPayloadFailure = assertIs<PublicDataRefreshResult.Failure>(repository.refresh())
+            assertTrue("没有可用" in invalidPayloadFailure.reason, invalidPayloadFailure.reason)
+            assertEquals(validPayload, repository.state.value.payload)
+
+            body = "x".repeat(PUBLIC_DATA_MAX_BODY_CHARS + 1)
+            now = 4_000L
+            val tooLarge = assertIs<PublicDataRefreshResult.Failure>(repository.refresh())
+            assertTrue("返回内容过大" in tooLarge.reason, tooLarge.reason)
+            assertEquals(validPayload, repository.state.value.payload)
+
+            val callsBeforeInsecure = engineCalls
+            val insecureRepository = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = HttpPublicDataSourceFetcher(client, listOf("http://plain.example/data.json", "javascript:alert(1)")),
+                nowEpochSeconds = { now },
+            )
+            val insecureFailure = assertIs<PublicDataRefreshResult.Failure>(insecureRepository.refresh())
+            assertTrue("地址必须使用 https" in insecureFailure.reason, insecureFailure.reason)
+            assertEquals(callsBeforeInsecure, engineCalls, "不安全地址不得发起请求")
+            assertEquals(validPayload, insecureRepository.state.value.payload)
+
+            val emptyUrls = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = HttpPublicDataSourceFetcher(client, emptyList()),
+                nowEpochSeconds = { now },
+            )
+            val noUrlFailure = assertIs<PublicDataRefreshResult.Failure>(emptyUrls.refresh())
+            assertTrue("尚未配置地址" in noUrlFailure.reason, noUrlFailure.reason)
+            assertEquals(validPayload, emptyUrls.state.value.payload)
+        } finally {
+            client.close()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun httpFetcherMapsNetworkExceptionsToReadableReason() = runBlocking {
+        val engine = MockEngine { error("simulated network failure") }
+        val client = HttpClient(engine) {
+            expectSuccess = false
+            followRedirects = false
+        }
+        try {
+            val result = HttpPublicDataSourceFetcher(client, listOf("https://public-data.example/v1/public-data.json")).fetch(null)
+            val failure = assertIs<PublicDataSourceFetchResult.Failure>(result)
+            assertTrue("网络错误" in failure.reason, failure.reason)
+            assertTrue("已依次尝试 1 个地址" in failure.reason, failure.reason)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun refreshIfDueRespectsIntervalBackoffAndRecoversAfterFailure() = runBlocking {
+        val fixture = memoryStore()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var now = 1_000L
+            var fail = false
+            var calls = 0
+            val fetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult {
+                    calls += 1
+                    if (fail) return PublicDataSourceFetchResult.Failure("连接超时")
+                    return if (etag == PUBLIC_DATA_FIXTURE_V1_ETAG) {
+                        PublicDataSourceFetchResult.NotModified(etag)
+                    } else {
+                        PublicDataSourceFetchResult.Updated(fixtureJson(), PUBLIC_DATA_FIXTURE_V1_ETAG)
+                    }
+                }
+            }
+            val repository = PublicDataSourceRepository(cache = fixture.store, fetcher = fetcher, nowEpochSeconds = { now })
+
+            val first = repository.refreshIfDue(scope)
+            assertNotNull(first, "无缓存时应当刷新")
+            first.join()
+            assertEquals(1, calls)
+            assertNotNull(repository.state.value.payload)
+            assertEquals(1_000L, repository.state.value.lastSuccessAtEpochSeconds)
+
+            assertNull(repository.refreshIfDue(scope), "15 分钟内不重复刷新")
+            now += PUBLIC_DATA_REFRESH_INTERVAL_SECONDS + 1
+            val second = repository.refreshIfDue(scope)
+            assertNotNull(second)
+            second.join()
+            assertEquals(2, calls)
+            assertEquals(now, repository.state.value.lastSuccessAtEpochSeconds)
+
+            fail = true
+            now += PUBLIC_DATA_REFRESH_INTERVAL_SECONDS + 1
+            val failed = repository.refreshIfDue(scope)
+            assertNotNull(failed)
+            failed.join()
+            assertEquals(3, calls)
+            assertEquals("连接超时", repository.state.value.failureReason)
+            assertNotNull(repository.state.value.payload)
+
+            now += 60L
+            assertNull(repository.refreshIfDue(scope), "失败后 5 分钟退避内不重试")
+            now += PUBLIC_DATA_FAILURE_BACKOFF_SECONDS
+            fail = false
+            val recovered = repository.refreshIfDue(scope)
+            assertNotNull(recovered)
+            recovered.join()
+            assertEquals(4, calls)
+            assertNull(repository.state.value.failureReason)
+            assertEquals(now, repository.state.value.lastSuccessAtEpochSeconds)
+        } finally {
+            scope.cancel()
+            fixture.close()
+        }
+    }
+}
