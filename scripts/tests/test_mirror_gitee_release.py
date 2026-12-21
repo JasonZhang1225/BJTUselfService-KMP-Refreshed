@@ -19,6 +19,46 @@ class MirrorTest(unittest.TestCase):
             assets.append(dict(name='BJTUselfServiceKMP-2.0.5-KMP-build51-win-patch.zip', size=42))
         return assets
 
+    def test_setup_replaces_msi_and_preserves_historical_mirrors(self):
+        setup = dict(name='app-Setup.exe', size=42)
+        for patch_enabled in (False, True):
+            assets = self.assets(with_patch=patch_enabled)
+            m.validate_assets(assets)
+            with self.assertRaises(m.MirrorError):
+                m.validate_assets(assets + [setup])
+            assets = [a for a in assets if not a['name'].endswith('.msi')]
+            m.validate_assets(assets + [setup], require_setup=True)
+            for extra in ([], [setup, setup], [dict(setup, name='other.exe')],
+                          [dict(setup, size=m.MAX_FILE + 1)]):
+                with self.assertRaises(m.MirrorError):
+                    m.validate_assets(assets + extra, require_setup=True)
+
+    def test_setup_and_patch_must_both_verify_before_ready(self):
+        for corrupt in (False, True):
+            calls, _, error = self.run_mirror(with_patch=True, with_setup=True, fail_download=corrupt,
+                                              fail_suffix='-Setup.exe')
+            self.assertEqual(5, sum(path.endswith('/attach_files') for _, path, _ in calls))
+            self.assertEqual(corrupt, isinstance(error, m.MirrorError))
+            self.assertEqual(not corrupt, m.READY in calls[-1][2].get('body', '') if calls[-1][2] else False)
+
+    def test_preflight_keeps_notes_and_patch_marker(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dist = Path(temp) / 'dist'
+            dist.mkdir()
+            notes = Path(temp) / 'notes.md'
+            original = 'Original notes\n<!-- bjtu-win-hotpatch:v1 build=51 runtime=test -->'
+            notes.write_text(original, encoding='utf-8')
+            for asset in self.assets(with_patch=True):
+                (dist / asset['name']).write_bytes(b'x')
+            with self.assertRaises(m.MirrorError):
+                m.prepare_release(dist, notes)
+            (dist / 'app.msi').unlink()
+            (dist / 'app-Setup.exe').write_bytes(b'x')
+            m.prepare_release(dist, notes)
+            result = notes.read_text(encoding='utf-8')
+            self.assertIn('app-Setup.exe', result.splitlines()[0])
+            self.assertTrue(result.endswith(original))
+
     def test_four_platforms_required_before_mutation(self):
         m.validate_assets(self.assets())
         for assets in [self.assets()[:3], self.assets() + [dict(name='extra.apk', size=1)]]:
@@ -98,8 +138,11 @@ class MirrorTest(unittest.TestCase):
                 with patch.object(m, 'request', return_value=body), self.assertRaises(m.MirrorError):
                     m.anonymous_verify('https://gitee.com/download', path)
 
-    def run_mirror(self, existing=False, fail_download=False, oversized=False, draft=False, tag="v9.0.0-KMP", promote=False, ready=True, already_promoted=False, with_patch=False, fail_suffix='.msi'):
+    def run_mirror(self, existing=False, fail_download=False, oversized=False, draft=False, tag="v9.0.0-KMP", promote=False, ready=True, already_promoted=False, with_patch=False, fail_suffix='.msi', with_setup=False):
         assets = [dict(a, browser_download_url='https://github.com/' + a['name'], url=f'https://api.github.com/repos/{m.GITHUB_REPO}/releases/assets/{index}') for index, a in enumerate(self.assets(with_patch=with_patch))]
+        if with_setup:
+            assets = [a for a in assets if not a['name'].endswith('.msi')]
+            assets.append(dict(name='app-Setup.exe', size=42, browser_download_url='https://github.com/app-Setup.exe'))
         if oversized:
             assets[-1 if with_patch else 0]['size'] = m.MAX_FILE + 1
         release = dict(tag_name=tag, name='Release', body='Notes', prerelease=True, draft=draft, assets=assets)

@@ -35,10 +35,10 @@ import team.bjtuss.bjtuselfservice.windows.bootstrap.HotpatchManifestCodec
 
 /**
  * End-to-end regression for the Windows update download host: the real
- * [WindowsMsiUpdater.isValidInstaller] (OLE/MSI magic check) is wired into
+ * [WindowsSetupUpdater.isValidInstaller] (x64 PE header check) is wired into
  * [DesktopInstallerDownloader] exactly like the production constructor, yet a
  * hotpatch ZIP must be accepted by its own ZIP-header validator on the first
- * source and must never fall through to a second patch download or the MSI.
+ * source and must never fall through to a second patch download or the Setup.
  */
 class WindowsAppUpdateDownloadsTest {
     private fun sha256(bytes: ByteArray): String =
@@ -72,21 +72,21 @@ class WindowsAppUpdateDownloadsTest {
     }
 
     @Test
-    fun cachedMsiMatchesTargetBuildAcrossRestartAndRetry() {
+    fun cachedSetupMatchesTargetBuildAcrossRestartAndRetry() {
         HotpatchTestFixtures.withTemp { root ->
             val tag = "v2.0.6-KMP"
-            val url = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag/app.msi"
-            val bytes = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(), 0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte())
+            val url = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag/app-Setup.exe"
+            val bytes = setupFixture()
             val release = AppUpdateChecker.Release(
                 tagName = tag, htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
-                assets = listOf(AppUpdateChecker.ReleaseAsset("app.msi", url, bytes.size.toLong())),
+                assets = listOf(AppUpdateChecker.ReleaseAsset("app-Setup.exe", url, bytes.size.toLong())),
                 winHotpatchBuild = 51,
             )
             val newer = release.copy(winHotpatchBuild = 52)
             val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
             val updates = File(root, "updates")
             var installs = 0
-            val msi = WindowsMsiUpdater(
+            val setup = WindowsSetupUpdater(
                 app = InstalledWindowsApp(File(root, "app.exe"), root), updateDirectory = updates,
                 launchMonitorScript = { installs++ },
             )
@@ -97,9 +97,9 @@ class WindowsAppUpdateDownloadsTest {
                     respond(bytes, HttpStatusCode.OK)
                 })
                 return WindowsAppUpdateDownloads(
-                    msi, WindowsHotpatchUpdater(appDir = null), platform,
+                    setup, WindowsHotpatchUpdater(appDir = null), platform,
                     CoroutineScope(SupervisorJob() + Dispatchers.Default), {},
-                    DesktopInstallerDownloader(client, updates, platform, msi::isValidInstaller),
+                    DesktopInstallerDownloader(client, updates, platform, setup::isValidInstaller),
                 )
             }
             val first = host()
@@ -135,7 +135,7 @@ class WindowsAppUpdateDownloadsTest {
             val unnumbered = release.copy(
                 winHotpatchBuild = null, assets = listOf(release.assets.single().copy(digest = digest)),
             )
-            assertTrue(msi.recordReadyInstaller(tag, UpdateSource.GITHUB, targetDigest = digest))
+            assertTrue(setup.recordReadyInstaller(tag, UpdateSource.GITHUB, targetDigest = digest))
             val digestHost = host()
             try {
                 assertIs<AppUpdateDownloadUi.Complete>(digestHost.currentPrompt(unnumbered)?.ui)
@@ -144,7 +144,7 @@ class WindowsAppUpdateDownloadsTest {
             } finally {
                 digestHost.close()
             }
-            assertTrue(msi.recordReadyInstaller(tag, UpdateSource.GITHUB))
+            assertTrue(setup.recordReadyInstaller(tag, UpdateSource.GITHUB))
             val legacy = host()
             try {
                 assertIs<AppUpdateDownloadUi.Available>(legacy.currentPrompt(newer)?.ui)
@@ -173,7 +173,7 @@ class WindowsAppUpdateDownloadsTest {
             htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
             source = UpdateSource.GITHUB,
             assets = listOf(
-                AppUpdateChecker.ReleaseAsset("app.msi", "$base/app.msi"),
+                AppUpdateChecker.ReleaseAsset("app-Setup.exe", "$base/app-Setup.exe"),
                 AppUpdateChecker.ReleaseAsset(patchName, "$base/$patchName"),
             ),
             winHotpatchBuild = build,
@@ -182,12 +182,12 @@ class WindowsAppUpdateDownloadsTest {
     }
 
     @Test
-    fun missingTrustConfigSkipsHotpatchAndFallsBackToMsiDownload() {
+    fun missingTrustConfigSkipsHotpatchAndFallsBackToSetupDownload() {
         HotpatchTestFixtures.withTemp { root ->
             val fixture = HotpatchTestFixtures.createBase(root)
             val installed = installedAppFor(root)
-            val updatesRoot = File(root, "msi-updates")
-            val msiUpdater = WindowsMsiUpdater(app = installed, updateDirectory = updatesRoot, launchMonitorScript = {})
+            val updatesRoot = File(root, "setup-updates")
+            val setupUpdater = WindowsSetupUpdater(app = installed, updateDirectory = updatesRoot, launchMonitorScript = {})
             val untrustedHotpatch = WindowsHotpatchUpdater(
                 appDir = fixture.appDir,
                 updatesRoot = fixture.updatesRoot,
@@ -199,23 +199,20 @@ class WindowsAppUpdateDownloadsTest {
             assertFalse(untrustedHotpatch.supported)
             val tag = "v2.0.6-KMP"
             val release = patchRelease(tag, fixture.runtimeFingerprint)
-            val msiBytes = byteArrayOf(
-                0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
-                0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte(),
-            ) + ByteArray(256)
+            val setupBytes = setupFixture() + ByteArray(256)
             val requests = mutableListOf<String>()
             val engine = MockEngine { request ->
                 val url = request.url.toString()
                 requests += url
                 if (url.endsWith("-win-patch.zip")) error("hotpatch must not be requested without a trust key")
-                respond(msiBytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, msiBytes.size.toString()))
+                respond(setupBytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, setupBytes.size.toString()))
             }
             val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
             val downloader = DesktopInstallerDownloader(
-                testClient(engine), updatesRoot, platform, msiUpdater::isValidInstaller,
+                testClient(engine), updatesRoot, platform, setupUpdater::isValidInstaller,
             )
             val downloads = WindowsAppUpdateDownloads(
-                msiUpdater,
+                setupUpdater,
                 untrustedHotpatch,
                 platform,
                 CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -232,7 +229,7 @@ class WindowsAppUpdateDownloadsTest {
                 assertEquals("安装更新", complete.confirmLabel)
                 assertTrue(complete.detail.contains("管理员权限"))
                 assertEquals(listOf("${release.assets.first().downloadUrl}"), requests)
-                assertTrue(msiUpdater.readyFile(tag).isFile)
+                assertTrue(setupUpdater.readyFile(tag).isFile)
                 assertFalse(File(fixture.hotpatchDir, "slots/$tag-b51").exists())
             } finally {
                 downloads.close()
@@ -273,12 +270,12 @@ class WindowsAppUpdateDownloadsTest {
                 launchReplacement = { _, _ -> launches.incrementAndGet() },
                 verificationHook = hook,
             )
-            val msiUpdater = WindowsMsiUpdater(
-                app = installed, updateDirectory = File(root, "msi-updates"), launchMonitorScript = {},
+            val setupUpdater = WindowsSetupUpdater(
+                app = installed, updateDirectory = File(root, "setup-updates"), launchMonitorScript = {},
             )
             val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
             val downloads = WindowsAppUpdateDownloads(
-                msiUpdater,
+                setupUpdater,
                 hotpatch,
                 platform,
                 CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -367,7 +364,7 @@ class WindowsAppUpdateDownloadsTest {
                 htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
                 source = UpdateSource.GITHUB,
                 assets = listOf(
-                    AppUpdateChecker.ReleaseAsset("app.msi", "$base/app.msi"),
+                    AppUpdateChecker.ReleaseAsset("app-Setup.exe", "$base/app-Setup.exe"),
                     AppUpdateChecker.ReleaseAsset(
                         patchName,
                         "$base/$patchName",
@@ -396,8 +393,8 @@ class WindowsAppUpdateDownloadsTest {
                 launchReplacement = { _, _ -> },
                 verificationHook = hook,
             )
-            val updatesRoot = File(root, "msi-updates")
-            val msiUpdater = WindowsMsiUpdater(app = installed, updateDirectory = updatesRoot, launchMonitorScript = {})
+            val updatesRoot = File(root, "setup-updates")
+            val setupUpdater = WindowsSetupUpdater(app = installed, updateDirectory = updatesRoot, launchMonitorScript = {})
             val requests = Collections.synchronizedList(mutableListOf<String>())
             val giteeApi = "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"
             val engine = MockEngine { request ->
@@ -413,10 +410,10 @@ class WindowsAppUpdateDownloadsTest {
             }
             val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
             val downloader = DesktopInstallerDownloader(
-                testClient(engine), updatesRoot, platform, msiUpdater::isValidInstaller,
+                testClient(engine), updatesRoot, platform, setupUpdater::isValidInstaller,
             )
             val downloads = WindowsAppUpdateDownloads(
-                msiUpdater,
+                setupUpdater,
                 hotpatch,
                 platform,
                 CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -463,19 +460,19 @@ class WindowsAppUpdateDownloadsTest {
     }
 
     @Test
-    fun msiFallbackOnlyDownloadsTheRequestedBuildFromMirror() {
+    fun setupFallbackOnlyDownloadsTheRequestedBuildFromMirror() {
         HotpatchTestFixtures.withTemp { root ->
             val tag = "v2.0.6-KMP"
-            val primary = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag/app.msi"
+            val primary = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag/app-Setup.exe"
             val mirror = "https://gitee.com/${AppUpdateChecker.GITEE_REPO}/releases/download/$tag"
             val lookup = "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"
             val release = AppUpdateChecker.Release(
                 tagName = tag, htmlUrl = primary,
-                assets = listOf(AppUpdateChecker.ReleaseAsset("app.msi", primary)),
+                assets = listOf(AppUpdateChecker.ReleaseAsset("app-Setup.exe", primary)),
                 winHotpatchBuild = 52,
             )
-            val assets = listOf("apk", "ipa", "dmg", "msi").joinToString(",") { ext ->
-                """{"name":"app.$ext","browser_download_url":"$mirror/app.$ext"}"""
+            val assets = listOf("app.apk", "app.ipa", "app.dmg", "app-Setup.exe").joinToString(",") { name ->
+                """{"name":"$name","browser_download_url":"$mirror/$name"}"""
             }
             val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
             for (build in listOf(51, 52)) {
@@ -487,18 +484,18 @@ class WindowsAppUpdateDownloadsTest {
                     when (url) {
                         primary -> respond("unavailable", HttpStatusCode.ServiceUnavailable)
                         lookup -> respond("""{"tag_name":"$tag","body":"$body","assets":[$assets]}""")
-                        "$mirror/app.msi" -> respond(byteArrayOf(-48, -49, 17, -32, -95, -79, 26, -31))
+                        "$mirror/app-Setup.exe" -> respond(setupFixture())
                         else -> error("Unexpected request $url")
                     }
                 })
-                val msi = WindowsMsiUpdater(
+                val setup = WindowsSetupUpdater(
                     app = InstalledWindowsApp(File(root, "app.exe"), root), updateDirectory = File(root, "updates-$build"),
                     launchMonitorScript = { error("Unexpected install") },
                 )
                 val host = WindowsAppUpdateDownloads(
-                    msi, WindowsHotpatchUpdater(appDir = null), platform,
+                    setup, WindowsHotpatchUpdater(appDir = null), platform,
                     CoroutineScope(SupervisorJob() + Dispatchers.Default), {},
-                    DesktopInstallerDownloader(client, msi.updateDirectory, platform, msi::isValidInstaller),
+                    DesktopInstallerDownloader(client, setup.updateDirectory, platform, setup::isValidInstaller),
                 )
                 try {
                     assertIs<AppUpdateDownloadUi.Available>(host.currentPrompt(release)?.ui).onStart()
@@ -506,11 +503,11 @@ class WindowsAppUpdateDownloadsTest {
                     if (build == 51) {
                         assertIs<AppUpdateDownloadUi.Failed>(terminal.ui)
                         assertEquals(listOf(primary, lookup), requests)
-                        assertFalse(msi.readyFile(tag).exists())
+                        assertFalse(setup.readyFile(tag).exists())
                     } else {
                         assertEquals(UpdateSource.GITEE, assertIs<AppUpdateDownloadUi.Complete>(terminal.ui).source)
-                        assertEquals(listOf(primary, lookup, "$mirror/app.msi"), requests)
-                        assertEquals(52, msi.settleUpdateDownloads().ready?.targetBuild)
+                        assertEquals(listOf(primary, lookup, "$mirror/app-Setup.exe"), requests)
+                        assertEquals(52, setup.settleUpdateDownloads().ready?.targetBuild)
                     }
                 } finally {
                     host.close()
@@ -520,14 +517,14 @@ class WindowsAppUpdateDownloadsTest {
     }
 
     @Test
-    fun hotpatchZipPassesDefaultMsiValidatorWiringWithoutRedownloadOrMsiFallback() {
+    fun hotpatchZipPassesDefaultSetupValidatorWiringWithoutRedownloadOrSetupFallback() {
         HotpatchTestFixtures.withTemp { root ->
             val fixture = HotpatchTestFixtures.createBase(root)
             val installDirectory = File(root, "installed").apply { mkdirs() }
             val executable = File(installDirectory, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
             val installed = InstalledWindowsApp(executable, installDirectory)
-            val updatesRoot = File(root, "msi-updates")
-            val msiUpdater = WindowsMsiUpdater(app = installed, updateDirectory = updatesRoot)
+            val updatesRoot = File(root, "setup-updates")
+            val setupUpdater = WindowsSetupUpdater(app = installed, updateDirectory = updatesRoot)
             val hotpatchUpdater = WindowsHotpatchUpdater(
                 appDir = fixture.appDir,
                 updatesRoot = fixture.updatesRoot,
@@ -543,7 +540,7 @@ class WindowsAppUpdateDownloadsTest {
             val zipSource = slot.toZip(File(root, "downloads/patch.zip"))
             val zipBytes = zipSource.readBytes()
             assertTrue(hasZipMagic(zipBytes.copyOfRange(0, 4)))
-            assertFalse(msiUpdater.isValidInstaller(zipSource), "precondition: MSI validator rejects a ZIP")
+            assertFalse(setupUpdater.isValidInstaller(zipSource), "precondition: Setup validator rejects a ZIP")
             zipSource.delete()
 
             val base = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag"
@@ -554,21 +551,18 @@ class WindowsAppUpdateDownloadsTest {
                 size = zipBytes.size.toLong(),
                 digest = "sha256:${sha256(zipBytes)}",
             )
-            val msiAsset = AppUpdateChecker.ReleaseAsset(name = "app.msi", downloadUrl = "$base/app.msi")
+            val setupAsset = AppUpdateChecker.ReleaseAsset(name = "app-Setup.exe", downloadUrl = "$base/app-Setup.exe")
             val release = AppUpdateChecker.Release(
                 tagName = tag,
                 htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
                 source = UpdateSource.GITHUB,
-                assets = listOf(msiAsset, patchAsset),
+                assets = listOf(setupAsset, patchAsset),
                 winHotpatchBuild = 51,
                 winHotpatchRuntime = fixture.runtimeFingerprint,
             )
             val requests = mutableListOf<String>()
             val giteeApi = "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"
-            val msiBytes = byteArrayOf(
-                0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
-                0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte(),
-            ) + ByteArray(1024)
+            val setupBytes = setupFixture() + ByteArray(1024)
             val engine = MockEngine { request ->
                 val url = request.url.toString()
                 requests += url
@@ -579,26 +573,26 @@ class WindowsAppUpdateDownloadsTest {
                         headersOf(HttpHeaders.ContentLength, zipBytes.size.toString()),
                     )
                     giteeApi -> respond("not found", HttpStatusCode.NotFound)
-                    msiAsset.downloadUrl -> respond(
-                        msiBytes,
+                    setupAsset.downloadUrl -> respond(
+                        setupBytes,
                         HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentLength, msiBytes.size.toString()),
+                        headersOf(HttpHeaders.ContentLength, setupBytes.size.toString()),
                     )
                     else -> error("Unexpected request $url")
                 }
             }
             val platform = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
             // Mirrors WindowsAppUpdateDownloads's default downloader wiring: the
-            // shared downloader is constructed with the MSI-only validator.
+            // shared downloader is constructed with the Setup-only validator.
             val downloader = DesktopInstallerDownloader(
                 testClient(engine),
                 updatesRoot,
                 platform,
-                msiUpdater::isValidInstaller,
+                setupUpdater::isValidInstaller,
             )
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val downloads = WindowsAppUpdateDownloads(
-                updater = msiUpdater,
+                updater = setupUpdater,
                 hotpatchUpdater = hotpatchUpdater,
                 platform = platform,
                 scope = scope,
@@ -619,7 +613,7 @@ class WindowsAppUpdateDownloadsTest {
                 assertEquals(File(fixture.hotpatchDir, "slots/$tag-b51"), ready.slotDirectory)
                 assertTrue(File(ready.slotDirectory, "manifest.sig").isFile)
                 assertEquals(listOf(patchAsset.downloadUrl), requests)
-                assertFalse(File(updatesRoot, "ready/$tag.msi").exists())
+                assertFalse(File(updatesRoot, "ready/$tag-Setup.exe").exists())
                 assertTrue(updatesRoot.resolve("ready").listFiles().orEmpty().isEmpty())
             } finally {
                 downloads.close()

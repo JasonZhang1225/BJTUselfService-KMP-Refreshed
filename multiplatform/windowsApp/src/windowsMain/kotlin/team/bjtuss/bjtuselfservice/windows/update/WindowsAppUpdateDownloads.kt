@@ -28,13 +28,13 @@ import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 
 private val WINDOWS_UPDATE_PLATFORM = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
 private val UPDATE_TAG_PATTERN = Regex("[A-Za-z0-9._-]+")
-private val MSI_DIGEST_PATTERN = Regex("sha256:[0-9a-fA-F]{64}")
+private val SETUP_DIGEST_PATTERN = Regex("sha256:[0-9a-fA-F]{64}")
 private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
 internal fun hasZipMagic(header: ByteArray): Boolean =
     header.size >= ZIP_MAGIC.size && ZIP_MAGIC.indices.all { header[it] == ZIP_MAGIC[it] }
 
-/** 标准非空 ZIP 本地文件头 `PK\x03\x04`；热更包必须是 ZIP，不能沿用 MSI 的 OLE 魔数校验。 */
+/** 标准非空 ZIP 本地文件头 `PK\x03\x04`；热更包必须是 ZIP，不能沿用 Setup 的 PE 文件头校验。 */
 internal fun isValidHotpatchArchive(file: File): Boolean {
     if (!file.isFile || file.length() < ZIP_MAGIC.size) return false
     return runCatching {
@@ -47,7 +47,7 @@ internal fun isValidHotpatchArchive(file: File): Boolean {
 /**
  * Decides whether a release can enter the incremental path without spending
  * patch download traffic. The signed manifest is still rechecked locally after
- * download; a missing hint is allowed and falls back to the MSI if unstable.
+ * download; a missing hint is allowed and falls back to the setup executable if unstable.
  */
 internal fun shouldAttemptWindowsHotpatch(
     release: AppUpdateChecker.Release,
@@ -60,17 +60,17 @@ internal fun shouldAttemptWindowsHotpatch(
     return announcedRuntime == localRuntimeFingerprint
 }
 
-private fun AppUpdateChecker.Release.msiAsset(): AppUpdateChecker.ReleaseAsset? {
+private fun AppUpdateChecker.Release.setupAsset(): AppUpdateChecker.ReleaseAsset? {
     val url = AppUpdateChecker.installerDownloadUrl(this, WINDOWS_UPDATE_PLATFORM) ?: return null
     return assets.firstOrNull { it.downloadUrl == url }
 }
 
-private fun AppUpdateChecker.Release.msiDigest(): String? =
-    msiAsset()?.digest?.takeIf(MSI_DIGEST_PATTERN::matches)?.lowercase()
+private fun AppUpdateChecker.Release.setupDigest(): String? =
+    setupAsset()?.digest?.takeIf(SETUP_DIGEST_PATTERN::matches)?.lowercase()
 
 private fun AppUpdateChecker.Release.sameTargetAs(other: AppUpdateChecker.Release): Boolean =
     tagName == other.tagName && winHotpatchBuild == other.winHotpatchBuild &&
-        msiDigest() == other.msiDigest() && msiAsset()?.size == other.msiAsset()?.size
+        setupDigest() == other.setupDigest() && setupAsset()?.size == other.setupAsset()?.size
 
 private data class ReadyInstaller(
     val tag: String,
@@ -83,8 +83,8 @@ private data class ReadyInstaller(
         // Old state files only identified the installed base. A tag alone cannot
         // distinguish two builds, including a retry with no live release metadata.
         if (targetBuild == null && targetDigest == null) return false
-        if (tag != release.tagName || targetBuild != release.winHotpatchBuild || targetDigest != release.msiDigest()) return false
-        val expectedSize = release.msiAsset()?.size?.takeIf { it > 0 }
+        if (tag != release.tagName || targetBuild != release.winHotpatchBuild || targetDigest != release.setupDigest()) return false
+        val expectedSize = release.setupAsset()?.size?.takeIf { it > 0 }
         return file.isFile && (expectedSize == null || file.length() == expectedSize)
     }
 }
@@ -93,10 +93,10 @@ internal data class ReadyHotpatch(val ready: HotpatchReady, val source: UpdateSo
 
 /**
  * Windows 端应用内更新状态：提供共享更新弹窗的 [AppUpdateDownloadHost]，
- * 已安装版走应用内下载 / MSI 安装，源码运行或非安装版自动回退为浏览器下载安装包。
+ * 已安装版走应用内下载 / Setup 安装，源码运行或非安装版自动回退为浏览器下载安装包。
  */
 internal class WindowsAppUpdateDownloads internal constructor(
-    private val updater: WindowsMsiUpdater,
+    private val updater: WindowsSetupUpdater,
     private val hotpatchUpdater: WindowsHotpatchUpdater,
     private val platform: PlatformInfo,
     private val scope: CoroutineScope,
@@ -107,7 +107,7 @@ internal class WindowsAppUpdateDownloads internal constructor(
     private val uiDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
     constructor(
-        updater: WindowsMsiUpdater = WindowsMsiUpdater(),
+        updater: WindowsSetupUpdater = WindowsSetupUpdater(),
         hotpatchUpdater: WindowsHotpatchUpdater = WindowsHotpatchUpdater(),
         onBeforeExit: () -> Unit = {},
     ) : this(
@@ -233,8 +233,9 @@ internal class WindowsAppUpdateDownloads internal constructor(
             return completedPromptHotpatch(stagedReady, release)
         }
         if (downloaded != null && downloaded.matches(release)) {
-            return completedPromptMsi(downloaded, release)
+            return completedPromptSetup(downloaded, release)
         }
+        if (release.setupAsset() == null && !shouldAttemptHotpatch(release)) return null
         return AppUpdateDownloadPrompt(release, AppUpdateDownloadUi.Available { start(release) })
     }
 
@@ -267,14 +268,14 @@ internal class WindowsAppUpdateDownloads internal constructor(
                 }
                 // Reject a mirror that still serves the previous build under the same tag.
                 // Failure markers may only have a tag, so remember the actual lookup result.
-                var target = release.takeIf { it.msiAsset() != null }
+                var target = release.takeIf { it.setupAsset() != null }
                 val result = downloader.downloadSelected(
                     release,
-                    "${release.tagName}.msi",
+                    "${release.tagName}-Setup.exe",
                     selectAsset = { candidate ->
                         val expectedBuild = release.winHotpatchBuild ?: target?.winHotpatchBuild
                         if (expectedBuild != null && candidate.winHotpatchBuild != expectedBuild) null
-                        else candidate.msiAsset()?.also { if (target == null) target = candidate }
+                        else candidate.setupAsset()?.also { if (target == null) target = candidate }
                     },
                 ) { source, fraction, switchedSource ->
                     active.value = AppUpdateDownloadPrompt(
@@ -287,11 +288,11 @@ internal class WindowsAppUpdateDownloads internal constructor(
                     is DesktopInstallerDownloader.Result.Complete -> {
                         val resolved = target ?: release
                         val build = resolved.winHotpatchBuild
-                        val digest = resolved.msiDigest()
+                        val digest = resolved.setupDigest()
                         updater.recordReadyInstaller(resolved.tagName, result.source, build, digest)
                         val installer = ReadyInstaller(resolved.tagName, result.source, result.installer, build, digest)
                         ready.value = installer
-                        active.value = completedPromptMsi(installer, resolved)
+                        active.value = completedPromptSetup(installer, resolved)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -353,7 +354,7 @@ internal class WindowsAppUpdateDownloads internal constructor(
         transfer = null
     }
 
-    private fun completedPromptMsi(downloaded: ReadyInstaller, release: AppUpdateChecker.Release): AppUpdateDownloadPrompt =
+    private fun completedPromptSetup(downloaded: ReadyInstaller, release: AppUpdateChecker.Release): AppUpdateDownloadPrompt =
         AppUpdateDownloadPrompt(
             release,
             AppUpdateDownloadUi.Complete(
@@ -417,11 +418,11 @@ internal class WindowsAppUpdateDownloads internal constructor(
             return
         }
         when (val result = updater.startInstall(downloaded.tag, downloaded.file)) {
-            is WindowsMsiUpdater.InstallResult.Started -> {
+            is WindowsSetupUpdater.InstallResult.Started -> {
                 installStarted = true
                 onBeforeExit()
             }
-            is WindowsMsiUpdater.InstallResult.Failed -> failed(release, result.message)
+            is WindowsSetupUpdater.InstallResult.Failed -> failed(release, result.message)
         }
     }
 

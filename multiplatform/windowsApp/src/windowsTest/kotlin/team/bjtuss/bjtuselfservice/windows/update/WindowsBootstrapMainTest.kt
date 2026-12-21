@@ -162,6 +162,8 @@ class WindowsBootstrapMainTest {
                 HotpatchTestFixtures.TEST_PUBLIC_KEY_BASE64,
             )
             assertEquals(slot.slotName, prepare().slotName())
+            assertEquals(WindowsBootstrapMain.LaunchPlan.MODE_BASE, prepare("--bjtu-migrate-install").mode())
+            assertEquals(1, HotpatchTestFixtures.readActive(fixture).bootAttempts())
             repeat(3) {
                 assertEquals(slot.slotName, prepare("agent", "help").slotName())
                 assertEquals(1, HotpatchTestFixtures.readActive(fixture).bootAttempts())

@@ -429,7 +429,7 @@ public final class HotpatchManifestCodec {
         }
     }
 
-    /** Writes the same marker shape read by WindowsMsiUpdater/WindowsHotpatchUpdater. */
+    /** Writes the same marker shape read by WindowsSetupUpdater/WindowsHotpatchUpdater. */
     public static void writeInstallFailure(Path updatesRoot, String tag, String reason) throws IOException {
         Objects.requireNonNull(updatesRoot, "updatesRoot");
         Files.createDirectories(updatesRoot);

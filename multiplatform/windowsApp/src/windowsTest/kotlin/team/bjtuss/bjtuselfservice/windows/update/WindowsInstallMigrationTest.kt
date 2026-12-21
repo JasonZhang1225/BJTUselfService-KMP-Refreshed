@@ -164,9 +164,11 @@ class WindowsInstallMigrationTest {
     private fun migration(
         fixture: Fixture,
         otherUsers: List<String> = emptyList(),
+        targetDir: File = fixture.installedDirectory,
+        install: (() -> Boolean)? = null,
         uninstall: (String) -> MsiUninstallOutcome,
     ): WindowsInstallMigration = WindowsInstallMigration(
-        installedApp = InstalledWindowsApp(fixture.installedExecutable, fixture.installedDirectory),
+        installedApp = InstalledWindowsApp(File(targetDir, fixture.installedExecutable.name), targetDir),
         expectedPackageName = fixture.packageName,
         dataDirectory = fixture.dataDirectory,
         stateDirectory = fixture.stateDirectory,
@@ -176,6 +178,7 @@ class WindowsInstallMigrationTest {
         otherUsersProbe = FakeOtherUsers(otherUsers),
         preferences = fixture.preferencesStore,
         backupCrypto = DpapiMigrationBackupCrypto,
+        installNew = install,
         uninstallOldProduct = uninstall,
         startupEntries = fixture.startup,
         clock = { 1_700_000_000_000L },
@@ -650,6 +653,116 @@ class WindowsInstallMigrationTest {
             assertTrue(fixture.dataFile.isFile, "deleted cache DB must be restored even when dataDirectory remained")
             assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
             assertEquals("setting=newer-value", settingsFile.readText(), "existing newer file must not be overwritten")
+        }
+    }
+
+    @Test
+    fun recreatedDatabaseIsAConflictAndNeverDiscardsBackupOnRetry() {
+        withFixture { fixture ->
+            var attempts = 0
+            val migration = migration(fixture, install = { error("must not install") }) {
+                attempts++
+                simulateOldUninstall(fixture)
+                fixture.dataDirectory.mkdirs()
+                fixture.dataFile.writeText("empty-new-db")
+                MsiUninstallOutcome.Removed
+            }
+            repeat(2) {
+                assertIs<MigrationOutcome.Failed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+                assertEquals("empty-new-db", fixture.dataFile.readText())
+                assertTrue(File(fixture.backupDirectory, "data.bin").isFile)
+            }
+            assertEquals(1, attempts)
+        }
+    }
+
+    @Test
+    fun setupRestoresBeforeInstallAndRetriesWithoutSecondRemoval() {
+        withFixture { fixture ->
+            var installs = 0
+            var removals = 0
+            val migration = migration(fixture, install = {
+                assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+                assertTrue(fixture.backupDirectory.isDirectory)
+                ++installs == 2
+            }) {
+                removals++
+                simulateOldUninstall(fixture)
+            }
+            assertIs<MigrationOutcome.Failed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertTrue(fixture.backupDirectory.isDirectory)
+            assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertEquals(1, removals)
+            assertEquals(2, installs)
+            assertFalse(fixture.backupDirectory.exists())
+        }
+    }
+
+    @Test
+    fun cancelledSetupDoesNotInstallOrRemoveOldProduct() {
+        withFixture { fixture ->
+            val migration = migration(fixture, install = { error("cancelled") }) { MsiUninstallOutcome.Cancelled }
+            assertIs<MigrationOutcome.Cancelled>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+            assertIs<MigrationPlan.MigrateDefaultPerMachine>(migration.inspect())
+        }
+    }
+
+    @Test
+    fun legacyBackgroundProcessBlocksMigrationBeforeBackup() {
+        withFixture { fixture ->
+            val lease = checkNotNull(team.bjtuss.bjtuselfservice.shared.agent.holdAgentAppLock(fixture.dataDirectory))
+            lease.use {
+                val migration = migration(fixture) { error("old process is running") }
+                assertIs<MigrationOutcome.Busy>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+                assertFalse(fixture.backupDirectory.exists())
+            }
+        }
+    }
+
+    @Test
+    fun sqliteSettingsSurviveDestructiveLegacyRemoval() {
+        withFixture { fixture ->
+            assertTrue(fixture.dataFile.delete())
+            val url = "jdbc:sqlite:" + fixture.dataFile.absolutePath
+            val settings = listOf("homework_filter_courses", "physics", "lab", "demo", "citel")
+            java.sql.DriverManager.getConnection(url).use { db ->
+                db.createStatement().use { sql ->
+                    sql.execute("CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT)")
+                    settings.forEach { sql.execute("INSERT INTO settings VALUES ('$it', 'fixture')") }
+                }
+            }
+            val before = fixture.dataFile.readBytes()
+            val migration = migration(fixture) { simulateOldUninstall(fixture) }
+            assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertContentEquals(before, fixture.dataFile.readBytes())
+            java.sql.DriverManager.getConnection(url).use { db ->
+                db.createStatement().use { sql ->
+                    val rows = sql.executeQuery("SELECT name FROM settings WHERE value='fixture'")
+                    val restored = mutableSetOf<String>()
+                    while (rows.next()) restored.add(rows.getString(1))
+                    assertEquals(settings.toSet(), restored)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun writableCustomDirectoryChangesScopeOnceWithoutChangingPath() {
+        withFixture(oldCustomDirectory = true) { fixture ->
+            val order = mutableListOf<String>()
+            val migration = migration(fixture, targetDir = fixture.oldDirectory, install = {
+                order += "install"
+                assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+                File(fixture.oldDirectory, "app/base-manifest.txt").writeText("new")
+                true
+            }) {
+                order += "uninstall"
+                simulateOldUninstall(fixture)
+            }
+            assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertEquals(listOf("uninstall", "install"), order)
+            assertEquals(fixture.oldDirectory.absolutePath, fixture.journalStore.read()?.newInstallDirectory)
         }
     }
 }

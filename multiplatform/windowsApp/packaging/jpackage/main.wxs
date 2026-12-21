@@ -75,25 +75,18 @@
 
     <CustomAction Id="JpFindRelatedProducts" BinaryKey="JpCaDll" DllEntry="FindRelatedProductsEx" />
 
-    <!--
-      卸载时清用户缓存和 Java Preferences。
-      必须 deferred：InstallExecuteSequence 里的 immediate QuietExec 会在服务进程
-      远程调用，读不到 QtExecCmdLine（实机日志：0x80070057 Failed to get command line data）。
-      SetProperty 的 Id 必须与 CustomAction 同名，值才会作为 CustomActionData 传进去。
-      [LocalAppDataFolder] 在 SetProperty（immediate）时展开，再传给 deferred。
-    -->
-    <SetProperty
-      Id="CleanupUserData"
-      Value="&quot;[SystemFolder]cmd.exe&quot; /c rmdir /s /q &quot;[LocalAppDataFolder]BJTUselfServiceKMP&quot; &amp; reg delete &quot;HKCU\Software\JavaSoft\Prefs\team\bjtuss\bjtuselfservice&quot; /f"
-      Before="CleanupUserData"
-      Sequence="execute" />
-    <CustomAction
-      Id="CleanupUserData"
-      BinaryKey="WixCA"
-      DllEntry="WixQuietExec"
-      Execute="deferred"
-      Impersonate="yes"
-      Return="ignore" />
+    <!-- 保留用户数据。旧版整机安装必须先由 Setup.exe 完成迁移。 -->
+    <?ifndef JpIsSystemWide ?>
+    <Binary Id="BjtuLegacyNotice" SourceFile="$(env.BJTU_LEGACY_NOTICE_DLL)" />
+    <CustomAction Id="BjtuCheckLegacyInstall" BinaryKey="BjtuLegacyNotice" DllEntry="CheckLegacyInstall"
+                  Execute="immediate" Impersonate="yes" Return="check" />
+    <Property Id="BJTU_LEGACY_EXE">
+      <DirectorySearch Id="BjtuLegacyDir" Path="[ProgramFiles64Folder]$(var.JpAppName)" Depth="0">
+        <FileSearch Id="BjtuLegacyFile" Name="$(var.JpAppName).exe"/>
+      </DirectorySearch>
+    </Property>
+    <Condition Message="请勿卸载旧版。请到交大自由行设置 → 项目仓库 → GitHub 仓库或 Gitee 镜像 → 发行版，下载并运行以 -Setup.exe 结尾的文件。">Installed OR NOT BJTU_LEGACY_EXE</Condition>
+    <?endif?>
 
     <!-- Standard required root -->
     <Directory Id="TARGETDIR" Name="SourceDir"/>
@@ -128,22 +121,11 @@
 
     <UIRef Id="JpUI"/>
 
-    <!--
-      per-user 产品使用独立升级码（见 build.gradle.kts upgradeUuid），因此跨安装范围不会进入
-      RemoveExistingProducts；旧默认整机安装（Program Files，per-machine）→ 当前用户标准 per-user 的一次性迁移：
-      在新版安装提交（InstallFinalize）后以当前标准用户异步启动随包脚本，
-      由已安装的新版通过隐藏参数 bjtu-migrate-install 精确识别 MSI 注册状态、加密备份数据、
-      再最多请求一次前台 UAC 卸载旧整机产品并恢复/校验数据。
-      asyncNoWait 让父 msiexec 先退出并释放安装互斥量；返回码不影响安装结果。
-    -->
-    <CustomAction Id="BjtuRunInstallMigration"
-                  Directory="INSTALLDIR"
-                  ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[INSTALLDIR]app\install-migration.ps1&quot; -InstallDir &quot;[INSTALLDIR].&quot;"
-                  Execute="immediate"
-                  Impersonate="yes"
-                  Return="asyncNoWait" />
-
     <InstallExecuteSequence>
+      <?ifndef JpIsSystemWide ?>
+      <!-- 2.0.4 uses /passive, which skips InstallUISequence. Stop before RemoveExistingProducts. -->
+      <Custom Action="BjtuCheckLegacyInstall" Before="LaunchConditions">NOT Installed AND NOT REMOVE</Custom>
+      <?endif?>
       <Custom Action="JpSetARPINSTALLLOCATION" After="CostFinalize">Not Installed</Custom>
       <Custom Action="JpSetARPCOMMENTS" After="CostFinalize">Not Installed</Custom>
       <Custom Action="JpSetARPCONTACT" After="CostFinalize">Not Installed</Custom>
@@ -166,8 +148,6 @@
       <?endif?>
       <RemoveExistingProducts Before="CostInitialize"/>
       <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
-      <Custom Action="CleanupUserData" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND NOT BJTU_KEEP_USER_DATA</Custom>
-      <Custom Action="BjtuRunInstallMigration" After="InstallFinalize">NOT (REMOVE="ALL")</Custom>
     </InstallExecuteSequence>
 
     <InstallUISequence>

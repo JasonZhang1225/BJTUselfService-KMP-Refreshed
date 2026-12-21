@@ -124,6 +124,7 @@ internal static class JpackageShim
             UseShellExecute = false,
             Arguments = launchArguments,
         };
+        start.EnvironmentVariables["BJTU_LEGACY_NOTICE_DLL"] = Path.Combine(binDir, "LegacyInstallNotice.dll");
         using (var process = Process.Start(start))
         {
             if (process == null)

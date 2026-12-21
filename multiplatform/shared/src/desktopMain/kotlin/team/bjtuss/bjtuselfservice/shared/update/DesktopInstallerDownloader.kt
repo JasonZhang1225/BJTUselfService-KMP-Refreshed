@@ -41,7 +41,7 @@ internal fun createDesktopUpdateHttpClient(): HttpClient = HttpClient(CIO) {
 }
 
 /**
- * 桌面端安装包（Windows `.msi` 与 macOS `.dmg`）应用内下载器。
+ * 桌面端安装包（Windows `-Setup.exe` 与 macOS `.dmg`）应用内下载器。
  *
  * 行为与 Android 端对齐：先尝试发现更新的来源，失败后只切换到另一站同版本（同 `tagName`）
  * 安装包；校验 Content-Length 与元数据中的 `sha256:` 摘要，跳过没有摘要元数据的资产校验；
@@ -70,7 +70,7 @@ class DesktopInstallerDownloader(
     }
 
     /**
-     * 下载当前平台的安装包（Windows `.msi` / macOS `.dmg`），保持原有换源与进度行为。
+     * 下载当前平台的安装包（Windows `-Setup.exe` / macOS `.dmg`），保持原有换源与进度行为。
      */
     suspend fun download(
         release: AppUpdateChecker.Release,
@@ -105,7 +105,7 @@ class DesktopInstallerDownloader(
      * 首个来源失败后只切换到另一站的同一 tag，在新 Release 上重新调用 [selectAsset]，
      * 并再次通过 [AppUpdateChecker.isStableReleaseAsset] 校验名称与稳定下载地址。
      * 下载完成后使用 [acceptsAsset] 校验落盘文件（默认沿用构造时的 [acceptsInstaller]），
-     * 使 Windows 热更 ZIP 与 MSI/DMG 可以使用各自的文件格式校验。
+     * 使 Windows 热更 ZIP 与 EXE/DMG 可以使用各自的文件格式校验。
      * 每个目标使用独立的 `partial-<targetFileName>` 临时文件，成功后原子移动，失败或取消时清理。
      */
     suspend fun downloadSelected(
@@ -204,7 +204,7 @@ class DesktopInstallerDownloader(
     }
 
     private fun installerExtension(platform: PlatformInfo): String? = when {
-        platform.isWindows -> ".msi"
+        platform.isWindows -> "-Setup.exe"
         platform.family == PlatformFamily.MacOS -> ".dmg"
         else -> null
     }

@@ -47,8 +47,8 @@ class DesktopInstallerDownloaderTest {
 
     private fun release(
         source: UpdateSource,
-        ext: String = "msi",
-        name: String = "app.$ext",
+        ext: String = "exe",
+        name: String = if (ext == "exe") "app-Setup.exe" else "app.$ext",
         size: Long? = null,
         digest: String? = null,
     ): AppUpdateChecker.Release {
@@ -72,7 +72,7 @@ class DesktopInstallerDownloaderTest {
         extraAssetNames: List<String> = emptyList(),
         body: String = "Notes ${AppUpdateChecker.MIRROR_READY}",
     ): String {
-        val names = listOf("apk", "ipa", "dmg", "msi").map { "app.$it" } + extraAssetNames
+        val names = listOf("apk", "ipa", "dmg", "exe").map { if (it == "exe") "app-Setup.exe" else "app.$it" } + extraAssetNames
         val assets = names.joinToString(",") { name ->
             """{"name":"$name","browser_download_url":"${giteeBase()}/releases/download/$tag/$name"}"""
         }
@@ -105,11 +105,11 @@ class DesktopInstallerDownloaderTest {
 
 
     private fun githubReleaseJson(
-        ext: String = "msi",
+        ext: String = "exe",
         size: Long? = null,
         digest: String? = null,
     ): String {
-        val name = "app.$ext"
+        val name = if (ext == "exe") "app-Setup.exe" else "app.$ext"
         val fields = mutableListOf(
             "\"name\":\"$name\"",
             "\"browser_download_url\":\"${githubBase()}/releases/download/$tag/$name\"",
@@ -140,11 +140,11 @@ class DesktopInstallerDownloaderTest {
                 val url = request.url.toString()
                 requests += url
                 when {
-                    url == "${githubBase()}/releases/download/$tag/app.msi" ->
+                    url == "${githubBase()}/releases/download/$tag/app-Setup.exe" ->
                         respond("unavailable", HttpStatusCode.BadGateway)
                     url == "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag" ->
                         respond(giteeReleaseJson(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-                    url == "${giteeBase()}/releases/download/$tag/app.msi" ->
+                    url == "${giteeBase()}/releases/download/$tag/app-Setup.exe" ->
                         respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
                     else -> error("Unexpected request $url")
                 }
@@ -163,9 +163,9 @@ class DesktopInstallerDownloaderTest {
                 }
                 val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
                 assertEquals(UpdateSource.GITEE, complete.source)
-                assertEquals(File(directory, "ready/$tag.msi"), complete.installer)
+                assertEquals(File(directory, "ready/$tag-Setup.exe"), complete.installer)
                 assertContentEquals(payload, complete.installer.readBytes())
-                assertFalse(File(directory, "partial.msi").exists())
+                assertFalse(File(directory, "partial-Setup.exe").exists())
                 assertTrue(progress.any { it.first == UpdateSource.GITHUB && it.second == null && !it.third })
                 assertTrue(progress.any { it.first == UpdateSource.GITEE && it.second == null && it.third })
                 assertTrue(progress.any { it.first == UpdateSource.GITEE && it.second == 1f && it.third })
@@ -185,7 +185,7 @@ class DesktopInstallerDownloaderTest {
             val engine = MockEngine { request ->
                 val url = request.url.toString()
                 when (url) {
-                    "${giteeBase()}/releases/download/$tag/app.msi" ->
+                    "${giteeBase()}/releases/download/$tag/app-Setup.exe" ->
                         respond("denied", HttpStatusCode.ServiceUnavailable)
                     "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/$tag" ->
                         respond(
@@ -193,7 +193,7 @@ class DesktopInstallerDownloaderTest {
                             HttpStatusCode.OK,
                             headersOf(HttpHeaders.ContentType, "application/json"),
                         )
-                    "${githubBase()}/releases/download/$tag/app.msi" ->
+                    "${githubBase()}/releases/download/$tag/app-Setup.exe" ->
                         respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
                     else -> error("Unexpected request $url")
                 }
@@ -211,9 +211,9 @@ class DesktopInstallerDownloaderTest {
                 }
                 val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
                 assertEquals(UpdateSource.GITHUB, complete.source)
-                assertEquals(File(directory, "ready/$tag.msi"), complete.installer)
+                assertEquals(File(directory, "ready/$tag-Setup.exe"), complete.installer)
                 assertContentEquals(payload, complete.installer.readBytes())
-                assertFalse(File(directory, "partial.msi").exists())
+                assertFalse(File(directory, "partial-Setup.exe").exists())
                 assertTrue(progress.any { it.first == UpdateSource.GITEE && it.second == null && !it.third })
                 assertTrue(progress.any { it.first == UpdateSource.GITHUB && it.second == null && it.third })
                 assertTrue(progress.any { it.first == UpdateSource.GITHUB && it.second == 1f && it.third })
@@ -229,7 +229,7 @@ class DesktopInstallerDownloaderTest {
             val payload = ByteArray(90_000) { (it % 113).toByte() }
             val engine = MockEngine { request ->
                 val url = request.url.toString()
-                if (url == "${giteeBase()}/releases/download/$tag/app.msi") {
+                if (url == "${giteeBase()}/releases/download/$tag/app-Setup.exe") {
                     respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
                 } else error("Unexpected request $url")
             }
@@ -239,7 +239,7 @@ class DesktopInstallerDownloaderTest {
                 val result = downloader.download(release(UpdateSource.GITEE)) { _, _, _ -> }
                 val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
                 assertEquals(UpdateSource.GITEE, complete.source)
-                assertEquals(File(directory, "ready/$tag.msi"), complete.installer)
+                assertEquals(File(directory, "ready/$tag-Setup.exe"), complete.installer)
                 assertContentEquals(payload, complete.installer.readBytes())
             } finally {
                 downloader.close()
@@ -315,7 +315,7 @@ class DesktopInstallerDownloaderTest {
                 val engine = MockEngine { request ->
                     val url = request.url.toString()
                     when (url) {
-                        "${githubBase()}/releases/download/$tag/app.msi" ->
+                        "${githubBase()}/releases/download/$tag/app-Setup.exe" ->
                             respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, headerLength.toString()))
                         "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag" ->
                             respond("not found", HttpStatusCode.NotFound)
@@ -329,8 +329,8 @@ class DesktopInstallerDownloaderTest {
                         release(UpdateSource.GITHUB, size = metadataSize),
                     ) { _, _, _ -> }
                     assertIs<DesktopInstallerDownloader.Result.Failed>(result)
-                    assertFalse(File(directory, "ready/$tag.msi").exists())
-                    assertFalse(File(directory, "partial.msi").exists())
+                    assertFalse(File(directory, "ready/$tag-Setup.exe").exists())
+                    assertFalse(File(directory, "partial-Setup.exe").exists())
                 } finally {
                     downloader.close()
                 }
@@ -345,7 +345,7 @@ class DesktopInstallerDownloaderTest {
             val directory = File(root, "updates")
             val engine = MockEngine { request ->
                 val url = request.url.toString()
-                if (url == "${githubBase()}/releases/download/$tag/app.msi") {
+                if (url == "${githubBase()}/releases/download/$tag/app-Setup.exe") {
                     respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
                 } else error("Unexpected request $url")
             }
@@ -357,7 +357,7 @@ class DesktopInstallerDownloaderTest {
                 job = launch(start = CoroutineStart.LAZY) {
                     downloader.download(release(UpdateSource.GITHUB, size = payload.size.toLong())) { _, fraction, _ ->
                         if (fraction != null && fraction > 0f) {
-                            partialExisted = File(directory, "partial.msi").isFile
+                            partialExisted = File(directory, "partial-Setup.exe").isFile
                             cancelRequested = true
                             job.cancel()
                         }
@@ -367,8 +367,8 @@ class DesktopInstallerDownloaderTest {
                 job.join()
                 assertTrue(cancelRequested)
                 assertTrue(partialExisted)
-                assertFalse(File(directory, "partial.msi").exists())
-                assertFalse(File(directory, "ready/$tag.msi").exists())
+                assertFalse(File(directory, "partial-Setup.exe").exists())
+                assertFalse(File(directory, "ready/$tag-Setup.exe").exists())
             } finally {
                 downloader.close()
             }
@@ -382,7 +382,7 @@ class DesktopInstallerDownloaderTest {
             val engine = MockEngine { request ->
                 val url = request.url.toString()
                 when (url) {
-                    "${githubBase()}/releases/download/$tag/app.msi" ->
+                    "${githubBase()}/releases/download/$tag/app-Setup.exe" ->
                         respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
                     "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag" ->
                         respond("not found", HttpStatusCode.NotFound)
@@ -400,10 +400,10 @@ class DesktopInstallerDownloaderTest {
             try {
                 val result = downloader.download(release(UpdateSource.GITHUB, size = payload.size.toLong())) { _, _, _ -> }
                 assertIs<DesktopInstallerDownloader.Result.Failed>(result)
-                assertEquals(File(directory, "partial.msi").absolutePath, checkedPath)
+                assertEquals(File(directory, "partial-Setup.exe").absolutePath, checkedPath)
                 assertTrue(checkedFileExisted)
-                assertFalse(File(directory, "partial.msi").exists())
-                assertFalse(File(directory, "ready/$tag.msi").exists())
+                assertFalse(File(directory, "partial-Setup.exe").exists())
+                assertFalse(File(directory, "ready/$tag-Setup.exe").exists())
             } finally {
                 downloader.close()
             }
@@ -417,12 +417,12 @@ class DesktopInstallerDownloaderTest {
             val httpsEngine = MockEngine { request ->
                 val url = request.url.toString()
                 when (url) {
-                    "${githubBase()}/releases/download/$tag/app.msi" -> respond(
+                    "${githubBase()}/releases/download/$tag/app-Setup.exe" -> respond(
                         "",
                         HttpStatusCode.Found,
-                        headersOf(HttpHeaders.Location, "https://objects.githubusercontent.com/app.msi"),
+                        headersOf(HttpHeaders.Location, "https://objects.githubusercontent.com/app-Setup.exe"),
                     )
-                    "https://objects.githubusercontent.com/app.msi" ->
+                    "https://objects.githubusercontent.com/app-Setup.exe" ->
                         respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
                     else -> error("Unexpected request $url")
                 }
@@ -440,10 +440,10 @@ class DesktopInstallerDownloaderTest {
             val downgradeEngine = MockEngine { request ->
                 val url = request.url.toString()
                 when (url) {
-                    "${githubBase()}/releases/download/$tag/app.msi" -> respond(
+                    "${githubBase()}/releases/download/$tag/app-Setup.exe" -> respond(
                         "",
                         HttpStatusCode.Found,
-                        headersOf(HttpHeaders.Location, "http://objects.githubusercontent.com/app.msi"),
+                        headersOf(HttpHeaders.Location, "http://objects.githubusercontent.com/app-Setup.exe"),
                     )
                     "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag" ->
                         respond("not found", HttpStatusCode.NotFound)
@@ -455,8 +455,8 @@ class DesktopInstallerDownloaderTest {
             try {
                 val result = downgradeDownloader.download(release(UpdateSource.GITHUB)) { _, _, _ -> }
                 assertIs<DesktopInstallerDownloader.Result.Failed>(result)
-                assertFalse(File(dirDowngrade, "ready/$tag.msi").exists())
-                assertFalse(File(dirDowngrade, "partial.msi").exists())
+                assertFalse(File(dirDowngrade, "ready/$tag-Setup.exe").exists())
+                assertFalse(File(dirDowngrade, "partial-Setup.exe").exists())
             } finally {
                 downgradeDownloader.close()
             }
@@ -474,11 +474,11 @@ class DesktopInstallerDownloaderTest {
                 requests += url
                 when (url) {
                     "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/$tag" -> respond(
-                        githubReleaseJson(ext = "msi", size = payload.size.toLong(), digest = digest),
+                        githubReleaseJson(ext = "exe", size = payload.size.toLong(), digest = digest),
                         HttpStatusCode.OK,
                         headersOf(HttpHeaders.ContentType, "application/json"),
                     )
-                    "${githubBase()}/releases/download/$tag/app.msi" ->
+                    "${githubBase()}/releases/download/$tag/app-Setup.exe" ->
                         respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
                     else -> error("Unexpected request $url")
                 }
@@ -498,7 +498,7 @@ class DesktopInstallerDownloaderTest {
                 assertEquals(
                     listOf(
                         "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/$tag",
-                        "${githubBase()}/releases/download/$tag/app.msi",
+                        "${githubBase()}/releases/download/$tag/app-Setup.exe",
                     ),
                     requests,
                 )
@@ -520,7 +520,7 @@ class DesktopInstallerDownloaderTest {
                 tagName = tag,
                 htmlUrl = "${githubBase()}/releases/tag/$tag",
                 source = UpdateSource.GITHUB,
-                assets = listOf(patchAsset(UpdateSource.GITHUB, "app.msi"), githubPatch),
+                assets = listOf(patchAsset(UpdateSource.GITHUB, "app-Setup.exe"), githubPatch),
                 winHotpatchBuild = 51,
                 winHotpatchRuntime = runtime,
             )
@@ -566,8 +566,8 @@ class DesktopInstallerDownloaderTest {
                 assertEquals(File(directory, "ready/$patchName"), complete.installer)
                 assertContentEquals(payload, complete.installer.readBytes())
                 assertFalse(File(directory, "partial-$patchName").exists())
-                assertFalse(File(directory, "partial.msi").exists())
-                assertFalse(File(directory, "ready/$tag.msi").exists())
+                assertFalse(File(directory, "partial-Setup.exe").exists())
+                assertFalse(File(directory, "ready/$tag-Setup.exe").exists())
                 assertEquals(2, selectedReleases.size)
                 assertEquals(UpdateSource.GITHUB, selectedReleases[0].source)
                 val mirrorRelease = selectedReleases[1]
@@ -808,7 +808,7 @@ class DesktopInstallerDownloaderTest {
                 assertTrue(cancelRequested)
                 assertTrue(partialExisted)
                 assertFalse(File(directory, "partial-$patchName").exists())
-                assertFalse(File(directory, "partial.msi").exists())
+                assertFalse(File(directory, "partial-Setup.exe").exists())
                 assertFalse(File(directory, "ready/$patchName").exists())
             } finally {
                 downloader.close()
@@ -877,7 +877,7 @@ class DesktopInstallerDownloaderTest {
     fun downloadSelectedUsesPerAssetValidatorInsteadOfInstallerValidator() = runBlocking {
         withTempDirectory { root ->
             val patchName = "app-win-patch.zip"
-            // A real ZIP local-file header (PK\x03\x04), unlike the OLE MSI magic.
+            // A real ZIP local-file header (PK\x03\x04), unlike the Setup EXE header.
             val payload = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(64_000) { (it % 113).toByte() }
             val asset = patchAsset(UpdateSource.GITHUB, patchName, payload.size.toLong(), "sha256:${sha256(payload)}")
             val release = AppUpdateChecker.Release(
@@ -927,7 +927,7 @@ class DesktopInstallerDownloaderTest {
                 assertEquals(UpdateSource.GITHUB, complete.source)
                 assertContentEquals(payload, complete.installer.readBytes())
                 assertEquals(listOf("partial-$patchName"), assetChecks)
-                assertTrue(installerChecks.isEmpty(), "MSI validator must not be used for the hotpatch ZIP")
+                assertTrue(installerChecks.isEmpty(), "Setup validator must not be used for the hotpatch ZIP")
                 assertEquals(listOf(asset.downloadUrl), requests)
                 assertFalse(File(directory, "partial-$patchName").exists())
             } finally {

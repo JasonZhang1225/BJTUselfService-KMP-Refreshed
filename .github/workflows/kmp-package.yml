@@ -139,7 +139,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows MSI
+    name: Windows Setup
     if: ${{ !inputs.mirror_tag }}
     runs-on: windows-latest
     env:
@@ -220,13 +220,36 @@ jobs:
           JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -Duser.language=zh -Duser.country=CN -Duser.timezone=Asia/Shanghai
         run: |
           chcp 65001 | Out-Null
-          .\gradlew.bat --no-configuration-cache :windowsApp:packageMsi --stacktrace
+          .\gradlew.bat --no-configuration-cache :windowsApp:packageWindowsSetup --stacktrace
+
+      - name: Test launcher and tray shutdown in isolated directories
+        shell: pwsh
+        run: |
+          $test = Join-Path $env:RUNNER_TEMP "SetupExitTest.exe"
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /codepage:65001 /main:SetupExitTest "/out:$test" windowsApp\packaging\Setup.cs windowsApp\packaging\SetupExitTest.cs
+          if ($LASTEXITCODE -ne 0) { throw "Setup exit test compilation failed" }
+          & $test
+          if ($LASTEXITCODE -ne 0) { throw "Setup exit test failed: $LASTEXITCODE" }
 
       - name: Verify MSI contains bootstrapped app image
         shell: pwsh
         run: |
           $msi = Get-ChildItem "windowsApp\build\compose\binaries\main\msi\*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $msi) { throw "MSI not found for verification" }
+          # 2.0.4 runs /passive, so a UI-sequence check alone cannot protect a legacy install.
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.OpenDatabase($msi.FullName, 0)
+          $view = $db.OpenView('SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`')
+          $view.Execute()
+          $order = @{}
+          while ($row = $view.Fetch()) { $order[$row.StringData(1)] = $row.IntegerData(2) }
+          $view.Close()
+          if (!($order.AppSearch -gt 0 -and $order.AppSearch -lt $order.BjtuCheckLegacyInstall -and
+                $order.BjtuCheckLegacyInstall -lt $order.LaunchConditions -and
+                $order.BjtuCheckLegacyInstall -lt $order.RemoveExistingProducts -and
+                $order.BjtuCheckLegacyInstall -lt $order.InstallInitialize)) {
+            throw "Legacy migration check missing or scheduled too late"
+          }
           $extract = Join-Path $env:RUNNER_TEMP "bjtu-msi-verify"
           if (Test-Path $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
           New-Item -ItemType Directory -Path $extract | Out-Null
@@ -258,7 +281,7 @@ jobs:
       - name: Build Windows incremental hotpatch
         id: hotpatch_build
         # 私钥 Secret 仅在受控正式发布标签的签名步骤读取：非 PR、非 debug-*/测试标签、非 alpha/beta 预发布。
-        # 普通 PR 与测试构建不读取该 Secret；未配置私钥时本步骤安全跳过，只交付 MSI。
+        # 普通 PR 与测试构建不读取该 Secret；未配置私钥时本步骤安全跳过，只交付 Setup.exe。
         if: >-
           ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release &&
               startsWith(github.ref, 'refs/tags/v') &&
@@ -271,7 +294,7 @@ jobs:
         run: |
           chcp 65001 | Out-Null
           if ([string]::IsNullOrWhiteSpace($env:BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY)) {
-            Write-Host "BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY is not configured; shipping MSI only without an incremental hotpatch."
+            Write-Host "BJTU_WINDOWS_HOTPATCH_ED25519_PRIVATE_KEY is not configured; shipping Setup only without an incremental hotpatch."
             "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
@@ -287,29 +310,46 @@ jobs:
             Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue
           }
 
-      - name: Rename MSI
+      - name: Stage Windows setup
         id: artifact
         run: |
           $version = (Select-String -Path "shared\src\commonMain\kotlin\team\bjtuss\bjtuselfservice\shared\update\AppUpdateChecker.kt" -Pattern 'CURRENT_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
           $version = $version -replace '-KMP$', ''
           $msi = Get-ChildItem "windowsApp\build\compose\binaries\main\msi\*.msi" | Select-Object -First 1
           if (-not $msi) { throw "MSI not found" }
-          $name = "BJTUselfServiceKMP-$version-build$($env:BJTU_PACKAGE_BUILD_ID).msi"
-          Copy-Item $msi.FullName $name
-          # Store the real instant; the runner displays it in China Standard Time.
-          (Get-Item $name).LastWriteTimeUtc = [DateTime]::UtcNow
-          Write-Host "Packaged at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz') (Asia/Shanghai)"
-          python scripts/stage-actions-artifact.py $name
-          if ($LASTEXITCODE -ne 0) { throw "Failed to stage MSI for Actions upload" }
-          "file=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          # Keep the MSI internal: it is embedded once in Setup.exe and never uploaded.
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Get-Item $name | Format-List Name, Length, LastWriteTime
+          $setup = "BJTUselfServiceKMP-$version-build$($env:BJTU_PACKAGE_BUILD_ID)-Setup.exe"
+          Copy-Item "windowsApp/build/compose/binaries/main/setup/Setup.exe" $setup
+          $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-stage" -Wait -PassThru
+          if ($probe.ExitCode -ne 0) { throw "Windows setup staging failed: $($probe.ExitCode)" }
+          $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-installer" -Wait -PassThru
+          if ($probe.ExitCode -ne 0) { throw "Setup cannot use Windows Installer: $($probe.ExitCode)" }
+          # An existing file cannot be used as a temporary directory.
+          $savedTemp, $savedTmp = $env:TEMP, $env:TMP
+          try {
+            $env:TEMP = $env:TMP = (Resolve-Path $setup).Path
+            $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-stage" -Wait -PassThru
+            if ($probe.ExitCode -ne 0) { throw "Windows setup failed with unavailable TEMP" }
+          } finally {
+            $env:TEMP, $env:TMP = $savedTemp, $savedTmp
+          }
+          $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $setup).Path))
+          $payload = $assembly.GetManifestResourceStream("payload.msi")
+          try {
+            if (!$payload -or (Get-FileHash -InputStream $payload).Hash -ne (Get-FileHash -LiteralPath $msi.FullName).Hash) {
+              throw "Embedded MSI differs from the verified build"
+            }
+          } finally { if ($payload) { $payload.Dispose() } }
+          python scripts/stage-actions-artifact.py $setup
+          if ($LASTEXITCODE -ne 0) { throw "Failed to stage Windows setup" }
+          "setup=$setup" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Upload MSI
+      - name: Upload Windows setup
         uses: actions/upload-artifact@v4
         with:
-          name: kmp-windows-msi
-          path: multiplatform/artifact-upload/${{ steps.artifact.outputs.file }}
+          name: kmp-windows-setup
+          path: multiplatform/artifact-upload/${{ steps.artifact.outputs.setup }}
           if-no-files-found: error
 
       - name: Rename Windows hotpatch
@@ -318,7 +358,7 @@ jobs:
         run: |
           $patch = Get-ChildItem "windowsApp\build\hotpatch\*-win-patch.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $patch) {
-            Write-Host "No incremental hotpatch was produced (for example runtime fingerprint changed); MSI-only release continues."
+            Write-Host "No incremental hotpatch was produced (for example runtime fingerprint changed); Setup-only release continues."
             "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
@@ -799,6 +839,8 @@ jobs:
           if [ "${#patches[@]}" -eq 1 ]; then
             python3 scripts/windows-hotpatch-release-metadata.py --notes "$notes" --patch "${patches[0]}" --output "$output"
           fi
+
+          python3 scripts/mirror-gitee-release.py --prepare-release dist "$output"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2

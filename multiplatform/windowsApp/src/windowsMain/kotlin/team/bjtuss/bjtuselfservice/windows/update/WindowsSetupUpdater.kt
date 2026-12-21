@@ -59,6 +59,22 @@ internal fun isValidMsiFile(file: File): Boolean {
     }.getOrDefault(false)
 }
 
+/** Reject MSI, HTML, truncated or non-x64 downloads before launching the Setup executable. */
+internal fun isValidSetupFile(file: File): Boolean = runCatching {
+    if (!file.isFile || !file.name.endsWith("-Setup.exe") || file.length() < 90) return false
+    java.io.RandomAccessFile(file, "r").use { input ->
+        if (input.readUnsignedShort() != 0x4d5a) return false
+        input.seek(0x3c)
+        val offset = Integer.reverseBytes(input.readInt()).toLong()
+        if (offset < 64 || offset > input.length() - 26) return false
+        input.seek(offset)
+        if (input.readInt() != 0x50450000 || input.readUnsignedShort() != 0x6486) return false
+        input.seek(offset + 22)
+        val flags = java.lang.Short.reverseBytes(input.readShort()).toInt()
+        flags and 0x2002 == 2 && input.readUnsignedShort() == 0x0b02
+    }
+}.getOrDefault(false)
+
 internal data class InstallFailure(val tag: String, val reason: String) {
     fun userMessage(): String = when {
         reason == "hotpatch_boot_crash" ->
@@ -73,8 +89,9 @@ internal data class InstallFailure(val tag: String, val reason: String) {
             "已取消管理员授权，更新尚未安装。可重试并在系统提示中选择“是”，或选择“下载安装包”手动安装。"
         reason.startsWith("elevation_failed") ->
             "无法启动系统安装程序（需要管理员权限）。可重试或选择“下载安装包”手动安装。"
-        reason.startsWith("msi_exit_") -> {
-            val code = reason.removePrefix("msi_exit_")
+        reason.startsWith("setup_launch_failed_") -> "无法启动安装程序，请重试或手动下载安装包。"
+        reason.startsWith("msi_exit_") || reason.startsWith("setup_exit_") -> {
+            val code = reason.substringAfter("_exit_")
             "安装程序未能完成更新（代码 $code）。可重试或选择“下载安装包”手动安装。"
         }
         reason == "installer_missing" -> "更新安装包已不存在，请重新下载后再安装。"
@@ -131,13 +148,12 @@ internal data class UpdateSettlement(
 
 internal data class InstallMonitorRequest(
     val parentProcessId: Long,
-    val msi: File,
+    val setup: File,
     val appExecutable: File,
     val installDirectory: File,
     val failureMarker: File,
     val scriptPath: File,
     val releaseTag: String,
-    val requiresElevation: Boolean = true,
     val waitTimeoutMillis: Long = 20_000L,
 )
 
@@ -152,25 +168,22 @@ internal fun writePowerShellScript(script: File, content: String) {
 /**
  * 生成由普通用户权限运行的监控脚本：
  * 1. 等待原主程序 PID 退出（最多 [InstallMonitorRequest.waitTimeoutMillis]）；
- * 2. 仅对 `msiexec.exe` 发起前台提权（`-Verb RunAs`），用户确认 UAC 后被动进度条覆盖安装；
+ * 2. 以当前用户启动 Setup.exe，目录继承和旧版迁移由安装器处理；
  * 3. 安装成功（0 / 3010）后以普通用户身份重新拉起主程序，否则写入 `install-failed` 标记并重新拉起旧版。
  */
 internal fun buildInstallMonitorScript(request: InstallMonitorRequest): String {
     val waitIterations = ((request.waitTimeoutMillis + 99) / 100).coerceAtLeast(1)
-    val msiLiteral = escapePowerShellLiteral(request.msi.absolutePath)
+    val setupLiteral = escapePowerShellLiteral(request.setup.absolutePath)
     val appLiteral = escapePowerShellLiteral(request.appExecutable.absolutePath)
     val directoryLiteral = escapePowerShellLiteral(request.installDirectory.absolutePath)
     val markerLiteral = escapePowerShellLiteral(request.failureMarker.absolutePath)
     val scriptLiteral = escapePowerShellLiteral(request.scriptPath.absolutePath)
     val tagLiteral = escapePowerShellLiteral(request.releaseTag)
-    // Per-user installs live under %LOCALAPPDATA% and need no elevation for in-app updates;
-    // only legacy per-machine or custom-directory installs request a foreground UAC prompt.
-    val elevationSwitch = if (request.requiresElevation) " -Verb RunAs" else ""
     return """
 ${'$'}ErrorActionPreference = 'Stop'
 ${'$'}parentProcessId = ${request.parentProcessId}
 ${'$'}waitIterations = $waitIterations
-${'$'}msiPath = $msiLiteral
+${'$'}setupPath = $setupLiteral
 ${'$'}appExecutable = $appLiteral
 ${'$'}installDirectory = $directoryLiteral
 ${'$'}failureMarker = $markerLiteral
@@ -200,19 +213,17 @@ try {
         ${'$'}waited++
     }
 
-    if (-not (Test-Path -LiteralPath ${'$'}msiPath -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath ${'$'}setupPath -PathType Leaf)) {
         Write-InstallFailure 'installer_missing'
         Start-AppProcess
     } else {
-        ${'$'}normalizedDir = ${'$'}installDirectory.TrimEnd('\', '/')
-        ${'$'}installerArguments = '/i "' + ${'$'}msiPath + '" INSTALLDIR="' + ${'$'}normalizedDir + '" /passive /norestart'
-        ${'$'}elevationFailed = ${'$'}false
+        ${'$'}launchFailed = ${'$'}false
         ${'$'}exitCode = ${'$'}null
         try {
-            ${'$'}installer = Start-Process -FilePath 'msiexec.exe' -ArgumentList ${'$'}installerArguments${elevationSwitch} -Wait -PassThru -ErrorAction Stop
+            ${'$'}installer = Start-Process -FilePath ${'$'}setupPath -Wait -PassThru -ErrorAction Stop
             ${'$'}exitCode = ${'$'}installer.ExitCode
         } catch {
-            ${'$'}elevationFailed = ${'$'}true
+            ${'$'}launchFailed = ${'$'}true
             ${'$'}exception = ${'$'}_.Exception
             while (${'$'}exception.InnerException) { ${'$'}exception = ${'$'}exception.InnerException }
             ${'$'}nativeCode = 0
@@ -220,16 +231,16 @@ try {
             if (${'$'}nativeCode -eq 1223) {
                 Write-InstallFailure 'elevation_cancelled'
             } else {
-                Write-InstallFailure ("elevation_failed_" + ${'$'}nativeCode)
+                Write-InstallFailure ("setup_launch_failed_" + ${'$'}nativeCode)
             }
             Start-AppProcess
         }
-        if (-not ${'$'}elevationFailed) {
+        if (-not ${'$'}launchFailed) {
             if (${'$'}exitCode -eq 0 -or ${'$'}exitCode -eq 3010) {
                 Remove-Item -LiteralPath ${'$'}failureMarker -Force -ErrorAction SilentlyContinue
                 Start-AppProcess
             } else {
-                Write-InstallFailure ("msi_exit_" + ${'$'}exitCode)
+                Write-InstallFailure ("setup_exit_" + ${'$'}exitCode)
                 Start-AppProcess
             }
         }
@@ -258,35 +269,14 @@ internal fun launchInstallMonitorScript(script: File) {
 internal fun defaultWindowsUpdateDirectory(): File =
     File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "BJTUselfServiceKMP/app-updates")
 
-internal fun defaultWindowsLocalAppDataDirectory(): File =
-    File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"))
-
-/**
- * 当前用户标准 per-user 目录（LocalAppData 下）的安装更新零 UAC；
- * 旧整机 Program Files 或自定义目录安装仍通过一次前台 UAC 提权覆盖安装并继承 INSTALLDIR。
- */
-internal fun requiresElevationForInstallDirectory(installDirectory: File, localAppDataDirectory: File): Boolean {
-    val dir = normalizedWindowsPath(installDirectory.absolutePath)
-    val local = normalizedWindowsPath(localAppDataDirectory.absolutePath)
-    if (dir.isEmpty() || local.isEmpty()) return true
-    return dir != local && !dir.startsWith("$local\\")
-}
-
-/**
- * Windows MSI 应用内更新：安装态探测、MSI 魔数校验、监控脚本生成/启动，
- * 以及 `install-failed` 标记与 `ready/` 目录下旧 MSI 的跨版本清理。
- *
- * 仅旧整机 Program Files / 自定义目录安装才让 `msiexec.exe` 通过前台 UAC 提权；
- * per-user 安装更新、监控脚本与安装完成后的主程序始终以当前普通用户身份运行。
- */
-internal class WindowsMsiUpdater(
+/** Setup is always launched as the current user, including on custom drives. */
+internal class WindowsSetupUpdater(
     private val app: InstalledWindowsApp? = detectInstalledWindowsApp(),
     val updateDirectory: File = defaultWindowsUpdateDirectory(),
     private val currentVersion: String = AppUpdateChecker.CURRENT_VERSION,
     private val currentBuild: Int = AppUpdateChecker.CURRENT_BUILD,
     private val processId: Long = ProcessHandle.current().pid(),
     private val launchMonitorScript: (File) -> Unit = ::launchInstallMonitorScript,
-    private val localAppDataDirectory: File = defaultWindowsLocalAppDataDirectory(),
 ) {
     sealed interface InstallResult {
         data object Started : InstallResult
@@ -295,14 +285,14 @@ internal class WindowsMsiUpdater(
 
     val supported: Boolean get() = app != null
 
-    fun readyFile(tag: String): File = File(File(updateDirectory, "ready"), "$tag.msi")
+    fun readyFile(tag: String): File = File(File(updateDirectory, "ready"), "$tag-Setup.exe")
 
-    fun isValidInstaller(file: File): Boolean = isValidMsiFile(file)
+    fun isValidInstaller(file: File): Boolean = isValidSetupFile(file)
 
     fun startInstall(tag: String, installer: File): InstallResult {
         val installed = app ?: return InstallResult.Failed("当前不是安装版，无法在应用内安装更新。")
         if (!tag.matches(RELEASE_TAG_PATTERN)) return InstallResult.Failed("无法识别这个版本的发行标签。")
-        if (!isValidMsiFile(installer)) return InstallResult.Failed("更新安装包校验失败，请重新下载后再安装。")
+        if (!isValidSetupFile(installer)) return InstallResult.Failed("更新安装包校验失败，请重新下载后再安装。")
         if (!updateDirectory.isDirectory && !updateDirectory.mkdirs()) {
             return InstallResult.Failed("无法写入更新目录，请重试或选择“下载安装包”手动安装。")
         }
@@ -312,16 +302,12 @@ internal class WindowsMsiUpdater(
         script.delete()
         val request = InstallMonitorRequest(
             parentProcessId = processId,
-            msi = installer.absoluteFile,
+            setup = installer.absoluteFile,
             appExecutable = installed.executable.absoluteFile,
             installDirectory = installed.installDirectory.absoluteFile,
             failureMarker = marker.absoluteFile,
             scriptPath = script.absoluteFile,
             releaseTag = tag,
-            requiresElevation = requiresElevationForInstallDirectory(
-                installed.installDirectory.absoluteFile,
-                localAppDataDirectory,
-            ),
         )
         return try {
             writePowerShellScript(script, buildInstallMonitorScript(request))
@@ -341,7 +327,7 @@ internal class WindowsMsiUpdater(
     ): Boolean {
         if (!tag.matches(RELEASE_TAG_PATTERN) || source == UpdateSource.AUTO) return false
         File(updateDirectory, "ready").listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".msi", ignoreCase = true) && it.name != "$tag.msi" }
+            ?.filter { it.isFile && (it.name.endsWith("-Setup.exe") || it.name.endsWith(".msi", ignoreCase = true)) && it.name != "$tag-Setup.exe" }
             ?.forEach { it.delete() }
         return writeReadyState(ReadyInstallerState(tag, source, currentVersion, currentBuild, targetBuild, targetDigest))
     }
@@ -353,7 +339,7 @@ internal class WindowsMsiUpdater(
 
     /**
      * 启动时调用：读取并清除 `install-failed` 标记；当前版本/Build 已变更（或没有有效记录）时
-     * 删除旧 `ready/` 目录下的 MSI 与下载状态；仍匹配当前版本时保留可用的下载结果。
+     * 删除旧 `ready/` 目录下的旧安装包 与下载状态；仍匹配当前版本时保留可用的下载结果。
      */
     fun settleUpdateDownloads(): UpdateSettlement {
         val failure = readInstallFailure(updateDirectory)
@@ -362,7 +348,7 @@ internal class WindowsMsiUpdater(
         val state = readReadyState()
         val readyDirectory = File(updateDirectory, "ready")
         val readyFiles = readyDirectory.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".msi", ignoreCase = true) }
+            ?.filter { it.isFile && (it.name.endsWith("-Setup.exe") || it.name.endsWith(".msi", ignoreCase = true)) }
             .orEmpty()
         if (state == null) {
             readyFiles.forEach { it.delete() }

@@ -407,7 +407,7 @@ jobs:
             "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsHotpatchSelectionTest.xml",
             "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsAppUpdateDownloadsTest.xml",
             "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsBootstrapLoaderLifecycleTest.xml",
-            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsMsiUpdaterTest.xml",
+            "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsSetupUpdaterTest.xml",
             "windowsApp/build/test-results/windowsTest/TEST-team.bjtuss.bjtuselfservice.windows.update.WindowsInstallMigrationTest.xml",
             "shared/build/test-results/desktopTest/TEST-team.bjtuss.bjtuselfservice.shared.update.AppUpdateCheckerTest.xml",
             "shared/build/test-results/desktopTest/TEST-team.bjtuss.bjtuselfservice.shared.update.UpdateSourceTest.xml",

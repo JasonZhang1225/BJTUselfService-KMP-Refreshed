@@ -20,9 +20,10 @@ class UpdateSourceTest {
         patch: Boolean = false,
         patchName: String = "app-win-patch.zip",
     ): String {
-        val installers = listOf("apk", "ipa", "dmg", "msi").filter { it != missing }.map { ext ->
-            val url = if (unsafe) "https://example.com/app.$ext" else "https://gitee.com/${AppUpdateChecker.GITEE_REPO}/releases/download/$tag/app.$ext"
-            """{"name":"app.$ext","browser_download_url":"$url"}"""
+        val installers = listOf("apk", "ipa", "dmg", "exe").filter { it != missing }.map { ext ->
+            val name = if (ext == "exe") "app-Setup.exe" else "app.$ext"
+            val url = if (unsafe) "https://example.com/$name" else "https://gitee.com/${AppUpdateChecker.GITEE_REPO}/releases/download/$tag/$name"
+            """{"name":"$name","browser_download_url":"$url"}"""
         }
         val extras = if (patch) {
             listOf("""{"name":"$patchName","browser_download_url":"https://gitee.com/${AppUpdateChecker.GITEE_REPO}/releases/download/$tag/$patchName"}""")
@@ -68,7 +69,7 @@ class UpdateSourceTest {
             team.bjtuss.bjtuselfservice.shared.PlatformInfo(team.bjtuss.bjtuselfservice.shared.PlatformFamily.Android, "Android") to ".apk",
             team.bjtuss.bjtuselfservice.shared.PlatformInfo(team.bjtuss.bjtuselfservice.shared.PlatformFamily.IOS, "iOS") to ".ipa",
             team.bjtuss.bjtuselfservice.shared.PlatformInfo(team.bjtuss.bjtuselfservice.shared.PlatformFamily.MacOS, "macOS") to ".dmg",
-            team.bjtuss.bjtuselfservice.shared.PlatformInfo(team.bjtuss.bjtuselfservice.shared.PlatformFamily.MacOS, "Windows", isWindows = true) to ".msi",
+            team.bjtuss.bjtuselfservice.shared.PlatformInfo(team.bjtuss.bjtuselfservice.shared.PlatformFamily.MacOS, "Windows", isWindows = true) to "-Setup.exe",
         )
         for (source in listOf(UpdateSource.GITHUB, UpdateSource.GITEE)) {
             val base = if (source == UpdateSource.GITHUB) "https://github.com/${AppUpdateChecker.REPO}" else "https://gitee.com/${AppUpdateChecker.GITEE_REPO}"
@@ -124,7 +125,7 @@ class UpdateSourceTest {
     }
 
     @Test fun incompleteMirrorUnsafeLinksAndInvalidTagsAreIgnored() = runBlocking {
-        for (body in listOf(mirror(ready = false), mirror(missing = "msi"), mirror(unsafe = true), mirror(tag = "not-a-version"))) {
+        for (body in listOf(mirror(ready = false), mirror(missing = "exe"), mirror(unsafe = true), mirror(tag = "not-a-version"))) {
             assertIs<AppUpdateChecker.Result.Unavailable>(AppUpdateChecker.fetchLatest(Transport { response("[$body]") }, UpdateSource.GITEE))
         }
     }
@@ -260,8 +261,8 @@ class UpdateSourceTest {
     }
 
     @Test fun giteeExtraPatchAssetDoesNotBypassInstallerCompleteness() = runBlocking {
-        val missingMsi = mirror(missing = "msi", patch = true, hotpatch = hotpatchComment())
-        assertIs<AppUpdateChecker.Result.Unavailable>(AppUpdateChecker.fetchLatest(Transport { response("[$missingMsi]") }, UpdateSource.GITEE))
+        val missingSetup = mirror(missing = "exe", patch = true, hotpatch = hotpatchComment())
+        assertIs<AppUpdateChecker.Result.Unavailable>(AppUpdateChecker.fetchLatest(Transport { response("[$missingSetup]") }, UpdateSource.GITEE))
         val notReady = mirror(ready = false, patch = true, hotpatch = hotpatchComment())
         assertIs<AppUpdateChecker.Result.Unavailable>(AppUpdateChecker.fetchLatest(Transport { response("[$notReady]") }, UpdateSource.GITEE))
         val complete = mirror(patch = true, hotpatch = hotpatchComment())
@@ -286,7 +287,7 @@ class UpdateSourceTest {
             assertEquals(
                 asset,
                 AppUpdateChecker.winHotpatchAsset(release.copy(assets = listOf(
-                    AppUpdateChecker.ReleaseAsset("app.msi", "$base/releases/download/$tag/app.msi"),
+                    AppUpdateChecker.ReleaseAsset("app-Setup.exe", "$base/releases/download/$tag/app-Setup.exe"),
                     asset,
                 ))),
             )

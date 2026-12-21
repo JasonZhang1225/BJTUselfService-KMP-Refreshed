@@ -12,7 +12,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 
-class WindowsMsiUpdaterTest {
+internal fun setupFixture() = ByteArray(128).apply {
+    this[0] = 0x4d
+    this[1] = 0x5a
+    this[60] = 64
+    this[64] = 0x50
+    this[65] = 0x45
+    this[68] = 0x64
+    this[69] = 0x86.toByte()
+    this[86] = 2
+    this[88] = 0x0b
+    this[89] = 2
+}
+
+class WindowsSetupUpdaterTest {
     private val msiMagic = byteArrayOf(
         0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
         0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte(),
@@ -83,14 +96,14 @@ class WindowsMsiUpdaterTest {
             assertNull(detectInstalledWindowsApp(appPath = javaExe.absolutePath))
 
             assertFalse(
-                WindowsMsiUpdater(
+                WindowsSetupUpdater(
                     app = null,
                     updateDirectory = File(root, "updates"),
                     launchMonitorScript = {},
                 ).supported,
             )
             assertTrue(
-                WindowsMsiUpdater(
+                WindowsSetupUpdater(
                     app = InstalledWindowsApp(executable, installDirectory),
                     updateDirectory = File(root, "updates"),
                     launchMonitorScript = {},
@@ -101,12 +114,12 @@ class WindowsMsiUpdaterTest {
 
     @Test
     fun scriptPreservesChineseAndSpacePathsAndEscapesQuotes() {
-        assertEquals("'C:\\Users\\张三\\更新 包\\app.msi'", escapePowerShellLiteral("C:\\Users\\张三\\更新 包\\app.msi"))
-        assertEquals("'C:\\Users\\O''Brien\\更新 ''包''\\app.msi'", escapePowerShellLiteral("C:\\Users\\O'Brien\\更新 '包'\\app.msi"))
+        assertEquals("'C:\\Users\\张三\\更新 包\\app-Setup.exe'", escapePowerShellLiteral("C:\\Users\\张三\\更新 包\\app-Setup.exe"))
+        assertEquals("'C:\\Users\\O''Brien\\更新 ''包''\\app-Setup.exe'", escapePowerShellLiteral("C:\\Users\\O'Brien\\更新 '包'\\app-Setup.exe"))
 
         val request = InstallMonitorRequest(
             parentProcessId = 4321,
-            msi = File("C:\\Users\\张三\\AppData\\Local\\Temp\\更新 缓存\\交大自由行 KMP v2.0.5 (x64).msi"),
+            setup = File("C:\\Users\\张三\\AppData\\Local\\Temp\\更新 缓存\\交大自由行 KMP v2.0.5 (x64)-Setup.exe"),
             appExecutable = File("C:\\Program Files\\交大自由行 KMP\\交大自由行 KMP.exe"),
             installDirectory = File("C:\\Program Files\\交大自由行 KMP"),
             failureMarker = File("C:\\Users\\张三\\AppData\\Local\\BJTUselfServiceKMP\\app-updates\\install-failed"),
@@ -115,7 +128,7 @@ class WindowsMsiUpdaterTest {
         )
         val script = buildInstallMonitorScript(request)
         assertTrue(script.contains("\$parentProcessId = 4321"))
-        assertTrue(script.contains("\$msiPath = 'C:\\Users\\张三\\AppData\\Local\\Temp\\更新 缓存\\交大自由行 KMP v2.0.5 (x64).msi'"))
+        assertTrue(script.contains("\$setupPath = 'C:\\Users\\张三\\AppData\\Local\\Temp\\更新 缓存\\交大自由行 KMP v2.0.5 (x64)-Setup.exe'"))
         assertTrue(script.contains("\$appExecutable = 'C:\\Program Files\\交大自由行 KMP\\交大自由行 KMP.exe'"))
         assertTrue(script.contains("\$installDirectory = 'C:\\Program Files\\交大自由行 KMP'"))
         assertTrue(script.contains("\$failureMarker = 'C:\\Users\\张三\\AppData\\Local\\BJTUselfServiceKMP\\app-updates\\install-failed'"))
@@ -123,17 +136,16 @@ class WindowsMsiUpdaterTest {
         assertTrue(script.contains("\$releaseTag = 'v2.0.5-KMP'"))
         assertFalse(script.contains("\$ ErrorActionPreference"))
         assertTrue(script.contains("\$ErrorActionPreference = 'Stop'"))
-        assertTrue(script.contains("Start-Process -FilePath 'msiexec.exe'"))
-        assertTrue(script.contains("-Verb RunAs -Wait -PassThru"))
-        assertTrue(script.contains("\$normalizedDir = \$installDirectory.TrimEnd('\\', '/')"))
-        assertTrue(script.contains("'/i \"' + \$msiPath + '\" INSTALLDIR=\"' + \$normalizedDir + '\" /passive /norestart'"))
+        assertTrue(script.contains("Start-Process -FilePath \$setupPath -Wait -PassThru"))
+        assertFalse(script.contains("msiexec.exe"))
+        assertFalse(script.contains("-Verb RunAs"))
         assertTrue(script.contains("\$waitIterations = 200"))
         assertTrue(script.contains("while (\$waited -lt \$waitIterations)"))
         assertTrue(script.contains("Start-Sleep -Milliseconds 100"))
         assertTrue(script.contains("Get-Process -Id \$parentProcessId"))
         assertTrue(script.contains("Win32Exception"))
         assertTrue(script.contains("elevation_cancelled"))
-        assertTrue(script.contains("msi_exit_"))
+        assertTrue(script.contains("setup_exit_"))
         assertTrue(script.contains("\$exitCode -eq 0 -or \$exitCode -eq 3010"))
         assertTrue(script.contains("Remove-Item -LiteralPath \$failureMarker"))
         assertTrue(script.contains("Start-Process -FilePath \$appExecutable -WorkingDirectory \$installDirectory"))
@@ -142,11 +154,11 @@ class WindowsMsiUpdaterTest {
 
         val quoted = buildInstallMonitorScript(
             request.copy(
-                msi = File("C:\\Users\\O'Brien\\更新 '包'\\app.msi"),
+                setup = File("C:\\Users\\O'Brien\\更新 '包'\\app-Setup.exe"),
                 releaseTag = "v2.0.5-KMP",
             ),
         )
-        assertTrue(quoted.contains("\$msiPath = 'C:\\Users\\O''Brien\\更新 ''包''\\app.msi'"))
+        assertTrue(quoted.contains("\$setupPath = 'C:\\Users\\O''Brien\\更新 ''包''\\app-Setup.exe'"))
     }
 
     @Test
@@ -170,20 +182,20 @@ class WindowsMsiUpdaterTest {
             val installDirectory = File(root, "Program Files/交大自由行 KMP").apply { mkdirs() }
             val executable = File(installDirectory, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
             val updates = File(root, "updates")
-            val validMsi = File(root, "更新 包/valid.msi")
-            writeMsi(validMsi)
-            val invalidMsi = File(root, "invalid.msi").apply { writeText("not an msi") }
+            val validSetup = File(root, "更新 包/valid-Setup.exe")
+            writeSetup(validSetup)
+            val invalidSetup = File(root, "invalid-Setup.exe").apply { writeText("not an msi") }
 
-            val unsupported = WindowsMsiUpdater(
+            val unsupported = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = File(root, "unsupported"),
                 launchMonitorScript = {},
             )
-            val unsupportedResult = unsupported.startInstall("v2.0.5-KMP", validMsi)
-            assertIs<WindowsMsiUpdater.InstallResult.Failed>(unsupportedResult)
+            val unsupportedResult = unsupported.startInstall("v2.0.5-KMP", validSetup)
+            assertIs<WindowsSetupUpdater.InstallResult.Failed>(unsupportedResult)
 
             var launched: File? = null
-            val updater = WindowsMsiUpdater(
+            val updater = WindowsSetupUpdater(
                 app = InstalledWindowsApp(executable, installDirectory),
                 updateDirectory = updates,
                 currentVersion = "2.0.4-Expressive",
@@ -191,14 +203,14 @@ class WindowsMsiUpdaterTest {
                 processId = 777,
                 launchMonitorScript = { launched = it },
             )
-            assertIs<WindowsMsiUpdater.InstallResult.Failed>(updater.startInstall("v2.0.5-KMP", invalidMsi))
-            assertIs<WindowsMsiUpdater.InstallResult.Failed>(updater.startInstall("bad tag", validMsi))
+            assertIs<WindowsSetupUpdater.InstallResult.Failed>(updater.startInstall("v2.0.5-KMP", invalidSetup))
+            assertIs<WindowsSetupUpdater.InstallResult.Failed>(updater.startInstall("bad tag", validSetup))
             assertNull(launched)
             assertFalse(File(updates, "install-777.ps1").exists())
             assertFalse(installFailedMarkerFile(updates).exists())
 
-            val started = updater.startInstall("v2.0.5-KMP", validMsi)
-            assertIs<WindowsMsiUpdater.InstallResult.Started>(started)
+            val started = updater.startInstall("v2.0.5-KMP", validSetup)
+            assertIs<WindowsSetupUpdater.InstallResult.Started>(started)
             val script = assertNotNull(launched)
             assertEquals(File(updates, "install-777.ps1").absolutePath, script.absolutePath)
             val bytes = script.readBytes()
@@ -207,19 +219,19 @@ class WindowsMsiUpdaterTest {
             assertEquals(0xBB.toByte(), bytes[1])
             assertEquals(0xBF.toByte(), bytes[2])
             val text = bytes.copyOfRange(3, bytes.size).toString(Charsets.UTF_8)
-            assertTrue(text.contains(validMsi.absolutePath))
+            assertTrue(text.contains(validSetup.absolutePath))
             assertTrue(text.contains(executable.absolutePath))
             assertTrue(text.contains(installDirectory.absolutePath))
             assertFalse(installFailedMarkerFile(updates).exists())
 
-            val failing = WindowsMsiUpdater(
+            val failing = WindowsSetupUpdater(
                 app = InstalledWindowsApp(executable, installDirectory),
                 updateDirectory = updates,
                 processId = 888,
                 launchMonitorScript = { throw IOException("boom") },
             )
-            val failed = failing.startInstall("v2.0.5-KMP", validMsi)
-            assertIs<WindowsMsiUpdater.InstallResult.Failed>(failed)
+            val failed = failing.startInstall("v2.0.5-KMP", validSetup)
+            assertIs<WindowsSetupUpdater.InstallResult.Failed>(failed)
             assertFalse(File(updates, "install-888.ps1").exists())
         }
     }
@@ -259,7 +271,7 @@ class WindowsMsiUpdaterTest {
             assertEquals(InstallFailure("v2.0.5-KMP", "msi_exit_5 bad"), readInstallFailure(updates))
 
             writeInstallFailure(updates, failure)
-            val updater = WindowsMsiUpdater(
+            val updater = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = updates,
                 currentVersion = "2.0.4-Expressive",
@@ -281,19 +293,21 @@ class WindowsMsiUpdaterTest {
 
             // 同版本同 Build：读取并保留 ready 文件。
             val sameUpdates = File(root, "same")
-            val oldUpdater = WindowsMsiUpdater(
+            val oldUpdater = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = sameUpdates,
                 currentVersion = "2.0.4-Expressive",
                 currentBuild = 49,
                 launchMonitorScript = {},
             )
+            writeSetup(File(sameUpdates, "$readyDirName/$tag-Setup.exe"))
+            writeSetup(File(sameUpdates, "$readyDirName/older-Setup.exe"))
             writeMsi(File(sameUpdates, "$readyDirName/$tag.msi"))
-            writeMsi(File(sameUpdates, "$readyDirName/older.msi"))
             assertTrue(oldUpdater.recordReadyInstaller(tag, UpdateSource.GITEE))
             // recordReadyInstaller 清理其它旧 msi，只留下当前 tag。
-            assertFalse(File(sameUpdates, "$readyDirName/older.msi").exists())
-            val sameUpdater = WindowsMsiUpdater(
+            assertFalse(File(sameUpdates, "$readyDirName/older-Setup.exe").exists())
+            assertFalse(File(sameUpdates, "$readyDirName/$tag.msi").exists())
+            val sameUpdater = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = sameUpdates,
                 currentVersion = "2.0.4-Expressive",
@@ -302,22 +316,22 @@ class WindowsMsiUpdaterTest {
             )
             val sameSettlement = sameUpdater.settleUpdateDownloads()
             assertEquals(ReadyInstallerState(tag, UpdateSource.GITEE, "2.0.4-Expressive", 49), sameSettlement.ready)
-            assertTrue(File(sameUpdates, "$readyDirName/$tag.msi").isFile)
+            assertTrue(File(sameUpdates, "$readyDirName/$tag-Setup.exe").isFile)
 
-            // 版本号变化：删除旧 ready/*.msi 与状态文件。
+            // 版本号变化：删除旧 ready/*-Setup.exe 与状态文件。
             val versionUpdates = File(root, "version-changed")
-            val versionOld = WindowsMsiUpdater(
+            val versionOld = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = versionUpdates,
                 currentVersion = "2.0.4-Expressive",
                 currentBuild = 49,
                 launchMonitorScript = {},
             )
-            writeMsi(File(versionUpdates, "$readyDirName/$tag.msi"))
+            writeSetup(File(versionUpdates, "$readyDirName/$tag-Setup.exe"))
             assertTrue(versionOld.recordReadyInstaller(tag, UpdateSource.GITHUB))
             // 额外遗留的另一个 msi 也应一并清理。
-            writeMsi(File(versionUpdates, "$readyDirName/stale.msi"))
-            val upgraded = WindowsMsiUpdater(
+            writeSetup(File(versionUpdates, "$readyDirName/stale-Setup.exe"))
+            val upgraded = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = versionUpdates,
                 currentVersion = "2.0.5-KMP",
@@ -326,22 +340,22 @@ class WindowsMsiUpdaterTest {
             )
             val versionSettlement = upgraded.settleUpdateDownloads()
             assertNull(versionSettlement.ready)
-            assertFalse(File(versionUpdates, "$readyDirName/$tag.msi").exists())
-            assertFalse(File(versionUpdates, "$readyDirName/stale.msi").exists())
+            assertFalse(File(versionUpdates, "$readyDirName/$tag-Setup.exe").exists())
+            assertFalse(File(versionUpdates, "$readyDirName/stale-Setup.exe").exists())
             assertFalse(File(versionUpdates, "download-state.properties").exists())
 
             // Build 变化（即使版本文本一致）：同样清理。
             val buildUpdates = File(root, "build-changed")
-            val buildOld = WindowsMsiUpdater(
+            val buildOld = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = buildUpdates,
                 currentVersion = "2.0.4-Expressive",
                 currentBuild = 49,
                 launchMonitorScript = {},
             )
-            writeMsi(File(buildUpdates, "$readyDirName/$tag.msi"))
+            writeSetup(File(buildUpdates, "$readyDirName/$tag-Setup.exe"))
             assertTrue(buildOld.recordReadyInstaller(tag, UpdateSource.GITEE))
-            val rebuilt = WindowsMsiUpdater(
+            val rebuilt = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = buildUpdates,
                 currentVersion = "2.0.4-Expressive",
@@ -349,12 +363,12 @@ class WindowsMsiUpdaterTest {
                 launchMonitorScript = {},
             )
             assertNull(rebuilt.settleUpdateDownloads().ready)
-            assertFalse(File(buildUpdates, "$readyDirName/$tag.msi").exists())
+            assertFalse(File(buildUpdates, "$readyDirName/$tag-Setup.exe").exists())
 
             // 没有下载状态记录的遗留包：启动时删除。
             val orphanUpdates = File(root, "orphan")
-            writeMsi(File(orphanUpdates, "$readyDirName/orphan.msi"))
-            val orphan = WindowsMsiUpdater(
+            writeSetup(File(orphanUpdates, "$readyDirName/orphan-Setup.exe"))
+            val orphan = WindowsSetupUpdater(
                 app = null,
                 updateDirectory = orphanUpdates,
                 currentVersion = "2.0.4-Expressive",
@@ -362,71 +376,30 @@ class WindowsMsiUpdaterTest {
                 launchMonitorScript = {},
             )
             assertNull(orphan.settleUpdateDownloads().ready)
-            assertFalse(File(orphanUpdates, "$readyDirName/orphan.msi").exists())
+            assertFalse(File(orphanUpdates, "$readyDirName/orphan-Setup.exe").exists())
         }
     }
 
     @Test
-    fun perUserUpdatesNeedZeroUacWhileLegacyAndCustomDirectoriesKeepElevationAndInheritInstallDir() {
+    fun onlySetupExecutablesWithX64PeHeadersAreAccepted() {
         withTempDirectory { root ->
-            val localAppData = File(root, "AppData/Local").apply { mkdirs() }
-            val perUserDir = File(localAppData, "Programs/交大自由行 KMP").apply { mkdirs() }
-            val programFilesDir = File(root, "Program Files/交大自由行 KMP").apply { mkdirs() }
-            val customDir = File(root, "CustomApps/交大自由行 KMP").apply { mkdirs() }
-            assertFalse(requiresElevationForInstallDirectory(perUserDir, localAppData))
-            assertFalse(requiresElevationForInstallDirectory(File(localAppData, "交大自由行 KMP"), localAppData))
-            assertTrue(requiresElevationForInstallDirectory(programFilesDir, localAppData))
-            assertTrue(requiresElevationForInstallDirectory(customDir, localAppData))
-
-            val validMsi = File(root, "pkg/update.msi")
-            writeMsi(validMsi)
-
-            val perUserScript = File(root, "per-user.ps1")
-            val perUserExe = File(perUserDir, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
-            val perUserUpdater = WindowsMsiUpdater(
-                app = InstalledWindowsApp(perUserExe, perUserDir),
-                updateDirectory = File(root, "updates-per-user"),
-                processId = 101,
-                launchMonitorScript = { source -> source.copyTo(perUserScript, overwrite = true) },
-                localAppDataDirectory = localAppData,
-            )
-            assertIs<WindowsMsiUpdater.InstallResult.Started>(perUserUpdater.startInstall("v2.0.6-KMP", validMsi))
-            val perUserText = perUserScript.readText()
-            assertFalse(perUserText.contains("-Verb RunAs"), "per-user update must not request UAC")
-            assertTrue(perUserText.contains("-Wait -PassThru"))
-            assertTrue(perUserText.contains("INSTALLDIR=\"' + \$normalizedDir + '\" /passive /norestart"))
-            assertTrue(perUserText.contains(perUserDir.absolutePath))
-
-            val legacyScript = File(root, "legacy.ps1")
-            val legacyExe = File(customDir, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
-            val legacyUpdater = WindowsMsiUpdater(
-                app = InstalledWindowsApp(legacyExe, customDir),
-                updateDirectory = File(root, "updates-legacy"),
-                processId = 102,
-                launchMonitorScript = { source -> source.copyTo(legacyScript, overwrite = true) },
-                localAppDataDirectory = localAppData,
-            )
-            assertIs<WindowsMsiUpdater.InstallResult.Started>(legacyUpdater.startInstall("v2.0.6-KMP", validMsi))
-            val legacyText = legacyScript.readText()
-            assertTrue(legacyText.contains("-Verb RunAs -Wait -PassThru"))
-            assertTrue(legacyText.contains("INSTALLDIR=\"' + \$normalizedDir + '\" /passive /norestart"))
-            assertTrue(legacyText.contains(customDir.absolutePath), "custom INSTALLDIR must be inherited")
-
-            val request = InstallMonitorRequest(
-                parentProcessId = 1,
-                msi = validMsi,
-                appExecutable = perUserExe,
-                installDirectory = perUserDir,
-                failureMarker = File(root, "marker"),
-                scriptPath = File(root, "script.ps1"),
-                releaseTag = "v2.0.6-KMP",
-                requiresElevation = false,
-            )
-            val noElevation = buildInstallMonitorScript(request)
-            assertFalse(noElevation.contains("RunAs"))
-            assertTrue(noElevation.contains("Start-Process -FilePath 'msiexec.exe'"))
-            val elevated = buildInstallMonitorScript(request.copy(requiresElevation = true))
-            assertTrue(elevated.contains("-Verb RunAs -Wait -PassThru"))
+            val exe = File(root, "app-Setup.exe")
+            writeSetup(exe)
+            assertTrue(isValidSetupFile(exe))
+            for (invalid in listOf(msiMagic, byteArrayOf(77, 90), setupFixture().apply { this[64] = 0 },
+                setupFixture().apply { this[60] = 127 }, setupFixture().apply { this[87] = 32 },
+                setupFixture().apply { this[69] = 0 })) {
+                exe.writeBytes(invalid)
+                assertFalse(isValidSetupFile(exe))
+            }
+            val other = File(root, "other.exe")
+            writeSetup(other)
+            assertFalse(isValidSetupFile(other))
         }
+    }
+
+    private fun writeSetup(file: File) {
+        file.parentFile?.mkdirs()
+        file.writeBytes(setupFixture())
     }
 }

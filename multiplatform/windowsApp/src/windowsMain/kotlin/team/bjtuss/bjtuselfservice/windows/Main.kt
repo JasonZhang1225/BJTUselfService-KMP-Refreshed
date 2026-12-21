@@ -71,6 +71,8 @@ fun main(args: Array<String>) {
         val code = WindowsInstallMigrationCli.run(args.drop(1))
         kotlin.system.exitProcess(code)
     }
+    // GUI、后台同步和 CLI 都必须在接触凭据或 SQLite 前取得共享锁。
+    if (!WindowsInstallMigrationCli.acquireRuntimeLease()) return
     if (args.firstOrNull() == "agent") {
         // AI Agent 命令行：在任何 AWT 类加载前切到 headless，不打开窗口。
         System.setProperty("java.awt.headless", "true")
@@ -87,11 +89,6 @@ fun main(args: Array<String>) {
         // 只撤销本次引导预记的一次尝试，保留此前 GUI 启动失败记录。
         WindowsHotpatchUpdater.cancelWindowLaunchAttempt()
         return
-    }
-    if (BACKGROUND_LAUNCH_ARGUMENT !in args) {
-        // 旧默认整机安装首次由新版 per-user 启动时的兜底迁移；必须在打开缓存数据库前完成。
-        // 已取消/失败过的状态会阻止自动重复弹 UAC，后续由安装器命令显式重试。
-        runCatching { WindowsInstallMigrationCli.autoOnStartup() }
     }
     val accountSecurityStore = createWindowsAccountSecurityStore()
     val cacheStoreHandle = createWindowsCacheStore()

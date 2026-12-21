@@ -105,6 +105,8 @@ public final class WindowsBootstrapMain {
         // well so a corrupt installation fails loudly instead of loading random bytes.
         HotpatchVerifier.validateEntries(baseAppDir, baseAppDir, baseManifest);
         LaunchPlan basePlan = basePlan(baseAppDir, hotpatchDir, baseManifest, args);
+        // Setup must always use the verified migration code shipped in its own MSI.
+        if (args != null && args.length > 0 && "--bjtu-migrate-install".equals(args[0])) return basePlan;
         if (!HotpatchManifestCodec.isUsableHotpatchPublicKey(publicKeyBase64)) {
             // No valid production trust configuration: never load, activate or clean
             // hotpatch slots; keep the verified MSI-owned base launchable instead.

@@ -34,7 +34,7 @@
 - **Android**：arm64-v8a `.apk`，Android 9.0 及以上（包名 `team.bjtuss.bjtuselfservice.kmp`，与原版包名不同，可共存）
 - **iOS**：unsigned `.ipa`，iOS 18.0 及以上（需自行签名侧载，可使用 SideStore；签名时须保留 App 扩展，否则小组件无法读取课表。参考 [iOS 自签与安装指南](docs/iOS-sign-guide.md)）
 - **macOS**：arm64 `.dmg`，macOS 12 及以上（仅支持 Apple Silicon 芯片 Mac，ad-hoc 签名，未公证，首次打开可能需要在终端执行 `sudo xattr -r -d com.apple.quarantine /Applications/交大自由行\ KMP.app`）
-- **Windows**：x64 `.msi` 安装包
+- **Windows**：下载 x64 `*-Setup.exe`。旧版首次升级请点「前往发布页」，或直接到 GitHub / Gitee 发行版页面下载。请勿先卸载旧版，以免丢失本地数据。
 - 对于其他系统平台或架构，可以使用源码自行打包对应平台版本
 
 ### 🔐 智能登录
@@ -104,7 +104,7 @@
 
 - **Android / iOS**：卸载即清除应用私有数据；缓存数据库已设置不随 iCloud/iTunes 备份上云。
 
-- **Windows**：MSI 卸载会自动删除 `%LOCALAPPDATA%\BJTUselfServiceKMP`（离线缓存）和 `HKCU\Software\JavaSoft\Prefs\team\bjtuss\bjtuselfservice`（DPAPI 加密凭据）；升级安装不会清除数据。
+- **Windows**：新版卸载后保留本地缓存和加密凭据。如需删除个人数据，请先在应用内清除全部本地数据，再卸载。旧版整机安装请直接运行新版 Setup.exe 迁移。
 
 - **macOS**：拖拽删除 `.app` **不会清除用户数据**。卸载前请在应用内「设置 → 本地数据与会话 → 清除全部本地数据」执行全量清理；如已删除应用，可手动删除：
 
@@ -170,8 +170,8 @@ chmod +x gradlew
 # 4. macOS DMG（Apple Silicon）
 ./gradlew :desktopApp:packageDmg
 
-# 5. Windows MSI（需在 Windows x64 上执行）
-./gradlew :windowsApp:packageMsi
+# 5. Windows Setup.exe（需在 Windows x64 上执行）
+./gradlew :windowsApp:packageWindowsSetup
 
 # 6. iOS 未签名构建（之后打成 IPA 自签侧载，流程见 .github/workflows/kmp-package.yml）
 xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \

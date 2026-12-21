@@ -58,7 +58,7 @@ jobs:
           persist-credentials: false
       - name: Verify mirror safety checks
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
-      - name: Mirror notes, tag and four installers; verify anonymous downloads
+      - name: Mirror notes, tag, platform installers and optional Windows assets; verify anonymous downloads
         id: sync
         env:
           GH_TOKEN: ${{ github.token }}

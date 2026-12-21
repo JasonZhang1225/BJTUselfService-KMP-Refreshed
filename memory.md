@@ -1,15 +1,19 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-20）
+> ## 顶部摘要（2026-12-21）
 >
 > - **2.0.5 本轮更新**：圣诞首页、公开数据与小花设置、图书馆跨日修复。四端打包走分支 KMP package，不发布 Release。
-> - **当前分支** `feat/2.0.5-dev`，版本 **2.0.5-Alpha / Build 50**（已推送 `origin/feat/2.0.5-dev`，未合入 `main`、未打标签）。已合入 `feat/encrypted-personal-sync`（`dd688d3d`）并修复局域网 Mac 验证暴露的 3 处问题（`2dd375ff`）；本地 `feat/encrypted-personal-sync` 已删除（远端 `origin/feat/encrypted-personal-sync` 仍为 `61cdb931`，待按需清理）。
+> - **当前分支** `feat/2.0.5-dev`（Windows 安装迁移及 EXE 单包发布已纳入 2.0.5 开发线，未发布），版本 **2.0.5-Alpha / Build 50**（开发基线已推送 `origin/feat/2.0.5-dev`，未合入 `main`、未打标签）。已合入 `feat/encrypted-personal-sync`（`dd688d3d`）并修复局域网 Mac 验证暴露的 3 处问题（`2dd375ff`）；本地 `feat/encrypted-personal-sync` 已删除（远端 `origin/feat/encrypted-personal-sync` 仍为 `61cdb931`，待按需清理）。
 > - **验证与四端打包**：基于 `2dd375ff` 已在本机 Windows 与局域网 Mac（Xcode 27.1 / macOS 27.3）完成跨平台验证与四端打包，产物存放在 `.artifacts/packages-2.0.5/` 并已各复制一份至 Windows 与 macOS 的 `Downloads` 目录（Android arm64 Release APK、Windows MSI、macOS SDK 27 DMG、iOS Release 侧载 IPA）。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **12 月 21 日 · Windows 安装迁移与仅发布 EXE（2.0.5 开发线，未合入 main）**：2.0.4 卸载会清数据，旧迁移可能跳过重建的空数据库。新版 Setup 关闭已注册进程，备份、卸载、恢复校验后再安装，冲突保留备份；可写的自定义目录原址切换用户范围。普通卸载保留数据。仓库目录低完整性，交付使用 Downloads 中的正常用户副本。内部 MSI 保留误安装拦截，不再单独上传。
+  - GitHub/Gitee 完整安装包只发 `*-Setup.exe`，保留可选签名热更新。新版在两源选择 EXE 并按当前用户执行；旧版 GitHub 无 MSI 时选「前往发布页」，旧版 Gitee 四端检查要求 MSI，按用户决定不再兼容。发布说明首行提示首次迁移，预检拒绝重复上传 MSI。
+  - 验证：`:shared:desktopTest` 更新相关 45 项、`:windowsApp:windowsTest --tests "*.windows.update.*"` 69 项、`python -B -m unittest discover -s scripts/tests` 69 项通过；`:androidApp:assembleDebug` 通过。JBR jpackage 与 WiX 校验完成（ICE60/61/69 警告），`:windowsApp:packageWindowsSetup -x :windowsApp:packageMsi` 使用本地已验证 MSI 合成 EXE，87,072,768 字节，内嵌哈希相符。Downloads 版 --verify-installer 和 --verify-stage 均 0。四端附件预检通过。未执行真实旧版升级、真实服务器发版或镜像，Apple 目标待 Mac/CI。
 
 - **12 月 20 日 · 2.0.5 体验修正**：圣诞公告改为松绿与金色，增加圣诞树、礼物与首页灯串。公开数据摘要仅显示非空公告、校历日期和活动主题，小花设置移至数据源下方。HTTP 503 与断网区分，继续保留缓存。图书馆按北京时间跨日重置今天、明天与选座缓存，丢弃过期请求结果。
   - Windows 本地验证：`:shared:desktopTest` 全量 2433 项，7 失败、1 跳过，涉及桌面代理安装、Mac 卸载、符号链接和 AppRuntimeTest 超时。定向复跑 LibrarySeat、PublicData、SettingsGroupLayout 与超时项共 172 项通过，`:windowsApp:compileKotlinWindows :androidApp:assembleDebug` 通过。已查看桌面浅深色首页截图，未在 iOS 实机跨夜验收。

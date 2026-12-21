@@ -327,13 +327,12 @@ internal class JnaWindowsPreferencesSnapshotStore(
 
     private fun collect(fullKey: String, relativePath: String, out: MutableList<Node>) {
         val values = linkedMapOf<String, String>()
-        val valueNames = runCatching { Advapi32Util.registryGetValues(root, fullKey).keys.toList() }
-            .getOrElse { emptyList() }
+        val valueNames = Advapi32Util.registryGetValues(root, fullKey).keys.toList()
         for (name in valueNames.sorted()) {
             values[name] = Advapi32Util.registryGetStringValue(root, fullKey, name)
         }
         out += Node(relativePath, values)
-        val children = runCatching { Advapi32Util.registryGetKeys(root, fullKey).toList() }.getOrElse { emptyList() }
+        val children = Advapi32Util.registryGetKeys(root, fullKey).toList()
         for (child in children.sorted()) {
             collect("$fullKey\\$child", if (relativePath.isEmpty()) child else "$relativePath\\$child", out)
         }
@@ -689,6 +688,7 @@ internal class WindowsInstallMigration(
     private val startupEntries: StartupEntryMigrator = JnaStartupEntryMigrator(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newVersionLabel: String = "${AppUpdateChecker.CURRENT_VERSION}+${AppUpdateChecker.CURRENT_BUILD}",
+    private val installNew: (() -> Boolean)? = null,
     private val upgradeCode: String = WINDOWS_LEGACY_PER_MACHINE_UPGRADE_CODE,
 ) {
     private val journalStore = MigrationJournalStore(stateDirectory)
@@ -696,12 +696,13 @@ internal class WindowsInstallMigration(
     private val lockFile = File(stateDirectory, ".migration.lock")
 
     companion object {
-        fun default(): WindowsInstallMigration {
+        fun forSetup(installed: InstalledWindowsApp, install: () -> Boolean): WindowsInstallMigration {
             val localAppData = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"))
-            val installed = detectInstalledWindowsApp()
+
             return WindowsInstallMigration(
                 installedApp = installed,
-                expectedPackageName = installed?.executable?.nameWithoutExtension.orEmpty(),
+                expectedPackageName = installed.executable.nameWithoutExtension,
+                installNew = install,
                 dataDirectory = File(localAppData, WINDOWS_APP_DATA_DIRECTORY_NAME),
                 stateDirectory = File(localAppData, WINDOWS_MIGRATION_STATE_DIRECTORY_NAME),
                 localAppDataDirectory = localAppData,
@@ -742,10 +743,10 @@ internal class WindowsInstallMigration(
         val custom = detected.firstOrNull { (_, directory) ->
             normalizedWindowsPath(directory.absolutePath) != normalizedWindowsPath(defaultPerMachineDirectory.absolutePath)
         }
-        if (custom != null) {
+        if (custom != null && (installNew == null || installedApp?.installDirectory != custom.second)) {
             return MigrationPlan.KeepCustomDirectory(custom.first, custom.second.absolutePath)
         }
-        val (product, directory) = detected.first()
+        val (product, directory) = custom ?: detected.first()
         val otherProfiles = otherUsersProbe.profilesWithAppData(parseMsiInstallDate(product.installDate))
         if (otherProfiles.isNotEmpty()) {
             return MigrationPlan.KeepForOtherUsers(product, otherProfiles)
@@ -765,7 +766,7 @@ internal class WindowsInstallMigration(
     }
 
     /**
-     * Entry point used by the new app's hidden installer command and by first
+     * Entry point used by the staged app's hidden installer command and by first
      * startup. Only one UAC prompt is ever attempted per migration, and an
      * automatic startup never retries after a cancellation/failure.
      */
@@ -780,7 +781,14 @@ internal class WindowsInstallMigration(
                     null
                 }
                 if (lock == null) return MigrationOutcome.Busy
-                lock.use { runLocked(trigger) }
+                lock.use {
+                    // 2.0.4 不认识迁移锁。检查其前台 / 后台进程原本就持有的刷新锁。
+                    val legacyLock = if (File(dataDirectory, "app-running.lock").isFile) {
+                        team.bjtuss.bjtuselfservice.shared.agent.holdAgentAppLock(dataDirectory)
+                            ?: return MigrationOutcome.Busy
+                    } else null
+                    legacyLock.use { runLocked(trigger) }
+                }
             }
         } catch (_: Exception) {
             MigrationOutcome.Failed("migration_lock_error")
@@ -790,10 +798,12 @@ internal class WindowsInstallMigration(
     private fun runLocked(trigger: MigrationTrigger): MigrationOutcome {
         val recovered = recoverPendingBackup()
         if (recovered == RecoveryResult.Completed) return MigrationOutcome.Completed
+        if (backupDirectory.exists()) return MigrationOutcome.Failed("pending_backup")
         val plan = inspect()
         val journal = journalStore.read()
         return when (plan) {
-            MigrationPlan.NoAction -> MigrationOutcome.NoMigrationNeeded
+            MigrationPlan.NoAction -> if (installNew == null) MigrationOutcome.NoMigrationNeeded
+                else MigrationOutcome.Failed("legacy_registration_changed")
             is MigrationPlan.KeepCustomDirectory -> {
                 journalStore.write(
                     baseJournal(journal)
@@ -852,14 +862,16 @@ internal class WindowsInstallMigration(
             updatedAtMillis = clock(),
             detail = "",
         )
-        // Never touch the old installation before confirming the new per-user
-        // copy is installed in the standard per-user location and its data is
-        // readable/present.
-        if (!isStandardPerUserInstall(app.installDirectory)) {
+        val custom = plan.installDirectory != File(programFilesDirectory, expectedPackageName)
+        if (custom && (installNew == null || app.installDirectory != plan.installDirectory ||
+                !canKeepInstallDirectory(app.installDirectory))) {
+            return MigrationOutcome.KeptCustomDirectory(plan.installDirectory.absolutePath)
+        }
+        if (!custom && !isStandardPerUserInstall(app.installDirectory)) {
             journalStore.write(journalBase.copy(phase = MigrationPhase.FAILED, detail = "not_standard_per_user_install"))
             return MigrationOutcome.Failed("not_standard_per_user_install")
         }
-        if (!verifyInstalledApp(app)) {
+        if (installNew == null && !verifyInstalledApp(app)) {
             journalStore.write(journalBase.copy(phase = MigrationPhase.FAILED, detail = "new_install_unverified"))
             return MigrationOutcome.Failed("new_install_unverified")
         }
@@ -872,6 +884,7 @@ internal class WindowsInstallMigration(
         val backup = try {
             createBackup()
         } catch (_: Exception) {
+            // runLocked refuses any pre-existing backup. Only this incomplete attempt can be here.
             deleteBackup()
             journalStore.write(journalBase.copy(phase = MigrationPhase.FAILED, detail = "backup_failed", updatedAtMillis = clock()))
             return MigrationOutcome.Failed("backup_failed")
@@ -895,9 +908,16 @@ internal class WindowsInstallMigration(
 
         if (removalConfirmed) {
             val restored = restoreDataAndPreferencesIfNeeded(backup)
-            if (!restored || !verifyInstalledApp(app) || !dataUsableOrAbsent()) {
+            if (!restored || !dataUsableOrAbsent()) {
                 journalStore.write(journalBase.copy(phase = MigrationPhase.FAILED, detail = "restore_failed", updatedAtMillis = clock()))
                 return MigrationOutcome.Failed("restore_failed")
+            }
+            // 旧 MSI 可能清空整个目录。先恢复，再安装；失败时原数据和加密备份都留下。
+            if (installNew?.invoke() == false || !verifyInstalledApp(app) ||
+                !restoreDataAndPreferencesIfNeeded(backup)
+            ) {
+                journalStore.write(journalBase.copy(phase = MigrationPhase.FAILED, detail = "install_failed", updatedAtMillis = clock()))
+                return MigrationOutcome.Failed("install_failed")
             }
             runCatching { startupEntries.migrate(plan.executable, app.executable) }
             deleteBackup()
@@ -942,6 +962,19 @@ internal class WindowsInstallMigration(
         return WindowsAclLockdown.lockCurrentUser(stateDirectory)
     }
 
+    // The old MSI may remove the empty install directory. Its parent must also be writable.
+    private fun canKeepInstallDirectory(dir: File): Boolean = runCatching {
+        val path = dir.toPath().toRealPath()
+        val parent = path.parent ?: return false
+        if (path.startsWith(programFilesDirectory.toPath().toAbsolutePath().normalize()) ||
+            path.startsWith(dataDirectory.toPath().toAbsolutePath().normalize()) ||
+            path != dir.toPath().toAbsolutePath().normalize()) return false
+        for (base in listOf(parent, path)) {
+            Files.delete(Files.createTempFile(base, ".bjtu-setup-", ".tmp"))
+        }
+        true
+    }.getOrDefault(false)
+
     private fun isStandardPerUserInstall(installDirectory: File): Boolean {
         val dir = normalizedWindowsPath(installDirectory.absolutePath)
         val local = normalizedWindowsPath(localAppDataDirectory.absolutePath)
@@ -965,19 +998,19 @@ internal class WindowsInstallMigration(
     private fun dataUsableOrAbsent(): Boolean = !dataDirectory.exists() || verifyDataUsable()
 
     private fun createBackup(): BackupHandle {
-        deleteBackup()
         if (!backupDirectory.mkdirs()) throw IOException("cannot create backup directory")
         if (!WindowsAclLockdown.lockCurrentUser(backupDirectory)) throw IOException("cannot restrict backup directory ACL")
         val dataPlain = if (dataDirectory.isDirectory) zipDirectory(dataDirectory) else emptyZip()
         val prefsPlain = preferences.capture()
         val dataCipher = backupCrypto.encrypt(dataPlain)
         val prefsCipher = backupCrypto.encrypt(prefsPlain)
-        if (!backupCrypto.decrypt(dataCipher).contentEquals(dataPlain)) throw IOException("backup data verification failed")
-        if (!backupCrypto.decrypt(prefsCipher).contentEquals(prefsPlain)) throw IOException("backup preferences verification failed")
         val dataFile = File(backupDirectory, "data.bin")
         val prefsFile = File(backupDirectory, "prefs.bin")
         dataFile.writeBytes(dataCipher)
         prefsFile.writeBytes(prefsCipher)
+        if (!backupCrypto.decrypt(dataFile.readBytes()).contentEquals(dataPlain) ||
+            !backupCrypto.decrypt(prefsFile.readBytes()).contentEquals(prefsPlain)
+        ) throw IOException("backup verification failed")
         if (!WindowsAclLockdown.lockCurrentUser(dataFile) || !WindowsAclLockdown.lockCurrentUser(prefsFile)) {
             throw IOException("cannot restrict backup file ACL")
         }
@@ -998,21 +1031,32 @@ internal class WindowsInstallMigration(
     }
 
     private fun restoreDataAndPreferencesIfNeeded(backup: BackupHandle): Boolean = runCatching {
-        val dataCipher = if (backup.dataFile.isFile) backup.dataFile.readBytes() else null
-        val prefsCipher = if (backup.prefsFile.isFile) backup.prefsFile.readBytes() else null
-        val dataPlain = dataCipher?.let { backupCrypto.decrypt(it) }
-        val prefsPlain = prefsCipher?.let { backupCrypto.decrypt(it) }
-        val entries = dataPlain?.let { readZipEntries(it) }.orEmpty()
+        val dataCipher = backup.dataFile.readBytes()
+        val prefsCipher = backup.prefsFile.readBytes()
+        val dataPlain = backupCrypto.decrypt(dataCipher)
+        val prefsPlain = backupCrypto.decrypt(prefsCipher)
+        val entries = readZipEntries(dataPlain)
         if (entries.isNotEmpty()) {
+            // 数据库和日志必须属于同一份快照，禁止将旧 WAL 拼到新库上。
+            val critical = listOf(WINDOWS_CACHE_DATABASE_NAME, "$WINDOWS_CACHE_DATABASE_NAME-wal",
+                "$WINDOWS_CACHE_DATABASE_NAME-shm", "$WINDOWS_CACHE_DATABASE_NAME-journal", ".cache-encryption-v1")
+            for (name in critical) {
+                val current = File(dataDirectory, name)
+                if (!current.exists()) continue
+                val saved = entries.firstOrNull { it.first.equals(name, ignoreCase = true) } ?: return false
+                if (!current.readBytes().contentEquals(saved.second)) return false
+            }
             restoreMissingDataEntries(entries)
+            if (entries.any { (name, bytes) ->
+                    name in critical && !File(dataDirectory, name).readBytes().contentEquals(bytes)
+                }) return false
         }
         val prefsOk = when {
-            prefsPlain == null -> true
             preferences.verifyUsable(prefsPlain) -> true
             else -> preferences.restoreMissing(prefsPlain) && preferences.verifyUsable(prefsPlain)
         }
-        dataPlain?.fill(0)
-        prefsPlain?.fill(0)
+        dataPlain.fill(0)
+        prefsPlain.fill(0)
         (entries.isEmpty() || (verifyDataUsable() && allDataEntriesPresent(entries))) && prefsOk
     }.getOrDefault(false)
 
@@ -1047,7 +1091,12 @@ internal class WindowsInstallMigration(
         } else {
             false
         }
-        val newInstallOk = installedApp?.let { verifyInstalledApp(it) } == true
+        val newInstallOk = when {
+            !restored || !dataUsableOrAbsent() -> false
+            oldStillRegistered && installNew != null -> true
+            !oldStillRegistered && installNew != null && !installNew.invoke() -> false
+            else -> installedApp?.let { verifyInstalledApp(it) } == true && restoreDataAndPreferencesIfNeeded(backup)
+        }
         val dataOk = dataUsableOrAbsent()
         if (restored && dataOk && newInstallOk && !oldStillRegistered) {
             installedApp?.let { app ->
@@ -1084,14 +1133,18 @@ internal class WindowsInstallMigration(
         val files = mutableListOf<Pair<String, File>>()
         Files.walkFileTree(root.toPath(), object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (attrs.isRegularFile && !attrs.isSymbolicLink && files.size < MAX_BACKUP_FILES) {
+                if (attrs.isSymbolicLink || files.size >= MAX_BACKUP_FILES) throw IOException("incomplete backup")
+                if (attrs.isRegularFile) {
                     val relative = root.toPath().relativize(file).toString().replace('\\', '/')
-                    files += relative to file.toFile()
+                    // 运行期文件不属于用户数据，恢复旧 IPC 地址会误连已退出的进程。
+                    if (relative != "app-running.lock" && relative != "agent-ipc.json") {
+                        files += relative to file.toFile()
+                    }
                 }
                 return FileVisitResult.CONTINUE
             }
 
-            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = throw exc
         })
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
@@ -1156,7 +1209,7 @@ internal class WindowsInstallMigration(
             if (Files.isRegularFile(target) && Files.isReadable(target)) continue
             val parent = target.parent
             if (parent != null) Files.createDirectories(parent)
-            Files.write(target, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
         }
     }
 
@@ -1173,32 +1226,58 @@ internal class WindowsInstallMigration(
 /** Hidden installer command: runs the migration synchronously and prints only a non-sensitive status code. */
 internal object WindowsInstallMigrationCli {
     const val ARGUMENT = "--bjtu-migrate-install"
-    const val RETRY_ARGUMENT = "--retry"
+    private var runtimeLease: java.nio.channels.FileLock? = null
+
+    fun acquireRuntimeLease(): Boolean = runCatching {
+        val state = File(System.getenv("LOCALAPPDATA"), WINDOWS_MIGRATION_STATE_DIRECTORY_NAME)
+        check(state.isDirectory || state.mkdirs())
+        val channel = FileChannel.open(File(state, ".migration.lock").toPath(),
+            StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
+        runtimeLease = channel.tryLock(0, Long.MAX_VALUE, true)
+        if (runtimeLease == null) channel.close()
+        runtimeLease != null && !File(state, "backup").exists()
+    }.getOrDefault(false)
 
     fun run(args: List<String>): Int {
-        val manualRetry = args.any { it == RETRY_ARGUMENT } || args.isEmpty()
-        val trigger = if (manualRetry) MigrationTrigger.INSTALLER_MANUAL else MigrationTrigger.AUTOMATIC_STARTUP
-        val outcome = try {
-            WindowsInstallMigration.default().run(trigger)
-        } catch (_: Exception) {
-            MigrationOutcome.Failed("unexpected_error")
+        // 只允许从安装引导程序解包的临时镜像执行，拒绝旧版 --retry 命令。
+        val verify = args.size == 2 && args.first() == "--verify-stage"
+        val msi = (if (verify) args.last() else args.singleOrNull())?.let(::File)?.canonicalFile ?: return 1
+        val staged = detectInstalledWindowsApp() ?: return 1
+        val root = File(msi.parentFile, "stage").canonicalFile
+        if (msi.name != "payload.msi" || !isValidMsiFile(msi) ||
+            !staged.executable.canonicalFile.toPath().startsWith(root.toPath()) ||
+            !File(staged.installDirectory, "app/base-manifest.txt").isFile
+        ) return 1
+        if (verify) return 0
+        val local = File(System.getenv("LOCALAPPDATA"))
+        val state = File(local, WINDOWS_MIGRATION_STATE_DIRECTORY_NAME)
+        val defaultDir = File(local, staged.executable.nameWithoutExtension)
+        val candidate = InstalledWindowsApp(File(defaultDir, staged.executable.name), defaultDir)
+        val plan = WindowsInstallMigration.forSetup(candidate) { false }.inspect()
+        val dir = when {
+            plan is MigrationPlan.KeepCustomDirectory -> File(plan.installLocation)
+            File(state, "backup").isDirectory -> {
+                val journal = MigrationJournalStore(state).read() ?: return 1
+                File(journal.newInstallDirectory).takeIf {
+                    it == defaultDir || (it.isAbsolute && it == File(journal.oldInstallLocation))
+                } ?: return 1
+            }
+            plan is MigrationPlan.NoAction -> return 1
+            else -> defaultDir
         }
-        return when (outcome) {
-            is MigrationOutcome.Completed -> 0
-            MigrationOutcome.NoMigrationNeeded -> 0
-            is MigrationOutcome.KeptCustomDirectory -> 0
-            is MigrationOutcome.KeptForOtherUsers -> 0
-            is MigrationOutcome.Busy -> 0
-            MigrationOutcome.SkippedAfterPreviousAttempt -> 0
+        val target = InstalledWindowsApp(File(dir, staged.executable.name), dir)
+        val migration = WindowsInstallMigration.forSetup(target) {
+            val exe = File(System.getenv("SystemRoot"), "System32/msiexec.exe")
+            ProcessBuilder(exe.absolutePath, "/i", msi.absolutePath, "INSTALLDIR=" + dir.absolutePath,
+                "/passive", "/norestart").start().waitFor() in setOf(0, 3010) && target.executable.isFile
+        }
+        return when (migration.run(MigrationTrigger.INSTALLER_MANUAL)) {
+            MigrationOutcome.Completed, MigrationOutcome.NoMigrationNeeded -> 0
+            is MigrationOutcome.KeptCustomDirectory -> 20
+            is MigrationOutcome.KeptForOtherUsers -> 21
+            MigrationOutcome.Busy -> 22
             is MigrationOutcome.Cancelled -> 1223
-            is MigrationOutcome.Failed -> 1
+            else -> 1
         }
-    }
-
-    /** First-startup fallback: automatic trigger, never retries after a cancellation/failure. */
-    fun autoOnStartup(): MigrationOutcome = try {
-        WindowsInstallMigration.default().run(MigrationTrigger.AUTOMATIC_STARTUP)
-    } catch (_: Exception) {
-        MigrationOutcome.Failed("unexpected_error")
     }
 }

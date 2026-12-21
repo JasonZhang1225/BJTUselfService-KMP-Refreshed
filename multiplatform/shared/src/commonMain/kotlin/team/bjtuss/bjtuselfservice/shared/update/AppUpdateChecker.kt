@@ -185,7 +185,7 @@ object AppUpdateChecker {
     private fun GiteeRelease.isComplete(): Boolean =
         body?.contains(MIRROR_READY) == true &&
             tagName.matches(Regex("v[0-9]+\\.[0-9]+\\.[0-9]+[A-Za-z0-9._-]*")) &&
-            listOf(".apk", ".ipa", ".dmg", ".msi").all { extension ->
+            listOf(".apk", ".ipa", ".dmg", "-Setup.exe").all { extension ->
                 assets.any { asset ->
                     asset.name.matches(Regex("[A-Za-z0-9._-]+")) && asset.name.endsWith(extension) &&
                         asset.downloadUrl == "https://gitee.com/$GITEE_REPO/releases/download/$tagName/${asset.name}"
@@ -217,7 +217,7 @@ object AppUpdateChecker {
 
     internal fun installerDownloadAsset(release: Release, platform: PlatformInfo, assetName: String? = null): ReleaseAsset? {
         val extension = when {
-            platform.isWindows -> ".msi"
+            platform.isWindows -> "-Setup.exe"
             platform.family == PlatformFamily.Android -> ".apk"
             platform.family == PlatformFamily.IOS -> ".ipa"
             else -> ".dmg"

@@ -290,7 +290,7 @@ compose.desktop {
             vendor = "BJTUselfService Contributors"
             windows {
                 // 当前用户标准 per-user 安装（%LOCALAPPDATA% 下，免 UAC）。
-                // 旧默认整机安装（Program Files）首次由新 MSI 启动时由迁移脚本识别并按需一次性提权卸载旧产品；
+                // 旧默认整机安装由 Setup.exe 在安装前备份和迁移。
                 // 自定义安装目录保持不变并继承原 INSTALLDIR，不强行迁移。
                 // 保留手动选择安装目录（dirChooser）与固定升级码。
                 perUserInstall = true
@@ -300,7 +300,7 @@ compose.desktop {
                 menuGroup = windowsPackageDisplayName
                 // per-user 产品使用独立的新升级码：Windows Installer 不支持跨安装范围原地 MajorUpgrade，
                 // 若沿用旧整机升级码，per-user 安装包会在 RemoveExistingProducts 阶段尝试卸载旧整机产品并因缺少管理员权限失败。
-                // 旧整机安装由应用内迁移逻辑按 LEGACY 升级码精确识别、备份数据后单独一次 UAC 卸载。
+                // 旧整机安装由独立安装引导程序按 LEGACY 升级码精确识别、备份数据后单独一次 UAC 卸载。
                 upgradeUuid = "c7ccf72f-9a7b-4faa-a5cf-43a1ffe0f2b1"
                 iconFile.set(project.file("src/windowsMain/resources/BJTUselfServiceKMP.ico"))
             }
@@ -320,6 +320,8 @@ val shimHomePath = file("${layout.buildDirectory.get().asFile}/jpackage-shim").a
 val jpackageResourcesPath = file("${layout.buildDirectory.get().asFile}/compose/tmp/resources").absolutePath
 
 val compileJpackageShim by tasks.registering {
+    val noticeScript = file("packaging/compile-legacy-notice.cmd")
+    inputs.files(noticeScript, file("packaging/LegacyInstallNotice.cpp"), file("packaging/LegacyInstallNoticeTest.cpp"))
     inputs.file(shimCsPath)
     inputs.dir(jpackageOverridePath)
     inputs.property("appImage", windowsAppImageRoot)
@@ -334,6 +336,9 @@ val compileJpackageShim by tasks.registering {
     doLast {
         val bin = File(outHome, "bin")
         bin.mkdirs()
+        val notice = ProcessBuilder("cmd.exe", "/d", "/c", "call", noticeScript.absolutePath)
+            .directory(bin).inheritIO().start()
+        check(notice.waitFor() == 0) { "编译或测试旧版迁移提示失败" }
         check(File(compiler).isFile) { "找不到 csc.exe：$compiler" }
         val compile = ProcessBuilder(
             compiler,
@@ -358,13 +363,11 @@ afterEvaluate {
     val windowsBootstrapJarPath = layout.buildDirectory.file("bootstrap/windows-bootstrap.jar").get().asFile.absolutePath
     val windowsBootstrapClassesPath = bootstrapClassesDir.get().asFile.absolutePath
     val windowsHotpatchWorkPath = layout.buildDirectory.dir("tmp/hotpatch").get().asFile.absolutePath
-    val windowsInstallMigrationScriptPath = file("packaging/windows-install-migration.ps1").absolutePath
     val windowsBaseTag = "v$currentUpdateVersion"
     val windowsBaseVersion = currentUpdateVersion
     val windowsBaseBuild = currentUpdateBuild
     tasks.named("createDistributable") {
         dependsOn(windowsBootstrapJar)
-        inputs.file(windowsInstallMigrationScriptPath)
         doLast {
             val appDir = File(windowsAppImagePath)
             check(appDir.isDirectory) { "createDistributable 未生成预期的 app 目录：$windowsAppImagePath" }
@@ -388,13 +391,6 @@ afterEvaluate {
                 File(appDir, "windows-bootstrap.jar").toPath(),
                 StandardCopyOption.REPLACE_EXISTING,
             )
-            // 随 app-image 进入 MSI 的升级后迁移启动脚本；由 main.wxs 的异步自定义动作调用。
-            Files.copy(
-                File(windowsInstallMigrationScriptPath).toPath(),
-                File(appDir, "install-migration.ps1").toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-
             val cfgFiles = appDir.listFiles()
                 ?.filter { it.isFile && it.name.endsWith(".cfg", ignoreCase = true) }
                 .orEmpty()
@@ -744,21 +740,39 @@ afterEvaluate {
             if (taskName == "packageMsi") {
                 // 配置缓存不能序列化脚本对象：路径在配置阶段算好，执行阶段只用纯值和 ProcessBuilder。
                 val rewriteScript = file("packaging/rewrite-msi-product-code.ps1").absolutePath
-                // 传目录而不是写死版本号的文件名，脚本会取目录里的 MSI。
+                // 每次重建使用独立 ProductCode，支持同版本覆盖更新。
                 val msiPath = layout.buildDirectory.dir("compose/binaries/main/msi")
                     .get().asFile.absolutePath
                 doLast {
+                    val product = File(msiPath).listFiles()!!.single { it.extension == "msi" }
                     val process = ProcessBuilder(
-                        "powershell.exe",
-                        "-NoProfile",
-                        "-ExecutionPolicy", "Bypass",
-                        "-File", rewriteScript,
-                        msiPath,
+                        "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", rewriteScript, product.absolutePath,
                     ).redirectErrorStream(true).start()
                     val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
                     check(process.waitFor() == 0) { "改写 MSI ProductCode 失败：$output" }
                 }
             }
         }
+    }
+}
+
+// Only Setup.exe ships. The per-user MSI is its internal installation payload.
+tasks.register<Exec>("packageWindowsSetup") {
+    dependsOn("packageMsi")
+    val compiler = cscPath
+    val setupSource = file("packaging/Setup.cs")
+    val msiDir = layout.buildDirectory.dir("compose/binaries/main/msi").get().asFile
+    val output = layout.buildDirectory.file("compose/binaries/main/setup/Setup.exe").get().asFile
+    inputs.files(setupSource, msiDir)
+    outputs.file(output)
+    doFirst {
+        output.parentFile.mkdirs()
+        val msi = msiDir.listFiles()!!.single { it.extension == "msi" }
+        commandLine(compiler, "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001",
+            "/out:$output", "/resource:$msi,payload.msi", setupSource)
+    }
+    doLast {
+        check(output.length() in 1L until 100_000_000L) { "Setup.exe 超出 Gitee 单文件限制" }
     }
 }
