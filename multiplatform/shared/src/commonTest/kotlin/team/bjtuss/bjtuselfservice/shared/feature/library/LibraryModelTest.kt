@@ -471,6 +471,30 @@ class LibraryModelTest {
     }
 
     @Test
+    fun laterListedTimeOnSameDayIsNotOverriddenByOlderReceipt() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-24 20:00:00")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-07-24 17:50:25"))
+        model.renewSelected()
+        assertEquals("2026-07-24 20:00:00", model.state.value.loans.single().dueDate)
+        model.refresh()
+        assertEquals("2026-07-24 20:00:00", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
+    fun dateOnlyListedDueDateStillGetsReceiptTimePrecision() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-24")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-07-24 17:50:25"))
+        model.renewSelected()
+        assertEquals("2026-07-24 17:50:25", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
     fun configuredRenewalCountersAdvanceEvenIfReloadFails() = runBlocking {
         val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 2)))
         val model = libraryModel(fake)

@@ -31,6 +31,7 @@ import team.bjtuss.bjtuselfservice.shared.data.library.LibraryRenewResult
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryRepository
 import team.bjtuss.bjtuselfservice.shared.data.library.libraryReminder
 import team.bjtuss.bjtuselfservice.shared.data.library.toLocalDateOrNull
+import team.bjtuss.bjtuselfservice.shared.domain.homework.parseSchoolLocalDateTime
 
 /** 图书馆列表每页条数；本轮不做「加载更多」界面，但分页字段必须如实回填。 */
 private const val LIBRARY_PAGE_SIZE = 100
@@ -416,8 +417,8 @@ class LibraryModel(
     }
 
     /**
-     * 回查可能仍返回续借前的列表。以已确认的较新应还日为准，同一天则以回执的完整时间覆盖；
-     * 只修改当前列表里仍存在的借阅，不补回已经从列表中消失的书。
+     * 回查可能仍返回续借前的列表。以已确认的较新应还日为准；同一天双方都有时间时比较完整日期时间并保留较晚值，
+     * 列表只有日期时允许回执补充时间精度。只修改当前列表里仍存在的借阅，不补回已经从列表中消失的书。
      */
     private fun List<LibraryLoan>.withConfirmedRenewals(): List<LibraryLoan> {
         if (confirmedRenewals.isEmpty()) return this
@@ -427,10 +428,13 @@ class LibraryModel(
             val date = confirmed.dueDate
             val renewed = date?.toLocalDateOrNull()
             val listed = loan.dueDateOrNull
-            if (date != null && renewed != null &&
-                (listed == null || listed < renewed || listed == renewed && date.length > 10)
-            ) {
-                updated = updated.copy(dueDate = date)
+            if (date != null && renewed != null) {
+                val useConfirmedDate = when {
+                    listed == null || listed < renewed -> true
+                    listed > renewed -> false
+                    else -> isSameDayRenewedDateNewer(loan.dueDate, date)
+                }
+                if (useConfirmedDate) updated = updated.copy(dueDate = date)
             }
             confirmed.renewTimes?.let { if (updated.renewTimes < it) updated = updated.copy(renewTimes = it) }
             confirmed.remainingRenewals?.let { ceiling ->
@@ -439,6 +443,20 @@ class LibraryModel(
             }
             updated
         }
+    }
+
+    /**
+     * 同一应还日的两个时间文本：双方都带时刻时比较完整日期时间，只有列表是纯日期时才用回执补时间精度。
+     * 列表的较晚时间不能被较早的回执覆盖。
+     */
+    private fun isSameDayRenewedDateNewer(listed: String, renewed: String): Boolean {
+        val listedText = listed.trim()
+        val renewedText = renewed.trim()
+        if (renewedText.length <= 10) return false
+        if (listedText.length <= 10) return true
+        val listedAt = parseSchoolLocalDateTime(listedText) ?: return false
+        val renewedAt = parseSchoolLocalDateTime(renewedText) ?: return false
+        return renewedAt > listedAt
     }
 
     private fun publishReminder(loans: List<LibraryLoan>) {
