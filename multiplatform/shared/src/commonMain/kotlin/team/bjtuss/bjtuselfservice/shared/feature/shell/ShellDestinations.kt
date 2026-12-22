@@ -55,6 +55,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.loadHomeworkDetailsWithRecovery
+import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryTab
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryWorkspace
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatEndpoints
 import team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatWorkspace
@@ -428,6 +429,10 @@ internal fun ShellDestination(
                     mailboxUnread = mailboxUnread,
                     libraryReminder = libraryReminder.takeIf { libraryState.user != null },
                     onOpenLibrary = { navigateToSection(AppSection.LIBRARY) },
+                    onOpenBookReturn = {
+                        libraryModel.updateTab(LibraryTab.CURRENT)
+                        navigateToSection(AppSection.LIBRARY)
+                    },
                     holdNetwork = entryLoggingIn,
                     homework = homeworkState.homework,
                     exams = examState.exams,

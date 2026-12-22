@@ -156,7 +156,18 @@ class LibraryRemoteDataSourceTest {
         assertTrue(result.failureReasons.isEmpty(), "成功响应里的日期不能被当成失败原因")
         assertEquals(listOf("2026-11-20 17:50:25"), result.renewedDueDates)
         assertEquals("2026-11-20 17:50:25", result.newDueDate)
+        assertEquals(mapOf(5001L to "2026-11-20 17:50:25"), result.renewedDueDatesByLoanId)
         assertTrue(result.allSucceeded)
+    }
+
+    @Test
+    fun renewalDatesKeepEachRequestedLoanIdEvenForIdenticalDates() = runBlocking {
+        val body = """{"success":true,"data":{"success":3,"fail":0,"result":{
+            "5002":"2026-11-20","5001":"2026-11-20","5003":"日期未知","9999":"2026-11-30"
+        }}}"""
+        val transport = QueueTransport(response(body, url = LibraryEndpoints.RENEW))
+        val result = SchoolLibraryRemoteDataSource(transport).renew(listOf(5001L, 5002L, 5003L))
+        assertEquals(mapOf(5001L to "2026-11-20", 5002L to "2026-11-20"), result.renewedDueDatesByLoanId)
     }
 
     @Test
@@ -169,6 +180,7 @@ class LibraryRemoteDataSourceTest {
         assertEquals(1, result.renewed)
         assertEquals(1, result.failed)
         assertEquals(listOf("已达最大续借次数"), result.failureReasons)
+        assertTrue(result.renewedDueDatesByLoanId.isEmpty())
         assertFalse(result.allSucceeded)
         assertTrue(result.anySucceeded)
     }

@@ -117,6 +117,8 @@ data class LibraryRenewResult(
      * 与「失败原因」是同一个字段、靠 `fail` 是否为 0 区分语义；不要把它当失败原因展示。
      */
     val renewedDueDates: List<String> = emptyList(),
+    /** 只接受服务端明确标出借阅编号的成功日期，不按返回顺序猜测对应关系。 */
+    val renewedDueDatesByLoanId: Map<Long, String> = emptyMap(),
 ) {
     val allSucceeded: Boolean get() = attempted > 0 && failed == 0
     val anySucceeded: Boolean get() = renewed > 0
@@ -128,6 +130,8 @@ data class LibraryReminder(
     val total: Int,
     val dueSoon: List<LibraryLoan>,
     val overdue: List<LibraryLoan>,
+    /** 周历可以翻到七天之外，需要保留全部在借图书。 */
+    val currentLoans: List<LibraryLoan> = dueSoon + overdue,
 ) {
     val hasWarning: Boolean get() = overdue.isNotEmpty() || dueSoon.isNotEmpty()
     val warningCount: Int get() = overdue.size + dueSoon.size
@@ -147,6 +151,7 @@ fun libraryReminder(
     val current = loans.filterNot { it.isReturned }
     return LibraryReminder(
         total = current.size,
+        currentLoans = current,
         dueSoon = current.filter { it.isDueWithin(today, dueSoonDays) }.sortedBy { it.dueDateOrNull },
         overdue = current.filter { it.isOverdue(today) }.sortedBy { it.dueDateOrNull },
     )

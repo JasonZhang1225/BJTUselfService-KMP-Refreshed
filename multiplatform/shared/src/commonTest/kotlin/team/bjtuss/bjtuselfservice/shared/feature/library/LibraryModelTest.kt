@@ -5,9 +5,11 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,6 +27,12 @@ import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoanPage
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryRenewResult
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryRepository
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryUser
+import team.bjtuss.bjtuselfservice.shared.domain.home.agendaWeekMarks
+import team.bjtuss.bjtuselfservice.shared.domain.home.buildHomeAgenda
+import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
+import team.bjtuss.bjtuselfservice.shared.feature.home.homeBookReturns
+import team.bjtuss.bjtuselfservice.shared.feature.presentation.AccountPageStateModel
+import team.bjtuss.bjtuselfservice.shared.feature.presentation.PresentationSources
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 
 /**
@@ -364,6 +372,170 @@ class LibraryModelTest {
     }
 
     @Test
+    fun renewalMovesHomeCountsWithoutManualRefreshEvenWhenTheListIsStale() = runBlocking {
+        val account = AccountWork()
+        val scope = account.scope(Dispatchers.Unconfined)
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20")))
+        val model = LibraryModel(fake, FixedClock(testNow), SchoolTimeZone, account, scope)
+        val now = LocalDateTime(2026, 7, 20, 8, 0)
+        try {
+            model.refresh()
+            val pages = AccountPageStateModel(PresentationSources(library = model.state), scope, account)
+            fun agenda() = buildHomeAgenda(
+                emptyList(), emptyList(), now.date, now, SchoolTimeZone,
+                bookReturns = assertNotNull(pages.state.value.home.libraryReminder).homeBookReturns(),
+            )
+            assertEquals(2, agenda().dueSoonBooks.size)
+            assertEquals(2, agendaWeekMarks(agenda().days.first()).pendingHomework)
+            model.toggleSelect(1L)
+            fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-07-24 17:50:25"))
+            // 模拟回查仍返回旧日期。数量相同，只有第一本的应还日期发生变化。
+            model.renewSelected()
+            withTimeout(5_000) {
+                pages.state.first { it.home.libraryReminder?.currentLoans?.firstOrNull()?.dueDate == "2026-07-24 17:50:25" }
+            }
+            val after = agenda()
+            assertEquals(listOf(2L), after.dueSoonBooks.map { it.loanId })
+            assertEquals(1, agendaWeekMarks(after.days.first()).pendingHomework)
+            assertEquals(1, agendaWeekMarks(after.days[4]).pendingHomework)
+            assertEquals(1L, after.days[4].bookReturns.single().loanId)
+            assertEquals(1, fake.renewCalls)
+        } finally {
+            account.stop()
+            account.join()
+        }
+    }
+
+    @Test
+    fun confirmedRenewalUpdatesReminderEvenIfReloadFails() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 2)))
+        val model = libraryModel(fake)
+        model.refresh()
+        assertEquals(1, model.reminder.value.warningCount)
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        fake.loansFailure = LibraryFailure(LibraryFailureKind.NETWORK)
+        model.renewSelected()
+        assertEquals(LibraryFailureKind.NETWORK, model.state.value.failure?.kind)
+        assertEquals("2026-08-20", model.state.value.loans.single().dueDate)
+        assertEquals(1, model.state.value.loans.single().renewTimes)
+        assertEquals(1, model.state.value.loans.single().remainingRenewals)
+        assertEquals(0, model.reminder.value.warningCount)
+    }
+
+    @Test
+    fun confirmedRenewalDatesAccumulateAcrossLaterRenewalsAndFullRefresh() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals("2026-08-20", model.state.value.loans.first { it.loanId == 1L }.dueDate)
+
+        // 第二次续借的回执只有 B；回查仍返回旧列表时，A 已确认的日期不能被撤掉。
+        model.toggleSelect(2L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(2L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals(listOf("2026-08-20", "2026-08-20"), model.state.value.loans.map(LibraryLoan::dueDate))
+
+        // loadAll 的列表写入也走同一份确认快照，手动刷新同样不能把日期覆盖回旧值。
+        fake.loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20"))
+        model.refresh()
+        assertEquals(listOf("2026-08-20", "2026-08-20"), model.state.value.loans.map(LibraryLoan::dueDate))
+        assertEquals(0, model.reminder.value.warningCount)
+    }
+
+    @Test
+    fun confirmedRenewalDatesDoNotRestoreRemovedLoan() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        fake.loans = listOf(loan(2, "2026-08-20"))
+        model.refresh()
+        assertEquals(listOf(2L), model.state.value.loans.map(LibraryLoan::loanId))
+    }
+
+    @Test
+    fun renewalSameDayReceiptTimeReplacesEarlierListedTime() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-24 10:00:00")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-07-24 17:50:25"))
+        model.renewSelected()
+        assertEquals("2026-07-24 17:50:25", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
+    fun laterListedTimeOnSameDayIsNotOverriddenByOlderReceipt() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-24 20:00:00")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-07-24 17:50:25"))
+        model.renewSelected()
+        assertEquals("2026-07-24 20:00:00", model.state.value.loans.single().dueDate)
+        model.refresh()
+        assertEquals("2026-07-24 20:00:00", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
+    fun dateOnlyListedDueDateStillGetsReceiptTimePrecision() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-24")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-07-24 17:50:25"))
+        model.renewSelected()
+        assertEquals("2026-07-24 17:50:25", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
+    fun configuredRenewalCountersAdvanceEvenIfReloadFails() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 2)))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        fake.loansFailure = LibraryFailure(LibraryFailureKind.NETWORK)
+        model.renewSelected()
+        assertEquals(1, model.state.value.loans.single().renewTimes)
+        assertEquals(1, model.state.value.loans.single().remainingRenewals)
+    }
+
+    @Test
+    fun partialRenewalReloadSurvivesLeavingLibraryAndUpdatesOnlySuccessfulBook() = runBlocking {
+        val account = AccountWork()
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20")))
+        val model = LibraryModel(fake, FixedClock(testNow), SchoolTimeZone, account, account.scope(Dispatchers.Unconfined))
+        try {
+            model.refresh()
+            model.selectAllVisible()
+            fake.renewResult = LibraryRenewResult(2, 1, 1, failureReasons = listOf("不能续借"))
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            fake.beforeLoadLoans = { entered.complete(Unit); release.await() }
+            val caller = launch { model.renewSelected() }
+            withTimeout(5_000) { entered.await() }
+            caller.cancelAndJoin()
+            fake.loans = listOf(loan(1, "2026-08-20"), loan(2, "2026-07-20"))
+            release.complete(Unit)
+            withTimeout(5_000) { model.reminder.first { it.dueSoon.size == 1 } }
+            assertEquals(2L, model.reminder.value.dueSoon.single().loanId)
+            assertEquals("2026-08-20", model.state.value.loans.first().dueDate)
+            assertEquals(1, fake.renewCalls)
+            assertEquals(2, fake.loanLoads)
+        } finally {
+            account.stop()
+            account.join()
+        }
+    }
+
+    @Test
     fun renewSelectedSuccessMessageShowsNewDueDateWhenServerReturnsIt() = runBlocking {
         val fake = FakeLibraryRepository()
         val model = libraryModel(fake)
@@ -511,6 +683,7 @@ private class FakeLibraryRepository(
     var renewCalls = 0
     var renewedIds: List<Long> = emptyList()
     var beforeLoadUser: suspend () -> Unit = {}
+    var beforeLoadLoans: suspend () -> Unit = {}
 
     override suspend fun loadUser(): LibraryUser {
         userLoads++
@@ -521,6 +694,7 @@ private class FakeLibraryRepository(
 
     override suspend fun loadLoans(page: Int, rows: Int): LibraryLoanPage {
         loanLoads++
+        beforeLoadLoans()
         loansFailure?.let { throw LibraryException(it) }
         return LibraryLoanPage(loans = loans, total = loans.size, page = page, rows = rows)
     }
