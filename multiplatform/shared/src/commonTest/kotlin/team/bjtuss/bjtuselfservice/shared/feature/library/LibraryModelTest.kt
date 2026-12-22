@@ -408,7 +408,7 @@ class LibraryModelTest {
 
     @Test
     fun confirmedRenewalUpdatesReminderEvenIfReloadFails() = runBlocking {
-        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20")))
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 2)))
         val model = libraryModel(fake)
         model.refresh()
         assertEquals(1, model.reminder.value.warningCount)
@@ -418,7 +418,69 @@ class LibraryModelTest {
         model.renewSelected()
         assertEquals(LibraryFailureKind.NETWORK, model.state.value.failure?.kind)
         assertEquals("2026-08-20", model.state.value.loans.single().dueDate)
+        assertEquals(1, model.state.value.loans.single().renewTimes)
+        assertEquals(1, model.state.value.loans.single().remainingRenewals)
         assertEquals(0, model.reminder.value.warningCount)
+    }
+
+    @Test
+    fun confirmedRenewalDatesAccumulateAcrossLaterRenewalsAndFullRefresh() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals("2026-08-20", model.state.value.loans.first { it.loanId == 1L }.dueDate)
+
+        // 第二次续借的回执只有 B；回查仍返回旧列表时，A 已确认的日期不能被撤掉。
+        model.toggleSelect(2L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(2L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals(listOf("2026-08-20", "2026-08-20"), model.state.value.loans.map(LibraryLoan::dueDate))
+
+        // loadAll 的列表写入也走同一份确认快照，手动刷新同样不能把日期覆盖回旧值。
+        fake.loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20"))
+        model.refresh()
+        assertEquals(listOf("2026-08-20", "2026-08-20"), model.state.value.loans.map(LibraryLoan::dueDate))
+        assertEquals(0, model.reminder.value.warningCount)
+    }
+
+    @Test
+    fun confirmedRenewalDatesDoNotRestoreRemovedLoan() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        fake.loans = listOf(loan(2, "2026-08-20"))
+        model.refresh()
+        assertEquals(listOf(2L), model.state.value.loans.map(LibraryLoan::loanId))
+    }
+
+    @Test
+    fun renewalSameDayReceiptTimeReplacesEarlierListedTime() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-24 10:00:00")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-07-24 17:50:25"))
+        model.renewSelected()
+        assertEquals("2026-07-24 17:50:25", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
+    fun configuredRenewalCountersAdvanceEvenIfReloadFails() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 2)))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        fake.loansFailure = LibraryFailure(LibraryFailureKind.NETWORK)
+        model.renewSelected()
+        assertEquals(1, model.state.value.loans.single().renewTimes)
+        assertEquals(1, model.state.value.loans.single().remainingRenewals)
     }
 
     @Test

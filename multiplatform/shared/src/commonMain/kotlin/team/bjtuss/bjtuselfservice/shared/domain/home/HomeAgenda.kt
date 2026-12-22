@@ -10,7 +10,6 @@ import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
@@ -24,6 +23,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.parseSchoolLocalDateTi
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.domain.exam.examDisplayDate
 import team.bjtuss.bjtuselfservice.shared.domain.time.displayTimeZone
+import team.bjtuss.bjtuselfservice.shared.domain.time.isWithinDueSoonWindow
 import team.bjtuss.bjtuselfservice.shared.domain.time.schoolToDisplay
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEvent
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEventKind
@@ -141,11 +141,9 @@ fun buildHomeAgenda(
         .filter { isCitelDiscountDueSoon(it, nowEpochSeconds) }
         .sortedWith(compareBy<PhyVlabEvent> { it.dayTimestamp }.thenBy { it.title })
     val dueSoonManual = activeManual.filter {
-        val remaining = Instant.fromEpochSeconds(it.dueEpoch) - nowInstant
-        !it.completed && !remaining.isNegative() && remaining.inWholeHours in 0..48
+        !it.completed && isWithinDueSoonWindow(Instant.fromEpochSeconds(it.dueEpoch) - nowInstant)
     }
-    val windowEnd = nowInstant + 48.hours
-    val dueSoonBooks = bookReturns.filter { it.deadline > nowInstant && it.deadline <= windowEnd }
+    val dueSoonBooks = bookReturns.filter { isWithinDueSoonWindow(it.deadline - nowInstant) }
     return HomeAgenda(days, dueSoon, dueSoonEvents, dueSoonDiscountEvents, dueSoonManual, dueSoonBooks)
 }
 
@@ -167,8 +165,8 @@ private fun isCitelDiscountDueSoon(event: PhyVlabEvent, nowEpochSeconds: Long): 
 /** 与 [isHomeworkDueSoon] 同一窗口：未完成的截止事件，距今 0–48 小时（按整小时计）。 */
 fun isPhyVlabDeadlineDueSoon(event: PhyVlabEvent, nowEpochSeconds: Long): Boolean {
     if (event.kind != PhyVlabEventKind.DEADLINE || event.submitted) return false
-    val seconds = event.dayTimestamp - nowEpochSeconds
-    return seconds >= 0 && seconds / 3600 <= 48
+    val remaining = Instant.fromEpochSeconds(event.dayTimestamp) - Instant.fromEpochSeconds(nowEpochSeconds)
+    return isWithinDueSoonWindow(remaining)
 }
 
 /**

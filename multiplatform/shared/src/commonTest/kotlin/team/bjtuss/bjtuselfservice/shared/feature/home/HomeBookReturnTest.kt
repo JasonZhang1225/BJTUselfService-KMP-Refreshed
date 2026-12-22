@@ -45,7 +45,7 @@ class HomeBookReturnTest {
     }
 
     @Test
-    fun exactWindowCrossesWeekAndKeepsDateOnlyLoansThroughTheirDueDay() {
+    fun wholeHourWindowCrossesWeekAndKeepsDateOnlyLoansThroughTheirDueDay() {
         val current = agenda(
             loan, loan.copy(loanId = 2, dueDate = "2026-12-14"),
             loan.copy(loanId = 3, dueDate = "2026-12-15 10:00:00"),
@@ -53,14 +53,26 @@ class HomeBookReturnTest {
             loan.copy(loanId = 5, dueDate = "2026-12-12"),
             loan.copy(loanId = 6, dueDate = "2026-12-13 09:59:59"),
         )
-        assertEquals(listOf(1L, 2L, 3L), current.dueSoonBooks.map { it.loanId })
+        assertEquals(listOf(1L, 2L, 3L, 4L), current.dueSoonBooks.map { it.loanId })
         assertTrue(agenda(loan, at = LocalDateTime(2026, 12, 13, 23, 59, 59)).dueSoonBooks.isNotEmpty())
-        assertTrue(agenda(loan, at = LocalDateTime(2026, 12, 14, 0, 0)).dueSoonBooks.isEmpty())
+        assertTrue(agenda(loan, at = LocalDateTime(2026, 12, 14, 0, 0)).dueSoonBooks.isNotEmpty())
+        assertTrue(agenda(loan, at = LocalDateTime(2026, 12, 14, 0, 0, 1)).dueSoonBooks.isEmpty())
         val overseas = buildHomeAgenda(
             emptyList(), emptyList(), LocalDate(2026, 12, 12), LocalDateTime(2026, 12, 12, 16, 0), TimeZone.UTC,
             bookReturns = current.dueSoonBooks,
         )
         assertEquals(listOf(1L, 2L), overseas.dueSoonBooks.map { it.loanId })
+    }
+
+    @Test
+    fun dueSoonBooksUseSameWholeHourWindowAsHomeworkIncludingDeadlineAtNow() {
+        val at = LocalDateTime(2026, 12, 13, 10, 0)
+        // 作业口径的 inWholeHours 向下取整：48 小时 59 分 59 秒仍是「48 小时」，49 小时整才退出。
+        assertTrue(agenda(loan.copy(dueDate = "2026-12-15 10:59:59"), at = at).dueSoonBooks.isNotEmpty())
+        assertTrue(agenda(loan.copy(dueDate = "2026-12-15 11:00:00"), at = at).dueSoonBooks.isEmpty())
+        // 与 isHomeworkDueSoon 一致：deadline == now 仍计入，过 1 秒才退出。
+        assertTrue(agenda(loan.copy(dueDate = "2026-12-13 10:00:00"), at = at).dueSoonBooks.isNotEmpty())
+        assertTrue(agenda(loan.copy(dueDate = "2026-12-13 09:59:59"), at = at).dueSoonBooks.isEmpty())
     }
 
     @Test

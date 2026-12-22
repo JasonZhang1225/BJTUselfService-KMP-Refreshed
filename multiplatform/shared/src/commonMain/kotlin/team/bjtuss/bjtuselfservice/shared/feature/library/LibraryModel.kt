@@ -27,6 +27,7 @@ import team.bjtuss.bjtuselfservice.shared.data.library.LibraryFailure
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryFailureKind
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoan
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryReminder
+import team.bjtuss.bjtuselfservice.shared.data.library.LibraryRenewResult
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryRepository
 import team.bjtuss.bjtuselfservice.shared.data.library.libraryReminder
 import team.bjtuss.bjtuselfservice.shared.data.library.toLocalDateOrNull
@@ -65,6 +66,19 @@ class LibraryModel(
 
     private val mutableReminder = accountWork.accountState(libraryReminder(emptyList(), today()))
     val reminder: StateFlow<LibraryReminder> = mutableReminder.asStateFlow()
+
+    /**
+     * 续借成功回执确认过的应还日期与续借计数，按 loanId 在账号内存中累积。
+     * 列表回查可能还停在续借前，所有列表回写都先与这份确认快照合并；
+     * 只为当前列表里仍存在的借阅合并，不恢复已归还或已移除的条目。
+     */
+    private data class ConfirmedRenewal(
+        val dueDate: String? = null,
+        val renewTimes: Int? = null,
+        val remainingRenewals: Int? = null,
+    )
+
+    private val confirmedRenewals = mutableMapOf<Long, ConfirmedRenewal>()
 
     /**
      * 首次进入页面时同步一次；已经拿到过用户信息或完成过一次同步就不重复请求。
@@ -220,9 +234,9 @@ class LibraryModel(
                     result.anySucceeded -> "成功续借 ${result.renewed} 本，失败 ${result.failed} 本"
                     else -> "续借失败，${result.failed} 本图书未续借成功"
                 }
-                // 成功回执可直接更新应还日期。即使后续列表请求失败，首页也能立即移走旧提醒。
-                val dates = result.renewedDueDatesByLoanId
-                val updatedLoans = current.loans.withRenewedDates(dates)
+                // 成功回执可直接更新应还日期与续借计数。即使后续列表请求失败，首页也能立即移走旧提醒。
+                if (result.anySucceeded) recordConfirmedRenewals(result, ids, current.loans)
+                val updatedLoans = current.loans.withConfirmedRenewals()
                 mutableState.update { latest ->
                     latest.copy(
                         loans = updatedLoans,
@@ -239,13 +253,13 @@ class LibraryModel(
                     )
                 }
                 if (result.anySucceeded) {
-                    if (dates.isNotEmpty()) publishReminder(updatedLoans)
+                    publishReminder(updatedLoans)
                     // 返回首页后让借阅查询随账号继续执行，续借请求本身仍由页面发起。
                     if (refreshScope == null) {
-                        reloadLoansAfterRenew(dates)
+                        reloadLoansAfterRenew()
                     } else {
                         reload = refreshScope.async(start = CoroutineStart.UNDISPATCHED) {
-                            mutex.withLock { reloadLoansAfterRenew(dates) }
+                            mutex.withLock { reloadLoansAfterRenew() }
                         }
                     }
                 }
@@ -310,13 +324,14 @@ class LibraryModel(
             val loansPage = repository.loadLoans(page = 1, rows = LIBRARY_PAGE_SIZE)
             val historyPage = repository.loadHistory(page = 1, rows = LIBRARY_PAGE_SIZE)
             val syncAt = clock.now().epochSeconds
-            val loanIds = loansPage.loans.mapTo(mutableSetOf(), LibraryLoan::loanId)
+            val loans = loansPage.loans.withConfirmedRenewals()
+            val loanIds = loans.mapTo(mutableSetOf(), LibraryLoan::loanId)
             finishRefresh(refresh) {
                 copy(
                     loading = false,
                     refreshing = false,
                     user = user,
-                    loans = loansPage.loans,
+                    loans = loans,
                     loansTotal = loansPage.total,
                     history = historyPage.loans,
                     historyTotal = historyPage.total,
@@ -328,7 +343,7 @@ class LibraryModel(
                     lastSyncEpochSeconds = syncAt,
                 )
             }
-            publishReminder(loansPage.loans)
+            publishReminder(loans)
         } catch (e: CancellationException) {
             // 取消也要结束加载态，否则页面停在进度条上；取消信号本身必须继续抛。
             finishRefresh(refresh) { copy(loading = false, refreshing = false) }
@@ -349,10 +364,10 @@ class LibraryModel(
     }
 
     /** 续借成功后只刷新「当前借阅」，历史与用户信息保持不变；失败不覆盖续借成功消息。 */
-    private suspend fun reloadLoansAfterRenew(dates: Map<Long, String>) {
+    private suspend fun reloadLoansAfterRenew() {
         try {
             val page = repository.loadLoans(page = 1, rows = LIBRARY_PAGE_SIZE)
-            val loans = page.loans.withRenewedDates(dates)
+            val loans = page.loans.withConfirmedRenewals()
             val loanIds = loans.mapTo(mutableSetOf(), LibraryLoan::loanId)
             val syncAt = clock.now().epochSeconds
             mutableState.update { current ->
@@ -373,18 +388,56 @@ class LibraryModel(
         }
     }
 
-    // 回查可能仍返回续借前的日期。以较新的应还日为准，不补回已经从列表中消失的书。
-    private fun List<LibraryLoan>.withRenewedDates(dates: Map<Long, String>): List<LibraryLoan> {
-        if (dates.isEmpty()) return this
-        return map { loan ->
-            val date = dates[loan.loanId] ?: return@map loan
-            val renewed = date.toLocalDateOrNull() ?: return@map loan
-            val listed = loan.dueDateOrNull
-            when {
-                listed == null || listed < renewed -> loan.copy(dueDate = date)
-                listed == renewed && loan.dueDate.length == 10 && date.length > 10 -> loan.copy(dueDate = date)
-                else -> loan
+    /**
+     * 记下成功回执确认的应还日期与可推算的续借计数，按 loanId 累积在当前账号内存里。
+     * 全部成功时选中的每本都算成功；部分成功时只认回执显式给出新日期的借阅。
+     */
+    private fun recordConfirmedRenewals(
+        result: LibraryRenewResult,
+        requestedIds: List<Long>,
+        loans: List<LibraryLoan>,
+    ) {
+        val dates = result.renewedDueDatesByLoanId
+        val succeededIds = if (result.allSucceeded) requestedIds else dates.keys
+        if (succeededIds.isEmpty()) return
+        val loansById = loans.associateBy(LibraryLoan::loanId)
+        for (loanId in succeededIds) {
+            val loan = loansById[loanId] ?: continue
+            val previous = confirmedRenewals[loanId]
+            val dueDate = dates[loanId]?.trim()?.takeIf { it.isNotEmpty() } ?: previous?.dueDate
+            val renewTimes = maxOf(previous?.renewTimes ?: 0, loan.renewTimes + 1)
+            val remainingRenewals = when {
+                loan.remainingRenewals == null -> previous?.remainingRenewals
+                previous?.remainingRenewals == null -> (loan.remainingRenewals - 1).coerceAtLeast(0)
+                else -> minOf(previous.remainingRenewals, (loan.remainingRenewals - 1).coerceAtLeast(0))
             }
+            confirmedRenewals[loanId] = ConfirmedRenewal(dueDate, renewTimes, remainingRenewals)
+        }
+    }
+
+    /**
+     * 回查可能仍返回续借前的列表。以已确认的较新应还日为准，同一天则以回执的完整时间覆盖；
+     * 只修改当前列表里仍存在的借阅，不补回已经从列表中消失的书。
+     */
+    private fun List<LibraryLoan>.withConfirmedRenewals(): List<LibraryLoan> {
+        if (confirmedRenewals.isEmpty()) return this
+        return map { loan ->
+            val confirmed = confirmedRenewals[loan.loanId] ?: return@map loan
+            var updated = loan
+            val date = confirmed.dueDate
+            val renewed = date?.toLocalDateOrNull()
+            val listed = loan.dueDateOrNull
+            if (date != null && renewed != null &&
+                (listed == null || listed < renewed || listed == renewed && date.length > 10)
+            ) {
+                updated = updated.copy(dueDate = date)
+            }
+            confirmed.renewTimes?.let { if (updated.renewTimes < it) updated = updated.copy(renewTimes = it) }
+            confirmed.remainingRenewals?.let { ceiling ->
+                val current = updated.remainingRenewals
+                if (current == null || current > ceiling) updated = updated.copy(remainingRenewals = ceiling)
+            }
+            updated
         }
     }
 
