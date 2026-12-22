@@ -142,6 +142,7 @@ private data class DetailColumnMap(
     val seats: Int? = null,
     val hours: Int? = null,
     val credits: Int? = null,
+    val hoursAndCredits: Int? = null,
     val venues: Int? = null,
     val place: Int? = null,
 )
@@ -160,23 +161,31 @@ private fun mapDetailColumns(headers: List<String>): DetailColumnMap {
     var seats: Int? = null
     var hours: Int? = null
     var credits: Int? = null
+    var hoursAndCredits: Int? = null
     var venues: Int? = null
     var place: Int? = null
+
+    val hasSeparateCodeOrName = headers.any { raw ->
+        val h = raw.replace(Regex("\\s+"), "")
+        h.contains("课程号") || h.contains("课程代码") || h == "课号" || h == "代码" ||
+            h.contains("课程名") || h == "课程名称"
+    }
 
     headers.forEachIndexed { index, rawHeader ->
         val h = rawHeader.replace(Regex("\\s+"), "")
         when {
             seq == null && (h == "序号" || h == "编号" || h == "#") -> seq = index
-            code == null && (h.contains("课程号") || h.contains("课程代码") || h == "代码") -> code = index
-            section == null && (h.contains("课序号") || h.contains("教学班") || h == "班号") -> section = index
+            code == null && (h.contains("课程号") || h.contains("课程代码") || h == "课号" || h == "代码") -> code = index
+            section == null && (h.contains("课序号") || h.contains("教学班") || h == "班号" || (hasSeparateCodeOrName && h == "课堂")) -> section = index
             name == null && (h.contains("课程名") || h == "课程名称") -> name = index
-            combinedCourse == null && (h == "课程" || h == "课程信息") -> combinedCourse = index
+            combinedCourse == null && (h == "课程" || h == "课程信息" || (!hasSeparateCodeOrName && h == "课堂")) -> combinedCourse = index
             college == null && (h.contains("学院") || h.contains("开课单位") || h.contains("院系")) -> college = index
             teacher == null && (h.contains("教师") || h.contains("老师")) -> teacher = index
             category == null && (h.contains("性质") || h.contains("类别") || h.contains("属性") || h.contains("课程类型")) -> category = index
-            courseStatus == null && (h.contains("开课状态") || h.contains("课程状态")) -> courseStatus = index
+            courseStatus == null && (h.contains("开课状态") || h.contains("课程状态") || h.contains("课堂状态")) -> courseStatus = index
             status == null && (h.contains("选课状态") || h.contains("抽签状态") || h.contains("选课结果") || h == "状态") -> status = index
             seats == null && (h.contains("容量") || h.contains("课余量") || h.contains("余量") || h.contains("已选人数") || h.contains("人数")) -> seats = index
+            hoursAndCredits == null && h.contains("学时") && h.contains("学分") -> hoursAndCredits = index
             hours == null && h.contains("学时") -> hours = index
             credits == null && h.contains("学分") -> credits = index
             venues == null && (h.contains("时间") && h.contains("地点") || h.contains("上课时间") || h.contains("时间/地点") || h.contains("安排")) -> venues = index
@@ -197,6 +206,7 @@ private fun mapDetailColumns(headers: List<String>): DetailColumnMap {
         seats = seats,
         hours = hours,
         credits = credits,
+        hoursAndCredits = hoursAndCredits,
         venues = venues,
         place = place,
     )
@@ -222,13 +232,15 @@ private fun parseSelectionDetailTable(
         var code = text(cols.code)
         var section = text(cols.section)
         var name = text(cols.name)
+        var college = text(cols.college)
 
-        // 兼容“课程”单列合并写课程号 + 课序号 + 课程名（例如 `B101001B [01] 数据结构` 或 `<br>` 分行）
-        if (cols.combinedCourse != null && (name.isBlank() || code.isBlank())) {
+        // 兼容“课程/课堂”单列合并写课程号 + 课程名 + 课序号（及 <span class="text-muted">开课学院</span>）
+        if (cols.combinedCourse != null && (name.isBlank() || code.isBlank() || college.isBlank())) {
             val parsed = parseCombinedCourseCell(cell(cols.combinedCourse))
-            if (code.isBlank()) code = parsed.first
-            if (section.isBlank()) section = parsed.second
-            if (name.isBlank()) name = parsed.third
+            if (code.isBlank()) code = parsed.code
+            if (section.isBlank()) section = parsed.section
+            if (name.isBlank()) name = parsed.name
+            if (college.isBlank()) college = parsed.college
         }
         // 若“课程号”列带课序号（如 `B101001B (01)`），自动拆开
         if (section.isBlank() && code.isNotBlank()) {
@@ -252,44 +264,107 @@ private fun parseSelectionDetailTable(
             separatePlaceText = text(cols.place),
             periodTimes = periodTimes,
         )
-        val credits = Regex("""\d+(?:\.\d+)?""").find(text(cols.credits))?.value?.toDoubleOrNull() ?: 0.0
+        val (resolvedHours, resolvedCredits) = parseHoursAndCredits(
+            combinedText = text(cols.hoursAndCredits),
+            hoursText = text(cols.hours),
+            creditsText = text(cols.credits),
+        )
 
         entries += SelectionCourseEntry(
             seq = seq,
             code = code,
             section = section,
             name = name,
-            college = text(cols.college),
+            college = college,
             teacher = teacher,
             category = text(cols.category),
             status = text(cols.status),
             courseStatus = text(cols.courseStatus),
             seats = text(cols.seats),
-            hours = text(cols.hours),
-            credits = credits,
+            hours = resolvedHours,
+            credits = resolvedCredits,
             venues = venues,
         )
     }
     return entries
 }
 
-private fun parseCombinedCourseCell(cell: Element?): Triple<String, String, String> {
-    if (cell == null) return Triple("", "", "")
-    val lines = cell.html()
+private data class CombinedCourseCell(
+    val code: String = "",
+    val section: String = "",
+    val name: String = "",
+    val college: String = "",
+)
+
+private fun parseCombinedCourseCell(cell: Element?): CombinedCourseCell {
+    if (cell == null) return CombinedCourseCell()
+    val college = cell.selectFirst("span.text-muted")?.text()?.trim().orEmpty()
+    // 去掉内嵌的开课学院 span，避免混入课程名或课序号
+    val clone = cell.clone()
+    clone.select("span.text-muted").remove()
+    val lines = clone.html()
         .split(Regex("(?i)<br\\s*/?>"))
         .map { Ksoup.parse(it).text().trim() }
         .filter(String::isNotBlank)
-    val joined = lines.joinToString(" ")
-    val match = Regex("""^([A-Za-z0-9_-]{4,})\s*[\[(（【]\s*([A-Za-z0-9_-]+)\s*[\])）】]\s*(.+)$""")
+    val joined = lines.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+
+    // 形态 1：`B101001B [01] 数据结构`
+    val bracketed = Regex("""^([A-Za-z0-9_-]{4,})\s*[\[(（【]\s*([A-Za-z0-9_-]+)\s*[\])）】]\s*(.+)$""")
         .matchEntire(joined)
-    if (match != null) {
-        return Triple(match.groupValues[1].trim(), match.groupValues[2].trim(), match.groupValues[3].trim())
+    if (bracketed != null) {
+        return CombinedCourseCell(
+            code = bracketed.groupValues[1].trim(),
+            section = bracketed.groupValues[2].trim(),
+            name = bracketed.groupValues[3].trim(),
+            college = college,
+        )
+    }
+    // 形态 2（北交大选课课表真实 DOM）：`M302001B 数字系统基础 04`
+    val trailingSection = Regex("""^([A-Za-z0-9_-]{4,})\s+(.+?)\s+(\d{1,3})$""")
+        .matchEntire(joined)
+    if (trailingSection != null) {
+        return CombinedCourseCell(
+            code = trailingSection.groupValues[1].trim(),
+            section = trailingSection.groupValues[3].trim(),
+            name = trailingSection.groupValues[2].trim(),
+            college = college,
+        )
     }
     if (lines.size >= 2) {
         val (code, section) = splitCourseCodeAndSection(lines[0])
-        return Triple(code, section, lines.drop(1).joinToString(" ").trim())
+        return CombinedCourseCell(
+            code = code,
+            section = section,
+            name = lines.drop(1).joinToString(" ").trim(),
+            college = college,
+        )
     }
-    return Triple("", "", joined)
+    return CombinedCourseCell(name = joined, college = college)
+}
+
+private fun parseHoursAndCredits(
+    combinedText: String,
+    hoursText: String,
+    creditsText: String,
+): Pair<String, Double> {
+    if (combinedText.isNotBlank()) {
+        val parts = combinedText.split('/', '／').map(String::trim)
+        if (parts.size >= 2) {
+            val h = normalizeNumericString(parts[0])
+            val c = Regex("""\d+(?:\.\d+)?""").find(parts[1])?.value?.toDoubleOrNull() ?: 0.0
+            return h to c
+        }
+    }
+    val h = normalizeNumericString(hoursText)
+    val c = Regex("""\d+(?:\.\d+)?""").find(creditsText)?.value?.toDoubleOrNull() ?: 0.0
+    return h to c
+}
+
+private fun normalizeNumericString(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val num = Regex("""^(\d+)(?:\.0+)?$""").matchEntire(trimmed)
+    return num?.groupValues?.get(1) ?: trimmed
 }
 
 internal fun parseVenueCell(
@@ -299,10 +374,14 @@ internal fun parseVenueCell(
 ): List<SelectionCourseVenue> {
     if (timePlaceCell == null && separatePlaceText.isBlank()) return emptyList()
     val rawLines = if (timePlaceCell != null) {
-        timePlaceCell.html()
+        val titleText = timePlaceCell.selectFirst("[title]")
+            ?.attr("title")
+            ?.takeIf { it.isNotBlank() && ('周' in it || '节' in it || "星期" in it) }
+        val sourceText = titleText ?: timePlaceCell.html()
             .replace(Regex("(?i)</(?:div|p|li)>"), "\n")
             .replace(Regex("(?i)<br\\s*/?>"), "\n")
             .let { Ksoup.parse(it).wholeText() }
+        sourceText
             .split('\n', ';', '；')
             .map { it.trim().replace(Regex("\\s+"), " ") }
             .filter(String::isNotBlank)
@@ -477,15 +556,22 @@ private fun mergeDetailAndGridCourses(
 private val DETAIL_HEADER_KEYWORDS = listOf(
     "课程号",
     "课程代码",
+    "课号",
     "课序号",
+    "课堂",
+    "课堂状态",
     "课程名",
+    "课程属性",
     "选课状态",
     "抽签状态",
     "课程性质",
+    "课余量",
     "学分",
     "学时",
     "开课学院",
     "任课教师",
+    "上课教师",
+    "时间地点",
 )
 
 private val KNOWN_STATUS_TOKENS = listOf(
@@ -508,7 +594,7 @@ private val KNOWN_STATUS_TOKENS = listOf(
 )
 
 private val SEMESTER_REGEX = Regex("""20\d{2}-20\d{2}(?:学年第[一二三123]学期|-[123])""")
-private val CAMPUS_REGEX = Regex("""(?:海淀|威海|主|东|西)校区|唐山研究院""")
+private val CAMPUS_REGEX = Regex("""(?:海淀(?:西|东|主)?|威海|主|东|西)校区|唐山研究院""")
 private val STUDENT_REGEX = Regex("""(?:学生|姓名)[：:]\s*([^\s，,；;]{2,20})""")
 private val CREDIT_REQUIRED_REGEX = Regex("""必修(?:课)?(?:学分)?\s*[：:]?\s*(\d+(?:\.\d+)?)""")
 private val CREDIT_RESTRICTED_REGEX = Regex("""限选(?:课)?(?:学分)?\s*[：:]?\s*(\d+(?:\.\d+)?)""")

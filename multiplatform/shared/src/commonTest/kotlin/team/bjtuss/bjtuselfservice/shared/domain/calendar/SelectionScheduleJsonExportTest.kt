@@ -347,4 +347,112 @@ class SelectionScheduleJsonExportTest {
         assertEquals("10:30-12:20", entry.venues[1].time)
         assertEquals("第09-16周", entry.venues[1].weeks)
     }
+
+    @Test
+    fun parsesRealBjtuDualTableDomWithCombinedClassroomAndHoursCreditsColumns() {
+        val html = """
+            <html><body>
+              <h3>2026-2027-2 学期 选课课表 必修: 22.0学分 限选: 0学分 任选: 0学分</h3>
+              <table class="table table-bordered">
+                <tr><th></th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th><th>星期六</th><th>星期日</th></tr>
+                <tr><td>第1节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+                <tr>
+                  <td>第2节</td>
+                  <td><div><span>M302001B [04]<br>数字系统基础<br></span><div style="max-width:120px;">第01-16周 <i>刘老师</i></div><span class="text-muted">海淀西校区, 思源楼, SY412</span><span>[ 置入 ]</span></div></td>
+                  <td></td><td></td><td></td><td></td><td></td><td></td>
+                </tr>
+                <tr><td>第3节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+                <tr><td>第4节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+                <tr><td>第5节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+                <tr><td>第6节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+                <tr><td>第7节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+              </table>
+              <table class="table table-bordered table-hover">
+                <tr>
+                  <th>序号</th><th>课堂</th><th>课堂状态</th><th>课余量</th><th>学时/学分</th><th>课程属性</th><th>选课状态</th><th>上课教师</th><th>时间地点</th>
+                </tr>
+                <tr>
+                  <td>1</td>
+                  <td>M302001B 数字系统基础 04 <span class="text-muted">计算机学院</span></td>
+                  <td>选课</td>
+                  <td>38</td>
+                  <td>64.0 / 4.0</td>
+                  <td>必修</td>
+                  <td>置入</td>
+                  <td><div class="ellipsis" title="刘老师">刘老师</div></td>
+                  <td><div class="ellipsis" title="第01-16周 星期一 第2节 海淀西校区, 思源楼, SY412&#10;第02, 04, 06, 08, 10, 12, 14, 16周 星期三 第4节 海淀西校区, 思源楼, SY412">第01-16周 星期一 第2节 海淀西校区, 思源楼, SY412</div></td>
+                </tr>
+                <tr>
+                  <td>2</td>
+                  <td>M402078B 数据安全导论 01 <span class="text-muted">计算机学院</span></td>
+                  <td>选课</td>
+                  <td>45</td>
+                  <td>32.0 / 2.0</td>
+                  <td>限选</td>
+                  <td>待抽签</td>
+                  <td><div class="ellipsis" title="任老师">任老师</div></td>
+                  <td><div class="ellipsis" title="第01-16周 星期五 第2节 海淀西校区, 逸夫教学楼, YF510">第01-16周 星期五 第2节 海淀西校区, 逸夫教学楼, YF510</div></td>
+                </tr>
+                <tr>
+                  <td>3</td>
+                  <td>G999001B 落选测试课 02 <span class="text-muted">通识学院</span></td>
+                  <td>选课</td>
+                  <td>0</td>
+                  <td>16.0 / 1.0</td>
+                  <td>任选</td>
+                  <td>未抽中</td>
+                  <td><div class="ellipsis" title="张老师">张老师</div></td>
+                  <td><div class="ellipsis" title="第01-08周 星期五 第6节 海淀西校区, 思源楼, SY101">第01-08周 星期五 第6节 海淀西校区, 思源楼, SY101</div></td>
+                </tr>
+              </table>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = parseSelectionScheduleDocument(html)
+        assertNotNull(parsed)
+        assertEquals(3, parsed.courses.size)
+
+        val exported = exportSelectionScheduleJson(
+            parsed = parsed,
+            student = "测试同学",
+            exportedAt = exportedAt,
+            staggeredSecondSlot = false,
+        )
+        assertEquals(2, exported.includedCount)
+        assertEquals(1, exported.excludedCount)
+        assertEquals("2026-2027-2", exported.payload.meta.semester)
+        assertEquals("海淀西校区", exported.payload.meta.campus)
+        assertEquals(22.0, exported.payload.meta.semesterCredits.required)
+
+        val first = exported.payload.courses[0]
+        assertEquals(1, first.seq)
+        assertEquals("M302001B", first.code)
+        assertEquals("04", first.section)
+        assertEquals("数字系统基础", first.name)
+        assertEquals("计算机学院", first.college)
+        assertEquals("刘老师", first.teacher)
+        assertEquals("必修", first.category)
+        assertEquals("置入", first.status)
+        assertEquals("选课", first.courseStatus)
+        assertEquals("38", first.seats)
+        assertEquals("64", first.hours)
+        assertEquals(4.0, first.credits)
+        assertEquals(2, first.venues.size)
+        assertEquals("第01-16周", first.venues[0].weeks)
+        assertEquals("星期一", first.venues[0].weekday)
+        assertEquals("2", first.venues[0].period)
+        assertEquals("10:10-12:00", first.venues[0].time)
+        assertEquals("第02,04,06,08,10,12,14,16周", first.venues[1].weeks)
+        assertEquals("星期三", first.venues[1].weekday)
+        assertEquals("4", first.venues[1].period)
+
+        val second = exported.payload.courses[1]
+        assertEquals("M402078B", second.code)
+        assertEquals("待抽签", second.status)
+        assertEquals("限选", second.category)
+        assertEquals("选课", second.courseStatus)
+        assertEquals("45", second.seats)
+        assertEquals("32", second.hours)
+        assertEquals(2.0, second.credits)
+    }
 }
