@@ -17,7 +17,7 @@ import team.bjtuss.bjtuselfservice.shared.files.FileContent
 
 class HomeworkRemoteDataSourceTest {
     @Test
-    fun boundsListAndScoreConcurrencyAtFiveWithoutChangingResultOrder() = runBlocking {
+    fun boundsListAndScoreConcurrencyAtTwoWithoutChangingResultOrder() = runBlocking {
         val transport = ConcurrentHomeworkTransport()
         val remote = SchoolHomeworkRemoteDataSource(transport, requestDelayMillis = 0)
 
@@ -30,8 +30,8 @@ class HomeworkRemoteDataSourceTest {
             ),
             homework.map(Homework::title),
         )
-        assertEquals(5, transport.maxActiveListRequests)
-        assertEquals(5, transport.maxActiveScoreRequests)
+        assertEquals(2, transport.maxActiveListRequests)
+        assertEquals(2, transport.maxActiveScoreRequests)
     }
 
     @Test
@@ -356,6 +356,58 @@ class HomeworkRemoteDataSourceTest {
         assertEquals(3, transport.requests.size)
         assertTrue(transport.requests.none { "evil.example" in it.url })
         assertTrue(transport.requests.last().headers.containsKey("sessionid"))
+    }
+
+    @Test
+    fun classifies401403429AndTimeoutInsteadOfSwallowingAsNetwork() = runBlocking {
+        // 401 必须判 SESSION_EXPIRED 并清空内部初始化标记，不能被吞成 NETWORK
+        val unauthorizedTransport = QueueTransport(
+            smartResponse("<html></html>"),
+            smartResponse("""{"sessionId":"session-value"}"""),
+            SchoolHttpResponse(401, "https://bksycenter.bjtu.edu.cn/ve/back/rp/common/teachCalendar.shtml"),
+        )
+        val unauthorized = assertFailsWith<HomeworkRemoteException> {
+            SchoolHomeworkRemoteDataSource(unauthorizedTransport, requestDelayMillis = 0).fetchHomework()
+        }
+        assertEquals(HomeworkRemoteFailure.SESSION_EXPIRED, unauthorized.reason)
+
+        // 403 WAF 拦截判 ACCESS_BLOCKED
+        val wafTransport = QueueTransport(
+            smartResponse("<html></html>"),
+            smartResponse("""{"sessionId":"session-value"}"""),
+            SchoolHttpResponse(
+                403,
+                "https://bksycenter.bjtu.edu.cn/ve/back/rp/common/teachCalendar.shtml",
+                body = "<html><title>403 Forbidden</title></html>".encodeToByteArray(),
+            ),
+        )
+        val waf = assertFailsWith<HomeworkRemoteException> {
+            SchoolHomeworkRemoteDataSource(wafTransport, requestDelayMillis = 0).fetchHomework()
+        }
+        assertEquals(HomeworkRemoteFailure.ACCESS_BLOCKED, waf.reason)
+
+        // 429 频控判 RATE_LIMITED
+        val limitedTransport = QueueTransport(
+            smartResponse("<html></html>"),
+            smartResponse("""{"sessionId":"session-value"}"""),
+            SchoolHttpResponse(429, "https://bksycenter.bjtu.edu.cn/ve/back/rp/common/teachCalendar.shtml"),
+        )
+        val limited = assertFailsWith<HomeworkRemoteException> {
+            SchoolHomeworkRemoteDataSource(limitedTransport, requestDelayMillis = 0).fetchHomework()
+        }
+        assertEquals(HomeworkRemoteFailure.RATE_LIMITED, limited.reason)
+
+        // 超时异常判 TIMEOUT
+        val timeoutTransport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
+                throw SchoolNetworkException("timed out", io.ktor.client.network.sockets.SocketTimeoutException("read timeout"))
+            }
+            override fun clearSession() = Unit
+        }
+        val timeout = assertFailsWith<HomeworkRemoteException> {
+            SchoolHomeworkRemoteDataSource(timeoutTransport, requestDelayMillis = 0).fetchHomework()
+        }
+        assertEquals(HomeworkRemoteFailure.TIMEOUT, timeout.reason)
     }
 
     private class QueueTransport(vararg responses: SchoolHttpResponse) : SchoolHttpTransport {

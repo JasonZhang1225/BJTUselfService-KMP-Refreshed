@@ -11,9 +11,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import team.bjtuss.bjtuselfservice.shared.network.SchoolEndpoints
-
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
+import team.bjtuss.bjtuselfservice.shared.network.looksLikeLoginOrSessionExpiredBodyOrUrl
 import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
 import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
@@ -267,20 +271,64 @@ class SchoolLoginProtocol(
      * 冷启动自动登录在 LaunchedEffect 中调用，未捕获的异常会让应用每次启动都闪退。
      */
     suspend fun linkAcademicSystem(): Boolean = try {
-        val module = transport.execute(SchoolHttpRequest(SchoolHttpMethod.GET, AA_MODULE_URL))
+        val module = transport.execute(
+            SchoolHttpRequest(
+                method = SchoolHttpMethod.GET,
+                url = AA_MODULE_URL,
+                headers = mapOf("Referer" to MIS_HOME_URL),
+            ),
+        )
+        // MIS 若已直接 302 落地到教务系统，直接确认会话有效，不再硬解析旧跳转表单。
+        if (
+            module.statusCode in 200..299 &&
+            module.finalUrl.startsWith(SchoolEndpoints.AA_ORIGIN) &&
+            !module.looksLikeLoginOrSessionExpiredBodyOrUrl()
+        ) {
+            return true
+        }
         when (val parsed = parseAcademicRedirectUrl(module.bodyText())) {
-            is ParseResult.Success -> transport.execute(
-                SchoolHttpRequest(
-                    method = SchoolHttpMethod.GET,
-                    url = parsed.value + "?",
-                    headers = mapOf("Referer" to AA_MODULE_URL),
-                ),
-            ).finalUrl.matchesEndpoint(SchoolEndpoints.AA_HOME_URL)
-            is ParseResult.Failure -> false
+            is ParseResult.Success -> {
+                val targetUrl = if ('?' in parsed.value) parsed.value else "${parsed.value}?"
+                val landed = transport.execute(
+                    SchoolHttpRequest(
+                        method = SchoolHttpMethod.GET,
+                        url = targetUrl,
+                        headers = mapOf("Referer" to AA_MODULE_URL),
+                    ),
+                )
+                val ok = landed.statusCode in 200..299 &&
+                    landed.finalUrl.startsWith(SchoolEndpoints.AA_ORIGIN) &&
+                    !landed.looksLikeLoginOrSessionExpiredBodyOrUrl()
+                if (!ok) {
+                    logClassifiedFailure(
+                        "AaLink",
+                        targetUrl,
+                        landed,
+                        landed.classifyFailure(SchoolEndpoints.AA_ORIGIN) ?: SchoolHttpFailureKind.NETWORK,
+                    )
+                }
+                ok
+            }
+            is ParseResult.Failure -> {
+                logClassifiedFailure(
+                    "AaLink",
+                    AA_MODULE_URL,
+                    module,
+                    module.classifyFailure() ?: SchoolHttpFailureKind.MALFORMED_RESPONSE,
+                )
+                false
+            }
         }
     } catch (error: CancellationException) {
         throw error
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure(
+            "AaLink",
+            AA_MODULE_URL,
+            null,
+            error.classifyNetworkFailure(),
+            error,
+        )
         false
     }
 

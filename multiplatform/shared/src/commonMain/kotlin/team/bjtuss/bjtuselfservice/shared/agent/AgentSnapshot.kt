@@ -4,8 +4,11 @@ import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
+import team.bjtuss.bjtuselfservice.shared.data.course.SELECTION_SCHEDULE_CACHE_KEY
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabCacheSnapshot
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.decodePhyVlabCache
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.selectionScheduleCompactJson
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
@@ -56,6 +59,8 @@ data class AgentSnapshot(
     val manualAssignments: List<ManualAssignment> = emptyList(),
     /** 图书馆座位预约语境；仅本机/已授权快照携带，默认空。 */
     val libraryReservations: List<LibrarySeatBooking> = emptyList(),
+    /** 选课课表富快照（不依赖校历具体日期）；可选，兼容旧缓存为空。 */
+    val selectionSchedule: ParsedSelectionSchedule? = null,
 ) {
     val citelEnabled: Boolean get() = preferences.isCitelEnabled
     val phyVlabEnabled: Boolean get() = preferences.isPhyVlabEnabled
@@ -105,6 +110,13 @@ fun loadAgentSnapshot(cache: CacheStore, studentId: String, today: LocalDate): A
         profileName = cache.cachedProfile(studentId)?.name,
         preferences = preferences,
         courses = cache.courses(studentId),
+        selectionSchedule = cache.metadata(studentId, SELECTION_SCHEDULE_CACHE_KEY)
+            ?.takeIf(String::isNotBlank)
+            ?.let { encoded ->
+                runCatching {
+                    selectionScheduleCompactJson.decodeFromString(ParsedSelectionSchedule.serializer(), encoded)
+                }.getOrNull()
+            },
         currentWeek = currentWeek,
         academicWeeks = cachedWeeks.ifEmpty { inferAcademicWeeks(currentWeek, today) },
         academicWeeksInferred = cachedWeeks.isEmpty(),

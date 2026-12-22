@@ -123,3 +123,22 @@ test("missing source metadata cannot replace explicitly enabled data and malform
   }
   assert.equal((await site.call("GET", "/api/v1/owner/dashboard", { owner: true })).status, 200);
 });
+
+test("可选 selectionSchedule 字段可在快照上传与多设备合并中透传，且不影响旧快照解析", async (t) => {
+  const site = createSite(); t.after(() => site.env.DB.raw.close());
+  const device = await pairDevice(site, { deviceName: "选课测试电脑" });
+  const snap = snapshotFor(device, { snapshotId: "snap_sel_1", sequence: 1 });
+  snap.data.schedule.selectionSchedule = {
+    meta: { student: "", semester: "2026-2027-2", semesterCredits: { required: 4, restrictedElective: 0, freeElective: 0 }, source: "https://aa.bjtu.edu.cn/course_selection/courseselecttask/schedule/", exportedAt: "2026-12-22T09:05:14+08:00", campus: "海淀校区" },
+    periodTimes: { "1": "08:00-09:50" },
+    courses: [{ seq: 1, code: "B101", section: "01", name: "数据结构", status: "待抽签", venues: [] }],
+  };
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: snap })).status, 200);
+  const latest = await site.call("GET", "/api/v1/owner/snapshot", { owner: true });
+  assert.equal(latest.status, 200);
+  assert.equal(latest.body.snapshot.data.schedule.selectionSchedule.courses[0].status, "待抽签");
+
+  const badSnap = snapshotFor(device, { snapshotId: "snap_sel_bad", sequence: 2 });
+  badSnap.data.schedule.selectionSchedule = { courses: "not-an-array" };
+  assert.equal((await site.call("PUT", "/api/v1/device/snapshot", { token: device.deviceToken, body: badSnap })).status, 400);
+});

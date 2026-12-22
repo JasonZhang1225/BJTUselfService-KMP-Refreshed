@@ -199,8 +199,8 @@ internal fun String.smartUrlEncode(): String = buildString {
 
 private const val SMART_HEX = "0123456789ABCDEF"
 
-/** OAuth 握手链允许经过的学校 HTTPS 主机（CAS 单点登录与 MIS）。 */
-private val SMART_HTTPS_HANDSHAKE_HOSTS = setOf("cas.bjtu.edu.cn", "mis.bjtu.edu.cn")
+/** OAuth 握手链允许经过的学校 HTTPS 主机（CAS / 统一认证 SSO / MIS）。 */
+private val SMART_HTTPS_HANDSHAKE_HOSTS = setOf("cas.bjtu.edu.cn", "sso.bjtu.edu.cn", "mis.bjtu.edu.cn")
 
 /**
  * 登录态下 module 28 的握手是多跳 OAuth 链：
@@ -231,7 +231,7 @@ internal suspend fun SmartPlatformEndpoint.followSmartHandshakeRedirects(
             SchoolHttpRequest(
                 method = SchoolHttpMethod.GET,
                 url = target,
-                headers = mapOf("Referer" to referer),
+                headers = mapOf("Referer" to current.finalUrl.substringBefore('?').ifBlank { referer }),
             ),
         )
     }

@@ -16,6 +16,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionScheduleJsonPayload
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.exportSelectionScheduleJson
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.exportSelectionScheduleJsonFromCourses
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.parseExamCalendarTime
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatBooking
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservationStatus
@@ -87,6 +90,8 @@ data class AgentScheduleData(
     val academicCalendar: String,
     val weeks: List<AgentWeek> = emptyList(),
     val sessions: List<AgentSession> = emptyList(),
+    /** 选课课表结构化快照（不依赖校历与具体日期）；无选课课表时省略，保持旧协议兼容。 */
+    val selectionSchedule: SelectionScheduleJsonPayload? = null,
 )
 
 @Serializable
@@ -363,6 +368,26 @@ private fun scheduleData(snapshot: AgentSnapshot, from: LocalDate, to: LocalDate
                 )
             }
     }.sortedWith(compareBy({ it.date }, { it.start }, { it.end }, { it.title }))
+    // 选课课表（可选，不依赖校历）：远程快照绝不携带学生姓名/学号，student 固定置空。
+    val selectionPayload = when {
+        snapshot.selectionSchedule != null && snapshot.selectionSchedule.courses.isNotEmpty() ->
+            exportSelectionScheduleJson(
+                parsed = snapshot.selectionSchedule.copy(student = ""),
+                student = "",
+                exportedAt = now,
+                staggeredSecondSlot = snapshot.preferences.staggeredSecondSlot,
+                pretty = false,
+            ).payload.takeIf { it.courses.isNotEmpty() }
+        snapshot.courses.any { it.isCurrentSemester && it.scheduleEventKind == null } ->
+            exportSelectionScheduleJsonFromCourses(
+                courses = snapshot.courses,
+                student = "",
+                exportedAt = now,
+                staggeredSecondSlot = snapshot.preferences.staggeredSecondSlot,
+                pretty = false,
+            ).payload.takeIf { it.courses.isNotEmpty() }
+        else -> null
+    }
     return AgentScheduleData(
         from = from.toString(),
         to = to.toString(),
@@ -370,6 +395,7 @@ private fun scheduleData(snapshot: AgentSnapshot, from: LocalDate, to: LocalDate
         academicCalendar = if (snapshot.academicWeeksInferred) "inferred" else "cached",
         weeks = snapshot.academicWeeks.map { AgentWeek(it.week, it.startDate.toString()) }.sortedBy { it.week },
         sessions = sessions,
+        selectionSchedule = selectionPayload,
     )
 }
 

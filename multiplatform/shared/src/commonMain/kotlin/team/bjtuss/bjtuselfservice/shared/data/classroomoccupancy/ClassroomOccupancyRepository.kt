@@ -7,6 +7,9 @@ import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWee
 
 enum class ClassroomOccupancySyncFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
 }
@@ -75,6 +78,9 @@ class DefaultClassroomOccupancyRepository(
 
 private fun ClassroomOccupancyRemoteFailure.toSyncFailure(): ClassroomOccupancySyncFailure = when (this) {
     ClassroomOccupancyRemoteFailure.NETWORK -> ClassroomOccupancySyncFailure.NETWORK
+    ClassroomOccupancyRemoteFailure.TIMEOUT -> ClassroomOccupancySyncFailure.TIMEOUT
+    ClassroomOccupancyRemoteFailure.RATE_LIMITED -> ClassroomOccupancySyncFailure.RATE_LIMITED
+    ClassroomOccupancyRemoteFailure.ACCESS_BLOCKED -> ClassroomOccupancySyncFailure.ACCESS_BLOCKED
     ClassroomOccupancyRemoteFailure.SESSION_EXPIRED -> ClassroomOccupancySyncFailure.SESSION_EXPIRED
     ClassroomOccupancyRemoteFailure.MALFORMED_RESPONSE -> ClassroomOccupancySyncFailure.MALFORMED_RESPONSE
 }

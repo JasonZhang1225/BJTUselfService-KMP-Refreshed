@@ -254,6 +254,16 @@ export function validateSnapshot(body, device) {
   for (const key of Object.keys(data)) {
     if (!scopes.includes(key)) throw bad("scope_violation", `data.${key} 不在已授权范围内`);
   }
+  const schedule = data.schedule;
+  if (schedule != null) {
+    requireObject(schedule, "data.schedule");
+    if (schedule.selectionSchedule !== undefined && schedule.selectionSchedule !== null) {
+      const sel = requireObject(schedule.selectionSchedule, "data.schedule.selectionSchedule");
+      if (sel.courses !== undefined && (!Array.isArray(sel.courses) || sel.courses.some((c) => !c || typeof c !== "object" || Array.isArray(c)))) {
+        throw bad("bad_request", "data.schedule.selectionSchedule.courses 必须是对象数组");
+      }
+    }
+  }
   const assignments = data.assignments;
   if (assignments != null) {
     requireObject(assignments, "data.assignments");

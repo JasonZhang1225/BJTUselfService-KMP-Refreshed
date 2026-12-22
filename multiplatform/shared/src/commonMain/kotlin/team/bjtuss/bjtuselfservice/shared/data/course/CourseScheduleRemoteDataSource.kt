@@ -6,11 +6,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.shared.data.homework.SmartPlatformEndpoint
 import team.bjtuss.bjtuselfservice.shared.data.homework.openSmartPlatform
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
-import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
 import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 
 private const val TEACHER_URL =
@@ -24,10 +28,14 @@ private const val TIME_LIST_PATH = "/ve/back/coursePlatform/course.shtml"
 data class RemoteCourseScheduleSnapshot(
     val courses: List<Course>,
     val currentWeek: Int,
+    val selectionSchedule: ParsedSelectionSchedule? = null,
 )
 
 enum class CourseScheduleRemoteFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
 }
@@ -60,11 +68,16 @@ class SchoolCourseScheduleRemoteDataSource(
             )
         }
         val selectionResponse = request(SELECTION_SCHEDULE_URL)
-        val selectionCourses = parseOffMain {
+        val selectionHtml = selectionResponse.bodyText()
+        val (selectionCourses, selectionSchedule) = parseOffMain {
             parseSchedule(
-                html = selectionResponse.bodyText(),
+                html = selectionHtml,
                 isSelectionSchedule = true,
                 teachers = teachers,
+            ) to parseSelectionScheduleDocument(
+                html = selectionHtml,
+                teachersByCourse = teachers,
+                sourceUrl = SELECTION_SCHEDULE_URL,
             )
         }
 
@@ -79,6 +92,7 @@ class SchoolCourseScheduleRemoteDataSource(
                 ).joinToString("\u0000")
             },
             currentWeek = resolveCurrentWeek(),
+            selectionSchedule = selectionSchedule,
         )
     }
 
@@ -165,22 +179,28 @@ class SchoolCourseScheduleRemoteDataSource(
             SchoolHttpRequest(
                 method = SchoolHttpMethod.GET,
                 url = url,
-                headers = mapOf("Host" to "aa.bjtu.edu.cn"),
+                headers = mapOf(
+                    "Host" to "aa.bjtu.edu.cn",
+                    "Referer" to SchoolEndpoints.AA_HOME_URL,
+                ),
             ),
         ).also { response ->
-            if (response.statusCode !in 200..299) {
-                throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.NETWORK)
+            val failureKind = parseOffMain {
+                response.classifyFailure(expectedOriginPrefix = SchoolEndpoints.AA_ORIGIN)
             }
-            if (parseOffMain { response.looksLikeSessionExpired() } || !response.finalUrl.startsWith(SchoolEndpoints.AA_ORIGIN)) {
-                throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.SESSION_EXPIRED)
+            if (failureKind != null) {
+                logClassifiedFailure("CourseSchedule", url, response, failureKind)
+                throw CourseScheduleRemoteException(failureKind.toCourseScheduleRemoteFailure())
             }
         }
     } catch (error: CancellationException) {
         throw error
     } catch (error: CourseScheduleRemoteException) {
         throw error
-    } catch (_: Exception) {
-        throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.NETWORK)
+    } catch (error: Exception) {
+        val kind = error.classifyNetworkFailure()
+        logClassifiedFailure("CourseSchedule", url, null, kind, error)
+        throw CourseScheduleRemoteException(kind.toCourseScheduleRemoteFailure())
     }
 
     private suspend fun executeSoft(request: SchoolHttpRequest) = try {
@@ -214,4 +234,13 @@ class SchoolCourseScheduleRemoteDataSource(
 
     private fun malformed(): Nothing =
         throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.MALFORMED_RESPONSE)
+}
+
+private fun SchoolHttpFailureKind.toCourseScheduleRemoteFailure(): CourseScheduleRemoteFailure = when (this) {
+    SchoolHttpFailureKind.NETWORK -> CourseScheduleRemoteFailure.NETWORK
+    SchoolHttpFailureKind.TIMEOUT -> CourseScheduleRemoteFailure.TIMEOUT
+    SchoolHttpFailureKind.RATE_LIMITED -> CourseScheduleRemoteFailure.RATE_LIMITED
+    SchoolHttpFailureKind.ACCESS_BLOCKED -> CourseScheduleRemoteFailure.ACCESS_BLOCKED
+    SchoolHttpFailureKind.SESSION_EXPIRED -> CourseScheduleRemoteFailure.SESSION_EXPIRED
+    SchoolHttpFailureKind.MALFORMED_RESPONSE -> CourseScheduleRemoteFailure.MALFORMED_RESPONSE
 }

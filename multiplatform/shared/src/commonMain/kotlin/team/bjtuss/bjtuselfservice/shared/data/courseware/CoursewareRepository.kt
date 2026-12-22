@@ -23,6 +23,9 @@ private const val COURSEWARE_CACHE_KEY = "courseware_tree_v1"
 
 enum class CoursewareSyncFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     SECURE_CHANNEL_UNAVAILABLE,
@@ -563,6 +566,9 @@ private fun CoursewareSnapshot.unloadedFolders(): List<UnloadedCoursewareFolder>
 
 internal fun CoursewareRemoteFailure.toSyncFailure(): CoursewareSyncFailure = when (this) {
     CoursewareRemoteFailure.NETWORK -> CoursewareSyncFailure.NETWORK
+    CoursewareRemoteFailure.TIMEOUT -> CoursewareSyncFailure.TIMEOUT
+    CoursewareRemoteFailure.RATE_LIMITED -> CoursewareSyncFailure.RATE_LIMITED
+    CoursewareRemoteFailure.ACCESS_BLOCKED -> CoursewareSyncFailure.ACCESS_BLOCKED
     CoursewareRemoteFailure.SESSION_EXPIRED -> CoursewareSyncFailure.SESSION_EXPIRED
     CoursewareRemoteFailure.MALFORMED_RESPONSE -> CoursewareSyncFailure.MALFORMED_RESPONSE
     CoursewareRemoteFailure.SECURE_CHANNEL_UNAVAILABLE -> CoursewareSyncFailure.SECURE_CHANNEL_UNAVAILABLE

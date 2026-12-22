@@ -1,15 +1,24 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-21）
+> ## 顶部摘要（2026-12-22）
 >
-> - **2.0.5 本轮更新**：圣诞首页、公开数据与小花设置、图书馆跨日修复。四端打包走分支 KMP package，不发布 Release。
-> - **当前分支** `feat/2.0.5-dev`（Windows 安装迁移及 EXE 单包发布已纳入 2.0.5 开发线，未发布），版本 **2.0.5-Alpha / Build 50**（开发基线已推送 `origin/feat/2.0.5-dev`，未合入 `main`、未打标签）。已合入 `feat/encrypted-personal-sync`（`dd688d3d`）并修复局域网 Mac 验证暴露的 3 处问题（`2dd375ff`）；本地 `feat/encrypted-personal-sync` 已删除（远端 `origin/feat/encrypted-personal-sync` 仍为 `61cdb931`，待按需清理）。
-> - **验证与四端打包**：基于 `2dd375ff` 已在本机 Windows 与局域网 Mac（Xcode 27.1 / macOS 27.3）完成跨平台验证与四端打包，产物存放在 `.artifacts/packages-2.0.5/` 并已各复制一份至 Windows 与 macOS 的 `Downloads` 目录（Android arm64 Release APK、Windows MSI、macOS SDK 27 DMG、iOS Release 侧载 IPA）。
+> - **2.0.5 本轮更新**：圣诞首页、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 Setup.exe、选课课表无校历 JSON 导出与教务/课程平台作业同步修复。四端打包走分支 KMP package，不发布 Release。
+> - **当前分支** `feat/2.0.5-dev`（未合入 `main`、未打标签），版本 **2.0.5-Alpha / Build 50**。远端 `origin`、Windows 与 Mac 均已清理已合入的旧工作树与旧分支，仅保留 `main` 与 `feat/2.0.5-dev`。
+> - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **12 月 22 日 · 选课课表无校历 JSON 导出 + 教务与课程平台作业同步修复（`feat/2.0.5-dev`，未合入 `main`）**：
+  - **选课课表 JSON 导出（解耦校历）**：新增 `SelectionScheduleJsonExport.kt` 与自适应表头/网格 HTML 解析器 `SelectionScheduleHtmlParser.kt`，仅输出相对周次/星期/节次、课程元数据、学分汇总与原始状态；默认保留「置入/已选中/待抽签」及空值兜底，排除「未抽中/没抽中/已退选」等失效状态；缓存于 `CacheStore` 元数据键 `course.selection_schedule.v1`（无 SQLite schema 变更）。在选课课表页通过顶栏声明式 `"导出"` 打开 `CourseCalendarExportSheet`，顶部提供独立不校验校历的「导出 .json」，既有 ICS 逻辑完全不变；远端快照协议（`AgentDataset.kt`、`remote-site-template/src/core.js` & `protocol.js`）以可选字段 `selectionSchedule` 兼容接入（脱敏 `student = ""`）。
+  - **教务与课程平台同步修复**：新增 `SchoolResponseClassifier.kt` 统一区分 `TIMEOUT` / `RATE_LIMITED`（429/503）/ `ACCESS_BLOCKED`（403/WAF）/ `SESSION_EXPIRED`（401/跳回登录页）/ `MALFORMED_RESPONSE` 与普通 `NETWORK`，并输出去 query 的脱敏诊断日志；重构 `HostRequestGate` 合并限流（429/502/503/504，支持 `Retry-After` + 抖动）、AA 随机 404 与幂等 GET 瞬时网络重试，收敛智慧教学平台并发 `5 -> 2` 与间隔 `0 -> 150ms`、`HomeworkRemoteDataSource` 初始化加 `Mutex` 且 401/会话过期立即失效重连；`KtorSchoolHttpTransport` 自动剥离跨跳转污染的手动 `Host` 头并补全浏览器默认 `Accept` / `Accept-Language`；`SmartPlatformEndpoint` 补齐 `sso.bjtu.edu.cn`、`SmartPlatformHandshake` 匹配忽略 query、`SchoolLoginProtocol.linkAcademicSystem()` 兼容直跳 `aa.bjtu.edu.cn` 与带参重定向；同步失败保持离线缓存。
+  - **验证与四端打包**：
+    - `remote-site-template` `npm test` **145/145 通过**；Windows `:shared:desktopTest` 核心定向 57 个测试类 **417/417 通过**，周边 551 项除 5 个既有 Windows 符号链接/Mac 清理用例外全绿；`:windowsApp:compileKotlinWindows`、`:desktopApp:compileKotlin`、`:androidApp:assembleDebug` 通过。
+    - Mac（`ssh-mac-ts`，Xcode 27.1 / macOS 27.3）：`plutil -lint` 通过；`:shared:iosSimulatorArm64Test` **1350/1350 通过**（0 失败 0 跳过）；`:desktopApp:compileKotlin` 通过；Mac `:shared:desktopTest` 433/434 通过（唯一失败为无头 SSH 下 `login.keychain-db` 锁定导致的 `MacUninstallCleanerTest` Keychain 用例，`DesktopAgentIntegrationTest` 与本次新增用例全绿）。
+    - 四端打包：`BJTUSelfService-KMP-2.0.5-Alpha-20261222-arm64-v8a.apk`（`apksigner verify` 通过、R8 mapping 存在、无旧验证码模型，已置双端 `Downloads`）、`BJTUselfServiceKMP-2.0.5-Alpha-20261222-Setup.exe`（干净 ACL 目录 JBR 21 构建，`SetupExitTest`、MSI `InstallExecuteSequence` / `msiexec /a` 94 JARs、内嵌哈希与 `--verify-stage` / `--verify-installer` 均 0，已置 Windows `Downloads`）、`BJTUselfServiceKMP-2.0.5-Alpha-20261222.dmg`（SDK 27 启动器 `vtool` 通过，已置 Mac `Downloads`）、`BJTUSelfService-KMP-2.0.5-Alpha-20261222-iOS-unsigned.ipa`（`linkReleaseFrameworkIosArm64` + `xcodebuild Release` + `verify-apple-release-metadata.sh` + `sign-ios-sideload-app.sh` + `codesign --verify --deep --strict` + `unzip -tq` 通过，已置 Mac `Downloads`）。
+  - **未验证边界**：`MisSecret.md` 实网探测返回 `ACCOUNT_REJECTED`（未重试密码 POST），因此尚未用真实线上登录态验证 `courseselecttask/schedule/` 实际 HTML DOM 与教务/课程平台实网同步；未在真机/模拟器上目视验收选课 JSON 导出弹窗与 iOS 液态玻璃/文件保存面板交互；Mac 无头 SSH 锁定的 Keychain 测试待解锁态或 GitHub Actions macOS CI 覆盖。
 
 - **12 月 21 日 · Windows 安装迁移与仅发布 EXE（2.0.5 开发线，未合入 main）**：2.0.4 卸载会清数据，旧迁移可能跳过重建的空数据库。新版 Setup 关闭已注册进程，备份、卸载、恢复校验后再安装，冲突保留备份；可写的自定义目录原址切换用户范围。普通卸载保留数据。仓库目录低完整性，交付使用 Downloads 中的正常用户副本。内部 MSI 保留误安装拦截，不再单独上传。
   - GitHub/Gitee 完整安装包只发 `*-Setup.exe`，保留可选签名热更新。新版在两源选择 EXE 并按当前用户执行；旧版 GitHub 无 MSI 时选「前往发布页」，旧版 Gitee 四端检查要求 MSI，按用户决定不再兼容。发布说明首行提示首次迁移，预检拒绝重复上传 MSI。
@@ -38,8 +47,8 @@
 
 ## 接下来要做的事
 
-1. 按需清理远端 `origin/feat/encrypted-personal-sync`（`61cdb931`），并在开 PR / 手动触发 GitHub Actions `kmp-security-check` 时补齐解锁态 macOS Keychain 测试。
-2. 使用 `.artifacts/packages-2.0.5/` 四端包在真机抽查密码同步（含恢复码与扫码连接线上 Site v14）、图书馆预约回顶与 Android 华为/荣耀端表现。
+1. 使用有效学号登录或脱敏的 `courseselecttask/schedule/` 真实页面 HTML 样本核对选课课表解析字段，并在实网环境验证教务与课程平台作业同步表现。
+2. 在开 PR / 手动触发 GitHub Actions `kmp-security-check` 时补齐解锁态 macOS Keychain 测试，并用双端 `Downloads` 中的 `20261222` 四端包在真机抽查选课 JSON 导出、教务/作业同步、密码同步与图书馆预约回顶。
 3. 核对并统一 `remote-site-template` 的 MCP 工具计数（18 vs 19）与插件工具清单；准备正式发布 2.0.5 时再同步四端版本号、`AppUpdateChecker`、发布说明 `docs/releases/v2.0.5*.md` 并合入 `main`。
 
 ## 日常维护备忘

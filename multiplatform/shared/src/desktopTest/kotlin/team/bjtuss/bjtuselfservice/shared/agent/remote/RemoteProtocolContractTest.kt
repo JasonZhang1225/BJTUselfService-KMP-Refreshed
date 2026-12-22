@@ -187,4 +187,63 @@ class RemoteProtocolContractTest {
             cache.close()
         }
     }
+
+    @Test
+    fun remoteSnapshotSelectionScheduleIsOptionalAndStripsStudentName() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver)
+        val cache = CacheStore(driver)
+        try {
+            val now = Instant.parse("2026-12-22T01:05:14Z")
+            val today = LocalDate(2026, 12, 22)
+            // 没有选课课表时，schedule 不出现 selectionSchedule，保持与旧快照兼容
+            val withoutSelection = buildRemoteSnapshotContent(
+                loadAgentSnapshot(cache, "fixture-account", today),
+                setOf(RemoteScope.SCHEDULE),
+                emptyMap(),
+                { null },
+                now,
+            )
+            assertFalse("selectionSchedule" in withoutSelection.data.getValue("schedule").jsonObject)
+
+            // 写入选课课表富快照（含置入与未抽中），即使没有校历也能作为可选字段上传，且自动过滤未抽中、剔除学生姓名
+            val parsed = team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule(
+                student = "真实姓名不应上传",
+                semester = "2026-2027-2",
+                campus = "海淀校区",
+                courses = listOf(
+                    team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionCourseEntry(
+                        seq = 1, code = "B101", section = "01", name = "数据结构", status = "置入", credits = 4.0,
+                    ),
+                    team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionCourseEntry(
+                        seq = 2, code = "G202", section = "02", name = "网球", status = "未抽中", credits = 1.0,
+                    ),
+                ),
+            )
+            cache.putMetadata(
+                "fixture-account",
+                team.bjtuss.bjtuselfservice.shared.data.course.SELECTION_SCHEDULE_CACHE_KEY,
+                team.bjtuss.bjtuselfservice.shared.domain.calendar.selectionScheduleCompactJson.encodeToString(
+                    team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule.serializer(),
+                    parsed,
+                ),
+            )
+            val withSelection = buildRemoteSnapshotContent(
+                loadAgentSnapshot(cache, "fixture-account", today),
+                setOf(RemoteScope.SCHEDULE),
+                emptyMap(),
+                { null },
+                now,
+            )
+            val scheduleObj = withSelection.data.getValue("schedule").jsonObject
+            assertTrue("selectionSchedule" in scheduleObj)
+            val selObj = scheduleObj.getValue("selectionSchedule").jsonObject
+            assertEquals("", selObj.getValue("meta").jsonObject.getValue("student").toString().trim('"'))
+            assertEquals(1, selObj.getValue("courses").jsonArray.size)
+            assertFalse("真实姓名不应上传" in withSelection.data.toString())
+            assertFalse("网球" in withSelection.data.toString())
+        } finally {
+            cache.close()
+        }
+    }
 }

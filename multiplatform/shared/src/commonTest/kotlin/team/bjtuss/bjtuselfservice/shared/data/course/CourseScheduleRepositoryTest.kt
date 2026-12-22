@@ -49,6 +49,41 @@ class CourseScheduleRepositoryTest {
     }
 
     @Test
+    fun rateLimitBlockAndTimeoutFailuresPreserveCachedCoursesAndSelectionSchedule() = runBlocking {
+        val selection = team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule(
+            semester = "2026-2027-2",
+            courses = listOf(
+                team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionCourseEntry(
+                    seq = 1,
+                    code = "B101",
+                    section = "01",
+                    name = "数据结构",
+                    status = "待抽签",
+                ),
+            ),
+        )
+        val cached = CourseScheduleSnapshot(listOf(course(7, "完整缓存")), 6, selectionSchedule = selection)
+        val cases = listOf(
+            CourseScheduleRemoteFailure.TIMEOUT to CourseScheduleSyncFailure.TIMEOUT,
+            CourseScheduleRemoteFailure.RATE_LIMITED to CourseScheduleSyncFailure.RATE_LIMITED,
+            CourseScheduleRemoteFailure.ACCESS_BLOCKED to CourseScheduleSyncFailure.ACCESS_BLOCKED,
+        )
+        cases.forEach { (remoteReason, expectedSyncReason) ->
+            val local = FakeLocal(cached)
+            val repository = DefaultCourseScheduleRepository(
+                "student-a",
+                local,
+                FakeRemote(error = CourseScheduleRemoteException(remoteReason)),
+            )
+            val failure = assertIs<CourseScheduleRefreshResult.Failure>(repository.refresh())
+            assertEquals(expectedSyncReason, failure.reason)
+            assertEquals(cached, failure.snapshot)
+            assertEquals(selection, failure.snapshot.selectionSchedule)
+            assertTrue(local.replacedAccounts.isEmpty())
+        }
+    }
+
+    @Test
     fun calendarReconciliationPersistsCorrectedCurrentWeek() {
         val local = FakeLocal(CourseScheduleSnapshot(listOf(course(7, "旧课")), 1))
         val repository = DefaultCourseScheduleRepository(

@@ -179,6 +179,53 @@ class CourseScheduleRemoteDataSourceTest {
 
         assertEquals(2, snapshot.courses.size)
         assertEquals(0, snapshot.currentWeek)
+        assertTrue(snapshot.selectionSchedule != null)
+        assertEquals(1, snapshot.selectionSchedule?.courses?.size)
+    }
+
+    @Test
+    fun distinguishes401Session403Waf429RateLimitAndTimeout() = runBlocking {
+        val unauthorized = assertFailsWith<CourseScheduleRemoteException> {
+            SchoolCourseScheduleRemoteDataSource(
+                QueueTransport(
+                    mutableListOf(
+                        SchoolHttpResponse(401, "https://aa.bjtu.edu.cn/course_selection/courseselectabsent/absent_list/"),
+                    ),
+                ),
+                requestDelayMillis = 0,
+            ).fetchSchedule()
+        }
+        assertEquals(CourseScheduleRemoteFailure.SESSION_EXPIRED, unauthorized.reason)
+
+        val blocked = assertFailsWith<CourseScheduleRemoteException> {
+            SchoolCourseScheduleRemoteDataSource(
+                QueueTransport(
+                    mutableListOf(
+                        response(teacherTable()),
+                        SchoolHttpResponse(
+                            403,
+                            "https://aa.bjtu.edu.cn/course_selection/courseselect/stuschedule/",
+                            body = "<html><title>403 Forbidden</title></html>".encodeToByteArray(),
+                        ),
+                    ),
+                ),
+                requestDelayMillis = 0,
+            ).fetchSchedule()
+        }
+        assertEquals(CourseScheduleRemoteFailure.ACCESS_BLOCKED, blocked.reason)
+
+        val rateLimited = assertFailsWith<CourseScheduleRemoteException> {
+            SchoolCourseScheduleRemoteDataSource(
+                QueueTransport(
+                    mutableListOf(
+                        response(teacherTable()),
+                        SchoolHttpResponse(429, "https://aa.bjtu.edu.cn/course_selection/courseselect/stuschedule/"),
+                    ),
+                ),
+                requestDelayMillis = 0,
+            ).fetchSchedule()
+        }
+        assertEquals(CourseScheduleRemoteFailure.RATE_LIMITED, rateLimited.reason)
     }
 
     private class QueueTransport(

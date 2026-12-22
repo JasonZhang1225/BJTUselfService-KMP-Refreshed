@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -33,11 +34,15 @@ import team.bjtuss.bjtuselfservice.shared.calendar.SystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.calendar.SystemCalendarInstallResult
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.AcademicCalendarDateRange
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.CalendarExportResult
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionScheduleExportResult
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.academicCalendarDateRange
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.exportSelectionScheduleJson
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.exportSelectionScheduleJsonFromCourses
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.generateAcademicCalendarIcs
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.parseExamCalendarTime
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.feature.course.COURSE_MAX_WEEK
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleType
@@ -45,7 +50,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleUiState
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.files.FileSaveResult
 
-/** 课表允许整学期批量加入；系统日历名严格跟随用户指定的两种课表名称。 */
+/** 课表允许整学期批量加入；选课课表额外提供不依赖校历的结构化 JSON 导出。 */
 @Composable
 fun CourseCalendarExportSheet(
     courseState: CourseScheduleUiState,
@@ -55,8 +60,13 @@ fun CourseCalendarExportSheet(
     modifier: Modifier = Modifier,
     /** 设置「错峰上课时间」；sheet 是独立组合，由调用方读出后传入。 */
     staggeredClassTimes: Boolean = false,
+    /** 课程性质映射（可选），用于选课课表 JSON 补齐缺失的 category。 */
+    courseTypesByCode: Map<String, CourseType>? = null,
+    /** 当前学生姓名（可选），仅用于本地 JSON 导出 meta.student。 */
+    studentName: String = "",
 ) {
     val maxWeek = courseState.academicWeeks.maxOfOrNull { it.week } ?: COURSE_MAX_WEEK
+    val isSelectionSchedule = courseState.scheduleType == CourseScheduleType.SELECTION
     val calendarName = if (courseState.scheduleType == CourseScheduleType.CURRENT) {
         "本学期课表"
     } else {
@@ -73,9 +83,29 @@ fun CourseCalendarExportSheet(
     val hasCalendar = courseState.academicWeeks.any { it.startDate != null }
     val canPrepare = courseState.scheduleCourses.isNotEmpty() && hasCalendar
     val firstCalendarDate = courseState.academicWeeks.minByOrNull { it.week }?.startDate
+    // 选课课表 JSON 导出与校历完全解耦：不校验 academicWeeks / hasCalendar。
+    val selectionJsonPreview = remember(
+        courseState.selectionSchedule,
+        courseState.courses,
+        courseState.calendarSemesterLabel,
+        courseTypesByCode,
+        staggeredClassTimes,
+        studentName,
+    ) {
+        if (isSelectionSchedule) {
+            courseState.generateSelectionJsonExport(
+                studentName = studentName,
+                courseTypesByCode = courseTypesByCode,
+                staggeredClassTimes = staggeredClassTimes,
+            )
+        } else {
+            null
+        }
+    }
+    val canExportSelectionJson = isSelectionSchedule && (selectionJsonPreview?.includedCount ?: 0) > 0
 
     CalendarSheetLayout(
-        title = "导出${calendarName}到日历",
+        title = if (isSelectionSchedule) "导出选课课表" else "导出${calendarName}到日历",
         working = working,
         feedback = feedback,
         onCancelOrClose = {
@@ -89,6 +119,61 @@ fun CourseCalendarExportSheet(
         },
         modifier = modifier,
     ) {
+        if (isSelectionSchedule) {
+            Text(
+                "选课课表 JSON（不依赖校历）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "仅包含相对周次、星期、节次与选课状态，无需等待新学期校历发布即可直接导出。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val preview = selectionJsonPreview
+            if (preview != null && preview.includedCount > 0) {
+                val excludedNote = if (preview.excludedCount > 0) {
+                    "，已自动排除 ${preview.excludedCount} 门未抽中/退选等失效课程"
+                } else {
+                    ""
+                }
+                ExportHint("可导出 ${preview.includedCount} 门有效课程$excludedNote。", false)
+            } else {
+                ExportHint("当前选课课表没有可导出的有效课程。", true)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (fileGateway.isAvailable) {
+                    Button(
+                        enabled = canExportSelectionJson && !working,
+                        onClick = {
+                            feedback = null
+                            working = true
+                            job = scope.launch {
+                                val generated = courseState.generateSelectionJsonExport(
+                                    studentName = studentName,
+                                    courseTypesByCode = courseTypesByCode,
+                                    staggeredClassTimes = staggeredClassTimes,
+                                )
+                                feedback = saveSelectionJson(fileGateway, "选课课表.json", generated)
+                                working = false
+                            }
+                        },
+                    ) { WorkingButtonLabel(working, "导出 .json") }
+                } else {
+                    ExportHint("当前平台没有可用的文件导出能力。", true)
+                }
+            }
+            HorizontalDivider()
+            Text(
+                "导出到日历（.ics / 系统日历，依赖校历）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
         Text("教学周范围", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         WeekRangeStepper(
             startWeek = startWeek,
@@ -116,7 +201,7 @@ fun CourseCalendarExportSheet(
         when {
             courseState.scheduleCourses.isEmpty() -> ExportHint("当前课表没有可加入的课程。", true)
             !hasCalendar && courseState.scheduleType == CourseScheduleType.SELECTION -> ExportHint(
-                "还没有取得选课课表对应的下一学期校历；为避免写入旧学期，已禁用导出。",
+                "还没有取得选课课表对应的下一学期校历，暂不能生成带具体日期的日历；可使用上方「导出 .json」。",
                 true,
             )
             !hasCalendar -> ExportHint("还没有取得当前学期校历，暂时不能可靠生成课程日期。", true)
@@ -283,6 +368,56 @@ private fun CalendarSheetLayout(
             Text(if (working) "取消" else "关闭")
         }
     }
+}
+
+private fun CourseScheduleUiState.generateSelectionJsonExport(
+    studentName: String,
+    courseTypesByCode: Map<String, CourseType>?,
+    staggeredClassTimes: Boolean,
+): SelectionScheduleExportResult {
+    val now = Clock.System.now()
+    val parsed = selectionSchedule
+    return if (parsed != null && parsed.courses.isNotEmpty()) {
+        exportSelectionScheduleJson(
+            parsed = parsed,
+            student = studentName,
+            exportedAt = now,
+            courseTypesByCode = courseTypesByCode,
+            staggeredSecondSlot = staggeredClassTimes,
+            fallbackSemester = calendarSemesterLabel.orEmpty(),
+        )
+    } else {
+        exportSelectionScheduleJsonFromCourses(
+            courses = courses,
+            student = studentName,
+            exportedAt = now,
+            semester = calendarSemesterLabel.orEmpty(),
+            courseTypesByCode = courseTypesByCode,
+            staggeredSecondSlot = staggeredClassTimes,
+        )
+    }
+}
+
+private suspend fun saveSelectionJson(
+    gateway: FileGateway,
+    fileName: String,
+    generated: SelectionScheduleExportResult,
+): String = when (
+    gateway.saveFile(
+        FileContent(
+            fileName = fileName,
+            contentType = "application/json; charset=utf-8",
+            bytes = generated.json.encodeToByteArray(),
+        ),
+    )
+) {
+    FileSaveResult.Saved -> if (generated.excludedCount > 0) {
+        "已保存选课课表 JSON（共 ${generated.includedCount} 门有效课程，已排除 ${generated.excludedCount} 门失效课程）。"
+    } else {
+        "已保存选课课表 JSON（共 ${generated.includedCount} 门有效课程）。"
+    }
+    FileSaveResult.Cancelled -> "已取消保存，没有残留文件。"
+    is FileSaveResult.Failed -> "保存失败，请稍后重试。"
 }
 
 private fun CourseScheduleUiState.generateCourseExport(

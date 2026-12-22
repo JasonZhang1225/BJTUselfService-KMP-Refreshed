@@ -177,6 +177,7 @@ function mergeScheduleScope(picks) {
     academicCalendar: base.academicCalendar ?? "inferred",
     weeks: base.weeks ?? [],
     sessions,
+    ...(base.selectionSchedule ? { selectionSchedule: base.selectionSchedule } : {}),
   };
 }
 

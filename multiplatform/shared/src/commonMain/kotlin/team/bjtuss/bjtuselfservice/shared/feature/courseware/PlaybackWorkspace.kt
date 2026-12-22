@@ -905,6 +905,9 @@ private fun PlaybackDetailLine(label: String, value: String) {
 
 private fun playbackFailureMessage(failure: CoursewareSyncFailure, subject: String): String = when (failure) {
     CoursewareSyncFailure.NETWORK -> "读取${subject}失败，请检查网络后重试。"
+    CoursewareSyncFailure.TIMEOUT -> "读取${subject}超时，请稍后重试。"
+    CoursewareSyncFailure.RATE_LIMITED -> "智慧教学平台繁忙或触发频控（429/503），请稍后重试。"
+    CoursewareSyncFailure.ACCESS_BLOCKED -> "请求被智慧教学平台拦截（403），请稍后再试。"
     CoursewareSyncFailure.SESSION_EXPIRED -> "智慧教学平台会话已失效，请点击右上角刷新重试登录。"
     CoursewareSyncFailure.MALFORMED_RESPONSE -> "学校返回的${subject}无法识别，请稍后重试。"
     CoursewareSyncFailure.SECURE_CHANNEL_UNAVAILABLE -> "该地址不在允许的学校通道范围内。"

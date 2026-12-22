@@ -201,12 +201,26 @@ class KtorSchoolHttpTransport(
                     timeout { requestTimeoutMillis = LARGE_TRANSFER_REQUEST_TIMEOUT_MILLIS }
                 }
                 headers {
+                    var hasAccept = false
+                    var hasAcceptLanguage = false
                     request.headers.forEach { (name, value) ->
+                        // 不透传手工 Host 头：Ktor 引擎会按当前目标 URL 生成精确 Host，
+                        // 手工塞入 Host 在跨域重定向（如 aa -> sso）时会污染目标主机触发 400/403。
+                        if (name.equals(HttpHeaders.Host, ignoreCase = true)) return@forEach
                         // ByteArrayContent 会根据 rawBodyContentType 写入 Content-Type；
                         // 跳过调用方重复提供的同名头，避免 Ktor 合并出两个 Content-Type。
-                        if (request.rawBody == null || !name.equals(HttpHeaders.ContentType, ignoreCase = true)) {
-                            append(name, value)
+                        if (request.rawBody != null && name.equals(HttpHeaders.ContentType, ignoreCase = true)) {
+                            return@forEach
                         }
+                        if (name.equals(HttpHeaders.Accept, ignoreCase = true)) hasAccept = true
+                        if (name.equals(HttpHeaders.AcceptLanguage, ignoreCase = true)) hasAcceptLanguage = true
+                        append(name, value)
+                    }
+                    if (!hasAcceptLanguage) {
+                        append(HttpHeaders.AcceptLanguage, DEFAULT_ACCEPT_LANGUAGE)
+                    }
+                    if (!hasAccept && request.method == SchoolHttpMethod.GET) {
+                        append(HttpHeaders.Accept, DEFAULT_NAVIGATION_ACCEPT)
                     }
                 }
                 if (request.rawBody != null) {
@@ -258,17 +272,18 @@ class KtorSchoolHttpTransport(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            // 只记录可定位问题的形状信息：异常类型+消息、方法、脱敏 URL、是否 multipart、
+            // 只记录可定位问题的形状信息：异常类型+分类、方法、脱敏 URL、是否 multipart、
             // 文件字节数。不记录文件名、正文、Cookie 或会话值。
+            val failureKind = error.classifyNetworkFailure()
             AppLog.d(
                 "SchoolHttp",
-                "SchoolHttpRequest failed: method=${request.method} " +
-                    "url=${request.url.substringBefore('?')} " +
+                "SchoolHttpRequest failed: kind=$failureKind method=${request.method} " +
+                    "url=${safeEndpointLabel(request.url)} " +
                     "multipart=${request.multipartFiles.isNotEmpty()} " +
                     "bytes=${request.multipartFiles.sumOf { it.bytes.size }} " +
                     "cause=${error::class.simpleName}: ${error.message?.take(160)}",
             )
-            throw SchoolNetworkException("School request failed", error)
+            throw SchoolNetworkException("School request failed ($failureKind)", error)
         }
     }
 
@@ -356,6 +371,9 @@ class KtorSchoolHttpTransport(
 }
 
 internal const val LARGE_TRANSFER_REQUEST_TIMEOUT_MILLIS = 15 * 60_000L
+private const val DEFAULT_ACCEPT_LANGUAGE = "zh-CN,zh;q=0.9,en;q=0.8"
+private const val DEFAULT_NAVIGATION_ACCEPT =
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 
 private fun String.safeMultipartFileName(): String =
     substringAfterLast('/').substringAfterLast('\\').replace('"', '_').ifBlank { "upload.bin" }

@@ -221,6 +221,27 @@ class SchoolLoginProtocolTest {
     }
 
     @Test
+    fun academicLinkAcceptsDirectAaLandingAndPreservesExistingQuery() = runSuspend {
+        val directTransport = QueueTransport(
+            listOf(response("https://aa.bjtu.edu.cn/home/index/", "<html><body>教务首页</body></html>")),
+        )
+        assertTrue(SchoolLoginProtocol(directTransport).linkAcademicSystem())
+        assertEquals(1, directTransport.requests.size)
+
+        val queryFormTransport = QueueTransport(
+            listOf(
+                response(
+                    "https://mis.bjtu.edu.cn/module/module/10/",
+                    """<form id="redirect" action="https://aa.bjtu.edu.cn/sso?ticket=abc"></form>""",
+                ),
+                response("https://aa.bjtu.edu.cn/home/", "<html><body>教务首页</body></html>"),
+            ),
+        )
+        assertTrue(SchoolLoginProtocol(queryFormTransport).linkAcademicSystem())
+        assertEquals("https://aa.bjtu.edu.cn/sso?ticket=abc", queryFormTransport.requests[1].url)
+    }
+
+    @Test
     fun academicLinkReturnsFalseWhenAcademicHostRefusesConnection() = runSuspend {
         // MIS 可达、aa.bjtu.edu.cn 拒绝连接：冷启动自动登录曾因此异常未捕获而反复闪退。
         val transport = FailingAcademicHostTransport(

@@ -212,9 +212,20 @@ private abstract class SchoolSessionAdapter(override val source: RefreshSource) 
     override val usesSchoolSession: Boolean get() = true
 }
 
-private fun failureResult(source: RefreshSource, failure: String?): RefreshSourceResult =
-    if (failure == null) RefreshSourceResult(source, RefreshStatus.SUCCESS)
-    else RefreshSourceResult(source, RefreshStatus.FAILED, failure.lowercase(), "刷新失败，保留原缓存。")
+private fun failureResult(source: RefreshSource, failure: String?): RefreshSourceResult {
+    if (failure == null) return RefreshSourceResult(source, RefreshStatus.SUCCESS)
+    val code = failure.lowercase()
+    val detail = when (code) {
+        "timeout" -> "连接超时，保留原缓存。"
+        "rate_limited" -> "触发学校频控或服务过载（429/503），保留原缓存。"
+        "access_blocked" -> "请求被学校网关拦截（403），保留原缓存。"
+        "session_expired" -> "登录已失效或跳回登录页，保留原缓存。"
+        "malformed_response", "parse" -> "页面或接口结构变化，解析失败，保留原缓存。"
+        "secure_channel_unavailable" -> "通道地址不在允许范围内，保留原缓存。"
+        else -> "刷新失败，保留原缓存。"
+    }
+    return RefreshSourceResult(source, RefreshStatus.FAILED, code, detail)
+}
 
 private fun recordedSyncKey(source: RefreshSource) = "refresh_synced_at_v1.${source.wire}"
 

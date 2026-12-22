@@ -576,9 +576,12 @@ internal fun ShellDestination(
             },
             // 离线/待登录时点状态查看同步详情；详情里有「前往登录页」出口。
             onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
-            // 「添加到日历」声明成文字 + 回调，好让系统导航栏能直接画它。
-            topBarActionLabel =
-                if (systemCalendarGateway.isAvailable) "添加到日历" else "导出",
+            // 「添加到日历 / 导出」声明成文字 + 回调，好让系统导航栏能直接画它。
+            topBarActionLabel = when {
+                courseState.scheduleType == team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleType.SELECTION -> "导出"
+                systemCalendarGateway.isAvailable -> "添加到日历"
+                else -> "导出"
+            },
             onTopBarActionClick = { showCourseCalendarExport = true },
             // 固定周表仅缩小表格内部；按日列表通过滚动内容末尾避让胶囊。
             // 顶栏 underlap 暂不启用：按日列表视口被固定的摘要/模式/日期三段头挡在栏下，
@@ -596,6 +599,7 @@ internal fun ShellDestination(
                 showCalendarExportSheet = showCourseCalendarExport,
                 onDismissCalendarExport = { showCourseCalendarExport = false },
                 onRefresh = refresh,
+                studentName = session.profile.name,
                 modifier = Modifier.fillMaxSize().then(
                     if (courseState.compactViewMode == CourseCompactViewMode.WEEK)
                         Modifier.padding(bottom = LocalBottomBarClearance.current)

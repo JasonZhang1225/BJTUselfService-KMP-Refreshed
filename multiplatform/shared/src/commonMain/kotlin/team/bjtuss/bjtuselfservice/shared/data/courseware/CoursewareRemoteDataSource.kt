@@ -23,11 +23,15 @@ import team.bjtuss.bjtuselfservice.shared.domain.courseware.PlaybackLesson
 import team.bjtuss.bjtuselfservice.shared.data.homework.isSchoolPlaybackStreamUrl
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.files.StreamingFileSink
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
-import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
+import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 
 private const val ARTICLE_PATH = "/ve/back/coursePlatform/message.shtml"
 private const val SEMESTER_PATH = "/ve/back/rp/common/teachCalendar.shtml"
@@ -54,6 +58,9 @@ data class CoursewareStoredDownload(
 
 enum class CoursewareRemoteFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     SECURE_CHANNEL_UNAVAILABLE,
@@ -607,14 +614,16 @@ class SchoolCoursewareRemoteDataSource(
         query: LinkedHashMap<String, String>,
         includeSession: Boolean = true,
     ): SchoolHttpResponse {
+        val url = endpoint.apiUrl(path, query)
         val response = executeWithoutRedirects(
             SchoolHttpRequest(
                 method = method,
-                url = endpoint.apiUrl(path, query),
+                url = url,
                 headers = buildHeaders(includeSession),
             ),
         )
         if (response.statusCode in 300..399) {
+            logClassifiedFailure("Courseware", url, response, SchoolHttpFailureKind.SESSION_EXPIRED)
             invalidateSession()
             sessionExpired()
         }
@@ -624,18 +633,17 @@ class SchoolCoursewareRemoteDataSource(
             response.statusCode == 404 &&
             endpoint.acceptsApiUrl(response.finalUrl)
         ) {
+            logClassifiedFailure("Courseware", url, response, SchoolHttpFailureKind.NETWORK)
             secureChannelUnavailable()
         }
-        if (response.statusCode == 401 || response.statusCode == 403) {
-            invalidateSession()
-            sessionExpired()
-        }
-        if (response.statusCode !in 200..299) network()
-        if (response.looksLikeSessionExpired()) {
-            invalidateSession()
-            sessionExpired()
+        val failureKind = parseOffMain { response.classifyFailure() }
+        if (failureKind != null) {
+            logClassifiedFailure("Courseware", url, response, failureKind)
+            if (failureKind == SchoolHttpFailureKind.SESSION_EXPIRED) invalidateSession()
+            throw CoursewareRemoteException(failureKind.toCoursewareRemoteFailure())
         }
         if (!endpoint.acceptsApiUrl(response.finalUrl)) {
+            logClassifiedFailure("Courseware", url, response, SchoolHttpFailureKind.SESSION_EXPIRED)
             invalidateSession()
             sessionExpired()
         }
@@ -664,7 +672,9 @@ class SchoolCoursewareRemoteDataSource(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        network()
+        val kind = error.classifyNetworkFailure()
+        logClassifiedFailure("Courseware", request.url, null, kind, error)
+        throw CoursewareRemoteException(kind.toCoursewareRemoteFailure())
     }
 
     private suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse = try {
@@ -673,7 +683,9 @@ class SchoolCoursewareRemoteDataSource(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        network()
+        val kind = error.classifyNetworkFailure()
+        logClassifiedFailure("Courseware", request.url, null, kind, error)
+        throw CoursewareRemoteException(kind.toCoursewareRemoteFailure())
     }
 }
 
@@ -727,6 +739,15 @@ private fun SchoolHttpResponse.looksLikeHtmlPage(): Boolean {
     return prefix.startsWith("<!doctype html", ignoreCase = true) ||
         prefix.startsWith("<html", ignoreCase = true) ||
         prefix.startsWith("<form", ignoreCase = true)
+}
+
+private fun SchoolHttpFailureKind.toCoursewareRemoteFailure(): CoursewareRemoteFailure = when (this) {
+    SchoolHttpFailureKind.NETWORK -> CoursewareRemoteFailure.NETWORK
+    SchoolHttpFailureKind.TIMEOUT -> CoursewareRemoteFailure.TIMEOUT
+    SchoolHttpFailureKind.RATE_LIMITED -> CoursewareRemoteFailure.RATE_LIMITED
+    SchoolHttpFailureKind.ACCESS_BLOCKED -> CoursewareRemoteFailure.ACCESS_BLOCKED
+    SchoolHttpFailureKind.SESSION_EXPIRED -> CoursewareRemoteFailure.SESSION_EXPIRED
+    SchoolHttpFailureKind.MALFORMED_RESPONSE -> CoursewareRemoteFailure.MALFORMED_RESPONSE
 }
 
 private fun network(): Nothing = throw CoursewareRemoteException(CoursewareRemoteFailure.NETWORK)

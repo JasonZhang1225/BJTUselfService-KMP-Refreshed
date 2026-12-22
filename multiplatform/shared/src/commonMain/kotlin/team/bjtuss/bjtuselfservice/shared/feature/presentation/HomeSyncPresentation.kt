@@ -15,15 +15,19 @@ internal fun buildHomeSyncItems(
     gradeBusy: Boolean,
     gradeFailed: Boolean,
     gradeReady: Boolean,
+    gradeFailureDetail: String? = null,
     homeworkBusy: Boolean,
     homeworkFailed: Boolean,
     homeworkReady: Boolean,
+    homeworkFailureDetail: String? = null,
     examBusy: Boolean,
     examFailed: Boolean,
     examReady: Boolean,
+    examFailureDetail: String? = null,
     courseBusy: Boolean,
     courseFailed: Boolean,
     courseReady: Boolean,
+    courseFailureDetail: String? = null,
     phyVlabEnabled: Boolean,
     phyVlabBusy: Boolean,
     phyVlabFailed: Boolean,
@@ -75,6 +79,7 @@ internal fun buildHomeSyncItems(
             failed = gradeFailed,
             ready = gradeReady,
             busyDetail = "正在同步成绩",
+            failureDetail = gradeFailureDetail ?: "本轮同步失败",
         ),
     )
     add(
@@ -84,6 +89,7 @@ internal fun buildHomeSyncItems(
             failed = courseFailed,
             ready = courseReady,
             busyDetail = "正在同步课表并校准教学周",
+            failureDetail = courseFailureDetail ?: "本轮同步失败",
         ),
     )
     add(
@@ -93,6 +99,7 @@ internal fun buildHomeSyncItems(
             failed = homeworkFailed,
             ready = homeworkReady,
             busyDetail = "正在同步作业",
+            failureDetail = homeworkFailureDetail ?: "本轮同步失败",
         ),
     )
     add(
@@ -102,6 +109,7 @@ internal fun buildHomeSyncItems(
             failed = examFailed,
             ready = examReady,
             busyDetail = "正在同步考试安排",
+            failureDetail = examFailureDetail ?: "本轮同步失败",
         ),
     )
     if (physicsLabEnabled) {
@@ -178,15 +186,20 @@ internal fun composeHomeSyncItems(input: PresentationInputs): List<HomeSyncItem>
         gradeBusy = gradeState.isLoading || gradeState.isRefreshing,
         gradeFailed = gradeState.failure != null,
         gradeReady = gradeState.source != null,
+        gradeFailureDetail = gradeState.failure?.name?.let(::syncFailureReasonLabel),
         homeworkBusy = homeworkState.isLoading || homeworkState.isRefreshing,
         homeworkFailed = homeworkState.failure != null,
         homeworkReady = homeworkState.source != null,
+        homeworkFailureDetail = homeworkState.failure?.name?.let(::syncFailureReasonLabel),
         examBusy = examState.isLoading || examState.isRefreshing,
         examFailed = examState.failure != null,
         examReady = examState.source != null,
+        examFailureDetail = examState.failure?.name?.let(::syncFailureReasonLabel),
         courseBusy = courseState.isLoading || courseState.isRefreshing || courseState.isCalendarLoading,
         courseFailed = courseState.failure != null || courseState.calendarFailed,
         courseReady = courseState.source != null && courseState.weekResolved,
+        courseFailureDetail = courseState.failure?.name?.let(::syncFailureReasonLabel)
+            ?: if (courseState.calendarFailed) "未获取到本学期校历，保留本地课表" else null,
         physicsLabEnabled = physicsLabEnabled,
         physicsLabBusy = physicsLabState.refreshing,
         physicsLabFailed = physicsLabState.failed,
@@ -209,5 +222,16 @@ internal fun composeHomeSyncItems(input: PresentationInputs): List<HomeSyncItem>
         phyVlabFailureMessage = phyVlabState.loginMessage,
         entryMode = input.entryMode,
     )
+}
 
+private fun syncFailureReasonLabel(reasonName: String): String = when (reasonName.uppercase()) {
+    "TIMEOUT" -> "请求超时，保留本地缓存"
+    "RATE_LIMITED" -> "触发学校频控或繁忙（429/503），保留本地缓存"
+    "ACCESS_BLOCKED" -> "请求被学校网关拦截（403），保留本地缓存"
+    "SESSION_EXPIRED" -> "登录会话已失效，需要重新登录"
+    "MALFORMED_RESPONSE" -> "页面或接口结构变化，解析失败"
+    "SECURE_CHANNEL_UNAVAILABLE" -> "通道地址受限，保留本地缓存"
+    "NETWORK" -> "网络连接失败，保留本地缓存"
+    "CACHE" -> "本地缓存读写失败"
+    else -> "本轮同步失败"
 }

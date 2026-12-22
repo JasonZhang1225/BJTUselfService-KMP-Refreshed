@@ -4,16 +4,24 @@ import kotlinx.coroutines.CancellationException
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.SyncSource
 import team.bjtuss.bjtuselfservice.shared.cache.syncedAt
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.selectionScheduleCompactJson
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+
+internal const val SELECTION_SCHEDULE_CACHE_KEY = "course.selection_schedule.v1"
 
 data class CourseScheduleSnapshot(
     val courses: List<Course>,
     val currentWeek: Int,
     val hasCachedSchedule: Boolean = courses.isNotEmpty(),
+    val selectionSchedule: ParsedSelectionSchedule? = null,
 )
 
 enum class CourseScheduleSyncFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     CACHE,
@@ -37,15 +45,32 @@ class CacheStoreCourseScheduleLocalDataSource(
 ) : CourseScheduleLocalDataSource {
     override fun load(accountScope: String): CourseScheduleSnapshot {
         val courses = cacheStore.courses(accountScope)
+        val selectionSchedule = cacheStore.metadata(accountScope, SELECTION_SCHEDULE_CACHE_KEY)
+            ?.takeIf(String::isNotBlank)
+            ?.let { encoded ->
+                runCatching {
+                    selectionScheduleCompactJson.decodeFromString(ParsedSelectionSchedule.serializer(), encoded)
+                }.getOrNull()
+            }
         return CourseScheduleSnapshot(
             courses = courses,
             currentWeek = cacheStore.courseCurrentWeek(accountScope),
             hasCachedSchedule = courses.isNotEmpty() || cacheStore.syncedAt(accountScope, SyncSource.COURSES) != null,
+            selectionSchedule = selectionSchedule,
         )
     }
 
     override fun replace(accountScope: String, snapshot: CourseScheduleSnapshot) {
         cacheStore.replaceCourseSnapshot(accountScope, snapshot.courses, snapshot.currentWeek)
+        snapshot.selectionSchedule?.let { parsed ->
+            runCatching {
+                cacheStore.putMetadata(
+                    accountScope,
+                    SELECTION_SCHEDULE_CACHE_KEY,
+                    selectionScheduleCompactJson.encodeToString(ParsedSelectionSchedule.serializer(), parsed),
+                )
+            }
+        }
     }
 }
 
@@ -96,6 +121,7 @@ class DefaultCourseScheduleRepository(
         val snapshot = CourseScheduleSnapshot(
             courses = remoteSnapshot.courses,
             currentWeek = remoteSnapshot.currentWeek,
+            selectionSchedule = remoteSnapshot.selectionSchedule ?: fallback.selectionSchedule,
         )
         return try {
             local.replace(accountScope, snapshot)
@@ -112,6 +138,9 @@ class DefaultCourseScheduleRepository(
 
 private fun CourseScheduleRemoteFailure.toSyncFailure(): CourseScheduleSyncFailure = when (this) {
     CourseScheduleRemoteFailure.NETWORK -> CourseScheduleSyncFailure.NETWORK
+    CourseScheduleRemoteFailure.TIMEOUT -> CourseScheduleSyncFailure.TIMEOUT
+    CourseScheduleRemoteFailure.RATE_LIMITED -> CourseScheduleSyncFailure.RATE_LIMITED
+    CourseScheduleRemoteFailure.ACCESS_BLOCKED -> CourseScheduleSyncFailure.ACCESS_BLOCKED
     CourseScheduleRemoteFailure.SESSION_EXPIRED -> CourseScheduleSyncFailure.SESSION_EXPIRED
     CourseScheduleRemoteFailure.MALFORMED_RESPONSE -> CourseScheduleSyncFailure.MALFORMED_RESPONSE
 }

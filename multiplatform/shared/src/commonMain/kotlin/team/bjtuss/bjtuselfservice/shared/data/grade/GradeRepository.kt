@@ -19,6 +19,9 @@ data class GradeSnapshot(
 
 enum class GradeSyncFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     CACHE,
@@ -248,6 +251,9 @@ class DefaultGradeRepository(
 
 private fun GradeRemoteFailure.toSyncFailure(): GradeSyncFailure = when (this) {
     GradeRemoteFailure.NETWORK -> GradeSyncFailure.NETWORK
+    GradeRemoteFailure.TIMEOUT -> GradeSyncFailure.TIMEOUT
+    GradeRemoteFailure.RATE_LIMITED -> GradeSyncFailure.RATE_LIMITED
+    GradeRemoteFailure.ACCESS_BLOCKED -> GradeSyncFailure.ACCESS_BLOCKED
     GradeRemoteFailure.SESSION_EXPIRED -> GradeSyncFailure.SESSION_EXPIRED
     GradeRemoteFailure.MALFORMED_RESPONSE -> GradeSyncFailure.MALFORMED_RESPONSE
 }

@@ -354,6 +354,9 @@ private fun HomeworkSyncFailure.describe(action: String): String = when (this) {
     HomeworkSyncFailure.SECURE_CHANNEL_UNAVAILABLE -> "${action}失败：无法建立与学校的安全连接。"
     HomeworkSyncFailure.CACHE -> "${action}失败：本地缓存不可用。"
     HomeworkSyncFailure.MALFORMED_RESPONSE -> "${action}失败：学校返回了无法识别的内容。"
+    HomeworkSyncFailure.TIMEOUT -> "${action}失败：连接学校系统超时。"
+    HomeworkSyncFailure.RATE_LIMITED -> "${action}失败：触发学校系统频控或服务繁忙（429/503）。"
+    HomeworkSyncFailure.ACCESS_BLOCKED -> "${action}失败：请求被学校网关拦截（403）。"
     HomeworkSyncFailure.NETWORK -> "${action}失败：无法连接学校系统。"
 }
 
