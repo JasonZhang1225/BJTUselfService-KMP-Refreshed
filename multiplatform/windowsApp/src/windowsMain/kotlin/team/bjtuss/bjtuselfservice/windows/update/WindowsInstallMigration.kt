@@ -968,7 +968,8 @@ internal class WindowsInstallMigration(
         val parent = path.parent ?: return false
         if (path.startsWith(programFilesDirectory.toPath().toAbsolutePath().normalize()) ||
             path.startsWith(dataDirectory.toPath().toAbsolutePath().normalize()) ||
-            path != dir.toPath().toAbsolutePath().normalize()) return false
+            // toRealPath may expand 8.3 short names or change case on CI runners; compare identity by file.
+            !Files.isSameFile(path, dir.toPath())) return false
         for (base in listOf(parent, path)) {
             Files.delete(Files.createTempFile(base, ".bjtu-setup-", ".tmp"))
         }

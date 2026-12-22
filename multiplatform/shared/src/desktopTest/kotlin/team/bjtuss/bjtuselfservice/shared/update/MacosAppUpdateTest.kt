@@ -420,12 +420,13 @@ class MacosAppUpdateTest {
 
     private fun giteeMirrorJson(payload: String, dmgAsset: AppUpdateChecker.ReleaseAsset? = null): String {
         val base = "${giteeBase()}/releases/download/$tag"
-        val assets = listOf("apk", "ipa", "dmg", "msi").joinToString(",") { ext ->
+        val assets = listOf(".apk", ".ipa", ".dmg", "-Setup.exe").joinToString(",") { extension ->
+            val name = "app$extension"
             val fields = mutableListOf(
-                "\"name\":\"app.$ext\"",
-                "\"browser_download_url\":\"$base/app.$ext\"",
+                "\"name\":\"$name\"",
+                "\"browser_download_url\":\"$base/$name\"",
             )
-            if (ext == "dmg" && dmgAsset != null) {
+            if (extension == ".dmg" && dmgAsset != null) {
                 dmgAsset.size?.let { fields += "\"size\":$it" }
                 dmgAsset.digest?.let { fields += "\"digest\":\"$it\"" }
             }
