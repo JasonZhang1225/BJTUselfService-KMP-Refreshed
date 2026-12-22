@@ -161,6 +161,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregatedAssignmen
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSource
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSourceBadge
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeAgendaDay
+import team.bjtuss.bjtuselfservice.shared.domain.home.HomeBookReturn
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeDomain
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeChangeRecord
 import team.bjtuss.bjtuselfservice.shared.domain.home.isFavorableChange
@@ -231,6 +232,7 @@ fun HomeWorkspace(
     publicDataActivityThemeApplied: Boolean = true,
     onDismissPublicDataActivityTheme: (String) -> Unit = {},
     onRestorePublicDataActivityTheme: (String) -> Unit = {},
+    onOpenBookReturn: () -> Unit = onOpenLibrary,
 ) {
     val state by model.state.collectAsState()
     val pageListState = rememberLazyListState()
@@ -297,9 +299,10 @@ fun HomeWorkspace(
         LocalDateTime(now.date, LocalTime(now.hour, now.minute))
     }
     val activeManual = remember(manualAssignments) { manualAssignments.filterNot { it.deleted } }
-    val reminderAgenda = remember(homework, exams, phyVlabEvents, agendaNow, timeZone, nowInstant, activeManual) {
+    val bookReturns = remember(libraryReminder) { libraryReminder?.homeBookReturns().orEmpty() }
+    val reminderAgenda = remember(homework, exams, phyVlabEvents, agendaNow, timeZone, nowInstant, activeManual, bookReturns) {
         buildHomeAgenda(homework, exams, agendaNow.date, agendaNow, timeZone, phyVlabEvents, nowInstant = nowInstant,
-            manualAssignments = activeManual)
+            manualAssignments = activeManual, bookReturns = bookReturns)
     }
     val reminders = rememberHomeAssignmentReminders(reminderAgenda, reminderAssignments)
     val homeYear = nowInstant.toLocalDateTime(SchoolTimeZone).year
@@ -309,6 +312,7 @@ fun HomeWorkspace(
             events = reminders.dueSoonEvents,
             currentYear = homeYear,
             manual = reminders.dueSoonManual,
+            books = reminders.dueSoonBooks,
             assignments = reminderAssignments,
         )
     }
@@ -360,6 +364,7 @@ fun HomeWorkspace(
         exams = exams,
         phyVlabEvents = phyVlabEvents,
         manualAssignments = activeManual,
+        bookReturns = bookReturns,
         today = agendaNow.date,
         now = agendaNow,
         nowInstant = nowInstant,
@@ -376,6 +381,7 @@ fun HomeWorkspace(
         onOpenExams = onOpenExams,
         onOpenPhyVlab = onOpenPhyVlab,
         onOpenManual = onOpenManual,
+        onOpenLibrary = onOpenBookReturn,
         onOpenCourse = { selectedAgendaCourse = it },
     )
     val swipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
@@ -447,6 +453,7 @@ fun HomeWorkspace(
                             onOpenHomeworkDetail = onOpenHomeworkDetail,
                             onOpenPhyVlab = onOpenPhyVlab,
                             onOpenManual = onOpenManual,
+                            onOpenLibrary = onOpenBookReturn,
                             onSessionPresence = { present ->
                                 if (hasSessionNow.value != present) hasSessionNow.value = present
                             },
@@ -464,7 +471,7 @@ fun HomeWorkspace(
                         Box(Modifier.fillMaxWidth().padding(top = discountGap)) {
                             HomeDueSoonSection(
                                 discountSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab,
-                                onOpenManual, reminderLabel = "开始折扣", quotesEnabled = flowerQuotesEnabled,
+                                onOpenManual, onOpenBookReturn, reminderLabel = "开始折扣", quotesEnabled = flowerQuotesEnabled,
                             )
                         }
                     }
@@ -476,7 +483,7 @@ fun HomeWorkspace(
                     item(key = "home-due-soon") {
                         Box(Modifier.fillMaxWidth().padding(top = dueSoonGap)) {
                             HomeDueSoonSection(
-                                dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual,
+                                dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual, onOpenBookReturn,
                                 // 远期待上课且有 48h 作业时，48h 卡承接唯一宿主；其余情况保持紧凑事实。
                                 idleScene = dueSoonHostSceneValue,
                                 idleDeck = if (dueSoonHostSceneValue != null) model.idleQuotes else null,
@@ -550,6 +557,7 @@ private fun HomeAnchorSection(
     onOpenHomeworkDetail: (Homework) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
     onOpenManual: (ManualAssignment) -> Unit,
+    onOpenLibrary: () -> Unit,
     onSessionPresence: (Boolean) -> Unit,
     onDueSoonHostScene: (HomeIdleScene?) -> Unit,
     idleQuotes: HomeIdleQuoteDeck,
@@ -605,7 +613,7 @@ private fun HomeAnchorSection(
             quotesEnabled = quotesEnabled,
         )
         HomeAnchor.DEADLINES -> HomeDueSoonSection(
-            dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual, hero = true,
+            dueSoonItems, onOpenHomework, onOpenHomeworkDetail, onOpenPhyVlab, onOpenManual, onOpenLibrary, hero = true,
             // 小花与催交文案直接嵌在 48 小时卡片顶部色块内，不再另叠空态横幅。
             idleScene = homeIdleSceneForDeadline(
                 day = schoolNow.date,
@@ -762,6 +770,7 @@ private fun HomeDueSoonSection(
     onOpenHomeworkDetail: (Homework) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
     onOpenManual: (ManualAssignment) -> Unit,
+    onOpenLibrary: () -> Unit,
     reminderLabel: String = "截止",
     hero: Boolean = false,
     idleScene: HomeIdleScene? = null,
@@ -770,6 +779,10 @@ private fun HomeDueSoonSection(
 ) {
     val colors = MaterialTheme.colorScheme
     val role = if (reminderLabel == "截止") SemanticRole.DEADLINE else SemanticRole.STARTING
+    // 催交台词中的数量只指作业，纯还书卡保留小花和事实行。
+    val assignmentCount = items.count { it.target != DueSoonTarget.Library }
+    val onlyBooks = assignmentCount == 0
+    val showQuotes = quotesEnabled && !onlyBooks
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(items.size) {
         if (items.size <= 3) expanded = false
@@ -787,6 +800,7 @@ private fun HomeDueSoonSection(
             is DueSoonTarget.HomeworkItem -> onOpenHomeworkDetail(target.homework)
             is DueSoonTarget.EventItem -> onOpenPhyVlab(target.event)
             is DueSoonTarget.ManualItem -> onOpenManual(target.manual)
+            DueSoonTarget.Library -> onOpenLibrary()
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(ExpressiveSpacing.connection)) {
@@ -835,10 +849,10 @@ private fun HomeDueSoonSection(
                         HomeDeadlineFlowerButton(
                             bucket = scene.bucket,
                             tapSignal = tapSignal,
-                            switchQuotes = quotesEnabled,
+                            switchQuotes = showQuotes,
                             onClick = {
                                 tapSignal++
-                                if (quotesEnabled) quote.advance()
+                                if (showQuotes) quote.advance()
                             },
                         )
                     }
@@ -848,15 +862,15 @@ private fun HomeDueSoonSection(
                     HomeIdleQuoteBox(
                         quoteTemplate = quote.template,
                         courseCount = scene.courseCount,
-                        ddlCount = scene.ddlCount,
+                        ddlCount = assignmentCount,
                         secondaryText = scene.secondaryText,
-                        factText = scene.factText,
-                        quotesEnabled = quotesEnabled,
+                        factText = if (onlyBooks) "有 ${items.size} 本图书待归还" else scene.factText,
+                        quotesEnabled = showQuotes,
                         hero = hero,
                         headerColor = headerColor,
                         onTap = {
                             tapSignal++
-                            if (quotesEnabled) quote.advance()
+                            if (showQuotes) quote.advance()
                         },
                     )
                 }
@@ -879,8 +893,8 @@ private fun HomeDueSoonSection(
         }
         GroupedCardRow(GroupedCardPosition.LAST) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                HomeDueSoonFooterAction(onClick = onOpenHomework, modifier = Modifier.weight(1f)) {
-                    Text("查看作业", style = MaterialTheme.typography.labelLargeEmphasized, color = colors.primary)
+                HomeDueSoonFooterAction(onClick = if (onlyBooks) onOpenLibrary else onOpenHomework, modifier = Modifier.weight(1f)) {
+                    Text(if (onlyBooks) "查看借阅" else "查看作业", style = MaterialTheme.typography.labelLargeEmphasized, color = colors.primary)
                 }
                 if (items.size > 3) {
                     HomeDueSoonFooterAction(
@@ -929,7 +943,7 @@ private fun HomeDueSoonItemRow(item: DueSoonSummaryItem, onClick: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                AssignmentSourceBadge(item.source, compact = true)
+                item.source?.let { AssignmentSourceBadge(it, compact = true) }
             }
             Text(
                 item.title,
@@ -1182,14 +1196,15 @@ private fun rememberHomeWeekProjection(
     homework: List<Homework>,
     exams: List<ExamSchedule>,
     phyVlabEvents: List<PhyVlabEvent>,
-    manualAssignments: List<team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment>,
+    manualAssignments: List<ManualAssignment>,
+    bookReturns: List<HomeBookReturn>,
     today: LocalDate,
     now: LocalDateTime,
     nowInstant: Instant,
     timeZone: TimeZone,
 ): HomeWeekProjection {
     val homeSchedule = LocalHomeSchedule.current
-    return remember(currentAgenda, homework, exams, phyVlabEvents, manualAssignments, today, now, nowInstant, timeZone, homeSchedule) {
+    return remember(currentAgenda, homework, exams, phyVlabEvents, manualAssignments, bookReturns, today, now, nowInstant, timeZone, homeSchedule) {
         HomeWeekProjection { weekStartDate ->
             // 临近提醒已经算过本周，不重复按日期归档作业、考试和实验。
             val agenda = if (weekStartDate == currentAgenda.days.first().date) currentAgenda else buildHomeAgenda(
@@ -1202,6 +1217,7 @@ private fun rememberHomeWeekProjection(
                 phyVlabEvents = phyVlabEvents,
                 weekStartDate = weekStartDate,
                 manualAssignments = manualAssignments,
+                bookReturns = bookReturns,
             )
             agenda.withCourses(homeSchedule, timeZone)
         }
@@ -1511,6 +1527,7 @@ internal fun homeDayEntries(
     openManual: (ManualAssignment) -> Unit,
     openCourse: (HomeCourseOccurrence) -> Unit,
     assignments: List<AggregatedAssignment> = emptyList(),
+    openLibrary: () -> Unit = {},
 ): List<HomeDayEntry> {
     val date = day.date
     if (day.eventCount == 0) {
@@ -1574,6 +1591,25 @@ internal fun homeDayEntries(
                     dueEpoch = parseSchoolLocalDateTime(item.endTime)?.schoolEpochSeconds(),
                     courseName = courseName,
                     title = item.title.trim(),
+                    originalIndex = seq++,
+                ),
+            )
+        }
+        day.bookReturns.forEach { book ->
+            add(
+                SortableAgendaEvent(
+                    item = AgendaEventItem(
+                        AgendaEventKind.BOOK_RETURN,
+                        book.title,
+                        "图书馆 · " + book.dueText(date.year),
+                        AgendaEventStatus.PENDING,
+                        id = "loan-${book.loanId}",
+                        open = openLibrary,
+                    ),
+                    tier = 1,
+                    dueEpoch = book.deadline.epochSeconds,
+                    courseName = AgendaEventKind.BOOK_RETURN.label,
+                    title = book.title,
                     originalIndex = seq++,
                 ),
             )
@@ -1816,6 +1852,7 @@ private fun rememberHomeDayEntries(
     onOpenExams: (ExamSchedule) -> Unit,
     onOpenPhyVlab: (PhyVlabEvent) -> Unit,
     onOpenManual: (ManualAssignment) -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenCourse: (HomeCourseOccurrence) -> Unit,
 ): List<HomeDayEntry> {
     val schedule = LocalHomeSchedule.current
@@ -1825,6 +1862,7 @@ private fun rememberHomeDayEntries(
     val openExams by rememberUpdatedState(onOpenExams)
     val openPhyVlab by rememberUpdatedState(onOpenPhyVlab)
     val openManual by rememberUpdatedState(onOpenManual)
+    val openLibrary by rememberUpdatedState(onOpenLibrary)
     val openCourse by rememberUpdatedState(onOpenCourse)
     return remember(day, timeZone, schedule, completion, assignments) {
         homeDayEntries(
@@ -1836,6 +1874,7 @@ private fun rememberHomeDayEntries(
             openExams = { openExams(it) },
             openPhyVlab = { openPhyVlab(it) },
             openManual = { openManual(it) },
+            openLibrary = { openLibrary() },
             openCourse = { openCourse(it) },
             assignments = assignments,
         )
@@ -1894,12 +1933,26 @@ private fun HomeWeekNavigationButton(
     }
 }
 
-/** 首页临近截止提醒的一行：课程平台、物理在线、CITEL 与手动作业按截止时间合并排序。 */
+internal fun LibraryReminder.homeBookReturns(): List<HomeBookReturn> = currentLoans.mapNotNull { loan ->
+    if (loan.isReturned) return@mapNotNull null
+    val date = loan.dueDateOrNull ?: return@mapNotNull null
+    val raw = loan.dueDate.trim()
+    val time = if (raw.length == 10) null else parseSchoolLocalDateTime(raw)?.time ?: return@mapNotNull null
+    HomeBookReturn(loan.loanId, loan.title.trim().ifBlank { "未命名图书" }, date, time)
+}
+
+private fun HomeBookReturn.dueText(currentYear: Int): String {
+    val year = if (date.year == currentYear) "" else "${date.year}年"
+    val clock = time?.let { " " + it.toString().take(5) }.orEmpty()
+    return "$year${shortDate(date)}$clock · 周${weekdayShortName(date)}"
+}
+
+/** 首页临近截止提醒的一行：作业和应还图书按截止时间合并排序。 */
 internal data class DueSoonSummaryItem(
     val sortKey: Long,
     val courseName: String,
     val title: String,
-    val source: AssignmentSource,
+    val source: AssignmentSource?,
     val dueText: String,
     /** 点按该行要打开的二级详情；不同来源各自回到自己的详情页。 */
     val target: DueSoonTarget,
@@ -1909,6 +1962,7 @@ internal sealed interface DueSoonTarget {
     data class HomeworkItem(val homework: Homework) : DueSoonTarget
     data class EventItem(val event: PhyVlabEvent) : DueSoonTarget
     data class ManualItem(val manual: ManualAssignment) : DueSoonTarget
+    data object Library : DueSoonTarget
 }
 
 internal fun dueSoonSummaryItems(
@@ -1917,7 +1971,18 @@ internal fun dueSoonSummaryItems(
     currentYear: Int,
     manual: List<ManualAssignment> = emptyList(),
     assignments: List<AggregatedAssignment> = emptyList(),
+    books: List<HomeBookReturn> = emptyList(),
 ): List<DueSoonSummaryItem> {
+    val bookItems = books.map { book ->
+        DueSoonSummaryItem(
+            sortKey = book.deadline.epochSeconds,
+            courseName = AgendaEventKind.BOOK_RETURN.label,
+            title = book.title,
+            source = null,
+            dueText = book.dueText(currentYear),
+            target = DueSoonTarget.Library,
+        )
+    }
     val manualItems = manual.map { item ->
         DueSoonSummaryItem(
             sortKey = item.dueEpoch,
@@ -1950,7 +2015,7 @@ internal fun dueSoonSummaryItems(
             target = DueSoonTarget.EventItem(event),
         )
     }
-    return (homeworkItems + eventItems + manualItems).sortedWith(
+    return (homeworkItems + eventItems + manualItems + bookItems).sortedWith(
         compareBy(DueSoonSummaryItem::sortKey)
             .thenBy { displayScheduleCourseName(it.courseName).trim() }
             .thenBy { it.title.trim() },
@@ -2234,6 +2299,7 @@ internal enum class AgendaEventKind(val label: String, val semanticRole: Semanti
     HOMEWORK_START("开始", SemanticRole.STARTING),
     HOMEWORK_DEADLINE("截止", SemanticRole.DEADLINE),
     MANUAL_DEADLINE("手动截止", SemanticRole.DEADLINE),
+    BOOK_RETURN("归还所需图书", SemanticRole.DEADLINE),
     CITEL_START("CITEL开始", SemanticRole.STARTING),
     CITEL_DISCOUNT("折扣开始", SemanticRole.STARTING),
     CITEL_DEADLINE("CITEL截止", SemanticRole.DEADLINE),

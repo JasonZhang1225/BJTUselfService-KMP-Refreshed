@@ -3,12 +3,14 @@ package team.bjtuss.bjtuselfservice.shared.domain.home
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
@@ -29,6 +31,20 @@ import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabEventKind
 private val PHYVLAB_TIME_ZONE = TimeZone.of("Asia/Shanghai")
 const val HOME_MAX_TEACHING_WEEK = 30
 
+/** 应还日按学校日历归档。只有日期时，用次日零点作为窗口上界，不推断图书馆闭馆时间。 */
+data class HomeBookReturn(
+    val loanId: Long,
+    val title: String,
+    val date: LocalDate,
+    val time: LocalTime? = null,
+) {
+    val deadline: Instant = if (time == null) {
+        LocalDateTime(date.plus(1, DateTimeUnit.DAY), LocalTime(0, 0))
+    } else {
+        LocalDateTime(date, time)
+    }.toInstant(SchoolTimeZone)
+}
+
 data class HomeAgendaDay(
     val date: LocalDate,
     val homeworkStarting: List<Homework>,
@@ -38,9 +54,10 @@ data class HomeAgendaDay(
     val courses: List<team.bjtuss.bjtuselfservice.shared.domain.course.Course> = emptyList(),
     val physicsLabCourses: List<team.bjtuss.bjtuselfservice.shared.domain.course.Course> = emptyList(),
     val manualDue: List<ManualAssignment> = emptyList(),
+    val bookReturns: List<HomeBookReturn> = emptyList(),
 ) {
     val eventCount: Int
-        get() = homeworkStarting.size + homeworkDue.size + exams.size + phyVlabEvents.size + courses.size + physicsLabCourses.size + manualDue.size
+        get() = homeworkStarting.size + homeworkDue.size + exams.size + phyVlabEvents.size + courses.size + physicsLabCourses.size + manualDue.size + bookReturns.size
 }
 
 data class HomeAgenda(
@@ -51,6 +68,7 @@ data class HomeAgenda(
     /** 未来 48 小时内开始折扣且未完成的 CITEL 作业，与截止提醒分开保留。 */
     val dueSoonDiscountEvents: List<PhyVlabEvent> = emptyList(),
     val dueSoonManual: List<ManualAssignment> = emptyList(),
+    val dueSoonBooks: List<HomeBookReturn> = emptyList(),
 ) {
     init {
         require(days.size == 7)
@@ -72,6 +90,7 @@ fun buildHomeAgenda(
     weekStartDate: LocalDate? = null,
     nowInstant: Instant = now.toInstant(timeZone),
     manualAssignments: List<ManualAssignment> = emptyList(),
+    bookReturns: List<HomeBookReturn> = emptyList(),
 ): HomeAgenda {
     val activeManual = manualAssignments.filterNot { it.deleted }
         .sortedWith(
@@ -79,6 +98,7 @@ fun buildHomeAgenda(
                 .thenBy { displayScheduleCourseName(it.courseName).trim() }
                 .thenBy { it.title.trim() },
         )
+    val booksByDate = bookReturns.groupBy { it.date }
     val manualByDate = activeManual.groupBy { deadlineDate(it.dueEpoch, SchoolTimeZone) }
     val homeworkStartsByDate = homework.groupBy { homeworkStartDate(it, timeZone) }
     val homeworkDueByDate = homework.groupBy { homeworkDueDate(it, timeZone) }
@@ -99,6 +119,7 @@ fun buildHomeAgenda(
                         .thenBy { it.title.trim() },
                 ),
             manualDue = manualByDate[date].orEmpty(),
+            bookReturns = booksByDate[date].orEmpty(),
             exams = examsByDate[date].orEmpty()
                 .sortedBy(ExamSchedule::examTimeAndPlace),
             phyVlabEvents = eventsByDate[date].orEmpty()
@@ -123,7 +144,9 @@ fun buildHomeAgenda(
         val remaining = Instant.fromEpochSeconds(it.dueEpoch) - nowInstant
         !it.completed && !remaining.isNegative() && remaining.inWholeHours in 0..48
     }
-    return HomeAgenda(days, dueSoon, dueSoonEvents, dueSoonDiscountEvents, dueSoonManual)
+    val windowEnd = nowInstant + 48.hours
+    val dueSoonBooks = bookReturns.filter { it.deadline > nowInstant && it.deadline <= windowEnd }
+    return HomeAgenda(days, dueSoon, dueSoonEvents, dueSoonDiscountEvents, dueSoonManual, dueSoonBooks)
 }
 
 private fun deadlineDate(epoch: Long, zone: TimeZone): LocalDate {
@@ -183,7 +206,7 @@ fun resolveHomeAgendaWeekStart(
  * （课程页完成标记或详情提交信息）；未知时为 false。开始事件和考试不参与判定。
  */
 fun isHomeAgendaDayFullySubmitted(day: HomeAgendaDay): Boolean {
-    if (day.manualDue.any { !it.completed }) return false
+    if (day.bookReturns.isNotEmpty() || day.manualDue.any { !it.completed }) return false
     val hasDeadline = day.homeworkDue.isNotEmpty() || day.manualDue.isNotEmpty() ||
         day.phyVlabEvents.any { it.kind == PhyVlabEventKind.DEADLINE }
     if (!hasDeadline) return false
@@ -250,5 +273,5 @@ fun agendaWeekMarks(
     val submitted = day.homeworkDue.count(homeworkCompleted) + deadlines.count(eventCompleted) + day.manualDue.count(manualCompleted)
     return AgendaWeekMarks(day.courses.size, day.physicsLabCourses.size, day.exams.size,
         day.homeworkStarting.size + day.phyVlabEvents.count { it.kind == PhyVlabEventKind.START },
-        day.homeworkDue.size + deadlines.size + day.manualDue.size - submitted, submitted)
+        day.homeworkDue.size + deadlines.size + day.manualDue.size + day.bookReturns.size - submitted, submitted)
 }

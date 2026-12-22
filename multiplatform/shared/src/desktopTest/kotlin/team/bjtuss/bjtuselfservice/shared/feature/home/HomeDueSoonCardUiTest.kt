@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.feature.home
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -25,6 +26,9 @@ import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusRefreshResult
 import team.bjtuss.bjtuselfservice.shared.data.home.HomeStatusRepository
+import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoan
+import team.bjtuss.bjtuselfservice.shared.data.library.LibraryReminder
+import team.bjtuss.bjtuselfservice.shared.data.library.libraryReminder
 import team.bjtuss.bjtuselfservice.shared.domain.home.HomeStatus
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
@@ -106,6 +110,61 @@ class HomeDueSoonCardUiTest {
         }
     }
 
+    @Test
+    fun bookOnlyDeadlineOpensLibraryFromBothLists() = SwingUtilities.invokeAndWait {
+        val loan = LibraryLoan(1, title = "轨道交通概论", dueDate = "2026-12-12")
+        for ((width, dark, scale) in listOf(Triple(375, false, 1f), Triple(375, true, 1.6f), Triple(960, true, 1f))) {
+            val reminder = mutableStateOf(libraryReminder(listOf(loan), now.date))
+            var opened = 0
+            val scene = scene(
+                dark, scale, onOpenHomework = { error("不应进入作业页") }, onOpenManual = {},
+                width = width, homework = emptyList(), manual = emptyList(),
+                reminder = { reminder.value }, onOpenLibrary = { opened++ },
+            )
+            try {
+                pump(scene)
+                val labels = texts(scene).map { it.text }
+                assertTrue("1 项待完成" in labels && "归还所需图书" in labels)
+                assertTrue("最近截止 · 12月12日 · 周六" in labels)
+                assertTrue("有 1 本图书待归还" in labels)
+                assertTrue("查看借阅" in labels && "查看作业" !in labels)
+                val row = nodes(scene).single { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        .any { it.startsWith("归还所需图书，轨道交通概论") }
+                }
+                capture(scene, "library-$width-$scale")
+                clickText(scene, "轨道交通概论")
+                pump(scene)
+                assertEquals(1, opened)
+                val center = row.boundsInRoot.center
+                scene.sendPointerEvent(PointerEventType.Press, center)
+                scene.sendPointerEvent(PointerEventType.Release, center)
+                pump(scene)
+                assertEquals(2, opened)
+                clickText(scene, "查看借阅")
+                pump(scene)
+                assertEquals(3, opened)
+
+                // 同一个首页实例，借阅数不变。续借后更新原日期数字并移除 48 小时提醒。
+                fun todayBadge() = nodes(scene).flatMap {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                }.single { it.startsWith("12月12日星期六") }
+                assertTrue("待完成 1 项" in todayBadge())
+                reminder.value = libraryReminder(listOf(loan.copy(dueDate = "2027-01-12")), now.date)
+                pump(scene, 30)
+                assertTrue("待完成 0 项" in todayBadge())
+                assertTrue(texts(scene).none { it.text == "48 小时内截止" || it.text == "轨道交通概论" })
+                assertTrue(nodes(scene).none { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        .any { it.startsWith("归还所需图书") }
+                })
+                capture(scene, "renewed-$width-$scale")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     private data class TextNode(val text: String, val node: SemanticsNode)
 
     private fun scene(
@@ -113,6 +172,11 @@ class HomeDueSoonCardUiTest {
         scale: Float,
         onOpenHomework: () -> Unit,
         onOpenManual: () -> Unit,
+        width: Int = 375,
+        homework: List<Homework> = homeworkItems,
+        manual: List<ManualAssignment> = manualAssignments,
+        reminder: () -> LibraryReminder? = { null },
+        onOpenLibrary: () -> Unit = {},
     ): ImageComposeScene {
         val model = HomeScreenModel(object : HomeStatusRepository {
             override fun load(): HomeStatus? = null
@@ -121,7 +185,7 @@ class HomeDueSoonCardUiTest {
         })
         val density = Density(1f, scale)
         return ImageComposeScene(
-            width = 375,
+            width = width,
             height = if (scale > 1f) 2600 else 1800,
             density = density,
             coroutineContext = Dispatchers.Unconfined,
@@ -131,8 +195,10 @@ class HomeDueSoonCardUiTest {
                     HomeWorkspace(
                         model = model,
                         platform = PlatformInfo(PlatformFamily.MacOS, "fixture", isWindows = true),
-                        expanded = false,
-                        homework = homeworkItems,
+                        expanded = width >= 720,
+                        libraryReminder = reminder(),
+                        onOpenBookReturn = onOpenLibrary,
+                        homework = homework,
                         exams = emptyList(),
                         phyVlabEvents = emptyList(),
                         currentWeek = 1,
@@ -146,7 +212,7 @@ class HomeDueSoonCardUiTest {
                         onClearAllChanges = {},
                         onClearChangeDomain = {},
                         onOpenChangeDomain = {},
-                        manualAssignments = manualAssignments,
+                        manualAssignments = manual,
                         onOpenManual = { onOpenManual() },
                     )
                 }
