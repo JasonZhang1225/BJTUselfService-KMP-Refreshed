@@ -754,7 +754,9 @@ class CourseScheduleScreenModel(
         val visibleIds = snapshot.courses.mapTo(mutableSetOf(), Course::id)
         mutableState.value = current.copy(
             courses = snapshot.courses,
-            selectionSchedule = snapshot.selectionSchedule ?: current.selectionSchedule,
+            // 远端选课课表关闭/兜底时快照会明确为 null，必须清掉当前会话里上一轮的选课富快照；
+            // 否则 JSON 导出仍会优先使用 current 中的旧学期数据。
+            selectionSchedule = snapshot.selectionSchedule,
             currentWeek = effectiveCurrentWeek,
             weekResolved = weekResolved,
             calendarFailed = if (currentCalendarKnown) false else current.calendarFailed,

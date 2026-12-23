@@ -97,10 +97,10 @@ fun parseCourseScheduleTable(
 /**
  * 选课轮次结束后，教务 `courseselecttask/schedule/` 仍返回 HTTP 200，但不渲染任何 `<table>`，
  * 仅在主体显示「选课课表已关闭：请耐心等待~」。该状态属于正常季节性关闭，不能按页面结构变化报错。
+ * 页面常带导航/页头等布局 `<table>`，不能因为存在无关 table 就否定文本判定。
  */
 fun isSelectionScheduleClosedPage(html: String): Boolean {
     val doc = Ksoup.parse(html)
-    if (doc.selectFirst("table") != null) return false
     val text = doc.body().text()
     if (text.isBlank()) return false
     if (EXPLICIT_SELECTION_CLOSED_PHRASES.any { text.contains(it) }) return true
@@ -136,8 +136,17 @@ fun parseNextSemesterScheduleXnxq(currentScheduleHtml: String): String? {
 }
 
 private fun isScheduleGridTable(table: Element): Boolean {
-    val rows = table.select("tr").drop(1)
-    return rows.size >= 7 && rows.take(7).all { it.select("td").size >= 8 }
+    val rows = table.select("tr")
+    if (rows.size < 8) return false
+    val headerCells = rows[0].select("th,td").map { it.text().trim() }
+    val weekdayHits = headerCells.count { text ->
+        text.contains("星期") || text.contains("周一") || text.contains("周二") ||
+            text.contains("周三") || text.contains("周四") || text.contains("周五") ||
+            text.contains("周六") || text.contains("周日") || text.contains("周天") ||
+            text in setOf("1", "2", "3", "4", "5", "6", "7")
+    }
+    if (headerCells.size < 8 || weekdayHits < 5) return false
+    return rows.drop(1).take(7).all { it.select("td").size >= 8 }
 }
 
 private fun nextAcademicSemesterLabel(label: String): String? {

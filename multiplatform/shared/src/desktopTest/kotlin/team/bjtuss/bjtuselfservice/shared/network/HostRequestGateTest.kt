@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HostRequestGateTest {
@@ -227,5 +228,41 @@ class HostRequestGateTest {
         val calls = AtomicInteger()
         assertEquals(403, gate.run(get) { calls.incrementAndGet(); response(403) }.statusCode)
         assertEquals(1, calls.get())
+    }
+
+    @Test fun retryableFlagDefaultsToMethodSemantics() {
+        assertTrue(get.retryable, "default GET keeps the existing retry behavior")
+        assertFalse(post.retryable, "POST stays non-retryable by default")
+        assertFalse(get.copy(retryable = false).retryable)
+    }
+
+    @Test fun getWithRetryableFalseIsNeverRetriedByAnyLadder() = runBlocking {
+        val gate = HostRequestGate(
+            HostRequestPolicy(
+                maxConcurrent = 1,
+                throttleRetryDelaysMillis = listOf(1),
+                notFoundRetryDelaysMillis = listOf(1),
+                transientNetworkRetryDelaysMillis = listOf(1),
+                jitterRatio = 0.0,
+            ),
+            sleep = {},
+        )
+        val nonRetryable = get.copy(retryable = false)
+
+        val httpCalls = AtomicInteger()
+        assertEquals(503, gate.run(nonRetryable) { httpCalls.incrementAndGet(); response(503) }.statusCode)
+        assertEquals(1, httpCalls.get())
+        assertEquals(404, gate.run(nonRetryable) { httpCalls.incrementAndGet(); response(404) }.statusCode)
+        assertEquals(2, httpCalls.get())
+
+        val networkCalls = AtomicInteger()
+        val failed = runCatching {
+            gate.run(nonRetryable) {
+                networkCalls.incrementAndGet()
+                throw SchoolNetworkException("read timed out")
+            }
+        }
+        assertTrue(failed.exceptionOrNull() is SchoolNetworkException)
+        assertEquals(1, networkCalls.get())
     }
 }

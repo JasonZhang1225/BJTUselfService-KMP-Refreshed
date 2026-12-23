@@ -370,6 +370,73 @@ class LibrarySeatProtocolTest {
     }
 
     @Test
+    fun fetchRoomGridRethrowsSessionExpiredFromRoomInfo() = runBlocking {
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse =
+                executeWithoutRedirects(request)
+
+            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse = when {
+                "seatgrid/roomid" in request.url -> jsonOk(
+                    """{"success":true,"data":{"seatDatas":[{"seatNum":"001","x":1,"y":1,"isReserve":1}]}}""",
+                    request.url,
+                )
+                "room/info" in request.url -> SchoolHttpResponse(401, request.url)
+                else -> error("Unexpected URL: ${request.url}")
+            }
+
+            override fun clearSession() = Unit
+        }
+        val remote = SchoolLibrarySeatRemoteDataSource(transport)
+        val err = assertFailsWith<LibrarySeatException> { remote.fetchRoomGrid(12L) }
+        assertEquals(LibrarySeatFailureKind.SESSION_EXPIRED, err.failure.kind)
+    }
+
+    @Test
+    fun fetchRoomGridStillToleratesNonSessionRoomInfoFailure() = runBlocking {
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse =
+                executeWithoutRedirects(request)
+
+            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse = when {
+                "seatgrid/roomid" in request.url -> jsonOk(
+                    """{"success":true,"data":{"seatDatas":[{"seatNum":"001","x":1,"y":1,"isReserve":1}]}}""",
+                    request.url,
+                )
+                "room/info" in request.url -> SchoolHttpResponse(500, request.url)
+                else -> error("Unexpected URL: ${request.url}")
+            }
+
+            override fun clearSession() = Unit
+        }
+        val remote = SchoolLibrarySeatRemoteDataSource(transport)
+        val grid = remote.fetchRoomGrid(12L)
+        assertEquals(listOf("001"), grid.seatNums)
+    }
+
+    @Test
+    fun businessTimeoutMessageIsNotSessionExpired() = runBlocking {
+        assertFalse(isSessionExpiredBusinessMessage("操作超时，请重试"))
+        assertTrue(isSessionExpiredBusinessMessage("请重新登录"))
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse =
+                executeWithoutRedirects(request)
+
+            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse = jsonOk(
+                """{"success":false,"msg":"操作超时，请重试"}""",
+                request.url,
+            )
+
+            override fun clearSession() = Unit
+        }
+        val remote = SchoolLibrarySeatRemoteDataSource(transport)
+        val result = remote.cancelReservation(1L)
+        assertFalse(result.success)
+        assertEquals("操作超时，请重试", result.message)
+        val err = assertFailsWith<LibrarySeatException> { remote.fetchIndexSummary() }
+        assertEquals(LibrarySeatFailureKind.SERVER, err.failure.kind)
+    }
+
+    @Test
     fun verifyComputeSubmitEncMatchesOfficialSubmitVerifyMd5() {
         val enc = LibrarySeatVerify.computeSubmitEnc(
             deptIdEnc = "c46c3509f846a4b9",
@@ -568,6 +635,7 @@ class LibrarySeatProtocolTest {
         val submit = remote.submitReservation(12L, LocalDate(2026, 12, 16), "18:00", "23:55", "001")
         assertTrue(submit.success)
         val submitReq = requests.first { "data/apps/seat/submit" in it.url }
+        assertFalse(submitReq.retryable, "预约提交是 GET 写操作，必须显式关闭自动重试")
         assertTrue("enc=d3e3a1a9abbd21c67ce7ed0c537a477f" in submitReq.url)
 
         val reservation = LibrarySeatReservation(
@@ -588,6 +656,55 @@ class LibrarySeatProtocolTest {
         assertFalse(signRes.success)
         assertEquals("请先刷卡进入图书馆", signRes.message)
         assertTrue(requests.none { "data/apps/seat/sign?" in it.url })
+        assertFalse(requests.first { "data/apps/seat/in/room" in it.url }.retryable)
+    }
+
+    @Test
+    fun librarySeatWriteRequestsAreMarkedNonRetryableWhileReadsStayRetryable() = runBlocking {
+        val requests = mutableListOf<SchoolHttpRequest>()
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse =
+                executeWithoutRedirects(request)
+
+            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse {
+                requests.add(request)
+                return if ("data/apps/seat/index" in request.url) {
+                    jsonOk("""{"success":true,"data":{}}""", request.url)
+                } else {
+                    jsonOk("""{"success":true,"msg":"ok"}""", request.url)
+                }
+            }
+
+            override fun clearSession() = Unit
+        }
+        val remote = SchoolLibrarySeatRemoteDataSource(transport)
+        assertTrue(remote.cancelReservation(1L).success)
+        assertTrue(remote.leaveReservation(2L).success)
+        assertTrue(remote.signBackReservation(3L).success)
+        val writes = requests.filter { request ->
+            listOf("seat/cancel", "seat/leave", "seat/signback").any { it in request.url }
+        }
+        assertEquals(3, writes.size)
+        assertTrue(writes.all { !it.retryable }, "取消/暂离/退座写请求必须显式不可重试")
+
+        val reservation = LibrarySeatReservation(
+            id = 9001L,
+            roomId = 12L,
+            roomName = "第一自习室（5层）",
+            seatNum = "001",
+            today = "2026-12-16",
+            startTimeEpochMillis = 1L,
+            endTimeEpochMillis = 2L,
+            expireTimeEpochMillis = 3L,
+            status = LibrarySeatReservationStatus.WAIT_CHECK_IN,
+        )
+        assertTrue(remote.signInReservation(reservation).success)
+        val signRequest = requests.last()
+        assertTrue("data/apps/seat/sign?" in signRequest.url)
+        assertFalse(signRequest.retryable, "签到写请求必须显式不可重试")
+
+        remote.fetchIndexSummary()
+        assertTrue(requests.last().retryable, "普通只读查询保持默认可重试")
     }
 
     private fun jsonOk(body: String, url: String) = SchoolHttpResponse(

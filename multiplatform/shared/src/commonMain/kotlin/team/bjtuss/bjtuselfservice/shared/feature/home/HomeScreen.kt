@@ -1985,7 +1985,8 @@ internal fun LibraryReminder.homeBookReturns(): List<HomeBookReturn> = currentLo
     if (loan.isReturned) return@mapNotNull null
     val date = loan.dueDateOrNull ?: return@mapNotNull null
     val raw = loan.dueDate.trim()
-    val time = if (raw.length == 10) null else parseSchoolLocalDateTime(raw)?.time ?: return@mapNotNull null
+    // 非 10 位且解析不了的时间文本（如带时区偏移的完整时间串）按纯日期全天处理，不能把整条借阅丢掉。
+    val time = if (raw.length == 10) null else parseSchoolLocalDateTime(raw)?.time
     HomeBookReturn(loan.loanId, loan.title.trim().ifBlank { "未命名图书" }, date, time)
 }
 

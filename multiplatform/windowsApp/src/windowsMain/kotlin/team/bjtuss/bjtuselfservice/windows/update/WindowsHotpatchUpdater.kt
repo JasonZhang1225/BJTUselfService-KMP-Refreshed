@@ -410,7 +410,7 @@ internal class WindowsHotpatchUpdater(
      * build, raised to the signed build of the currently active slot when the
      * process was launched through the hotpatch bootstrap.
      */
-    private fun effectiveRunningBuild(): Int {
+    internal fun effectiveRunningBuild(): Int {
         val configured = currentRunningBuild
         val activeSlot = runCatching {
             HotpatchManifestCodec.readActiveState(activeFile.toPath()).activeSlot()

@@ -424,7 +424,7 @@ class LibraryModelTest {
     }
 
     @Test
-    fun confirmedRenewalDatesAccumulateAcrossLaterRenewalsAndFullRefresh() = runBlocking {
+    fun confirmedRenewalDatesAccumulateAcrossLaterRenewalsUntilSuccessfulFullRefresh() = runBlocking {
         val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20")))
         val model = libraryModel(fake)
         model.refresh()
@@ -439,11 +439,96 @@ class LibraryModelTest {
         model.renewSelected()
         assertEquals(listOf("2026-08-20", "2026-08-20"), model.state.value.loans.map(LibraryLoan::dueDate))
 
-        // loadAll 的列表写入也走同一份确认快照，手动刷新同样不能把日期覆盖回旧值。
+        // 成功的全量 loadAll 以服务器最新列表为准，清空确认快照；旧回执不再长期压过列表。
         fake.loans = listOf(loan(1, "2026-07-20"), loan(2, "2026-07-20"))
         model.refresh()
-        assertEquals(listOf("2026-08-20", "2026-08-20"), model.state.value.loans.map(LibraryLoan::dueDate))
-        assertEquals(0, model.reminder.value.warningCount)
+        assertEquals(listOf("2026-07-20", "2026-07-20"), model.state.value.loans.map(LibraryLoan::dueDate))
+        assertEquals(2, model.reminder.value.warningCount)
+    }
+
+    @Test
+    fun confirmedRenewalDoesNotOverrideLaterLibraryCorrection() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals("2026-08-20", model.state.value.loans.single().dueDate)
+
+        // 馆方后来把应还日改早：列表已不是续借前旧值，旧确认快照不得再压过列表。
+        fake.loans = listOf(loan(1, "2026-07-25", renewTimes = 1))
+        model.refresh()
+        assertEquals("2026-07-25", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
+    fun confirmedRenewalCeilingDoesNotSurviveLibraryIncreaseOfRemainingRenewals() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 1)))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals(0, model.state.value.loans.single().remainingRenewals)
+
+        // 馆方把剩余续借次数重置/提高后，旧 ceiling 不能永远钳小新值。
+        fake.loans = listOf(loan(1, "2026-08-20", renewTimes = 1).copy(remainingRenewals = 3))
+        model.refresh()
+        assertEquals(3, model.state.value.loans.single().remainingRenewals)
+    }
+
+    @Test
+    fun consecutiveRenewalsOfSameLoanUseLatestReceipt() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals("2026-08-20", model.state.value.loans.single().dueDate)
+
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-09-20"))
+        model.renewSelected()
+        assertEquals("2026-09-20", model.state.value.loans.single().dueDate)
+        assertEquals(2, model.state.value.loans.single().renewTimes)
+    }
+
+    @Test
+    fun successfulFullLoadDropsConfirmedRenewalSnapshotAndTrustsList() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20")))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals("2026-08-20", model.state.value.loans.single().dueDate)
+
+        // 一次成功 loadAll 以列表为权威并清掉确认快照：即使列表是续借前旧值也不再回填确认日期。
+        model.refresh()
+        assertEquals("2026-07-20", model.state.value.loans.single().dueDate)
+        // 快照已清掉，后续刷新继续以列表为准。
+        model.refresh()
+        assertEquals("2026-07-20", model.state.value.loans.single().dueDate)
+    }
+
+    @Test
+    fun libraryRollbackToOriginalDueDateAndRemainingRenewalsWinsOnFullRefresh() = runBlocking {
+        val fake = FakeLibraryRepository(loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 1)))
+        val model = libraryModel(fake)
+        model.refresh()
+        model.toggleSelect(1L)
+        fake.renewResult = LibraryRenewResult(1, 1, 0, renewedDueDatesByLoanId = mapOf(1L to "2026-08-20"))
+        model.renewSelected()
+        assertEquals("2026-08-20", model.state.value.loans.single().dueDate)
+        assertEquals(0, model.state.value.loans.single().remainingRenewals)
+
+        // 馆方撤销续借/重置剩余次数回原值：一次成功刷新即立刻采信，不被旧快照盖回续借后值。
+        fake.loans = listOf(loan(1, "2026-07-20").copy(remainingRenewals = 1))
+        model.refresh()
+        assertEquals("2026-07-20", model.state.value.loans.single().dueDate)
+        assertEquals(1, model.state.value.loans.single().remainingRenewals)
     }
 
     @Test

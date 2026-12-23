@@ -338,13 +338,14 @@ class SchoolHomeworkRemoteDataSource(
 
     /**
      * 只对 [HomeworkRemoteFailure.NETWORK] 重试一次：会话失效、安全通道拒绝和服务端回绝
-     * 都已有各自的恢复/提示路径，重试只会拖慢反馈。
+     * 都已有各自的恢复/提示路径，重试只会拖慢反馈。TIMEOUT 不重试：超时是「服务端可能已受理」
+     * 的歧义态，重放 multipart 上传或提交回执可能产生重复记录。
      */
     private suspend fun <T> retryOnceOnNetworkFailure(block: suspend () -> T): T = try {
         block()
     } catch (error: HomeworkRemoteException) {
-        if (error.reason != HomeworkRemoteFailure.NETWORK && error.reason != HomeworkRemoteFailure.TIMEOUT) throw error
-        AppLog.d("Homework", "submit step failed with ${error.reason}, retrying once")
+        if (error.reason != HomeworkRemoteFailure.NETWORK) throw error
+        AppLog.d("Homework", "submit step failed with NETWORK, retrying once")
         block()
     }
 

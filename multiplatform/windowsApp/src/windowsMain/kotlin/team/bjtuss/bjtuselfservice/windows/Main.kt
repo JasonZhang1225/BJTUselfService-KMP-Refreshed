@@ -52,6 +52,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
 import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+import team.bjtuss.bjtuselfservice.windows.update.RuntimeLeaseResult
 import team.bjtuss.bjtuselfservice.windows.update.WindowsAppUpdateDownloads
 import team.bjtuss.bjtuselfservice.windows.update.WindowsHotpatchUpdater
 import team.bjtuss.bjtuselfservice.windows.update.WindowsInstallMigrationCli
@@ -72,7 +74,16 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(code)
     }
     // GUI、后台同步和 CLI 都必须在接触凭据或 SQLite 前取得共享锁。
-    if (!WindowsInstallMigrationCli.acquireRuntimeLease()) return
+    val runtimeLease = WindowsInstallMigrationCli.acquireRuntimeLease()
+    if (runtimeLease != RuntimeLeaseResult.ACQUIRED) {
+        // 包括“已持锁但存在未决 backup”的情况：绝不能当作无锁而直接无声 return。
+        WindowsInstallMigrationCli.reportStartupBlocked(runtimeLease)
+        return
+    }
+    // 热更引导激活的 slot 可能比编译期 CURRENT_BUILD 更新；更新提示判定必须使用运行期 build，
+    // 否则同 tag 的 winHotpatchBuild 会一直提示有更新。
+    val hotpatchRuntimeBuildProbe = WindowsHotpatchUpdater()
+    AppUpdateChecker.installRuntimeBuildProvider { hotpatchRuntimeBuildProbe.effectiveRunningBuild() }
     if (args.firstOrNull() == "agent") {
         // AI Agent 命令行：在任何 AWT 类加载前切到 headless，不打开窗口。
         System.setProperty("java.awt.headless", "true")

@@ -70,7 +70,10 @@ internal class PublicDataSourceRepository(
     /** 关闭当前活动主题：只恢复原外观，活动公告仍保留；不写入 AppPreferences。 */
     fun dismissActivityTheme(activityId: String) {
         val id = activityId.trim().takeIf(String::isNotBlank) ?: return
-        val updated = (mutableState.value.dismissedActivityThemeIds + id).take(MAX_DISMISSED_ACTIVITY_THEMES).toSet()
+        val updated = (mutableState.value.dismissedActivityThemeIds + id)
+            .toList()
+            .takeLast(MAX_DISMISSED_ACTIVITY_THEMES)
+            .toSet()
         persistDismissedActivityThemes(updated)
         updateState { it.copy(dismissedActivityThemeIds = updated) }
     }
@@ -94,7 +97,6 @@ internal class PublicDataSourceRepository(
     fun markAnnouncementsRead(keys: Collection<String>) {
         val cleaned = keys.map(String::trim).filter(String::isNotBlank)
         if (cleaned.isEmpty()) return
-        var persisted: List<String>? = null
         updateState { current ->
             val ordered = LinkedHashSet(current.readAnnouncementIds)
             var changed = false
@@ -109,11 +111,30 @@ internal class PublicDataSourceRepository(
                 } else {
                     ordered.toList()
                 }
-                persisted = trimmed
                 current.copy(readAnnouncementIds = LinkedHashSet(trimmed))
             }
         }
-        persisted?.let(::persistReadAnnouncementIds)
+        // 从更新后的 state 读最新集合再落盘：并发标记时不会拿 CAS 重试过程中算出的旧快照覆盖缓存。
+        persistCurrentReadAnnouncementIds()
+    }
+
+    /** 把当前 state 的已读集合写入缓存；写完发现集合又变了就重写，保证缓存不落后于内存。 */
+    private fun persistCurrentReadAnnouncementIds() {
+        while (true) {
+            val ids = mutableState.value.readAnnouncementIds.toList()
+            persistReadAnnouncementIds(ids)
+            if (ids == mutableState.value.readAnnouncementIds.toList()) return
+        }
+    }
+
+    /** 已读集合只对当前 payload 里仍存在的公告有意义；其余 id（旧公告/脏数据）一律清掉。 */
+    private fun pruneReadAnnouncementIds(
+        ids: Set<String>,
+        payload: PublicDataPayload?,
+    ): LinkedHashSet<String> {
+        if (ids.isEmpty()) return LinkedHashSet()
+        val known = payload?.announcements.orEmpty().mapTo(mutableSetOf()) { it.stableReadKey() }
+        return ids.filterTo(LinkedHashSet()) { it in known }
     }
 
     private fun persistReadAnnouncementIds(ids: List<String>) {
@@ -241,13 +262,15 @@ internal class PublicDataSourceRepository(
             }
         }
         lastFailureAtEpochSeconds = 0L
-        updateState {
-            it.copy(
+        updateState { current ->
+            current.copy(
                 payload = payload,
                 lastSuccessAtEpochSeconds = now,
                 failureReason = null,
+                readAnnouncementIds = pruneReadAnnouncementIds(current.readAnnouncementIds, payload),
             )
         }
+        persistCurrentReadAnnouncementIds()
         return if (changed) PublicDataRefreshResult.Updated(revision) else PublicDataRefreshResult.UpToDate
     }
 
@@ -265,7 +288,14 @@ internal class PublicDataSourceRepository(
             }
         }
         lastFailureAtEpochSeconds = 0L
-        updateState { it.copy(lastSuccessAtEpochSeconds = now, failureReason = null) }
+        updateState { current ->
+            current.copy(
+                lastSuccessAtEpochSeconds = now,
+                failureReason = null,
+                readAnnouncementIds = pruneReadAnnouncementIds(current.readAnnouncementIds, current.payload),
+            )
+        }
+        persistCurrentReadAnnouncementIds()
         return PublicDataRefreshResult.UpToDate
     }
 
@@ -291,13 +321,19 @@ internal class PublicDataSourceRepository(
             ?.take(MAX_DISMISSED_ACTIVITY_THEMES)
             ?.toSet()
             .orEmpty()
-        val readAnnouncements = cache.setting(KEY_READ_ANNOUNCEMENT_IDS)
+        val storedReadAnnouncements = cache.setting(KEY_READ_ANNOUNCEMENT_IDS)
             ?.split('\n')
             ?.map(String::trim)
             ?.filter(String::isNotBlank)
-            ?.takeLast(MAX_READ_ANNOUNCEMENT_IDS)
-            ?.let(::LinkedHashSet)
+            ?.toSet()
             ?: emptySet()
+        val readAnnouncements = pruneReadAnnouncementIds(storedReadAnnouncements, payload)
+            .toList()
+            .takeLast(MAX_READ_ANNOUNCEMENT_IDS)
+            .toCollection(LinkedHashSet())
+        if (readAnnouncements.size != storedReadAnnouncements.size) {
+            persistReadAnnouncementIds(readAnnouncements.toList())
+        }
         return PublicDataState(
             payload = payload,
             lastSuccessAtEpochSeconds = if (payload != null) lastSuccess else null,

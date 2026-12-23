@@ -3,7 +3,9 @@ package team.bjtuss.bjtuselfservice.windows.update
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import java.io.File
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.AclFileAttributeView
 import java.util.UUID
 import kotlin.test.Test
@@ -166,6 +168,7 @@ class WindowsInstallMigrationTest {
         otherUsers: List<String> = emptyList(),
         targetDir: File = fixture.installedDirectory,
         install: (() -> Boolean)? = null,
+        backupCrypto: MigrationBackupCrypto = DpapiMigrationBackupCrypto,
         uninstall: (String) -> MsiUninstallOutcome,
     ): WindowsInstallMigration = WindowsInstallMigration(
         installedApp = InstalledWindowsApp(File(targetDir, fixture.installedExecutable.name), targetDir),
@@ -177,7 +180,7 @@ class WindowsInstallMigrationTest {
         registry = fixture.registry,
         otherUsersProbe = FakeOtherUsers(otherUsers),
         preferences = fixture.preferencesStore,
-        backupCrypto = DpapiMigrationBackupCrypto,
+        backupCrypto = backupCrypto,
         installNew = install,
         uninstallOldProduct = uninstall,
         startupEntries = fixture.startup,
@@ -492,6 +495,139 @@ class WindowsInstallMigrationTest {
 
     private class SimulatedInterruption : Error("simulated process interruption")
 
+    /**
+     * 模拟 createBackup 中途进程被杀：Error 不被 migration 的 Exception 兜底捕获。
+     * 第 2 次调用发生在 prefs 加密（data.bin/prefs.bin 尚未写出）；第 3 次发生在两个文件
+     * 已写出后的回读验证（备份已完整落盘，但 BACKED_UP 尚未写入 journal）。
+     */
+    private class InterruptingBackupCrypto(private val crashOnCall: Int) : MigrationBackupCrypto {
+        private var calls = 0
+        private val delegate = DpapiMigrationBackupCrypto
+
+        private fun countCall() {
+            calls++
+            if (calls == crashOnCall) throw SimulatedInterruption()
+        }
+
+        override fun encrypt(plain: ByteArray): ByteArray {
+            countCall()
+            return delegate.encrypt(plain)
+        }
+
+        override fun decrypt(cipher: ByteArray): ByteArray {
+            countCall()
+            return delegate.decrypt(cipher)
+        }
+    }
+
+    @Test
+    fun interruptedBackingUpPhaseWithCompleteBackupIsRecoveredNotLeftPending() {
+        withFixture { fixture ->
+            val originalPrefs = fixture.preferencesStore.capture()
+            val crashed = migration(
+                fixture,
+                backupCrypto = InterruptingBackupCrypto(crashOnCall = 3),
+                uninstall = { error("must not uninstall while backup is unconfirmed") },
+            )
+            val crash = kotlin.runCatching { crashed.run(MigrationTrigger.INSTALLER_MANUAL) }.exceptionOrNull()
+            assertIs<SimulatedInterruption>(crash)
+            assertEquals(MigrationPhase.BACKING_UP, fixture.journalStore.read()?.phase)
+            assertTrue(File(fixture.backupDirectory, "data.bin").isFile)
+            assertTrue(File(fixture.backupDirectory, "prefs.bin").isFile)
+            assertNotNull(fixture.registry.readUninstallProduct(MsiInstallScope.PER_MACHINE, fixture.oldProductCode))
+
+            var attempts = 0
+            val migration = migration(fixture) {
+                attempts++
+                simulateOldUninstall(fixture)
+            }
+            // 自动启动只恢复并清理备份，不再次尝试 UAC，更不能永久卡在 pending_backup。
+            val recovered = migration.run(MigrationTrigger.AUTOMATIC_STARTUP)
+            assertIs<MigrationOutcome.SkippedAfterPreviousAttempt>(recovered)
+            assertEquals(0, attempts)
+            assertFalse(fixture.backupDirectory.exists())
+            val afterRecovery = fixture.journalStore.read()
+            assertEquals(MigrationPhase.INTERRUPTED, afterRecovery?.phase)
+            assertEquals("recovered_interrupted", afterRecovery?.detail)
+            assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+            assertTrue(fixture.preferencesStore.verifyUsable(originalPrefs))
+
+            // 用户手动重跑 Setup 仍然可以真正完成迁移。
+            assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertEquals(1, attempts)
+            assertEquals(MigrationPhase.COMPLETED, fixture.journalStore.read()?.phase)
+            assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+            assertTrue(fixture.preferencesStore.verifyUsable(originalPrefs))
+        }
+    }
+
+    @Test
+    fun interruptedBackingUpWithPartialBackupIsCleanedAndManualRetrySucceeds() {
+        withFixture { fixture ->
+            val crashed = migration(
+                fixture,
+                backupCrypto = InterruptingBackupCrypto(crashOnCall = 2),
+                uninstall = { error("must not uninstall while backup is unconfirmed") },
+            )
+            val crash = kotlin.runCatching { crashed.run(MigrationTrigger.INSTALLER_MANUAL) }.exceptionOrNull()
+            assertIs<SimulatedInterruption>(crash)
+            assertEquals(MigrationPhase.BACKING_UP, fixture.journalStore.read()?.phase)
+            assertTrue(fixture.backupDirectory.isDirectory)
+            assertFalse(File(fixture.backupDirectory, "data.bin").exists())
+            assertFalse(File(fixture.backupDirectory, "prefs.bin").exists())
+
+            var attempts = 0
+            val migration = migration(fixture) {
+                attempts++
+                simulateOldUninstall(fixture)
+            }
+            // 残缺备份不能解密恢复，但必须被清理并回退为普通中断，而不是 pending_backup 永久阻断。
+            assertIs<MigrationOutcome.SkippedAfterPreviousAttempt>(migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+            assertEquals(0, attempts)
+            assertFalse(fixture.backupDirectory.exists())
+            val afterCleanup = fixture.journalStore.read()
+            assertEquals(MigrationPhase.INTERRUPTED, afterCleanup?.phase)
+            assertEquals("backup_incomplete", afterCleanup?.detail)
+
+            assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertEquals(1, attempts)
+            assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+            assertEquals(MigrationPhase.COMPLETED, fixture.journalStore.read()?.phase)
+        }
+    }
+
+    @Test
+    fun legacyDetectedJournalWithPartialBackupDirectoryIsCleanedInsteadOfBlockingForever() {
+        withFixture { fixture ->
+            val legacyJournal = MigrationJournal(
+                phase = MigrationPhase.DETECTED,
+                oldProductCode = fixture.oldProductCode,
+                oldInstallLocation = fixture.oldDirectory.absolutePath,
+                oldExecutable = fixture.oldExecutable.absolutePath,
+                newInstallDirectory = fixture.installedDirectory.absolutePath,
+                newVersion = "test-version+51",
+                updatedAtMillis = 1L,
+                detail = "",
+            )
+            assertTrue(fixture.journalStore.write(legacyJournal))
+            assertTrue(fixture.backupDirectory.mkdirs())
+            // 旧版本被杀时 journal 停在 DETECTED、backup 目录只写了一半（缺 prefs.bin）。
+            File(fixture.backupDirectory, "data.bin").writeBytes(byteArrayOf(1, 2, 3))
+
+            var attempts = 0
+            val migration = migration(fixture) {
+                attempts++
+                simulateOldUninstall(fixture)
+            }
+            val outcome = migration.run(MigrationTrigger.INSTALLER_MANUAL)
+            assertIs<MigrationOutcome.Completed>(outcome)
+            assertEquals(1, attempts)
+            assertFalse(fixture.backupDirectory.exists())
+            assertEquals(MigrationPhase.COMPLETED, fixture.journalStore.read()?.phase)
+            assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+        }
+    }
+
     @Test
     fun customDirectoryIsRecordedButNeverUninstalledAndOtherUsersPreventSilentRemoval() {
         withFixture(oldCustomDirectory = true) { fixture ->
@@ -763,6 +899,47 @@ class WindowsInstallMigrationTest {
             assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
             assertEquals(listOf("uninstall", "install"), order)
             assertEquals(fixture.oldDirectory.absolutePath, fixture.journalStore.read()?.newInstallDirectory)
+        }
+    }
+
+    @Test
+    fun runtimeLeaseSeparatesHeldLockFromPendingBackupAndReportsSetupHint() {
+        val root = Files.createTempDirectory("bjtu-runtime-lease-test-").toFile()
+        try {
+            val state = File(root, WINDOWS_MIGRATION_STATE_DIRECTORY_NAME).apply { mkdirs() }
+            assertEquals(RuntimeLeaseResult.ACQUIRED, WindowsInstallMigrationCli.acquireRuntimeLease(state))
+            WindowsInstallMigrationCli.releaseRuntimeLease()
+
+            // 另一通道已持独占锁时必须是 BUSY（同一 JVM 下 tryLock 会抛 OverlappingFileLockException）。
+            val lockChannel = FileChannel.open(
+                File(state, ".migration.lock").toPath(),
+                StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE,
+            )
+            try {
+                val exclusive = lockChannel.lock()
+                try {
+                    assertEquals(RuntimeLeaseResult.BUSY, WindowsInstallMigrationCli.acquireRuntimeLease(state))
+                } finally {
+                    exclusive.release()
+                }
+            } finally {
+                lockChannel.close()
+            }
+
+            assertTrue(File(state, "backup").mkdirs())
+            assertEquals(RuntimeLeaseResult.PENDING_BACKUP, WindowsInstallMigrationCli.acquireRuntimeLease(state))
+            WindowsInstallMigrationCli.releaseRuntimeLease()
+            assertTrue(WindowsInstallMigrationCli.startupBlockedMessage(RuntimeLeaseResult.PENDING_BACKUP)!!.contains("Setup.exe"))
+            assertTrue(WindowsInstallMigrationCli.startupBlockedMessage(RuntimeLeaseResult.PENDING_BACKUP)!!.contains("迁移"))
+            assertNull(WindowsInstallMigrationCli.startupBlockedMessage(RuntimeLeaseResult.ACQUIRED))
+            assertNotNull(WindowsInstallMigrationCli.startupBlockedMessage(RuntimeLeaseResult.BUSY))
+
+            // 目录已清掉（恢复/清理之后）即可重新取得启动租约。
+            assertTrue(File(state, "backup").deleteRecursively())
+            assertEquals(RuntimeLeaseResult.ACQUIRED, WindowsInstallMigrationCli.acquireRuntimeLease(state))
+        } finally {
+            WindowsInstallMigrationCli.releaseRuntimeLease()
+            root.deleteRecursively()
         }
     }
 }

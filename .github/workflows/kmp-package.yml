@@ -324,7 +324,10 @@ jobs:
             "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
-          .\gradlew.bat --no-configuration-cache :windowsApp:packageHotpatch --stacktrace
+          # 基座 build = CURRENT_BUILD；同版本热更 build 必须严格大于基座（build_not_newer）。
+          $currentBuild = [int](Select-String -Path "shared\src\commonMain\kotlin\team\bjtuss\bjtuselfservice\shared\update\AppUpdateChecker.kt" -Pattern 'CURRENT_BUILD\s*=\s*(\d+)').Matches[0].Groups[1].Value
+          $hotpatchBuild = $currentBuild + 1
+          .\gradlew.bat --no-configuration-cache :windowsApp:packageHotpatch "-PhotpatchBuild=$hotpatchBuild" --stacktrace
           if ($LASTEXITCODE -ne 0) { throw "Windows incremental hotpatch packaging failed" }
           "present=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 

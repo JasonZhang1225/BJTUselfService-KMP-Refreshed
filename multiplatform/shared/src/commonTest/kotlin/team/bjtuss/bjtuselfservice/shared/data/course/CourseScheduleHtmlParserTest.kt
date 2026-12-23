@@ -109,6 +109,14 @@ class CourseScheduleHtmlParserTest {
     fun detectsClosedSelectionSchedulePageWithoutMatchingArbitraryHtml() {
         val closedHtml = closedSelectionScheduleHtml()
         assertTrue(isSelectionScheduleClosedPage(closedHtml))
+        val closedWithLayoutTable = closedSelectionScheduleHtml(layoutTable = true)
+        assertTrue(isSelectionScheduleClosedPage(closedWithLayoutTable))
+        assertEquals(
+            CourseScheduleParseFailure.MALFORMED_GRID,
+            assertIs<CourseScheduleTableParseResult.Failure>(
+                parseCourseScheduleTable(closedWithLayoutTable, true, emptyMap()),
+            ).reason,
+        )
         assertFalse(isSelectionScheduleClosedPage("<main>none</main>"))
         assertFalse(isSelectionScheduleClosedPage("<html><body>500 Internal Error</body></html>"))
         // 含表格的正常选课课表页不视为已关闭
@@ -201,10 +209,36 @@ class CourseScheduleHtmlParserTest {
         assertEquals(1, courses.size)
         assertEquals("程序设计", courses.single().courseName)
     }
+
+    @Test
+    fun skipsWideSelectionDetailTableWithSevenRowsBeforeScheduleGrid() {
+        val detailRows = (1..7).joinToString("") { index ->
+            "<tr>" + (1..13).joinToString("") { column -> "<td>明细$index-$column</td>" } + "</tr>"
+        }
+        val detailFirstHtml = """
+            <table>
+              <tr><th>序号</th><th>课程号</th><th>课序号</th><th>课程名</th><th>开课学院</th><th>任课教师</th><th>课程性质</th><th>选课状态</th><th>开课状态</th><th>容量</th><th>学时</th><th>学分</th><th>上课时间地点</th></tr>
+              $detailRows
+            </table>
+            ${scheduleTable(slot = 1, day = 2, children = selectionCourseChild())}
+        """.trimIndent()
+
+        val courses = assertIs<CourseScheduleTableParseResult.Success>(
+            parseCourseScheduleTable(detailFirstHtml, isSelectionSchedule = true, teachersByCourse = emptyMap()),
+        ).courses
+
+        assertEquals(1, courses.size)
+        assertEquals("程序设计", courses.single().courseName)
+        assertEquals(1 * 8 + 2 + 1, courses.single().courseLocationIndex)
+    }
 }
 
-internal fun closedSelectionScheduleHtml(semester: String = "2026-2027-2") = """
+internal fun closedSelectionScheduleHtml(
+    semester: String = "2026-2027-2",
+    layoutTable: Boolean = false,
+) = """
     <html><body>
+      ${if (layoutTable) "<table class=\"layout-table\"><tr><td>页头导航</td></tr></table>" else ""}
       <div class="widget-box custom no-padding-bottom">
         <div class="widget-header only">
           <span class="widget-title">

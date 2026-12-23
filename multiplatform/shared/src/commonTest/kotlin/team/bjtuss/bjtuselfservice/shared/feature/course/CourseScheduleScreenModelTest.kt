@@ -21,6 +21,8 @@ import team.bjtuss.bjtuselfservice.shared.data.classroomoccupancy.ClassroomOccup
 import team.bjtuss.bjtuselfservice.shared.data.classroomoccupancy.SemesterOptions
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancySemester
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionCourseEntry
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.domain.change.DataChangeRecorder
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
@@ -1067,6 +1069,28 @@ class CourseScheduleScreenModelTest {
 
         assertEquals(listOf(old), captured?.first)
         assertEquals(listOf(updated), captured?.second)
+    }
+
+    @Test
+    fun successfulRefreshWithNullSelectionScheduleClearsInMemorySelectionSchedule() = runBlocking {
+        val stale = ParsedSelectionSchedule(
+            semester = "2025-2026-2",
+            courses = listOf(
+                SelectionCourseEntry(seq = 1, code = "OLD001", section = "01", name = "旧选课"),
+            ),
+        )
+        val model = CourseScheduleScreenModel(
+            FakeRepository(
+                CourseScheduleSnapshot(listOf(course(1, week = 3)), 3, selectionSchedule = stale),
+                CourseScheduleSnapshot(listOf(course(1, week = 3)), 3, selectionSchedule = null),
+            ),
+        )
+        model.initialize(refreshFromNetwork = false)
+        assertEquals(stale, model.state.value.selectionSchedule)
+
+        model.refresh()
+
+        assertNull(model.state.value.selectionSchedule)
     }
 
     private class FakeRepository(

@@ -20,7 +20,8 @@ import team.bjtuss.bjtuselfservice.shared.logging.AppLog
  * - 智慧教学平台（123.121.147.7 / bksycenter.bjtu.edu.cn）此前 5 并发无间隔且零重试，
  *   作业同步瞬间突发 30+ 请求易触发风控或连接复位；现收敛并发、增加起始间隔并补齐
  *   429/502/503/504 与瞬时断连的带抖动指数退避。
- * - 严格原则：仅幂等 GET 允许重试，POST 永不重放；HTTP 401/403 永不重试，立即交由
+ * - 严格原则：只有显式允许重试的幂等请求才重试（[SchoolHttpRequest.retryable] 默认仅 GET）；
+ *   以 GET 发出的非幂等写操作显式设 false，POST 永不重放；HTTP 401/403 永不重试，立即交由
  *   响应分类器区分会话失效与风控拦截。
  */
 data class HostRequestPolicy(
@@ -104,7 +105,8 @@ fun defaultHostRequestPolicy(host: String): HostRequestPolicy = when {
 
 /**
  * 单个主机的并发闸门 + 起始间隔 + 统一预算退避重试（含随机抖动与 `Retry-After` 支持）。
- * 退避期间继续占用许可，让同主机其他请求一起等待；仅幂等 GET 重试，POST 永不重放。
+ * 退避期间继续占用许可，让同主机其他请求一起等待；只重试 [SchoolHttpRequest.retryable] 为 true
+ * 的请求（默认仅 GET），显式关闭的写请求与 POST 永不重放。
  */
 internal class HostRequestGate(
     private val policy: HostRequestPolicy,
@@ -119,7 +121,7 @@ internal class HostRequestGate(
         request: SchoolHttpRequest,
         execute: suspend () -> SchoolHttpResponse,
     ): SchoolHttpResponse = permits.withPermit {
-        val retryableGet = request.method == SchoolHttpMethod.GET
+        val retryable = request.retryable && request.method == SchoolHttpMethod.GET
         var throttleIndex = 0
         var notFoundIndex = 0
         var transientIndex = 0
@@ -136,7 +138,7 @@ internal class HostRequestGate(
                 throw error
             } catch (error: SchoolNetworkException) {
                 if (
-                    !retryableGet ||
+                    !retryable ||
                     transientIndex >= policy.transientNetworkRetryDelaysMillis.size ||
                     totalRetries >= maxTotalRetries
                 ) {
@@ -150,7 +152,7 @@ internal class HostRequestGate(
                 continue
             }
 
-            if (!retryableGet) return@withPermit response
+            if (!retryable) return@withPermit response
 
             val retryDelayMillis: Long? = when {
                 response.statusCode in THROTTLE_RETRY_STATUS_CODES &&
@@ -205,7 +207,7 @@ internal class HostRequestGate(
     private fun logRetry(url: String, reason: String, attempt: Int, waitMillis: Long) {
         AppLog.d(
             "SchoolHttp",
-            "retrying GET url=${safeEndpointLabel(url)} reason=$reason attempt=$attempt waitMs=$waitMillis",
+            "retrying request url=${safeEndpointLabel(url)} reason=$reason attempt=$attempt waitMs=$waitMillis",
         )
     }
 }

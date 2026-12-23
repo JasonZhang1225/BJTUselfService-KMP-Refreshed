@@ -51,6 +51,9 @@ export interface PublicDataAnnouncement {
   publishedAt: string;
   expiresAt: string | null;
   url: string | null;
+  pinned: boolean;
+  level: string;
+  priority: number;
 }
 
 export interface PublicDataHoliday {
@@ -111,6 +114,7 @@ const MAX_ID_CHARS = 64;
 const MAX_TITLE_CHARS = 80;
 const MAX_BODY_CHARS = 600;
 const MAX_PUBLISHED_AT_CHARS = 40;
+const MAX_ANNOUNCEMENT_LEVEL_CHARS = 24;
 const MAX_URL_CHARS = 300;
 const MAX_HOLIDAY_DATE_CHARS = 10;
 const MAX_HOLIDAY_NAME_CHARS = 60;
@@ -393,7 +397,7 @@ function validateAnnouncements(
     }
     checkAllowedKeys(
       record,
-      ["id", "title", "body", "publishedAt", "expiresAt", "url"],
+      ["id", "title", "body", "publishedAt", "expiresAt", "url", "pinned", "level", "priority"],
       base,
       collector,
     );
@@ -433,6 +437,33 @@ function validateAnnouncements(
       collector,
     );
     const url = readOptionalHttpsUrl(record.url, `${base}.url`, collector);
+    let pinned = false;
+    if (record.pinned !== undefined && record.pinned !== null) {
+      if (typeof record.pinned !== "boolean") {
+        collector.add(`${base}.pinned`, "必须是布尔值");
+      } else {
+        pinned = record.pinned;
+      }
+    }
+    const level = readSingleLine(
+      record.level,
+      `${base}.level`,
+      { required: false, max: MAX_ANNOUNCEMENT_LEVEL_CHARS },
+      collector,
+    ).toLowerCase();
+    let priority = 0;
+    if (record.priority !== undefined && record.priority !== null) {
+      if (
+        typeof record.priority !== "number" ||
+        !Number.isSafeInteger(record.priority) ||
+        record.priority < MIN_INT32 ||
+        record.priority > MAX_INT32
+      ) {
+        collector.add(`${base}.priority`, "必须是 32 位整数");
+      } else {
+        priority = record.priority;
+      }
+    }
     result.push({
       id,
       title,
@@ -440,6 +471,9 @@ function validateAnnouncements(
       publishedAt,
       expiresAt,
       url,
+      pinned,
+      level,
+      priority,
     });
   });
   return result;

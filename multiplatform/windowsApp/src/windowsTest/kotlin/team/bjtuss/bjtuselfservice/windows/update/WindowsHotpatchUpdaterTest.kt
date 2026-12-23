@@ -363,6 +363,7 @@ class WindowsHotpatchUpdaterTest {
         HotpatchTestFixtures.withTemp { root ->
             val fixture = HotpatchTestFixtures.createBase(root)
             val updater = updater(fixture, currentRunningBuild = 51)
+            assertEquals(51, updater.effectiveRunningBuild())
             val build51 = HotpatchTestFixtures.createSlot(
                 fixture, tag = "v2.0.6-KMP", version = "2.0.6-KMP", build = 51, writeDirectory = false,
             )
@@ -391,6 +392,8 @@ class WindowsHotpatchUpdaterTest {
                 HotpatchManifestCodec.ActiveState(active.slotName, "", 0),
             )
             val updater = updater(fixture, currentRunningBuild = HotpatchTestFixtures.BASE_BUILD)
+            // 共享更新提示判定直接读取这个值；active slot 的签名 build 必须抬高运行期 build。
+            assertEquals(active.build, updater.effectiveRunningBuild())
             val sameAsActive = HotpatchTestFixtures.createSlot(
                 fixture, tag = "v2.0.6-KMP", version = "2.0.6-KMP", build = 51, writeDirectory = false,
             )

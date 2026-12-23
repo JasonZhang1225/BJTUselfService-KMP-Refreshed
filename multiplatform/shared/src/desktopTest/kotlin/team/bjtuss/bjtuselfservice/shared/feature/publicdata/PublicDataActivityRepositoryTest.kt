@@ -214,4 +214,30 @@ class PublicDataActivityRepositoryTest {
             fixture.close()
         }
     }
+
+    @Test
+    fun dismissedActivityThemeIdsKeepNewestWhenAtLimit() = runBlocking {
+        val fixture = memoryStore()
+        try {
+            val offlineFetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult =
+                    PublicDataSourceFetchResult.Failure("离线")
+            }
+            val repository = PublicDataSourceRepository(fixture.store, offlineFetcher, nowEpochSeconds = { 1_000L })
+            (1..32).forEach { repository.dismissActivityTheme("theme-$it") }
+            assertEquals(32, repository.state.value.dismissedActivityThemeIds.size)
+
+            repository.dismissActivityTheme("theme-new")
+            val dismissed = repository.state.value.dismissedActivityThemeIds
+            assertTrue("theme-new" in dismissed, "满 32 条后新关闭的主题不能被 take(...) 切掉")
+            assertFalse("theme-1" in dismissed)
+            assertEquals(32, dismissed.size)
+
+            val reloaded = PublicDataSourceRepository(fixture.store, offlineFetcher, nowEpochSeconds = { 2_000L })
+            assertTrue("theme-new" in reloaded.state.value.dismissedActivityThemeIds)
+            assertEquals(dismissed, reloaded.state.value.dismissedActivityThemeIds)
+        } finally {
+            fixture.close()
+        }
+    }
 }

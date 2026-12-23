@@ -2,6 +2,8 @@ package team.bjtuss.bjtuselfservice.shared.feature.libraryseat
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.DEFAULT_BJTU_SEAT_SLOTS
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatTimeSlot
 
@@ -37,5 +39,12 @@ class LibrarySeatBookingLabelTest {
         assertEquals("今天上午到晚上", formatBookingRangeSummary(LibrarySeatDayOption.TODAY, range(morning, afternoon, evening)))
         assertEquals("明天上午", formatBookingRangeSummary(LibrarySeatDayOption.TOMORROW, range(morning)))
         assertEquals("明天下午到晚上", formatBookingRangeSummary(LibrarySeatDayOption.TOMORROW, range(afternoon, evening)))
+    }
+
+    @Test
+    fun pickedSeatMustStillBeInFreeSeatsToBook() {
+        assertTrue(isPickedSeatBookable("001", listOf("001", "002")))
+        assertFalse(isPickedSeatBookable("003", listOf("001", "002")))
+        assertFalse(isPickedSeatBookable(null, listOf("001", "002")))
     }
 }

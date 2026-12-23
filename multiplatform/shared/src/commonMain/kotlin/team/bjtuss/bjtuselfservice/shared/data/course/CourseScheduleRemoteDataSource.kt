@@ -246,8 +246,8 @@ class SchoolCourseScheduleRemoteDataSource(
                 parsed.courses to selectionSchedule
             }
             is CourseScheduleTableParseResult.Failure -> {
-                val closed = parsed.reason == CourseScheduleParseFailure.TABLE_MISSING &&
-                    parseOffMain { isSelectionScheduleClosedPage(selectionHtml) }
+                // 关闭页可能带导航/页头等布局 table，导致解析先报 MALFORMED_GRID；文本判定对任意 Failure 都生效。
+                val closed = parseOffMain { isSelectionScheduleClosedPage(selectionHtml) }
                 if (!closed) malformed()
                 AppLog.d("CourseSchedule", "Selection schedule is closed; attempting next-semester stuschedule fallback")
                 val fallbackCourses = fetchNextSemesterFallbackCourses(currentHtml, teachers)

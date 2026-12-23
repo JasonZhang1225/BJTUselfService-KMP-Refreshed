@@ -62,7 +62,11 @@ class CacheStoreCourseScheduleLocalDataSource(
 
     override fun replace(accountScope: String, snapshot: CourseScheduleSnapshot) {
         cacheStore.replaceCourseSnapshot(accountScope, snapshot.courses, snapshot.currentWeek)
-        snapshot.selectionSchedule?.let { parsed ->
+        val parsed = snapshot.selectionSchedule
+        if (parsed == null) {
+            // 新一轮快照没有选课课表时也要清掉上一轮的 metadata，否则读取方会把旧学期课表当成当前结果。
+            runCatching { cacheStore.deleteMetadata(accountScope, SELECTION_SCHEDULE_CACHE_KEY) }
+        } else {
             runCatching {
                 cacheStore.putMetadata(
                     accountScope,
@@ -121,7 +125,8 @@ class DefaultCourseScheduleRepository(
         val snapshot = CourseScheduleSnapshot(
             courses = remoteSnapshot.courses,
             currentWeek = remoteSnapshot.currentWeek,
-            selectionSchedule = remoteSnapshot.selectionSchedule ?: fallback.selectionSchedule,
+            // 以本次远端快照为准：选课课表关闭页兜底返回 null 时不能再回填上一轮缓存的旧快照。
+            selectionSchedule = remoteSnapshot.selectionSchedule,
         )
         return try {
             local.replace(accountScope, snapshot)

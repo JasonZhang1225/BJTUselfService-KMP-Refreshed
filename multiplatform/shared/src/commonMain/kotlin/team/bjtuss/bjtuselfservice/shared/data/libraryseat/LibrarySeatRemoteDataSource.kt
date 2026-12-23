@@ -192,6 +192,7 @@ class SchoolLibrarySeatRemoteDataSource(
             parseOffMain { parseRoomSeatAttributes(infoRoot) }
         }.getOrElse { error ->
             if (error is CancellationException) throw error
+            if (error is LibrarySeatException && error.failure.kind == LibrarySeatFailureKind.SESSION_EXPIRED) throw error
             emptyMap()
         }
         return parseOffMain { parseRoomGrid(roomId, root, attributes) } ?: malformed()
@@ -356,6 +357,7 @@ class SchoolLibrarySeatRemoteDataSource(
             url = submitUrl,
             referer = selectUrl,
             allowBusinessFailure = true,
+            retryable = false,
         )
         return parseActionResult(root, defaultSuccess = "已成功预约 ${seatNum} 号座位。", defaultFailure = "预约未成功，请稍后重试。")
     }
@@ -366,6 +368,7 @@ class SchoolLibrarySeatRemoteDataSource(
             url = url,
             referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
             allowBusinessFailure = true,
+            retryable = false,
         )
         return parseActionResult(root, defaultSuccess = "已取消预约。", defaultFailure = "取消预约失败，请稍后重试。")
     }
@@ -376,6 +379,7 @@ class SchoolLibrarySeatRemoteDataSource(
             url = url,
             referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
             allowBusinessFailure = true,
+            retryable = false,
         )
         return parseActionResult(root, defaultSuccess = "已操作暂离，请在规定时间内返回落座。", defaultFailure = "暂离操作失败，请稍后重试。")
     }
@@ -386,6 +390,7 @@ class SchoolLibrarySeatRemoteDataSource(
             url = url,
             referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
             allowBusinessFailure = true,
+            retryable = false,
         )
         return parseActionResult(root, defaultSuccess = "已成功退座。", defaultFailure = "退座失败，请稍后重试。")
     }
@@ -416,6 +421,7 @@ class SchoolLibrarySeatRemoteDataSource(
                     "uid" to reservation.uid.toString(),
                 ),
                 allowBusinessFailure = true,
+                retryable = false,
             )
             if (inRoomRoot.booleanOrNull("success") == false) {
                 return parseActionResult(
@@ -431,6 +437,7 @@ class SchoolLibrarySeatRemoteDataSource(
             url = signUrl,
             referer = LibrarySeatEndpoints.SEAT_INDEX_URL,
             allowBusinessFailure = true,
+            retryable = false,
         )
         return parseActionResult(signRoot, defaultSuccess = "签到成功。", defaultFailure = "签到失败，请稍后重试。")
     }
@@ -470,6 +477,7 @@ class SchoolLibrarySeatRemoteDataSource(
         method: SchoolHttpMethod = SchoolHttpMethod.GET,
         formFields: Map<String, String> = emptyMap(),
         allowBusinessFailure: Boolean = false,
+        retryable: Boolean = true,
     ): JsonObject {
         val response = executeWithoutRedirects(
             SchoolHttpRequest(
@@ -481,6 +489,7 @@ class SchoolLibrarySeatRemoteDataSource(
                     "Accept" to "application/json, text/javascript, */*; q=0.01",
                 ),
                 formFields = formFields,
+                retryable = retryable,
             ),
         )
         if (response.statusCode == 401 || response.statusCode == 403) sessionExpired()
@@ -507,7 +516,7 @@ class SchoolLibrarySeatRemoteDataSource(
         val success = root.booleanOrNull("success")
         if (success == false) {
             val msg = root.stringOrNull("msg").orEmpty().ifBlank { root.stringOrNull("message").orEmpty() }
-            if (msg.contains("登录") || msg.contains("会话") || msg.contains("超时") || msg.contains("未授权")) {
+            if (isSessionExpiredBusinessMessage(msg)) {
                 sessionExpired()
             }
             if (!allowBusinessFailure) {
@@ -632,6 +641,33 @@ internal fun isAuthRedirectLocation(location: String): Boolean {
     }
     val host = runCatching { Url(location).host.lowercase() }.getOrNull()
     return host == "opac.bjtu.edu.cn" || host == "sso.bjtu.edu.cn"
+}
+
+/**
+ * `success=false` 的业务文案是否明确指向会话失效。
+ *
+ * 「操作超时，请重试」这类普通业务失败不能当成登录过期：否则会触发 ensureSession 并让
+ * retryOnSessionExpired 重放整个写操作（预约/取消额度会被重复消耗）。只认明确的
+ * 登录/会话失效措辞（状态码 401/403 与登录页跳转仍由上面的分支负责）。
+ */
+internal fun isSessionExpiredBusinessMessage(message: String): Boolean {
+    val text = message.trim()
+    if (text.isEmpty()) return false
+    return listOf(
+        "请重新登录",
+        "请登录",
+        "未登录",
+        "登录失效",
+        "登录过期",
+        "登录超时",
+        "会话失效",
+        "会话结束",
+        "会话过期",
+        "未授权",
+        "session expired",
+        "session timeout",
+        "not logged in",
+    ).any { text.contains(it, ignoreCase = true) }
 }
 
 internal fun looksLikeSeatAuthHtml(body: String): Boolean {

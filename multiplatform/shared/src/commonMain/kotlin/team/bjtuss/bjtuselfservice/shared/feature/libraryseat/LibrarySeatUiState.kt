@@ -162,12 +162,14 @@ data class LibrarySeatUiState(
             val openStats = room.openSlotStats
             if (openStats.isEmpty()) return null
             val chosen = openStats.filter { it.slot.key in bookingSlotKeys }
-                .ifEmpty {
-                    val fallback = selectedSlot?.let { room.statsFor(it) }?.takeIf { it.isOpen }
-                        ?: openStats.first()
-                    listOf(fallback)
-                }
-            val ordered = chosen.sortedBy { it.slot.startMinutes ?: Int.MAX_VALUE }
+            // 已勾选的 key 非空却一个都匹配不上：说明所选时段已过期，必须 fail-closed，
+            // 不能静默回退到 selectedSlot 的时段（那会被当成未选中的可提交区间）。
+            if (chosen.isEmpty() && bookingSlotKeys.isNotEmpty()) return null
+            val ordered = chosen.ifEmpty {
+                val fallback = selectedSlot?.let { room.statsFor(it) }?.takeIf { it.isOpen }
+                    ?: openStats.first()
+                listOf(fallback)
+            }.sortedBy { it.slot.startMinutes ?: Int.MAX_VALUE }
             val occupied = linkedSetOf<String>()
             val statusByNum = linkedMapOf<String, Int>()
             ordered.forEach { stats ->

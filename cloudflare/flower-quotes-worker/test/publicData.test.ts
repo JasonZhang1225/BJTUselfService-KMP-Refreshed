@@ -631,6 +631,31 @@ test("admin rejects malformed JSON and every invalid field while keeping the las
       issuePath: "announcements[0].publishedAt",
     },
     {
+      name: "announcement pinned not boolean",
+      body: validInput({ announcements: [{ ...validInput().announcements[0], pinned: "true" }] }),
+      issuePath: "announcements[0].pinned",
+    },
+    {
+      name: "announcement level not string",
+      body: validInput({ announcements: [{ ...validInput().announcements[0], level: 3 }] }),
+      issuePath: "announcements[0].level",
+    },
+    {
+      name: "announcement level too long",
+      body: validInput({ announcements: [{ ...validInput().announcements[0], level: "级".repeat(25) }] }),
+      issuePath: "announcements[0].level",
+    },
+    {
+      name: "announcement priority not integer",
+      body: validInput({ announcements: [{ ...validInput().announcements[0], priority: 1.5 }] }),
+      issuePath: "announcements[0].priority",
+    },
+    {
+      name: "announcement priority out of int32",
+      body: validInput({ announcements: [{ ...validInput().announcements[0], priority: 2_147_483_648 }] }),
+      issuePath: "announcements[0].priority",
+    },
+    {
       name: "too many announcements",
       body: validInput({
         announcements: Array.from({ length: 31 }, (_, index) => ({ id: `a${index}`, title: "t" })),
@@ -819,6 +844,9 @@ test("activity theme/decoration allowlist accepts both themes and normalizes opt
     publishedAt: "",
     expiresAt: null,
     url: null,
+    pinned: false,
+    level: "",
+    priority: 0,
   });
   assert.deepEqual(body.payload.holidays, [
     { date: "2027-01-01", name: "元旦", kind: "holiday", note: "" },
@@ -836,6 +864,46 @@ test("activity theme/decoration allowlist accepts both themes and normalizes opt
   );
   assert.equal(PUBLIC_DATA_THEME_DECORATIONS.christmas.includes("snowflake"), true);
   assert.equal(PUBLIC_DATA_THEME_DECORATIONS.changjinhu.includes("snow_mountain"), true);
+});
+
+test("announcement pinned/level/priority are accepted, normalized and defaulted", async () => {
+  const env = makeEnv();
+  const response = await fetchWorker(
+    jsonRequest(
+      "/admin/api/public-data",
+      "PUT",
+      validInput({
+        announcements: [
+          { ...validInput().announcements[0], pinned: true, level: " URGENT ", priority: 50 },
+          { id: "ann-2", title: "默认值公告" },
+        ],
+      }),
+      authHeaders(env),
+    ),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const body = await readJson<{
+    payload: { announcements: Array<Record<string, unknown>> };
+  }>(response);
+  assert.deepEqual(
+    body.payload.announcements.map((item) => [item.pinned, item.level, item.priority]),
+    [
+      [true, "urgent", 50],
+      [false, "", 0],
+    ],
+  );
+  // 经 KV 读回的 stored payload 也过同一个 validator，不能把新字段当未知字段拒绝。
+  const get = await fetchWorker(request(PUBLIC_DATA_PATH), env);
+  assert.equal(get.status, 200);
+  const served = await readJson<{ announcements: Array<Record<string, unknown>> }>(get);
+  assert.deepEqual(
+    served.announcements.map((item) => [item.pinned, item.level, item.priority]),
+    [
+      [true, "urgent", 50],
+      [false, "", 0],
+    ],
+  );
 });
 
 test("stored config:public-data corruption returns generic 503, is visible to admin, and can be republished", async () => {

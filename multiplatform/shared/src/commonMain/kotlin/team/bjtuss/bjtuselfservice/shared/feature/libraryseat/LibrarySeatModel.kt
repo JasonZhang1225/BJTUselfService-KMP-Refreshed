@@ -21,6 +21,7 @@ import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatActionResult
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatDaySnapshot
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatException
@@ -29,6 +30,8 @@ import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatFailureKin
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatRepository
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservation
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatTimeSlot
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.saveLibrarySeatBookings
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.toLibrarySeatBooking
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountMutationLock
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
@@ -45,6 +48,8 @@ class LibrarySeatModel(
     private val timeZone: TimeZone = SchoolTimeZone,
     private val accountWork: AccountWork? = null,
     private val refreshScope: CoroutineScope? = null,
+    private val cache: CacheStore? = null,
+    private val studentId: String = "",
 ) {
     private val mutableState = accountWork.accountState(
         LibrarySeatUiState(
@@ -533,13 +538,19 @@ class LibrarySeatModel(
         }
         try {
             val snapshot = repository.loadDaySnapshot(targetDate)
-            val indexSummary = runCatching { repository.loadIndexSummary() }
-                .getOrElse { error ->
-                    if (error is CancellationException) throw error
-                    null
-                }
+            var indexSummaryFailure: LibrarySeatFailure? = null
+            val indexSummary = try {
+                repository.loadIndexSummary()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val failure = error.asLibrarySeatFailure()
+                if (failure.kind == LibrarySeatFailureKind.SESSION_EXPIRED) throw error
+                indexSummaryFailure = failure
+                null
+            }
             val syncAt = clock.now().epochSeconds
-            finishRefresh(refresh) {
+            val applied = finishRefresh(refresh) {
                 val openSlotKeys = snapshot.openSlotSummaries.mapTo(mutableSetOf()) { it.slot.key }
                 val keepManualSlot = dayOption == refresh.day &&
                     selectedSlotKey != null &&
@@ -551,7 +562,18 @@ class LibrarySeatModel(
                 }
                 val nextSnapshots = snapshotsByDay + (refresh.day to snapshot)
                 val todayOpenAt = nextSnapshots[LibrarySeatDayOption.TODAY]?.rooms?.firstNotNullOfOrNull { it.beforeOpenEpochMillis }
-                copy(
+                // 与新的开放时段求交集：原勾选时段过期后不能静默留下指向旧 key 的选中区间。
+                val nextBookingSlotKeys = if (dayOption != refresh.day || selectedRoomId == null) {
+                    bookingSlotKeys
+                } else {
+                    val remaining = bookingSlotKeys.filterTo(linkedSetOf()) { it in openSlotKeys }
+                    when {
+                        remaining.isNotEmpty() -> remaining
+                        bookingSlotKeys.isNotEmpty() -> setOfNotNull(nextSlotKey)
+                        else -> emptySet()
+                    }
+                }
+                val nextState = copy(
                     loading = false,
                     refreshing = false,
                     todayDate = now.date,
@@ -560,9 +582,20 @@ class LibrarySeatModel(
                     currentReservations = indexSummary?.currentReservations ?: currentReservations,
                     seatConfig = indexSummary?.seatConfig ?: seatConfig,
                     selectedSlotKey = nextSlotKey,
-                    failure = null,
+                    bookingSlotKeys = nextBookingSlotKeys,
+                    failure = indexSummaryFailure,
                     lastSyncEpochSeconds = syncAt,
                 )
+                // 新快照里已占用的座位不能再作为 pickedSeatNum 留在按钮上（避免提交已占座）。
+                val nextRange = nextState.selectedBookingRange
+                nextState.copy(
+                    pickedSeatNum = nextState.pickedSeatNum?.takeIf { seatNum ->
+                        nextRange != null && seatNum !in nextRange.occupiedSeatNums
+                    },
+                )
+            }
+            if (applied && indexSummary != null) {
+                storeLibrarySeatBookings(indexSummary.currentReservations)
             }
         } catch (error: CancellationException) {
             finishRefresh(refresh) { copy(loading = false, refreshing = false) }
@@ -573,14 +606,16 @@ class LibrarySeatModel(
         }
     }
 
-    private fun finishRefresh(refresh: Refresh, update: LibrarySeatUiState.() -> LibrarySeatUiState) {
+    private fun finishRefresh(refresh: Refresh, update: LibrarySeatUiState.() -> LibrarySeatUiState): Boolean =
         refreshLock.withLock {
             if (inFlightRefresh === refresh) {
                 inFlightRefresh = null
                 mutableState.update(update)
+                true
+            } else {
+                false
             }
         }
-    }
 
     /**
      * 规则总览的单飞加载：并发 open/refresh/retry 共用同一 in-flight Deferred；
@@ -671,6 +706,16 @@ class LibrarySeatModel(
 
     private fun nowSchoolDateTime(): LocalDateTime =
         clock.now().toLocalDateTime(timeZone)
+
+    /**
+     * 把成功取得的当前有效预约写进本机预约语境缓存（agent.library.reservations），
+     * 供 CLI、私人 Site 快照和首页小花提醒读取；写缓存失败不影响页面状态。
+     */
+    private fun storeLibrarySeatBookings(reservations: List<LibrarySeatReservation>) {
+        val store = cache ?: return
+        if (studentId.isBlank()) return
+        runCatching { saveLibrarySeatBookings(store, studentId, reservations.map { it.toLibrarySeatBooking() }) }
+    }
 
     private fun Throwable.asLibrarySeatFailure(): LibrarySeatFailure = when (this) {
         is LibrarySeatException -> failure

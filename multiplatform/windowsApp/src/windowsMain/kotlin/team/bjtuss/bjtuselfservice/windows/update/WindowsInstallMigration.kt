@@ -522,6 +522,9 @@ internal class JnaStartupEntryMigrator(
 internal enum class MigrationPhase {
     NONE,
     DETECTED,
+
+    /** 迁移已开始写加密备份，但 BACKED_UP 尚未落盘；恢复时需确认备份完整或清理残缺目录。 */
+    BACKING_UP,
     BACKED_UP,
     UNINSTALLING,
     COMPLETED,
@@ -880,6 +883,9 @@ internal class WindowsInstallMigration(
             return MigrationOutcome.Failed("data_unavailable_before_migration")
         }
         journalStore.write(journalBase)
+        // createBackup 可能持续很久（要把整个数据目录读进内存再加密）；先落可恢复的
+        // BACKING_UP 阶段，进程被杀后恢复路径才能识别 DETECTED/BACKING_UP + backup 目录。
+        journalStore.write(journalBase.copy(phase = MigrationPhase.BACKING_UP, updatedAtMillis = clock()))
 
         val backup = try {
             createBackup()
@@ -1070,13 +1076,21 @@ internal class WindowsInstallMigration(
      */
     private fun recoverPendingBackup(): RecoveryResult {
         val journal = journalStore.read() ?: return RecoveryResult.NONE
-        if (journal.phase !in setOf(
+        // DETECTED（旧版本把 backup 建完前只写到这个阶段）与 BACKING_UP 都表示备份尚未
+        // 被确认完整。只有它们也可能出现“备份目录存在但 data.bin/prefs.bin 残缺”的状态。
+        val backupPhase = journal.phase == MigrationPhase.DETECTED || journal.phase == MigrationPhase.BACKING_UP
+        if (!backupPhase && journal.phase !in setOf(
                 MigrationPhase.BACKED_UP, MigrationPhase.UNINSTALLING,
                 MigrationPhase.CANCELLED_ELEVATION, MigrationPhase.FAILED, MigrationPhase.INTERRUPTED,
             )
         ) return RecoveryResult.NONE
         if (!backupDirectory.isDirectory) {
-            if (journal.phase == MigrationPhase.INTERRUPTED) return RecoveryResult.NONE
+            if (journal.phase == MigrationPhase.BACKING_UP) {
+                // 尚未创建备份目录就中断：没有任何可恢复的备份；记为一次已中断尝试，避免自动启动反复弹 UAC。
+                journalStore.write(
+                    journal.copy(phase = MigrationPhase.INTERRUPTED, detail = "backup_incomplete", updatedAtMillis = clock()),
+                )
+            }
             return RecoveryResult.NONE
         }
         val backup = BackupHandle(File(backupDirectory, "data.bin"), File(backupDirectory, "prefs.bin"))
@@ -1085,6 +1099,19 @@ internal class WindowsInstallMigration(
         } else {
             // Missing backup payloads: restore nothing, but never leave a stale partial backup.
             false
+        }
+        if (backupPhase && !restored) {
+            // 备份从未确认完整（或旧版本遗留）：残缺/无法解密的目录不是可用快照，
+            // 删除它并把 journal 回退为中断，后续重跑 Setup 才不会被 pending_backup 永久拒绝。
+            deleteBackup()
+            journalStore.write(
+                journal.copy(
+                    phase = MigrationPhase.INTERRUPTED,
+                    detail = if (backupDirectory.exists()) "backup_cleanup_failed" else "backup_incomplete",
+                    updatedAtMillis = clock(),
+                ),
+            )
+            return RecoveryResult.NONE
         }
         val oldStillRegistered = if (journal.oldProductCode.isNotBlank()) {
             runCatching { registry.readUninstallProduct(MsiInstallScope.PER_MACHINE, journal.oldProductCode) != null }
@@ -1224,20 +1251,85 @@ internal class WindowsInstallMigration(
 
 }
 
+/** 运行时启动租约的结果：明确区分“已持共享锁”与“存在未决备份”。 */
+internal enum class RuntimeLeaseResult {
+    /** 已取得共享锁且没有未决备份，可以继续启动。 */
+    ACQUIRED,
+
+    /** 已取得共享锁，但上次安装迁移留下了 backup 目录，需要先恢复或清理。 */
+    PENDING_BACKUP,
+
+    /** 另一个安装/迁移进程正持有独占迁移锁。 */
+    BUSY,
+
+    /** 状态目录或锁文件不可用。 */
+    UNAVAILABLE,
+}
+
 /** Hidden installer command: runs the migration synchronously and prints only a non-sensitive status code. */
 internal object WindowsInstallMigrationCli {
     const val ARGUMENT = "--bjtu-migrate-install"
     private var runtimeLease: java.nio.channels.FileLock? = null
+    private var runtimeLeaseChannel: FileChannel? = null
 
-    fun acquireRuntimeLease(): Boolean = runCatching {
-        val state = File(System.getenv("LOCALAPPDATA"), WINDOWS_MIGRATION_STATE_DIRECTORY_NAME)
-        check(state.isDirectory || state.mkdirs())
-        val channel = FileChannel.open(File(state, ".migration.lock").toPath(),
-            StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
-        runtimeLease = channel.tryLock(0, Long.MAX_VALUE, true)
-        if (runtimeLease == null) channel.close()
-        runtimeLease != null && !File(state, "backup").exists()
-    }.getOrDefault(false)
+    /**
+     * GUI、后台同步与 CLI 在接触凭据或 SQLite 前调用。返回值必须区分“拿到锁”与
+     * “拿到锁但存在未决备份”，否则 main 只能把未决备份当成普通失败而无声退出。
+     */
+    fun acquireRuntimeLease(
+        stateDirectory: File = File(
+            System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"),
+            WINDOWS_MIGRATION_STATE_DIRECTORY_NAME,
+        ),
+    ): RuntimeLeaseResult = runCatching {
+        check(stateDirectory.isDirectory || stateDirectory.mkdirs()) { "migration state directory unavailable" }
+        val channel = FileChannel.open(
+            File(stateDirectory, ".migration.lock").toPath(),
+            StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE,
+        )
+        val lock = try {
+            channel.tryLock(0, Long.MAX_VALUE, true)
+        } catch (_: OverlappingFileLockException) {
+            null
+        }
+        if (lock == null) {
+            channel.close()
+            return@runCatching RuntimeLeaseResult.BUSY
+        }
+        releaseRuntimeLease()
+        runtimeLease = lock
+        runtimeLeaseChannel = channel
+        if (File(stateDirectory, "backup").exists()) RuntimeLeaseResult.PENDING_BACKUP else RuntimeLeaseResult.ACQUIRED
+    }.getOrElse { RuntimeLeaseResult.UNAVAILABLE }
+
+    /** 释放当前进程持有的共享锁（升级/迁移需要独占锁，或测试隔离场景）。 */
+    internal fun releaseRuntimeLease() {
+        runCatching { runtimeLease?.release() }
+        runCatching { runtimeLeaseChannel?.close() }
+        runtimeLease = null
+        runtimeLeaseChannel = null
+    }
+
+    /** 启动被租约状态拦住时给用户看的明确原因；[RuntimeLeaseResult.ACQUIRED] 返回 null。 */
+    fun startupBlockedMessage(result: RuntimeLeaseResult): String? = when (result) {
+        RuntimeLeaseResult.ACQUIRED -> null
+        RuntimeLeaseResult.PENDING_BACKUP ->
+            "检测到上次安装迁移尚未完成，仍保留着待恢复的备份。\n" +
+                "请重新运行 Setup.exe 完成安装迁移后再打开本应用。"
+        RuntimeLeaseResult.BUSY ->
+            "另一个安装或迁移进程正在运行，请等待它完成后再打开本应用。"
+        RuntimeLeaseResult.UNAVAILABLE ->
+            "无法访问安装迁移状态目录，请检查磁盘权限后重试。"
+    }
+
+    /** 明确告知用户启动为何被拦住（stderr + Windows 消息框），绝不静默退出。 */
+    fun reportStartupBlocked(result: RuntimeLeaseResult) {
+        val message = startupBlockedMessage(result) ?: return
+        System.err.println(message)
+        runCatching {
+            javax.swing.JOptionPane.showMessageDialog(null, message, "交大自由行 KMP", javax.swing.JOptionPane.ERROR_MESSAGE)
+        }
+    }
 
     fun run(args: List<String>): Int {
         // 只允许从安装引导程序解包的临时镜像执行，拒绝旧版 --retry 命令。

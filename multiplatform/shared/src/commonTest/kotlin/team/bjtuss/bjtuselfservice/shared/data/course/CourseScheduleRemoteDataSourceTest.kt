@@ -270,6 +270,39 @@ class CourseScheduleRemoteDataSourceTest {
     }
 
     @Test
+    fun closedSelectionScheduleWithLayoutTableStillFallsBackInsteadOfMalformed() = runBlocking {
+        val currentHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-1 学期",
+            links = listOf("?xnxq=2026-2027-2-2" to "2026-2027-2 学期"),
+            tableHtml = scheduleTable(0, 0, currentCourseChild(id = "C100 [01]", name = "离散数学")),
+        )
+        val nextSemesterHtml = scheduleTable(
+            slot = 1,
+            day = 2,
+            children = currentCourseChild(id = "M302 [01]", name = "算法设计与分析"),
+        )
+        val transport = QueueTransport(
+            mutableListOf(
+                response(teacherTable()),
+                response(currentHtml),
+                response(closedSelectionScheduleHtml(layoutTable = true)),
+                response(nextSemesterHtml),
+                response("", finalUrl = "https://aa.bjtu.edu.cn/classroom/timeholdresult/room_view/?zc=15"),
+            ),
+        )
+
+        val snapshot = SchoolCourseScheduleRemoteDataSource(
+            transport = transport,
+            requestDelayMillis = 0,
+        ).fetchSchedule()
+
+        assertEquals(15, snapshot.currentWeek)
+        assertEquals(2, snapshot.courses.size)
+        assertEquals("算法设计与分析", snapshot.courses.single { it.isCurrentSemester }.courseName)
+        assertEquals(null, snapshot.selectionSchedule)
+    }
+
+    @Test
     fun closedSelectionScheduleWithoutNextSemesterDegradesToCurrentScheduleOnly() = runBlocking {
         val currentHtml = stuscheduleWithDropdown(
             activeSemester = "2026-2027-2 学期",

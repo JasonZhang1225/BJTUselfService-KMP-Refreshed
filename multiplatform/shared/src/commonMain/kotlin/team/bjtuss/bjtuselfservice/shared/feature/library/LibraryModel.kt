@@ -72,11 +72,16 @@ class LibraryModel(
      * 续借成功回执确认过的应还日期与续借计数，按 loanId 在账号内存中累积。
      * 列表回查可能还停在续借前，所有列表回写都先与这份确认快照合并；
      * 只为当前列表里仍存在的借阅合并，不恢复已归还或已移除的条目。
+     * 同时记下续借前列表里的旧值（以及历次续借前已经确认过的值）：只有列表仍停在这些旧值时确认值才生效，
+     * 馆方之后的更正（改早/重置）以列表为准；一次成功 loadAll 后也会清空快照。
      */
     private data class ConfirmedRenewal(
         val dueDate: String? = null,
         val renewTimes: Int? = null,
         val remainingRenewals: Int? = null,
+        val priorDueDates: Set<String> = emptySet(),
+        val priorRenewTimes: Set<Int> = emptySet(),
+        val priorRemainingRenewals: Set<Int?> = emptySet(),
     )
 
     private val confirmedRenewals = mutableMapOf<Long, ConfirmedRenewal>()
@@ -325,7 +330,8 @@ class LibraryModel(
             val loansPage = repository.loadLoans(page = 1, rows = LIBRARY_PAGE_SIZE)
             val historyPage = repository.loadHistory(page = 1, rows = LIBRARY_PAGE_SIZE)
             val syncAt = clock.now().epochSeconds
-            val loans = loansPage.loans.withConfirmedRenewals()
+            // 全量刷新拿到的是权威列表：不再用续借确认快照回填，馆方随后的更正/撤销/重置立即生效。
+            val loans = loansPage.loans
             val loanIds = loans.mapTo(mutableSetOf(), LibraryLoan::loanId)
             finishRefresh(refresh) {
                 copy(
@@ -345,6 +351,8 @@ class LibraryModel(
                 )
             }
             publishReminder(loans)
+            // 成功的全量 loadAll 以服务器最新列表为准：清掉确认快照，馆方之后的更正不再被旧回执长期压过。
+            confirmedRenewals.clear()
         } catch (e: CancellationException) {
             // 取消也要结束加载态，否则页面停在进度条上；取消信号本身必须继续抛。
             finishRefresh(refresh) { copy(loading = false, refreshing = false) }
@@ -412,12 +420,35 @@ class LibraryModel(
                 previous?.remainingRenewals == null -> (loan.remainingRenewals - 1).coerceAtLeast(0)
                 else -> minOf(previous.remainingRenewals, (loan.remainingRenewals - 1).coerceAtLeast(0))
             }
-            confirmedRenewals[loanId] = ConfirmedRenewal(dueDate, renewTimes, remainingRenewals)
+            val priorDueDates = mutableSetOf<String>().apply {
+                addAll(previous?.priorDueDates.orEmpty())
+                previous?.dueDate?.let(::add)
+                add(loan.dueDate)
+            }
+            val priorRenewTimes = mutableSetOf<Int>().apply {
+                addAll(previous?.priorRenewTimes.orEmpty())
+                previous?.renewTimes?.let(::add)
+                add(loan.renewTimes)
+            }
+            val priorRemainingRenewals = mutableSetOf<Int?>().apply {
+                addAll(previous?.priorRemainingRenewals.orEmpty())
+                add(previous?.remainingRenewals)
+                add(loan.remainingRenewals)
+            }
+            confirmedRenewals[loanId] = ConfirmedRenewal(
+                dueDate = dueDate,
+                renewTimes = renewTimes,
+                remainingRenewals = remainingRenewals,
+                priorDueDates = priorDueDates,
+                priorRenewTimes = priorRenewTimes,
+                priorRemainingRenewals = priorRemainingRenewals,
+            )
         }
     }
 
     /**
-     * 回查可能仍返回续借前的列表。以已确认的较新应还日为准；同一天双方都有时间时比较完整日期时间并保留较晚值，
+     * 续借后立即回查可能仍返回续借前的列表。只有列表还停在续借前（或此前已确认过）的旧值时，
+     * 才以已确认的较新应还日为准；同一天双方都有时间时比较完整日期时间并保留较晚值，
      * 列表只有日期时允许回执补充时间精度。只修改当前列表里仍存在的借阅，不补回已经从列表中消失的书。
      */
     private fun List<LibraryLoan>.withConfirmedRenewals(): List<LibraryLoan> {
@@ -428,7 +459,7 @@ class LibraryModel(
             val date = confirmed.dueDate
             val renewed = date?.toLocalDateOrNull()
             val listed = loan.dueDateOrNull
-            if (date != null && renewed != null) {
+            if (date != null && renewed != null && loan.dueDate in confirmed.priorDueDates) {
                 val useConfirmedDate = when {
                     listed == null || listed < renewed -> true
                     listed > renewed -> false
@@ -436,10 +467,18 @@ class LibraryModel(
                 }
                 if (useConfirmedDate) updated = updated.copy(dueDate = date)
             }
-            confirmed.renewTimes?.let { if (updated.renewTimes < it) updated = updated.copy(renewTimes = it) }
+            confirmed.renewTimes?.let {
+                if (loan.renewTimes in confirmed.priorRenewTimes && updated.renewTimes < it) {
+                    updated = updated.copy(renewTimes = it)
+                }
+            }
             confirmed.remainingRenewals?.let { ceiling ->
                 val current = updated.remainingRenewals
-                if (current == null || current > ceiling) updated = updated.copy(remainingRenewals = ceiling)
+                if (loan.remainingRenewals in confirmed.priorRemainingRenewals &&
+                    (current == null || current > ceiling)
+                ) {
+                    updated = updated.copy(remainingRenewals = ceiling)
+                }
             }
             updated
         }

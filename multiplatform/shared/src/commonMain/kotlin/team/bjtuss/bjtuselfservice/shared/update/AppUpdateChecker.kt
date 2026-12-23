@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.update
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
+import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,6 +35,21 @@ object AppUpdateChecker {
 
     /** 当前构建号。与 androidApp versionCode、iOS CFBundleVersion、桌面 packageBuildVersion 一致。 */
     const val CURRENT_BUILD = 50
+
+    /**
+     * 运行期实际生效的构建号提供者。Windows 热更引导在启动时注入 active slot 的签名
+     * manifest build；未注入时（其他平台、测试）回退编译期 [CURRENT_BUILD]。
+     */
+    @Volatile
+    private var runtimeBuildProvider: (() -> Int)? = null
+
+    /** 运行期实际生效的 build；Windows 热更激活后高于编译期 [CURRENT_BUILD]。 */
+    fun currentRunningBuild(): Int = runtimeBuildProvider?.invoke() ?: CURRENT_BUILD
+
+    /** 平台宿主注入运行期 build 来源；传 null 恢复编译期默认（其它平台与单元测试行为不变）。 */
+    fun installRuntimeBuildProvider(provider: (() -> Int)?) {
+        runtimeBuildProvider = provider
+    }
 
     const val GITEE_REPO = "zjg1225/BJTUselfService-KMP-Refreshed"
     const val MIRROR_READY = "<!-- bjtu-mirror-ready:v1 -->"
@@ -263,7 +279,7 @@ object AppUpdateChecker {
     fun isNewer(
         release: Release,
         current: String = CURRENT_VERSION,
-        currentBuild: Int = CURRENT_BUILD,
+        currentBuild: Int = currentRunningBuild(),
         platform: PlatformInfo = currentPlatform(),
     ): Boolean {
         val versionOrder = compareVersions(release.tagName, current)
@@ -278,7 +294,7 @@ object AppUpdateChecker {
         release: Release,
         platform: PlatformInfo,
         current: String = CURRENT_VERSION,
-        currentBuild: Int = CURRENT_BUILD,
+        currentBuild: Int = currentRunningBuild(),
     ): Boolean = isNewer(release, current, currentBuild, platform)
 
     /**

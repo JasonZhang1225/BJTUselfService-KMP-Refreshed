@@ -40,7 +40,10 @@
       "body": "脱敏示例正文……",
       "publishedAt": "2026-12-16T09:00:00+08:00",
       "expiresAt": "2027-01-10",
-      "url": "https://example.invalid/notices/fixture-1"
+      "url": "https://example.invalid/notices/fixture-1",
+      "pinned": true,
+      "level": "important",
+      "priority": 50
     }
   ],
   "holidays": [
@@ -78,6 +81,11 @@
 | `publishedAt` | 字符串 | 可选，≤ 40 字符的纯文本时间（如 `2026-12-16T09:00:00+08:00`）。 |
 | `expiresAt` | 字符串 | 可选，≤ 40 字符；缺失或 `null` 均可。 |
 | `url` | 字符串 | 可选；只保留 `https://` 开头且 ≤ 300 字符的值，其它值丢弃。原型界面不自动打开该链接。 |
+| `pinned` | 布尔 | 可选，默认 `false`；`true` 时该公告排在最前（置顶）。 |
+| `level` | 字符串 | 可选，≤ 24 字符，默认空串（无级别）；去除首尾空白并转小写。`urgent` / `critical` / `emergency` 为紧急，`important` / `high` / `warning` / `warn` 为重要，`notice` / `normal` / `info` 为普通，未知值按无级别。 |
+| `priority` | 整数 | 可选，默认 `0`；32 位整数，数值越大越靠前。 |
+
+公告排序：`pinned = true` 置顶优先，其后按 `level` 的级别权重（紧急 > 重要 > 普通 > 无级别）→ `priority` 数值降序 → `publishedAt` 倒序；同等条件保持原顺序。生产 `flower-quotes-worker` 的 `validateAnnouncements` 白名单接受上述三个字段并校验类型/长度（非法类型或超长会被拒绝，缺失时落默认值），`validateStoredPublicData` 读 KV 时走同一校验。`cloudflare/public-data-worker` 是静态 fixture 回放端点，不解析、不校验字段，无需改动。
 
 ### `holidays[]`
 

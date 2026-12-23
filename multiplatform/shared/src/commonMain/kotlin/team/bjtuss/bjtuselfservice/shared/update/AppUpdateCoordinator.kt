@@ -21,6 +21,8 @@ internal class AppUpdateCoordinator(
     private val fetchLatest: suspend (UpdateSource) -> AppUpdateChecker.Result,
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val platform: PlatformInfo = currentPlatform(),
+    /** 运行期实际生效的 build（Windows 热更后为 active slot 的签名 build），默认读 AppUpdateChecker 的 provider。 */
+    private val currentBuildProvider: () -> Int = { AppUpdateChecker.currentRunningBuild() },
 ) {
     private val mutableState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     val state: StateFlow<UpdateCheckState> = mutableState.asStateFlow()
@@ -58,7 +60,9 @@ internal class AppUpdateCoordinator(
         mutableState.value = when (result) {
             is AppUpdateChecker.Result.Success -> {
                 automaticCheckSucceeded = true
-                val hasUpdate = AppUpdateChecker.isNewerForPlatform(result.release, platform)
+                val hasUpdate = AppUpdateChecker.isNewerForPlatform(
+                    result.release, platform, currentBuild = currentBuildProvider(),
+                )
                 if (
                     (!silentOnMiss || nowMillis() >= latestPreferences.updatePostponedUntilMillis) &&
                     (hasUpdate || !silentOnMiss)

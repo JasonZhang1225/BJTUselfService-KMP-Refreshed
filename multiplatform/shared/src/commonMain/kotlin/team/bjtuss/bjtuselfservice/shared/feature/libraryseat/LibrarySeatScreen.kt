@@ -2102,6 +2102,13 @@ private fun SeatBookButton(
 }
 
 /**
+ * 预约按钮可用性除了「还有空座」外，还必须确认当前 pickedSeatNum 仍在 freeSeats 里：
+ * loadDay 刷新后旧选中可能已被别人占，按钮不能因此放行。
+ */
+internal fun isPickedSeatBookable(pickedSeatNum: String?, freeSeats: List<String>): Boolean =
+    pickedSeatNum != null && pickedSeatNum in freeSeats
+
+/**
  * 自习室二维交互座位平面图：
  * - 还原官方 `seatgrid/roomid` 真实坐标 `(x, y)` 与门/柱/窗/桌等设施标识；
  * - 沿用全页统一 4 色（绿可选 / 黄待签 / 红已签 / 灰监督或不可选）；
@@ -2407,7 +2414,8 @@ private fun LibrarySeatRoomDetailSheet(
         bookingRange != null &&
         !loadingGrid &&
         gridFailureMessage == null &&
-        freeSeats.isNotEmpty()
+        freeSeats.isNotEmpty() &&
+        isPickedSeatBookable(pickedSeatNum, freeSeats)
     val statusText = seatMapStatusText(pickedSeatNum, inspectHint, mapTransform.isZoomed, mobileHints)
     val showMap = grid != null && grid.hasMapLayout && pickerMode == 0
     val emptySeatsMessage = "所选时段内暂无全段空闲座位，可尝试取消跨段连选或切换其他自习室。"

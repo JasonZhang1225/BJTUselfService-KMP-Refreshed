@@ -480,7 +480,13 @@ afterEvaluate {
     val windowsHotpatchBuild = if (windowsHotpatchBuildRaw != null) {
         windowsHotpatchBuildRaw.toIntOrNull()?.takeIf { it > 0 } ?: error("无效的 hotpatchBuild：$windowsHotpatchBuildRaw")
     } else {
-        currentUpdateBuild
+        // 基座本身就是 currentUpdateBuild；同版本热更必须严格大于基座，否则
+        // HotpatchVerifier.validateSlot / WindowsHotpatchUpdater.prepareDownloadedPatch 会以 build_not_newer 拒绝。
+        currentUpdateBuild + 1
+    }
+    check(windowsHotpatchBuild > windowsBaseBuild) {
+        "windowsHotpatchBuild（$windowsHotpatchBuild）必须大于 windowsBaseBuild（$windowsBaseBuild），" +
+            "否则 HotpatchVerifier 会以 build_not_newer 拒绝该增量包"
     }
     val windowsHotpatchTag = (
         providers.gradleProperty("hotpatchTag").orNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -549,6 +555,10 @@ afterEvaluate {
         dependsOn("createDistributable")
         outputs.upToDateWhen { false }
         doLast {
+            check(windowsHotpatchBuild > windowsBaseBuild) {
+                "windowsHotpatchBuild（$windowsHotpatchBuild）必须大于 windowsBaseBuild（$windowsBaseBuild），" +
+                    "否则 HotpatchVerifier 会以 build_not_newer 拒绝该增量包"
+            }
             val appDir = File(windowsAppImagePath)
             val outputDir = File(windowsHotpatchOutputPath).apply { mkdirs() }
             outputDir.listFiles()

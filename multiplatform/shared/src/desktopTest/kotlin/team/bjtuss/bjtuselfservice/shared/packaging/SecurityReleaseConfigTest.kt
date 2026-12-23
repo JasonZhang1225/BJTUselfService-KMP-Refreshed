@@ -240,6 +240,16 @@ class SecurityReleaseConfigTest {
     }
 
     @Test
+    fun windowsHotpatchBuildIsAlwaysNewerThanItsBaseBuild() {
+        // 基座 build 就是 CURRENT_BUILD；同 tag 热更 build 必须严格更大，否则整包被 build_not_newer 拒绝。
+        val windows = root.resolve("multiplatform/windowsApp/build.gradle.kts").readText()
+        assertTrue("currentUpdateBuild + 1" in windows)
+        assertTrue("check(windowsHotpatchBuild > windowsBaseBuild)" in windows)
+        val workflow = root.resolve(".github/workflows/kmp-package.yml").readText()
+        assertTrue("-PhotpatchBuild=\$hotpatchBuild" in workflow)
+    }
+
+    @Test
     fun releaseVersionMatchesEveryPlatform() {
         val version = team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker.CURRENT_VERSION
         val numericVersion = version.substringBefore('-')

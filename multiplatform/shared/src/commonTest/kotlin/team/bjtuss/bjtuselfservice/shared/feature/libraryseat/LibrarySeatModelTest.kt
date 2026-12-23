@@ -281,6 +281,77 @@ class LibrarySeatModelTest {
         assertFalse(model.state.value.actionInProgress)
     }
 
+    @Test
+    fun refreshDropsExpiredBookingSlotKeysAndResetsToNewDefault() = runBlocking {
+        val clock = MutableClock(LocalDateTime(2026, 12, 16, 9, 0).toInstant(SchoolTimeZone))
+        val repo = FakeLibrarySeatRepository()
+        val model = LibrarySeatModel(repo, clock = clock)
+        model.initialize()
+        model.openRoomDetail(12L)
+        assertEquals(setOf("08:00-14:00"), model.state.value.bookingSlotKeys)
+
+        clock.current = LocalDateTime(2026, 12, 16, 14, 30).toInstant(SchoolTimeZone)
+        repo.morningEnded = true
+        model.refresh()
+
+        assertEquals("14:00-18:00", model.state.value.selectedSlotKey)
+        assertEquals(setOf("14:00-18:00"), model.state.value.bookingSlotKeys)
+        assertEquals("14:00–18:00", model.state.value.selectedBookingRange?.label)
+    }
+
+    @Test
+    fun selectedBookingRangeFailsClosedWhenBookingSlotKeysNoLongerMatch() = runBlocking {
+        val repo = FakeLibrarySeatRepository(morningEnded = true)
+        val snapshot = repo.loadDaySnapshot(LocalDate(2026, 12, 16))
+        val state = LibrarySeatUiState(
+            dayOption = LibrarySeatDayOption.TODAY,
+            snapshotsByDay = mapOf(LibrarySeatDayOption.TODAY to snapshot),
+            selectedSlotKey = "14:00-18:00",
+            selectedRoomId = 12L,
+            bookingSlotKeys = setOf("08:00-14:00"),
+        )
+        assertNull(state.selectedBookingRange)
+        assertTrue(state.copy(bookingSlotKeys = emptySet()).selectedBookingRange != null)
+    }
+
+    @Test
+    fun refreshClearsPickedSeatNumOnceItBecomesOccupied() = runBlocking {
+        val repo = FakeLibrarySeatRepository()
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        model.initialize()
+        model.openRoomDetail(12L)
+        model.pickSeat("002")
+        model.refresh()
+        assertEquals("002", model.state.value.pickedSeatNum)
+
+        repo.morningOccupiedSeatNums = setOf("002", "003")
+        model.refresh()
+        assertNull(model.state.value.pickedSeatNum)
+    }
+
+    @Test
+    fun loadIndexSummarySessionExpiredIsSurfacedInsteadOfBeingSilentlySwallowed() = runBlocking {
+        val repo = FakeLibrarySeatRepository(
+            indexSummaryFailure = LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.SESSION_EXPIRED)),
+        )
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        model.initialize()
+        assertEquals(LibrarySeatFailureKind.SESSION_EXPIRED, model.state.value.failure?.kind)
+        assertNull(model.state.value.activeSnapshot)
+    }
+
+    @Test
+    fun loadIndexSummaryOtherFailureIsSurfacedWithoutDroppingSnapshot() = runBlocking {
+        val repo = FakeLibrarySeatRepository(
+            indexSummaryFailure = LibrarySeatException(LibrarySeatFailure(LibrarySeatFailureKind.NETWORK)),
+        )
+        val model = LibrarySeatModel(repo, clock = fixedClock(2026, 12, 16, 9, 0))
+        model.initialize()
+        val state = model.state.value
+        assertNotNull(state.activeSnapshot)
+        assertEquals(LibrarySeatFailureKind.NETWORK, state.failure?.kind)
+    }
+
     private fun sampleReservation(): LibrarySeatReservation = LibrarySeatReservation(
         id = 1001L,
         roomId = 12L,
@@ -303,6 +374,10 @@ class LibrarySeatModelTest {
     private class FakeLibrarySeatRepository(
         var morningEnded: Boolean = false,
         var tomorrowNotOpenUntil: Long? = null,
+        var morningOccupiedSeatNums: Set<String> = setOf("003"),
+        var afternoonOccupiedSeatNums: Set<String> = setOf("002"),
+        var indexSummary: LibrarySeatIndexSummary = LibrarySeatIndexSummary(),
+        var indexSummaryFailure: Exception? = null,
     ) : LibrarySeatRepository {
         val dayLoads = mutableListOf<LocalDate>()
         val gridLoads = mutableListOf<Long>()
@@ -342,8 +417,8 @@ class LibrarySeatModelTest {
                 capacity = 100,
                 curUsedCount = 88,
                 slotStats = listOf(
-                    LibrarySeatSlotStats(slots[0], 100, availability = morningAvail, availableCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 12 else 0, waitCheckInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 10 else 0, checkedInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 78 else 0, occupiedSeatNums = setOf("003")),
-                    LibrarySeatSlotStats(slots[1], 100, availableCount = 5, waitCheckInCount = 6, checkedInCount = 89, occupiedSeatNums = setOf("002")),
+                    LibrarySeatSlotStats(slots[0], 100, availability = morningAvail, availableCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 12 else 0, waitCheckInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 10 else 0, checkedInCount = if (morningAvail == LibrarySeatSlotAvailability.OPEN) 78 else 0, occupiedSeatNums = morningOccupiedSeatNums),
+                    LibrarySeatSlotStats(slots[1], 100, availableCount = 5, waitCheckInCount = 6, checkedInCount = 89, occupiedSeatNums = afternoonOccupiedSeatNums),
                     LibrarySeatSlotStats(slots[2], 100, availableCount = 3, waitCheckInCount = 4, checkedInCount = 93),
                 ),
             )
@@ -372,7 +447,10 @@ class LibrarySeatModelTest {
             return LibrarySeatRoomGrid(roomId, listOf("001", "002", "003"))
         }
 
-        override suspend fun loadIndexSummary(): LibrarySeatIndexSummary = LibrarySeatIndexSummary()
+        override suspend fun loadIndexSummary(): LibrarySeatIndexSummary {
+            indexSummaryFailure?.let { throw it }
+            return indexSummary
+        }
 
         override suspend fun submitReservation(
             roomId: Long,

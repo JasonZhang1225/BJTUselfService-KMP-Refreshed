@@ -4,7 +4,10 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionCourseEntry
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 
 class CourseScheduleRepositoryTest {
@@ -81,6 +84,27 @@ class CourseScheduleRepositoryTest {
             assertEquals(selection, failure.snapshot.selectionSchedule)
             assertTrue(local.replacedAccounts.isEmpty())
         }
+    }
+
+    @Test
+    fun closedSelectionScheduleRefreshClearsPreviousCachedSelectionSchedule() = runBlocking {
+        val stale = ParsedSelectionSchedule(
+            semester = "2025-2026-2",
+            courses = listOf(
+                SelectionCourseEntry(seq = 1, code = "OLD001", section = "01", name = "旧选课"),
+            ),
+        )
+        val local = FakeLocal(CourseScheduleSnapshot(listOf(course(7, "旧课")), 2, selectionSchedule = stale))
+        val repository = DefaultCourseScheduleRepository(
+            "student-a",
+            local,
+            FakeRemote(RemoteCourseScheduleSnapshot(listOf(course(0, "新课")), 9, selectionSchedule = null)),
+        )
+
+        val result = assertIs<CourseScheduleRefreshResult.Success>(repository.refresh())
+
+        assertNull(result.snapshot.selectionSchedule)
+        assertNull(local.snapshot.selectionSchedule)
     }
 
     @Test

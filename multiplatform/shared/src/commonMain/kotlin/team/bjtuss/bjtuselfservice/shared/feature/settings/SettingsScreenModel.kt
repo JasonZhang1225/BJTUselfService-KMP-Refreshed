@@ -92,6 +92,8 @@ class SettingsScreenModel(
     initialAutomaticUpdateChecked: Boolean = false,
     private val storageMaintenance: StorageMaintenance? = null,
     private val platform: PlatformInfo = currentPlatform(),
+    /** 运行期实际生效的 build（Windows 热更后为 active slot 的签名 build），默认读 AppUpdateChecker 的 provider。 */
+    private val currentBuildProvider: () -> Int = { AppUpdateChecker.currentRunningBuild() },
 ) {
     private val mutableState = MutableStateFlow(SettingsUiState(initialPreferences.copy(
         autoSyncGrades = true, autoSyncHomework = true, autoSyncSchedule = true, autoSyncExams = true,
@@ -428,7 +430,9 @@ class SettingsScreenModel(
         }
         val nextUpdateCheck = when (result) {
             is AppUpdateChecker.Result.Success -> {
-                val hasUpdate = AppUpdateChecker.isNewerForPlatform(result.release, platform)
+                val hasUpdate = AppUpdateChecker.isNewerForPlatform(
+                    result.release, platform, currentBuild = currentBuildProvider(),
+                )
                 if ((!silentOnMiss || nowMillis() >= postponedUntilMillis) && (hasUpdate || !silentOnMiss)) {
                     UpdateCheckState.Done(release = result.release, hasUpdate = hasUpdate)
                 } else {

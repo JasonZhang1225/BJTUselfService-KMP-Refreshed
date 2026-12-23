@@ -45,6 +45,16 @@ class HomeBookReturnTest {
     }
 
     @Test
+    fun nonTenDigitUnparseableDueDateFallsBackToWholeDayInsteadOfDroppingTheLoan() {
+        val withOffset = loan.copy(dueDate = "2026-12-13T10:00:00+08:00")
+        val returns = libraryReminder(listOf(withOffset), now.date).homeBookReturns()
+        assertEquals(listOf(1L), returns.map { it.loanId })
+        assertEquals(null, returns.single().time)
+        assertTrue(agenda(withOffset).dueSoonBooks.any { it.loanId == 1L })
+        assertEquals(1, agenda(withOffset).days.last().bookReturns.size)
+    }
+
+    @Test
     fun wholeHourWindowCrossesWeekAndKeepsDateOnlyLoansThroughTheirDueDay() {
         val current = agenda(
             loan, loan.copy(loanId = 2, dueDate = "2026-12-14"),

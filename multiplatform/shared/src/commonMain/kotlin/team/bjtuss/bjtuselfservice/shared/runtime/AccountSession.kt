@@ -219,6 +219,8 @@ internal fun AppRuntime.obtainAccountSession(
             ),
             accountWork = graphWork,
             refreshScope = graphWork.scope(taskDispatcher),
+            cache = graph.cacheStore,
+            studentId = profile.studentId,
         )
         val presentation = AuthenticatedSession(
             profile = profile,

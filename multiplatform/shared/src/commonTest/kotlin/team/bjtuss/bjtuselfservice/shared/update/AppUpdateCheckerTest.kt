@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.update
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
@@ -128,6 +129,24 @@ class AppUpdateCheckerTest {
         assertTrue(AppUpdateChecker.isNewer(release("v2.0.5-KMP")))
         assertTrue(AppUpdateChecker.isNewer(release("v2.0.5-KMP", 1)))
         assertTrue(AppUpdateChecker.isNewer(release("v2.0.6-Beta", 1), current = "v2.0.5-Beta", currentBuild = 50))
+    }
+
+    @Test
+    fun runtimeBuildProviderStopsSameTagHotpatchPromptAfterActivation() {
+        val alreadyApplied = release("v2.0.5-Beta", 51, "0123456789abcdef".repeat(4))
+        try {
+            AppUpdateChecker.installRuntimeBuildProvider { 51 }
+            assertEquals(51, AppUpdateChecker.currentRunningBuild())
+            // 已激活 build 51 的热更后，远端同 tag 的 build 51 不应再被当成“有更新”。
+            assertFalse(AppUpdateChecker.isNewer(alreadyApplied, platform = windowsPlatform))
+            assertFalse(AppUpdateChecker.isNewerForPlatform(alreadyApplied, windowsPlatform))
+            // 只有真正大于运行期 build 的下一版热更才提示。
+            assertTrue(AppUpdateChecker.isNewer(release("v2.0.5-Beta", 52), platform = windowsPlatform))
+        } finally {
+            AppUpdateChecker.installRuntimeBuildProvider(null)
+        }
+        assertEquals(AppUpdateChecker.CURRENT_BUILD, AppUpdateChecker.currentRunningBuild())
+        assertTrue(AppUpdateChecker.isNewer(alreadyApplied, platform = windowsPlatform))
     }
 
     @Test

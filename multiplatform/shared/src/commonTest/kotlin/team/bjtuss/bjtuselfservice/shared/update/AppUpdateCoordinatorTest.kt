@@ -221,4 +221,43 @@ class AppUpdateCoordinatorTest {
             )
         }
     }
+
+    @Test
+    fun runtimeBuildFromActivatedHotpatchIsUsedByCoordinatorAndSettings(): Unit = runBlocking {
+        val windows = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
+        val runningBuild = AppUpdateChecker.CURRENT_BUILD + 1
+        val release = AppUpdateChecker.Release(
+            tagName = AppUpdateChecker.CURRENT_VERSION,
+            htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/${AppUpdateChecker.CURRENT_VERSION}",
+            winHotpatchBuild = runningBuild,
+            winHotpatchRuntime = "0123456789abcdef".repeat(4),
+        )
+        var prefs = AppPreferences()
+        val coordinator = AppUpdateCoordinator(
+            preferencesProvider = { prefs },
+            updatePreferences = { transform -> prefs = prefs.transform(); true },
+            fetchLatest = { AppUpdateChecker.Result.Success(release) },
+            platform = windows,
+            currentBuildProvider = { runningBuild },
+        )
+        coordinator.checkForUpdate(silentOnMiss = true)
+        assertTrue(coordinator.automaticCheckSucceeded)
+        assertIs<UpdateCheckState.Idle>(coordinator.state.value)
+        coordinator.checkForUpdate(silentOnMiss = false)
+        assertFalse(assertIs<UpdateCheckState.Done>(coordinator.state.value).hasUpdate)
+
+        val settings = SettingsScreenModel(
+            initialPreferences = prefs,
+            persistPreferences = { prefs = it; true },
+            clearAccountCache = { true },
+            wipeAllLocalData = { true },
+            checkLatestRelease = { AppUpdateChecker.Result.Success(release) },
+            platform = windows,
+            currentBuildProvider = { runningBuild },
+        )
+        settings.checkForUpdate(silentOnMiss = true)
+        assertIs<UpdateCheckState.Idle>(settings.state.value.updateCheck)
+        settings.checkForUpdate(silentOnMiss = false)
+        assertFalse(assertIs<UpdateCheckState.Done>(settings.state.value.updateCheck).hasUpdate)
+    }
 }

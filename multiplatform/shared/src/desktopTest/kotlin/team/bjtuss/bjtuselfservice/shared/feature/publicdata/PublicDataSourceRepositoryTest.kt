@@ -18,7 +18,9 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
@@ -593,11 +595,11 @@ class PublicDataSourceRepositoryTest {
                 ).isEmpty(),
             )
 
-            // 远端推送新 ID 公告后，新公告自动重新出现，旧已读仍保持已读
+            // 远端推送新 ID 公告后，新公告自动重新出现；payload 里已不存在的旧 id 从已读集合清掉
             mode = "v2"
             now = 3_000L
             assertIs<PublicDataRefreshResult.Updated>(coldStarted.refresh())
-            assertEquals(setOf("ann-1", "ann-2"), coldStarted.state.value.readAnnouncementIds)
+            assertEquals(setOf("ann-1"), coldStarted.state.value.readAnnouncementIds)
             assertEquals(
                 listOf("ann-3"),
                 unreadActivePublicDataAnnouncements(
@@ -606,6 +608,82 @@ class PublicDataSourceRepositoryTest {
                     checkNow,
                 ).map { it.id },
             )
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun readAnnouncementIdsPrunedByCurrentPayloadOnLoadWithoutCapEvictingValidIds() = runBlocking {
+        val fixture = memoryStore()
+        try {
+            val json = """
+                {
+                  "version": 1,
+                  "updatedAt": 1797990000000,
+                  "announcements": [
+                    {"id": "ann-1", "title": "仍有效公告", "publishedAt": "2026-12-23T10:32:00+08:00"}
+                  ]
+                }
+            """.trimIndent()
+            val fetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult =
+                    PublicDataSourceFetchResult.Updated(json, "\"e-1\"")
+            }
+            val repo = PublicDataSourceRepository(cache = fixture.store, fetcher = fetcher, nowEpochSeconds = { 1_000L })
+            assertIs<PublicDataRefreshResult.Updated>(repo.refresh())
+
+            // 旧缓存里已读集合超过 120 条：有效的老公告 id 排在最前面，旧 takeLast(120) 会把它切掉。
+            val stored = listOf("ann-1") + (1..120).map { "retired-$it" }
+            fixture.store.putSetting("public_data.v1.read_announcement_ids", stored.joinToString("\n"))
+            val reloaded = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = fetcher,
+                nowEpochSeconds = { 2_000L },
+            )
+            // 按当前 payload 的公告 id 求交：只留下 ann-1，退役 id 全部清掉，120 条截断不再复活已读。
+            assertEquals(setOf("ann-1"), reloaded.state.value.readAnnouncementIds)
+            assertEquals(
+                "ann-1",
+                fixture.store.setting("public_data.v1.read_announcement_ids"),
+            )
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun concurrentMarkAnnouncementsReadKeepsPersistedSetEqualToState() = runBlocking {
+        val fixture = memoryStore()
+        try {
+            val announcements = (1..30).joinToString(",") {
+                "{\"id\":\"ann-$it\",\"title\":\"公告$it\"}"
+            }
+            val body = """
+                {"version":1,"updatedAt":1797990000000,"announcements":[$announcements]}
+            """.trimIndent()
+            val fetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult =
+                    PublicDataSourceFetchResult.Updated(body, "\"e-1\"")
+            }
+            val repo = PublicDataSourceRepository(cache = fixture.store, fetcher = fetcher, nowEpochSeconds = { 1_000L })
+            assertIs<PublicDataRefreshResult.Updated>(repo.refresh())
+
+            coroutineScope {
+                (1..90).map { index ->
+                    async(Dispatchers.Default) {
+                        repo.markAnnouncementRead("ann-${index % 30 + 1}")
+                    }
+                }.forEach { it.await() }
+            }
+
+            val reloaded = PublicDataSourceRepository(
+                cache = fixture.store,
+                fetcher = fetcher,
+                nowEpochSeconds = { 2_000L },
+            )
+            assertEquals(30, repo.state.value.readAnnouncementIds.size)
+            assertEquals(repo.state.value.readAnnouncementIds, reloaded.state.value.readAnnouncementIds)
         } finally {
             fixture.close()
         }
