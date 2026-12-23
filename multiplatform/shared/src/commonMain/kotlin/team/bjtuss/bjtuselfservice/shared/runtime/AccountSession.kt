@@ -18,6 +18,10 @@ import team.bjtuss.bjtuselfservice.shared.calendar.SystemCalendarGateway
 import team.bjtuss.bjtuselfservice.shared.data.library.DefaultLibraryRepository
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.data.library.SchoolLibraryRemoteDataSource
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.DefaultLibrarySeatRepository
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatLoginProtocol
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.SchoolLibrarySeatRemoteDataSource
+import team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatModel
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AggregateAssignmentFilterStore
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ManualAssignmentModel
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryModel
@@ -25,6 +29,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGui
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MobileSessionHolder
 import team.bjtuss.bjtuselfservice.shared.feature.shell.createMobileRemoteAgent
 import team.bjtuss.bjtuselfservice.shared.files.DirectoryGateway
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository
 import team.bjtuss.bjtuselfservice.shared.files.FileGateway
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
@@ -151,6 +157,9 @@ internal fun AppRuntime.obtainAccountSession(
     flowerQuoteHttpClient: io.ktor.client.HttpClient? = null,
     flowerQuoteRemoteUrls: List<String>? = null,
     flowerQuoteNowMillis: (() -> Long)? = null,
+    publicDataSourceFetcher: PublicDataSourceFetcher? = null,
+    publicDataSourceNowSeconds: (() -> Long)? = null,
+    publicDataSourceRepository: PublicDataSourceRepository? = null,
 ): AccountSession = obtainAccount(profile.studentId) { id ->
     val bindings = AccountSessionBindings(credentials, onPreferencesChanged, onLogout, onPurgeLogout)
     val graphWork = AccountWork()
@@ -180,6 +189,9 @@ internal fun AppRuntime.obtainAccountSession(
         flowerQuoteClient = flowerQuoteHttpClient,
         flowerQuoteRemoteUrls = flowerQuoteRemoteUrls,
         flowerQuoteNowMillis = flowerQuoteNowMillis,
+        publicDataSourceFetcher = publicDataSourceFetcher,
+        publicDataSourceNowSeconds = publicDataSourceNowSeconds,
+        publicDataSourceRepository = publicDataSourceRepository,
     )
     val holder = MobileSessionHolder()
     val mobileRemote = createMobileRemoteAgent(platform, graph.cacheStore, securityCoordinator, graph.refreshCoordinator, holder, graphWork)
@@ -195,6 +207,21 @@ internal fun AppRuntime.obtainAccountSession(
             remote = SchoolLibraryRemoteDataSource(graph.transport),
             authenticator = libraryProtocol,
         ), accountWork = graphWork, refreshScope = graphWork.scope(taskDispatcher))
+        // 图书馆座位只读查询复用 MIS/SSO Cookie 罐与当前内存凭据，不落盘、不做写操作。
+        val librarySeatProtocol = LibrarySeatLoginProtocol(
+            transport = graph.transport,
+            credentialsProvider = { bindings.credentials?.takeIf(Credentials::isValid) },
+        )
+        val librarySeatModel = LibrarySeatModel(
+            repository = DefaultLibrarySeatRepository(
+                remote = SchoolLibrarySeatRemoteDataSource(graph.transport),
+                authenticator = librarySeatProtocol,
+            ),
+            accountWork = graphWork,
+            refreshScope = graphWork.scope(taskDispatcher),
+            cache = graph.cacheStore,
+            studentId = profile.studentId,
+        )
         val presentation = AuthenticatedSession(
             profile = profile,
             entryLoggingIn = entryLoggingIn,
@@ -216,6 +243,7 @@ internal fun AppRuntime.obtainAccountSession(
             phyVlabAccountModel = graph.phyVlabAccountModel,
             citelModel = graph.citelModel,
             libraryModel = libraryModel,
+            librarySeatModel = librarySeatModel,
             aggregateFilterStore = AggregateAssignmentFilterStore(graph.cacheStore, profile.studentId),
             assignmentCompletionStore = graph.assignmentCompletionStore,
             homeModel = graph.homeModel,
@@ -250,10 +278,14 @@ internal fun AppRuntime.obtainAccountSession(
             remoteAgent = mobileRemote?.controller,
             accountWork = graphWork,
         ).also {
+            it.passwordAccounts = team.bjtuss.bjtuselfservice.shared.agent.remote.DevicePasswordAccounts(
+                it, securityCoordinator, graph.cacheStore,
+            )
             it.manualAssignmentModel = ManualAssignmentModel(
                 graph.cacheStore, profile.studentId, graph.homeChangeFeed, graphWork.scope(Dispatchers.Default),
             )
             it.hostRemoteAgent = this@obtainAccountSession.boundRemoteAgent()
+            it.publicDataSource = graph.publicDataSource
         }
         presentationRef = presentation
         presentation.accountGuide = IndependentAccountGuide(graph.cacheStore, graph.accountScope)

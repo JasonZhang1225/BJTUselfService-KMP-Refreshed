@@ -15,6 +15,20 @@ export function renderDashboard(root, model) {
     for (const node of nodes) if (node !== null && node !== undefined) parent.append(node);
     return parent;
   };
+  // 语义化字段列表：字段名 <dt> 与值 <dd> 分离，便于网页与 AI 代理直接读取。
+  const fields = (rows, className) => {
+    const list = (rows ?? []).filter(([, value]) => value !== null && value !== undefined && value !== "");
+    if (!list.length) return null;
+    const dl = el("dl", null, className ?? "item-fields");
+    for (const [label, value] of list) {
+      dl.append(el("dt", label));
+      const dd = el("dd");
+      if (value && typeof value === "object" && typeof value.tagName === "string") dd.append(value);
+      else dd.textContent = str(value);
+      dl.append(dd);
+    }
+    return dl;
+  };
   const str = (value) => (value === null || value === undefined ? "" : String(value));
   const time = (epoch) => (epoch === null || epoch === undefined ? "尚无记录"
     : new Date(epoch * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }));
@@ -116,8 +130,11 @@ export function renderDashboard(root, model) {
         row.setAttribute("data-ddl-id", str(item.id));
         row.append(tag(item.sourceLabel ?? item.source, item.source === "manual" ? "source" : "source"));
         row.append(el("span", item.title, "item-title"));
-        const meta = [item.course, item.due ? `截止 ${item.due}` : null, item.remaining].filter(Boolean).join(" · ");
-        row.append(el("span", meta, "item-meta"));
+        add(row, fields([
+          ["课程", item.course],
+          ["截止", item.due],
+          ["剩余", item.remaining],
+        ]));
         list.append(row);
       }
       nodes.push(list);
@@ -194,11 +211,13 @@ export function renderDashboard(root, model) {
         const eventList = el("ul", null, "day-items");
         for (const event of day.items) {
           const row = el("li");
-          row.append(el("span", event.time, "time"));
-          row.append(tag(event.kindLabel, event.kind === "lab" ? "lab" : "class"));
-          row.append(el("span", event.title, "title"));
-          const extra = [event.location, event.teacher].filter(Boolean).join(" · ");
-          if (extra) row.append(el("span", extra, "muted"));
+          add(row, fields([
+            ["时间", el("span", event.time, "time")],
+            ["类型", tag(event.kindLabel, event.kind === "lab" ? "lab" : "class")],
+            ["名称", el("span", event.title, "title")],
+            ["地点", event.location],
+            ["教师", event.teacher],
+          ], "event-fields item-fields"));
           eventList.append(row);
         }
         item.append(eventList);
@@ -216,11 +235,11 @@ export function renderDashboard(root, model) {
     if (exam.type) head.append(tag(exam.type));
     if (exam.status) head.append(tag(exam.status, "status"));
     item.append(head);
-    const meta = [];
-    if (exam.date) meta.push(`${exam.date}（${exam.weekday}）${exam.time ?? ""}`.trim());
-    if (exam.location) meta.push(exam.location);
-    if (exam.daysLeft !== undefined && exam.daysLeft !== null) meta.push(exam.daysLeft === 0 ? "今天" : `还有 ${exam.daysLeft} 天`);
-    if (meta.length) item.append(el("div", meta.join(" · "), "item-meta"));
+    add(item, fields([
+      ["日期", exam.date ? `${exam.date}（${exam.weekday}）${exam.time ?? ""}`.trim() : null],
+      ["地点", exam.location],
+      ["倒计时", exam.daysLeft === undefined || exam.daysLeft === null ? null : (exam.daysLeft === 0 ? "今天" : `还有 ${exam.daysLeft} 天`)],
+    ]));
     if (exam.raw && !exam.date) item.append(el("div", `学校原文：${exam.raw}`, "item-extra"));
     return item;
   };
@@ -239,21 +258,23 @@ export function renderDashboard(root, model) {
     head.append(tag(work.statusLabel, work.status === "submitted" || work.status === "ignored" ? "ok"
       : work.status === "overdue" ? "bad" : "warn"));
     item.append(head);
-    const meta = [work.course, work.type].filter(Boolean).join(" · ");
-    const due = [work.due ? `截止 ${work.due}` : null, work.remaining].filter(Boolean).join(" · ");
-    item.append(el("div", [meta, due].filter(Boolean).join(" · "), "item-meta"));
-    const extra = [];
-    if (work.open) extra.push(`开放 ${work.open}`);
-    if (work.discountFrom) extra.push(`开始折扣 ${work.discountFrom}`);
-    if (work.discount) extra.push(`折扣 ${work.discount}`);
-    if (work.allowLate === true) extra.push("允许补交");
-    if (work.judgeStatus) extra.push(`判题 ${work.judgeStatus}`);
-    if (work.score) extra.push(`成绩 ${work.score}`);
-    if (work.submittedCount !== undefined && work.totalCount !== undefined) extra.push(`已交 ${work.submittedCount}/${work.totalCount}`);
-    if (work.enrollment === "not_booked") extra.push("没有预约这门物理实验");
-    if (work.enrollment === "unverified") extra.push("无法确认是否需要做");
-    if (work.matchedBooking) extra.push(`预约：${work.matchedBooking}`);
-    if (extra.length) item.append(el("div", extra.join(" · "), "item-extra"));
+    const fieldRows = [
+      ["课程", work.course],
+      ["类型", work.type],
+      ["截止", work.due],
+      ["剩余", work.remaining],
+      ["开放", work.open],
+      ["开始折扣", work.discountFrom],
+      ["折扣", work.discount],
+      ["允许补交", work.allowLate === true ? "是" : null],
+      ["判题", work.judgeStatus],
+      ["成绩", work.score],
+      ["已交", work.submittedCount !== undefined && work.totalCount !== undefined ? `${work.submittedCount}/${work.totalCount}` : null],
+      ["预约状态", work.enrollment === "not_booked" ? "没有预约这门物理实验"
+        : work.enrollment === "unverified" ? "无法确认是否需要做" : null],
+      ["预约", work.matchedBooking],
+    ];
+    add(item, fields(fieldRows));
 
     if (work.manualId) {
       item.setAttribute("data-manual-id", str(work.manualId));
@@ -294,7 +315,7 @@ export function renderDashboard(root, model) {
     if (detail.length) {
       const fold = el("details");
       fold.setAttribute("data-detail-key", str(work.id));
-      if (state.openDetails.has(str(work.id))) fold.open = true;
+      if (state.expandAll || state.openDetails.has(str(work.id))) fold.open = true;
       fold.append(el("summary", "题面、附件与链接"));
       for (const node of detail) fold.append(node);
       item.append(fold);
@@ -336,7 +357,7 @@ export function renderDashboard(root, model) {
       const group = el("details", null, "assign-group assign-ignored");
       group.setAttribute("data-group", "ignored");
       group.setAttribute("data-detail-key", "__ignored__");
-      if (state.openDetails.has("__ignored__")) group.open = true;
+      if (state.expandAll || state.openDetails.has("__ignored__")) group.open = true;
       group.append(el("summary", `已忽略（${ignored.length}）`));
       group.append(listFor(ignored));
       nodes.push(group);
@@ -345,7 +366,7 @@ export function renderDashboard(root, model) {
       const group = el("details", null, "assign-group assign-submitted");
       group.setAttribute("data-group", "submitted");
       group.setAttribute("data-detail-key", "__submitted__");
-      if (state.openDetails.has("__submitted__")) group.open = true;
+      if (state.expandAll || state.openDetails.has("__submitted__")) group.open = true;
       group.append(el("summary", `已提交历史（${submitted.length}）`));
       group.append(listFor(submitted));
       nodes.push(group);
@@ -391,11 +412,11 @@ export function renderDashboard(root, model) {
     head.append(el("span", grade.course, "item-title"));
     head.append(tag(grade.score ?? "未出分", "score"));
     item.append(head);
-    const meta = [];
-    if (grade.credits) meta.push(`${grade.credits} 学分`);
-    if (grade.year || grade.semester) meta.push([grade.year, grade.semester].filter(Boolean).join(" "));
-    if (grade.teacher) meta.push(grade.teacher);
-    if (meta.length) item.append(el("div", meta.join(" · "), "item-meta"));
+    add(item, fields([
+      ["学分", grade.credits],
+      ["学年学期", [grade.year, grade.semester].filter(Boolean).join(" ")],
+      ["教师", grade.teacher],
+    ]));
     return item;
   };
 
@@ -406,8 +427,10 @@ export function renderDashboard(root, model) {
     if (mail.unread) head.append(tag("未读", "warn"));
     if (mail.hasAttachments) head.append(tag("有附件"));
     item.append(head);
-    const meta = [mail.from, mail.received].filter(Boolean).join(" · ");
-    if (meta) item.append(el("div", meta, "item-meta"));
+    add(item, fields([
+      ["发件人", mail.from],
+      ["时间", mail.received],
+    ]));
     if (mail.preview) item.append(el("div", mail.preview, "item-extra"));
     return item;
   };

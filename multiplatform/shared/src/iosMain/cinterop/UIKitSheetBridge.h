@@ -277,3 +277,62 @@ static inline void BJTUConfigureScrollToTopButton(UIButton *button) {
     button.configuration = config;
     button.accessibilityLabel = @"回到顶部";
 }
+
+#import <CoreImage/CoreImage.h>
+#import <AVFoundation/AVFoundation.h>
+
+// Core Image generates and reads the transient QR entirely on-device.
+static inline NSString *BJTUAuthorizationMatrix(NSString *text) {
+    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [filter setValue:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
+    CIImage *image = filter.outputImage;
+    NSInteger side = (NSInteger)image.extent.size.width;
+    if (side < 21 || side > 177) return @"";
+    NSMutableData *bitmap = [NSMutableData dataWithLength:side * side * 4];
+    [[CIContext contextWithOptions:nil] render:image toBitmap:bitmap.mutableBytes
+        rowBytes:side * 4 bounds:image.extent format:kCIFormatRGBA8 colorSpace:NULL];
+    const unsigned char *pixels = (const unsigned char *)bitmap.bytes;
+    NSMutableString *bits = [NSMutableString string];
+    // Core Image renders bottom-up into the raw bitmap; walk rows top-down to match Canvas.
+    for (NSInteger y = side - 1; y >= 0; y--) {
+        if (y < side - 1) [bits appendString:@"\n"];
+        for (NSInteger x = 0; x < side; x++)
+            [bits appendString:pixels[4 * (y * side + x)] < 128 ? @"1" : @"0"];
+    }
+    return bits;
+}
+
+static inline NSString *BJTUReadAuthorizationImage(UIImage *image) {
+    if (!image.CGImage) return nil;
+    CIDetector *detector = [CIDetector detectorOfType:CIDetectorTypeQRCode context:nil
+        options:@{CIDetectorAccuracy: CIDetectorAccuracyHigh}];
+    for (CIQRCodeFeature *feature in [detector featuresInImage:[CIImage imageWithCGImage:image.CGImage]]) {
+        if ([feature.messageString hasPrefix:@"bjtu-vault-1:"] && feature.messageString.length == 56) {
+            return feature.messageString;
+        }
+    }
+    return nil;
+}
+
+static inline UIImagePickerController *BJTUVaultCamera(void) {
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status == AVAuthorizationStatusDenied || status == AVAuthorizationStatusRestricted ||
+        ![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) return nil;
+    UIImagePickerController *camera = [UIImagePickerController new];
+    camera.sourceType = UIImagePickerControllerSourceTypeCamera;
+    return camera;
+}
+
+static inline UIViewController *BJTUVaultPresenter(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (scene.activationState != UISceneActivationStateForegroundActive || ![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (!window.isKeyWindow) continue;
+            UIViewController *top = window.rootViewController;
+            while (top.presentedViewController) top = top.presentedViewController;
+            return top;
+        }
+    }
+    return nil;
+}

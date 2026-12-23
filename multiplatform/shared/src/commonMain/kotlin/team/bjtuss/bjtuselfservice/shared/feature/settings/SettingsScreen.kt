@@ -22,6 +22,8 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
 import team.bjtuss.bjtuselfservice.shared.feature.theme.nestedSurface
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
+import team.bjtuss.bjtuselfservice.shared.feature.shell.navigationLayout
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -341,8 +343,11 @@ fun SettingsWorkspace(
     onOpenFlowerQuotesSettings: () -> Unit = {},
     onAgentPluginEnabled: (Boolean) -> Unit = model::setAgentPluginEnabled,
     onOpenAppearance: () -> Unit = {},
+    onOpenNavigationSettings: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
     onOpenStorageUsage: () -> Unit = {},
+    /** 公开数据源（公告 + 节假日，只读原型）卡片插槽；null 时（预览/未接入宿主）隐藏「公开信息」分组。 */
+    publicDataCard: (@Composable () -> Unit)? = null,
 ) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -452,14 +457,6 @@ fun SettingsWorkspace(
         SettingsGroupLabel("课程体验")
         SettingsGroup(
             buildList {
-                add(SettingsRow("settings-flower-quotes") {
-                    FlowerQuotesRowContent(
-                        enabled = state.preferences.flowerQuotesEnabled,
-                        configured = flowerAiConfigured,
-                        onEnabled = model::setFlowerQuotesEnabled,
-                        onSettings = onOpenFlowerQuotesSettings,
-                    )
-                })
                 add(SettingsRow("settings-aggregate") { position ->
                     SettingsSwitchContent(
                         position = position,
@@ -504,17 +501,40 @@ fun SettingsWorkspace(
             },
         )
 
+        SettingsGroupLabel("公开数据与小花")
+        publicDataCard?.invoke()
+        SettingsGroup(
+            listOf(
+                SettingsRow("settings-flower-quotes") {
+                    FlowerQuotesRowContent(
+                        enabled = state.preferences.flowerQuotesEnabled,
+                        configured = flowerAiConfigured,
+                        onEnabled = model::setFlowerQuotesEnabled,
+                        onSettings = onOpenFlowerQuotesSettings,
+                    )
+                },
+            ),
+        )
+
         SettingsGroupLabel("导航与本机行为")
+        val navigation = navigationLayout(platform, expanded)
         SettingsGroup(
             buildList {
-                add(SettingsRow("settings-bottom-nav") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("底栏显示", style = MaterialTheme.typography.titleSmall)
-                        BottomNavigationSettings(state.preferences, model)
-                    }
+                add(SettingsRow("settings-pin-settings-nav") { position ->
+                    SettingsSwitchContent(
+                        position = position,
+                        title = "设置常驻导航栏",
+                        detail = when (navigation) {
+                            NavigationLayout.IOS, NavigationLayout.MACOS -> "开启后「设置」固定显示在侧栏与底栏末尾（最多保留前 2 个自选功能）；关闭后可在「应用」中打开或最多自选 3 个功能"
+                            NavigationLayout.ANDROID -> "开启后「设置」固定在导航栏末尾，最多自选 3 项。关闭后最多自选 4 项，可从「应用」打开设置。"
+                            else -> "开启后「设置」固定在导航栏末尾，关闭后可从「应用」打开。侧栏不限数量，底栏最多显示 6 项。"
+                        },
+                        checked = state.preferences.pinSettingsInNavigation,
+                        onCheckedChange = model::setPinSettingsInNavigation,
+                    )
+                })
+                add(SettingsRow("settings-bottom-nav", onClick = onOpenNavigationSettings) {
+                    SettingsActionContent(title = "侧栏与底栏")
                 })
                 // 电脑端的开机启动、静默启动与托盘：属于本机行为，不放在插件页里。
                 LocalAppStartupHost.current?.let { host ->
@@ -710,9 +730,13 @@ sealed interface AppUpdateDownloadUi {
         val source: UpdateSource,
         val onInstall: (() -> Unit)? = null,
         val detail: String = "安装包已下载",
+        val confirmLabel: String = "安装更新",
         val onClose: () -> Unit,
     ) : AppUpdateDownloadUi
 }
+
+internal fun appUpdateCompleteConfirmLabel(complete: AppUpdateDownloadUi.Complete): String? =
+    complete.onInstall?.let { complete.confirmLabel }
 
 data class AppUpdateDownloadPrompt(val release: AppUpdateChecker.Release, val ui: AppUpdateDownloadUi)
 
@@ -771,7 +795,7 @@ fun AppUpdateResultDialog(
                     },
                     confirmLabel = when {
                         downloading != null -> null
-                        complete != null -> complete.onInstall?.let { "安装更新" }
+                        complete != null -> appUpdateCompleteConfirmLabel(complete)
                         installerUrl != null -> "下载安装包"
                         else -> "前往发布页"
                     },

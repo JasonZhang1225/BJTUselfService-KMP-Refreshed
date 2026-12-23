@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Density
@@ -23,6 +24,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
@@ -33,8 +35,12 @@ import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabActivity
 import team.bjtuss.bjtuselfservice.shared.feature.citel.CitelTask
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalBottomBarClearance
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalTopBarClearance
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contentCard
+import team.bjtuss.bjtuselfservice.shared.feature.theme.pageCanvas
 import team.bjtuss.bjtuselfservice.shared.files.UnavailableFileGateway
+import kotlin.math.roundToInt
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -131,11 +137,16 @@ class AssignmentDetailPaneRenderTest {
             deleted = false,
             completed = false,
         )
-        var heroTop by mutableStateOf(-1f)
+        var firstCardOffset = -1
+        var contentTop by mutableStateOf(-1f)
+        var contentCenterX by mutableStateOf(-1f)
+        var cardColor = 0
         val (cache, completion) = renderCompletionStore()
         val scene = ImageComposeScene(1200, 840, density = Density(1f), coroutineContext = Dispatchers.Unconfined) {
             PlatformAppTheme(false, false) {
-                Surface(Modifier.fillMaxSize()) {
+                val colors = MaterialTheme.colorScheme
+                cardColor = colors.contentCard.toArgb()
+                Surface(Modifier.fillMaxSize(), color = colors.pageCanvas) {
                     CompositionLocalProvider(
                         LocalTopBarClearance provides 56.dp,
                         LocalBottomBarClearance provides 0.dp,
@@ -154,7 +165,10 @@ class AssignmentDetailPaneRenderTest {
                             markdown = { "# 补充阅读笔记" },
                             detailContent = { item ->
                                 item.manual?.let { target ->
-                                    Box(Modifier.onGloballyPositioned { heroTop = it.positionInRoot().y }) {
+                                    Box(Modifier.onGloballyPositioned {
+                                        contentTop = it.positionInRoot().y
+                                        contentCenterX = it.positionInRoot().x + it.size.width / 2f
+                                    }) {
                                         ManualAssignmentDetailWorkspace(
                                             item = target,
                                             model = null,
@@ -181,10 +195,18 @@ class AssignmentDetailPaneRenderTest {
                     .apply { parentFile.mkdirs() }
                 file.writeBytes(data.bytes)
                 data.close()
+                val pixels = Bitmap.makeFromImage(image)
+                try {
+                    val top = contentTop.roundToInt()
+                    val x = contentCenterX.roundToInt()
+                    for (y in top until top + 64) {
+                        if (pixels.getColor(x, y) == cardColor) { firstCardOffset = y - top; break }
+                    }
+                } finally { pixels.close() }
             } finally { image.close() }
         } finally { scene.close(); runCatching { cache.close() } }
-        // 与聚合右栏相同的净空规则：手动详情也不应出现第二段大空白。
-        assertTrue(heroTop in 0f..200f, "手动作业右栏详情不应再次消费顶栏净空，实际首卡 top=$heroTop")
+        // 与课程平台 / 物理在线 / CITEL 详情页一致：首张 Hero 卡顶部内边距 12.dp（旧值 16.dp 会多跳 4.dp）。
+        assertEquals(12, firstCardOffset, "手动作业宽屏详情首卡顶部内边距应与其余来源同为 12.dp")
     }
 
     /** 真实忽略状态存储：让右栏顶部操作栏画出的「忽略这项作业」与线上一致。 */

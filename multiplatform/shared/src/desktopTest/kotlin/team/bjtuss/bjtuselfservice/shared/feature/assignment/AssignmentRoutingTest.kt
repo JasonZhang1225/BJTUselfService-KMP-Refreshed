@@ -68,8 +68,12 @@ class AssignmentRoutingTest {
         // 手动作业默认不进底栏，只作为「应用」目录里的同级入口。
         assertFalse(AppSection.MANUAL_ASSIGNMENTS in bottomNavSections(separated))
         assertEquals(
-            listOf(AppSection.HOME, AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL, AppSection.MORE),
+            listOf(AppSection.HOME, AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.MORE, AppSection.SETTINGS),
             bottomNavSections(separated.copy(bottomNavigationItems = listOf("HOMEWORK", "PHYVLAB", "CITEL"))),
+        )
+        assertEquals(
+            listOf(AppSection.HOME, AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL, AppSection.MORE),
+            bottomNavSections(separated.copy(bottomNavigationItems = listOf("HOMEWORK", "PHYVLAB", "CITEL"), pinSettingsInNavigation = false)),
         )
     }
 

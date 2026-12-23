@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 
 class IndependentAccountGuideUiTest {
     @Test fun guideActionsAndContentAdaptToWindowAndFontSize() = SwingUtilities.invokeAndWait {
@@ -29,6 +32,13 @@ class IndependentAccountGuideUiTest {
 
     private fun verify(name: String, width: Int, height: Int, scale: Float = 1f, dark: Boolean = false) {
         val site = mutableStateOf(GuideSite.ONLINE)
+        val platform = if (name == "desktop") PlatformFamily.MacOS else PlatformFamily.Android
+        val layout = if (name == "desktop") NavigationLayout.WINDOWS_SIDEBAR else NavigationLayout.ANDROID
+        val showNavigation = mutableStateOf(false)
+        val configured = mutableStateOf(false)
+        val initial = AppPreferences(physicsLabEnabled = true, bottomNavigationItems = listOf("PHYSICS_LAB", "GRADES"))
+        var canSave = false
+        val model = SettingsScreenModel(initial, { canSave }, { true }, { true }, { AppUpdateChecker.Result.Unavailable })
         val form = GuideForm()
         var logins = 0
         var skipped = false
@@ -37,9 +47,11 @@ class IndependentAccountGuideUiTest {
             coroutineContext = Dispatchers.Unconfined) {
             PlatformAppTheme(useDarkTheme = dark, dynamicColorEnabled = false) {
                 Surface(Modifier.fillMaxSize()) {
-                    key(site.value) {
+                    if (showNavigation.value) {
+                        NavigationGuideSheet(model, layout, configured.value, { showNavigation.value = false }, platform)
+                    } else if (!ended) key(site.value) {
                         GuideDialog(site.value, form, { logins++ }, { skipped = form.neverShow }, { ended = true },
-                            platform = if (name == "desktop") PlatformFamily.MacOS else PlatformFamily.Android)
+                            platform = platform)
                     }
                 }
             }
@@ -49,7 +61,7 @@ class IndependentAccountGuideUiTest {
             fun settle() = repeat(10) { scene.render(++frame * 80_000_000L).close() }
             fun capture(state: String) {
                 if (System.getenv("BJTU_GUIDE_PREVIEWS") != "1") return
-                val output = File("../../.artifacts/guide").apply { mkdirs() }
+                val output = File(System.getenv("BJTU_GUIDE_OUTPUT") ?: "../../.artifacts/guide").apply { mkdirs() }
                 scene.render(++frame * 80_000_000L).use { image ->
                     image.encodeToData(EncodedImageFormat.PNG)!!.use {
                         File(output, "$name-$state.png").writeBytes(it.bytes)
@@ -120,6 +132,33 @@ class IndependentAccountGuideUiTest {
             }
             click(all)
             assertTrue(ended)
+            showNavigation.value = true
+            settle()
+            assertNotNull(text(if (name == "desktop") "自定义侧栏与底栏" else "自定义底栏"))
+            assertNull(text("物理实验同步"), "未登录时，即使旧布局中已选也不能出现")
+            assertNotNull(text("校园卡"))
+            capture("navigation")
+            click("校园卡")
+            click("跳过")
+            assertFalse(showNavigation.value)
+            assertEquals(initial.bottomNavigationItems, model.state.value.preferences.bottomNavigationItems)
+
+            configured.value = true
+            showNavigation.value = true
+            settle()
+            assertNotNull(text("物理实验同步"))
+            click("物理实验同步")
+            click("校园网")
+            click("电费缴纳")
+            capture("navigation-full")
+            click("完成")
+            assertTrue(showNavigation.value)
+            assertNotNull(text("导航栏设置保存失败，请重试。"))
+            canSave = true
+            click("完成")
+            assertFalse(showNavigation.value)
+            assertEquals(listOf("GRADES", "CAMPUS_NETWORK", "ELECTRICITY"), model.state.value.preferences.bottomNavigationItems)
+            assertTrue(model.state.value.preferences.isPhysicsLabEnabled)
         } finally { scene.close() }
     }
 }

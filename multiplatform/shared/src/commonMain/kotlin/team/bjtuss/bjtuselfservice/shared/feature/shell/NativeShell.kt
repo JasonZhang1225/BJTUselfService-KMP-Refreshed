@@ -16,7 +16,7 @@ data class NativeTabItem(
 data class NativeBarMenuItem(
     val title: String,
     val subtitle: String? = null,
-    /** "refresh" | "check" | "warning" | "info" | "add" | "search" */
+    /** "refresh" | "check" | "warning" | "info" | "add" | "search" | "export" | "hidden" | "restore" */
     val iconKey: String,
     val enabled: Boolean = true,
     val onClick: (() -> Unit)? = null,
@@ -66,14 +66,19 @@ class NativeBarAction(
     val overflowAlert: Boolean = false,
     /** 仅在有可点详情（或显式需要）时在导航栏画独立状态按钮；被动缓存状态不再占圆钮位。 */
     val showStatusButton: Boolean = true,
+    /**
+     * 非搜索页自定义溢出菜单时保留独立刷新按钮（与「…」并排进入原生玻璃胶囊，
+     * 形如 `[ 刷新 | … ]`）；作业等搜索页继续把刷新收进选单，行为不变。
+     */
+    val overflowKeepsRefresh: Boolean = false,
 )
 
-/** 原生底栏实际承载的一级入口；物理在线开启后与主分支一样是一级 tab。 */
+/** iOS 原生底栏默认入口，最多 5 项。 */
 internal fun nativeTabSections(): List<AppSection> = bottomNavSections(true)
 
-/** 紧凑端底部导航的原生镜像；来源与 [bottomNavSections] 同一份，避免两端漂移。 */
+/** UIKit 的原生导航保持 5 项上限。 */
 fun nativeTabItems(session: AuthenticatedSession): List<NativeTabItem> =
-    bottomNavSections(session.settingsModel.state.value.preferences)
+    bottomNavSections(session.settingsModel.state.value.preferences, NavigationLayout.IOS)
         .map { NativeTabItem(routeId = it.name, title = it.title) }
 
 /** 兼容旧调用方的默认底栏判断；会话内导航使用当前偏好生成的入口集合。 */
@@ -101,6 +106,7 @@ fun nativeRouteTitle(routeId: String): String {
         // 原生二级页只出现在手机/平板上。
         AiAssistantSettingsRoute -> "ChatGPT 插件"
         AppearanceRoute -> "外观"
+        NavigationSettingsRoute -> "侧栏与底栏"
         FlowerQuotesSettingsRoute -> "小花台词"
         StorageUsageRoute -> "空间占用"
         ClassroomDetailRoute -> AppSection.CLASSROOMS.title

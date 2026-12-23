@@ -1,6 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared.cleanup
 
+import java.io.File
+import java.nio.file.Path
 import java.nio.file.Files
+import java.util.Base64
 import kotlin.test.*
 
 class AccountCleanupDesktopRecoveryTest {
@@ -43,5 +46,18 @@ class AccountCleanupDesktopRecoveryTest {
             assertEquals("keep", unrelated.readText())
             assertEquals("user-export", export.readText())
         } finally { root.deleteRecursively() }
+    }
+
+    /** Opaque ownership token for an application's staging file, never permission to delete the export. */
+    private fun desktopPlaybackTemporaryToken(
+        target: File,
+        temporary: Path,
+    ): String {
+        fun encode(path: String) = Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(path.toByteArray(Charsets.UTF_8))
+
+        return "desktop-temp-v1:${encode(target.canonicalPath)}:" +
+            encode(temporary.toFile().canonicalPath)
     }
 }

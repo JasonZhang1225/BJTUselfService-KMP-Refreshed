@@ -510,6 +510,9 @@ private class HomeworkTransferState(
                 is HomeworkOperationResult.Failure -> {
                     val reasonText = when (finalResult.reason) {
                         HomeworkSyncFailure.NETWORK -> "上传失败，请检查网络后重试。"
+                        HomeworkSyncFailure.TIMEOUT -> "上传超时，请稍后重试。"
+                        HomeworkSyncFailure.RATE_LIMITED -> "课程平台当前繁忙或触发限流（429/503），请稍后重试。"
+                        HomeworkSyncFailure.ACCESS_BLOCKED -> "请求被课程平台拦截（403），请稍后再试。"
                         HomeworkSyncFailure.SESSION_EXPIRED -> "登录会话已失效，请点击右上角刷新重试登录。"
                         // 服务端原文（如「上传文件类型不支持，请更换文件！」）比通用文案更有用；
                         // 回执没有可读原因时仍要给出可执行的下一步。
@@ -1539,9 +1542,24 @@ private fun HomeworkFailureBanner(
     AppErrorBanner(
         message = when (failure) {
             HomeworkSyncFailure.NETWORK -> if (hasContent) {
-                "同步失败，正在显示本地作业。"
+                "网络不可达，正在显示本地作业。"
             } else {
                 "无法连接智慧教学平台，请检查网络后重试。"
+            }
+            HomeworkSyncFailure.TIMEOUT -> if (hasContent) {
+                "连接智慧教学平台超时，正在显示本地作业，请稍后重试。"
+            } else {
+                "连接智慧教学平台超时，请稍后重试。"
+            }
+            HomeworkSyncFailure.RATE_LIMITED -> if (hasContent) {
+                "智慧教学平台当前繁忙或触发频控（429/503），正在显示本地作业，请稍后重试。"
+            } else {
+                "智慧教学平台当前繁忙或触发频控（429/503），请稍后重试。"
+            }
+            HomeworkSyncFailure.ACCESS_BLOCKED -> if (hasContent) {
+                "请求被智慧教学平台拦截（403），正在显示本地作业，请稍后再试。"
+            } else {
+                "请求被智慧教学平台拦截（403），请稍后再试。"
             }
             HomeworkSyncFailure.SESSION_EXPIRED -> "智慧教学平台会话已失效，请点击右上角刷新重试登录。"
             HomeworkSyncFailure.MALFORMED_RESPONSE -> "智慧教学平台响应结构已变化，暂时无法解析。"

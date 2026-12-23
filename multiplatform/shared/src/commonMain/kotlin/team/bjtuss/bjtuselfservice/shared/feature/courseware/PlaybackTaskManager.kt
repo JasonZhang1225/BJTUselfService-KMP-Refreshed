@@ -325,10 +325,6 @@ class PlaybackTaskManager(
         }
     }
 
-    fun cancelAll() {
-        requests.value.keys.toList().forEach(::cancel)
-    }
-
     /** 清除账号数据前先停止写盘，避免清理结束后又被在途任务写回。 */
     suspend fun cancelAllAndJoin() = withContext(NonCancellable) {
         initialized.await()

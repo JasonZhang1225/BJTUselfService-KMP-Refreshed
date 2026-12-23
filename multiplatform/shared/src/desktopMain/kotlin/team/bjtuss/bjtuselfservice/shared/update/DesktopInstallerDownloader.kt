@@ -28,6 +28,7 @@ import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 
 private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 private const val MAX_REDIRECTS = 5
+private val SAFE_NAME_PATTERN = Regex("[A-Za-z0-9._-]+")
 
 internal fun createDesktopUpdateHttpClient(): HttpClient = HttpClient(CIO) {
     expectSuccess = false
@@ -40,14 +41,14 @@ internal fun createDesktopUpdateHttpClient(): HttpClient = HttpClient(CIO) {
 }
 
 /**
- * 桌面端安装包（Windows `.msi` 与 macOS `.dmg`）应用内下载器。
+ * 桌面端安装包（Windows `-Setup.exe` 与 macOS `.dmg`）应用内下载器。
  *
  * 行为与 Android 端对齐：先尝试发现更新的来源，失败后只切换到另一站同版本（同 `tagName`）
  * 安装包；校验 Content-Length 与元数据中的 `sha256:` 摘要，跳过没有摘要元数据的资产校验；
  * 取消或失败时清理临时文件，成功后原子移动到 `<directory>/ready/<tagName>.<ext>`。
  * 重定向只允许 HTTPS，拒绝任何降级到 HTTP 的重定向。
  */
-class DesktopInstallerDownloader internal constructor(
+class DesktopInstallerDownloader(
     private val client: HttpClient,
     private val directory: File,
     private val platform: PlatformInfo,
@@ -68,29 +69,88 @@ class DesktopInstallerDownloader internal constructor(
         client.close()
     }
 
+    /**
+     * 下载当前平台的安装包（Windows `-Setup.exe` / macOS `.dmg`），保持原有换源与进度行为。
+     */
     suspend fun download(
         release: AppUpdateChecker.Release,
         onProgress: (source: UpdateSource, fraction: Float?, switchedSource: Boolean) -> Unit,
-    ): Result = withContext(Dispatchers.IO) {
+    ): Result {
         val extension = installerExtension(platform)
-            ?: return@withContext Result.Failed("当前平台不支持应用内下载安装包。")
+            ?: return Result.Failed("当前平台不支持应用内下载安装包。")
+        var preferredAssetName: String? = null
+        val selectAsset: (AppUpdateChecker.Release) -> AppUpdateChecker.ReleaseAsset? = { candidate ->
+            val preferred = preferredAssetName
+            val picked = AppUpdateChecker.installerDownloadAsset(candidate, platform, preferred)
+                ?: AppUpdateChecker.installerDownloadAsset(candidate, platform)
+            if (picked != null && preferred == null && candidate.source == release.source) {
+                preferredAssetName = picked.name
+            }
+            picked
+        }
+        return downloadInternal(
+            release = release,
+            targetFileName = "${release.tagName}$extension",
+            partialFileName = "partial$extension",
+            selectAsset = selectAsset,
+            acceptsAsset = acceptsInstaller,
+            onProgress = onProgress,
+        )
+    }
+
+    /**
+     * 下载由 [selectAsset] 选出的资产到 `<directory>/ready/<targetFileName>`。
+     *
+     * [targetFileName] 只允许 `[A-Za-z0-9._-]+` 且不能是 `.`/`..`，不使用 tag 作为落盘文件名；
+     * 首个来源失败后只切换到另一站的同一 tag，在新 Release 上重新调用 [selectAsset]，
+     * 并再次通过 [AppUpdateChecker.isStableReleaseAsset] 校验名称与稳定下载地址。
+     * 下载完成后使用 [acceptsAsset] 校验落盘文件（默认沿用构造时的 [acceptsInstaller]），
+     * 使 Windows 热更 ZIP 与 EXE/DMG 可以使用各自的文件格式校验。
+     * 每个目标使用独立的 `partial-<targetFileName>` 临时文件，成功后原子移动，失败或取消时清理。
+     */
+    suspend fun downloadSelected(
+        release: AppUpdateChecker.Release,
+        targetFileName: String,
+        selectAsset: (AppUpdateChecker.Release) -> AppUpdateChecker.ReleaseAsset?,
+        acceptsAsset: (File) -> Boolean = acceptsInstaller,
+        onProgress: (source: UpdateSource, fraction: Float?, switchedSource: Boolean) -> Unit,
+    ): Result = downloadInternal(
+        release = release,
+        targetFileName = targetFileName,
+        partialFileName = "partial-$targetFileName",
+        selectAsset = selectAsset,
+        acceptsAsset = acceptsAsset,
+        onProgress = onProgress,
+    )
+
+    private suspend fun downloadInternal(
+        release: AppUpdateChecker.Release,
+        targetFileName: String,
+        partialFileName: String,
+        selectAsset: (AppUpdateChecker.Release) -> AppUpdateChecker.ReleaseAsset?,
+        acceptsAsset: (File) -> Boolean,
+        onProgress: (source: UpdateSource, fraction: Float?, switchedSource: Boolean) -> Unit,
+    ): Result = withContext(Dispatchers.IO) {
         val first = release.source
         val second = when (first) {
             UpdateSource.GITHUB -> UpdateSource.GITEE
             UpdateSource.GITEE -> UpdateSource.GITHUB
             UpdateSource.AUTO -> return@withContext Result.Failed("无法确定这个版本的下载来源。")
         }
-        if (!release.tagName.matches(Regex("[A-Za-z0-9._-]+"))) {
+        if (!release.tagName.matches(SAFE_NAME_PATTERN) || release.tagName == "." || release.tagName == "..") {
             return@withContext Result.Failed("无法识别这个版本的发行标签。")
+        }
+        if (!targetFileName.matches(SAFE_NAME_PATTERN) || targetFileName == "." || targetFileName == "..") {
+            return@withContext Result.Failed("无法识别更新文件名。")
         }
         if (!directory.isDirectory && !directory.mkdirs()) {
             return@withContext Result.Failed("无法写入应用缓存，请检查可用空间后重试。")
         }
 
-        var referenceAsset = AppUpdateChecker.installerDownloadAsset(release, platform)
-        val partial = File(directory, "partial$extension")
+        var referenceAsset = selectStableAsset(release, selectAsset)
+        val partial = File(directory, partialFileName)
         val packageDirectory = File(directory, "ready")
-        val destination = File(packageDirectory, "${release.tagName}$extension")
+        val destination = File(packageDirectory, targetFileName)
         var mirrorMissing = false
         for (source in listOf(first, second)) {
             currentCoroutineContext().ensureActive()
@@ -98,9 +158,8 @@ class DesktopInstallerDownloader internal constructor(
             onProgress(source, null, switchedSource)
             try {
                 val asset = if (!switchedSource && referenceAsset != null) referenceAsset else {
-                    findRelease(source, release.tagName)?.let {
-                        AppUpdateChecker.installerDownloadAsset(it, platform, referenceAsset?.name)
-                            ?: AppUpdateChecker.installerDownloadAsset(it, platform)
+                    findRelease(source, release.tagName)?.let { found ->
+                        selectStableAsset(found, selectAsset)
                     }
                 }
                 if (!switchedSource && referenceAsset == null) referenceAsset = asset
@@ -110,7 +169,7 @@ class DesktopInstallerDownloader internal constructor(
                 }
 
                 fetchInstaller(asset, referenceAsset, partial) { onProgress(source, it, switchedSource) }
-                if (!acceptsInstaller(partial)) throw IOException("Installer could not be verified")
+                if (!acceptsAsset(partial)) throw IOException("Installer could not be verified")
                 currentCoroutineContext().ensureActive()
                 Files.createDirectories(packageDirectory.toPath())
                 Files.move(
@@ -136,8 +195,16 @@ class DesktopInstallerDownloader internal constructor(
         Result.Failed(message)
     }
 
+    private fun selectStableAsset(
+        release: AppUpdateChecker.Release,
+        selectAsset: (AppUpdateChecker.Release) -> AppUpdateChecker.ReleaseAsset?,
+    ): AppUpdateChecker.ReleaseAsset? {
+        val selected = runCatching { selectAsset(release) }.getOrNull() ?: return null
+        return selected.takeIf { AppUpdateChecker.isStableReleaseAsset(release, it) }
+    }
+
     private fun installerExtension(platform: PlatformInfo): String? = when {
-        platform.isWindows -> ".msi"
+        platform.isWindows -> "-Setup.exe"
         platform.family == PlatformFamily.MacOS -> ".dmg"
         else -> null
     }

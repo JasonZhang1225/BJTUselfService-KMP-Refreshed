@@ -474,6 +474,9 @@ private fun OccupancyDetailContent(
                     AppErrorBanner(
                         message = when (query.reason) {
                             ClassroomOccupancySyncFailure.NETWORK -> "无法连接教务系统，请检查网络后重试。"
+                            ClassroomOccupancySyncFailure.TIMEOUT -> "连接教务系统超时，请稍后重试。"
+                            ClassroomOccupancySyncFailure.RATE_LIMITED -> "教务系统当前繁忙或触发频控（429/503），请稍后重试。"
+                            ClassroomOccupancySyncFailure.ACCESS_BLOCKED -> "请求被学校网关拦截（403），请稍后再试。"
                             ClassroomOccupancySyncFailure.SESSION_EXPIRED -> "教务会话已过期，请点击右上角刷新重试登录。"
                             ClassroomOccupancySyncFailure.MALFORMED_RESPONSE -> "教务教室页面结构已变化，暂时无法解析。"
                         },

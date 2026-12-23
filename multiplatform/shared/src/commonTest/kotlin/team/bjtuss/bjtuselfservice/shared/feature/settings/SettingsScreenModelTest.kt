@@ -2,6 +2,8 @@ package team.bjtuss.bjtuselfservice.shared.feature.settings
 
 import kotlinx.coroutines.runBlocking
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -10,6 +12,59 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class SettingsScreenModelTest {
+    @Test fun navigationGuideValidatesAccountAndLimitWithoutChangingFeatureSwitches() {
+        val model = model(AppPreferences(physicsLabEnabled = true))
+        val lab = listOf(AppSection.PHYSICS_LAB)
+        assertFalse(model.saveNavigationGuide(lab, NavigationLayout.ANDROID, physicsLabConfigured = false))
+        assertFalse(model.saveNavigationGuide(lab + lab, NavigationLayout.IOS, true))
+        assertFalse(model.saveNavigationGuide(lab + AppSection.HOME, NavigationLayout.IOS, true))
+        assertFalse(model.saveNavigationGuide(lab + AppSection.MAILBOX + AppSection.EXAMS, NavigationLayout.IOS, true))
+        assertTrue(model.saveNavigationGuide(lab, NavigationLayout.ANDROID, true))
+        assertEquals(listOf("PHYSICS_LAB"), model.state.value.preferences.bottomNavigationItems)
+        assertTrue(model.saveNavigationGuide(emptyList(), NavigationLayout.ANDROID, false))
+        assertTrue(model.state.value.preferences.isPhysicsLabEnabled)
+        model.setPhysicsLabEnabled(false)
+        assertFalse(model.saveNavigationGuide(lab, NavigationLayout.ANDROID, true))
+    }
+
+    @Test fun navigationGuideFailedSaveKeepsPreviousShortcuts() {
+        val initial = AppPreferences(bottomNavigationItems = listOf("GRADES"))
+        val model = model(initial, persistPreferences = { false })
+        assertFalse(model.saveNavigationGuide(listOf(AppSection.SCHEDULE), NavigationLayout.IOS, false))
+        assertEquals(initial.bottomNavigationItems, model.state.value.preferences.bottomNavigationItems)
+    }
+
+    @Test fun campusServicesRespectThePlatformLimitWithAndWithoutPinnedSettings() {
+        val items = listOf("CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY", "EXAMS", "SCHEDULE")
+        for (layout in NavigationLayout.entries) {
+            val model = model(AppPreferences(bottomNavigationItems = emptyList()))
+            val limit = when (layout) {
+                NavigationLayout.IOS, NavigationLayout.MACOS -> 2
+                NavigationLayout.ANDROID, NavigationLayout.WINDOWS_BAR -> 3
+                NavigationLayout.WINDOWS_SIDEBAR -> items.size
+            }
+            items.forEach { model.setBottomNavigationItem(it, true, layout) }
+            assertEquals(items.take(limit), model.state.value.preferences.bottomNavigationItems)
+            model.setPinSettingsInNavigation(false)
+            items.forEach { model.setBottomNavigationItem(it, true, layout) }
+            assertEquals(items.take(limit + 1), model.state.value.preferences.bottomNavigationItems)
+        }
+    }
+
+    @Test fun editingWindowsBarPreservesTheRestOfTheSidebarInOrder() {
+        val model = model(AppPreferences(bottomNavigationItems = emptyList()))
+        val bar = NavigationLayout.WINDOWS_BAR
+        val items = listOf("GRADES", "SCHEDULE", "MAILBOX", "CAMPUS_CARD", "CAMPUS_NETWORK", "ELECTRICITY")
+        items.forEach { model.setBottomNavigationItem(it, true, NavigationLayout.WINDOWS_SIDEBAR) }
+        assertTrue(model.moveBottomNavigationItem("SCHEDULE", -1, bar))
+        assertEquals(listOf("SCHEDULE", "GRADES") + items.drop(2), model.state.value.preferences.bottomNavigationItems)
+        model.setBottomNavigationItem("GRADES", false, bar)
+        assertEquals(items.drop(1), model.state.value.preferences.bottomNavigationItems)
+        assertTrue(model.moveBottomNavigationItem("CAMPUS_CARD", -1, bar))
+        assertEquals(listOf("SCHEDULE", "CAMPUS_CARD", "MAILBOX", "CAMPUS_NETWORK", "ELECTRICITY"),
+            model.state.value.preferences.bottomNavigationItems)
+    }
+
     @Test fun updateSourcePersistsAndRejectsSaveFailure() {
         var saved = AppPreferences()
         var success = true
@@ -459,10 +514,10 @@ class SettingsScreenModelTest {
         assertEquals(null, model.state.value.preferences.bottomNavigationItems)
         model.setBottomNavigationItem("SCHEDULE", false)
         model.setBottomNavigationItem("MAILBOX", true)
-        assertEquals(listOf("GRADES", "HOMEWORK", "PHYVLAB", "MAILBOX"), model.state.value.preferences.bottomNavigationItems)
+        assertEquals(listOf("GRADES", "MAILBOX"), model.state.value.preferences.bottomNavigationItems)
         model.setBottomNavigationItem("PHYVLAB", false)
         assertTrue(model.state.value.preferences.isPhyVlabEnabled)
-        listOf("GRADES", "HOMEWORK", "MAILBOX").forEach { model.setBottomNavigationItem(it, false) }
+        listOf("GRADES", "MAILBOX").forEach { model.setBottomNavigationItem(it, false) }
         assertEquals(emptyList(), model.state.value.preferences.bottomNavigationItems)
         model.setBottomNavigationItem("HOME", false)
         assertEquals(emptyList(), model.state.value.preferences.bottomNavigationItems)
@@ -472,12 +527,14 @@ class SettingsScreenModelTest {
         var stored = AppPreferences(aggregateAssignments = false)
         val model = model(initialPreferences = stored, persistPreferences = { stored = it; true })
         assertTrue(model.moveBottomNavigationItem("GRADES", -1))
-        assertEquals(listOf("GRADES", "SCHEDULE", "HOMEWORK", "PHYVLAB"), stored.bottomNavigationItems)
+        assertEquals(listOf("GRADES", "SCHEDULE"), stored.bottomNavigationItems)
         assertFalse(model.moveBottomNavigationItem("GRADES", -1))
         assertFalse(model.moveBottomNavigationItem("HOME", 1))
+        assertFalse(model.moveBottomNavigationItem("SETTINGS", -1))
+        assertFalse(model.moveBottomNavigationItem("SCHEDULE", 1))
         assertFalse(model.moveBottomNavigationItem("MAILBOX", 1))
-        assertTrue(model.moveBottomNavigationItem("HOMEWORK", 1))
-        assertEquals(listOf("GRADES", "SCHEDULE", "PHYVLAB", "HOMEWORK"), stored.bottomNavigationItems)
+        assertTrue(model.moveBottomNavigationItem("GRADES", 1))
+        assertEquals(listOf("SCHEDULE", "GRADES"), stored.bottomNavigationItems)
         val restored = model(initialPreferences = stored)
         assertEquals(stored.bottomNavigationItems, restored.state.value.preferences.bottomNavigationItems)
     }
@@ -488,22 +545,48 @@ class SettingsScreenModelTest {
         val first = model(initialPreferences = stored, persistPreferences = { stored = it; true })
         first.setBottomNavigationItem("SCHEDULE", false)
         first.setBottomNavigationItem("MAILBOX", true)
-        assertTrue(first.setBottomNavigationOrder(listOf("MAILBOX", "PHYVLAB", "GRADES", "HOMEWORK")))
+        assertTrue(first.setBottomNavigationOrder(listOf("MAILBOX", "GRADES")))
         val reopened = model(initialPreferences = stored)
-        assertEquals(listOf("MAILBOX", "PHYVLAB", "GRADES", "HOMEWORK"), reopened.state.value.preferences.bottomNavigationItems)
+        assertEquals(listOf("MAILBOX", "GRADES"), reopened.state.value.preferences.bottomNavigationItems)
     }
 
     @Test
     fun dragOrderRejectsChangedMembershipAndRollsBackFailedSave() {
         var saves = 0
         val model = model(initialPreferences = AppPreferences(aggregateAssignments = false), persistPreferences = { saves++; false })
-        assertFalse(model.setBottomNavigationOrder(listOf("HOME", "SCHEDULE", "GRADES", "HOMEWORK")))
-        assertFalse(model.setBottomNavigationOrder(listOf("SCHEDULE", "GRADES", "HOMEWORK", "HOMEWORK", "PHYVLAB")))
+        assertFalse(model.setBottomNavigationOrder(listOf("HOME", "SCHEDULE")))
+        assertFalse(model.setBottomNavigationOrder(listOf("SCHEDULE", "GRADES", "HOMEWORK")))
         assertEquals(0, saves)
-        assertFalse(model.setBottomNavigationOrder(listOf("PHYVLAB", "HOMEWORK", "GRADES", "SCHEDULE")))
+        assertFalse(model.setBottomNavigationOrder(listOf("GRADES", "SCHEDULE")))
         assertEquals(1, saves)
         assertEquals(null, model.state.value.preferences.bottomNavigationItems)
         assertTrue(model.state.value.saveFailed)
+    }
+
+    @Test
+    fun pinSettingsInNavigationDefaultsOnAndCapsShortcutsAtTwoPinnedAndThreeUnpinned() {
+        var stored = AppPreferences(bottomNavigationItems = listOf("ASSIGNMENTS", "SCHEDULE", "LIBRARY_SEATS"))
+        val model = model(initialPreferences = stored, persistPreferences = { stored = it; true })
+        assertTrue(model.state.value.preferences.pinSettingsInNavigation)
+        // 常驻开启时上限 2 项：不能新增第 3 项，SETTINGS 也不允许再加进自选快捷项
+        model.setBottomNavigationItem("SETTINGS", true)
+        model.setBottomNavigationItem("MAILBOX", true)
+        assertEquals(listOf("ASSIGNMENTS", "SCHEDULE", "LIBRARY_SEATS"), stored.bottomNavigationItems)
+        model.setBottomNavigationItem("ASSIGNMENTS", false)
+        assertEquals(listOf("SCHEDULE"), stored.bottomNavigationItems)
+        model.setBottomNavigationItem("LIBRARY_SEATS", true)
+        assertEquals(listOf("SCHEDULE", "LIBRARY_SEATS"), stored.bottomNavigationItems)
+
+        // 关闭常驻后上限放宽到 3 项（1+3+1=5），并允许手动把 SETTINGS 加进自选快捷项
+        model.setPinSettingsInNavigation(false)
+        assertFalse(stored.pinSettingsInNavigation)
+        model.setBottomNavigationItem("SETTINGS", true)
+        assertEquals(listOf("SCHEDULE", "LIBRARY_SEATS", "SETTINGS"), stored.bottomNavigationItems)
+        model.setBottomNavigationItem("MAILBOX", true)
+        assertEquals(listOf("SCHEDULE", "LIBRARY_SEATS", "SETTINGS"), stored.bottomNavigationItems)
+
+        model.setPinSettingsInNavigation(true)
+        assertTrue(stored.pinSettingsInNavigation)
     }
 
 }

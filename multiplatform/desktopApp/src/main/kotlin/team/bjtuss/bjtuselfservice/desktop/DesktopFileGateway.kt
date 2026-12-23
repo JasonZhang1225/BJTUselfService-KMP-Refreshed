@@ -211,11 +211,8 @@ class DesktopFileGateway(
             if (closed) return@withLock StreamingDestinationResult.Failed(FileGatewayFailure.UNAVAILABLE)
             withContext(Dispatchers.IO) {
                 try {
-                    val folder = file.relativeFolders.fold(root) { parent, segment -> File(parent, safeExportPathSegment(segment)) }
-                    if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("Unable to create export folder")
-                    val target = File(folder, safeExportFileName(file.content.fileName))
-                    if (target.exists()) throw IllegalStateException("Export file already exists")
-                    val temp = Files.createTempFile(folder.toPath(), ".bjtu-save-", ".tmp")
+                    val target = prepareExportTarget(file)
+                    val temp = Files.createTempFile(target.parentFile.toPath(), ".bjtu-save-", ".tmp")
                     StreamingDestinationResult.Opened(FileStreamingDestination(target, temp))
                 } catch (_: SecurityException) {
                     StreamingDestinationResult.Failed(FileGatewayFailure.PERMISSION_DENIED)
@@ -232,16 +229,7 @@ class DesktopFileGateway(
                     val context = currentCoroutineContext()
                     try {
                         context.ensureActive()
-                        val folder = file.relativeFolders.fold(root) { parent, segment ->
-                            File(parent, safeExportPathSegment(segment))
-                        }
-                        if (!folder.exists() && !folder.mkdirs()) {
-                            throw IllegalStateException("Unable to create export folder")
-                        }
-                        val destination = File(folder, safeExportFileName(file.content.fileName))
-                        if (destination.exists()) {
-                            return@withContext FileSaveResult.Failed(FileGatewayFailure.IO)
-                        }
+                        val destination = prepareExportTarget(file)
                         writeFileAtomically(destination, file.content.bytes) { context.ensureActive() }
                         FileSaveResult.Saved
                     } catch (error: CancellationException) {
@@ -253,6 +241,15 @@ class DesktopFileGateway(
                     }
                 }
             }
+
+        /** 拼接并创建相对目录、清洗文件名并拒绝重名；失败时抛异常，由调用方映射为 IO / PERMISSION_DENIED。 */
+        private fun prepareExportTarget(file: DirectoryFile): File {
+            val folder = file.relativeFolders.fold(root) { parent, segment -> File(parent, safeExportPathSegment(segment)) }
+            if (!folder.exists() && !folder.mkdirs()) throw IllegalStateException("Unable to create export folder")
+            val target = File(folder, safeExportFileName(file.content.fileName))
+            if (target.exists()) throw IllegalStateException("Export file already exists")
+            return target
+        }
 
         override suspend fun commit(): FileSaveResult = lifecycleMutex.withLock {
             if (closed) return@withLock FileSaveResult.Failed(FileGatewayFailure.UNAVAILABLE)

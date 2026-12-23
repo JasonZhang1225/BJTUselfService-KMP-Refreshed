@@ -75,7 +75,7 @@ HCT 将色相、彩度、明度分开。`MonetColorScience.kt` 提供 CAM16、L*
 | 弹层、菜单、回顶 | `AppleSheet`、`AppleAlert`、`AppleMenuPickerCard` 的 UIKit 入口及原生回顶按键继续工作。动态玻璃与 Sheet detent 由宿主掌控，Compose 改正文和普通业务行。 | 同一组呈现接口，回退层内部更新 Material 底色、形状和本地反馈。持续操作以现有浮动胶囊净空协议为基础。 |
 | 内容与微交互 | 启用共享主题、分组、强调字阶；轻量实体内按压与选中形变。靠近边缘滑动、UIKit 滚动或 sheet 测高时停用布局过冲和邻项位移。 | 同样的内容模型，可用完整轻弹与局部退让。触屏同样保持 1:1；键盘、鼠标、焦点和滚轮保留。 |
 
-`DestinationPage` 的实际实现位于 `ShellPageScaffold.kt`，路由接线位于 `ShellDestinations.kt`，和 `DESIGN.md` §15 的旧指向有出入。iOS 外层玻璃按滚动量直接更新，过滚 translation 只作用于滚动内容。切换 Material motion scheme 不应改变任何宿主桥接和 native inset。来源 [仓库 DESIGN](../../DESIGN.md) · [Apple Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)。
+`DestinationPage` 的实际实现位于 `ShellPageScaffold.kt`，路由接线位于 `ShellDestinations.kt`，和 `DESIGN.md` §15 的旧指向有出入。iOS 外层玻璃按滚动量直接更新，过滚 translation 只作用于滚动内容。切换 Material motion scheme 不应改变任何宿主桥接和 native inset。来源 [仓库 DESIGN](../../../DESIGN.md) · [Apple Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)。
 
 ### 2.6 FlClash 类玻璃的可迁移部分
 
@@ -89,7 +89,7 @@ Compose 方案分两级。基线复用通用 Surface、裁剪与绘制，采用�
 
 ### 3.1 产物和证据
 
-- 工程版本为 Compose Multiplatform `1.12.0-beta03`、Material3 `1.12.0-alpha03`。Gradle 根组件的 `.module` 发布了 common metadata、desktop、Android、iOS arm64 和 iOS simulator arm64 等变体。macOS 与 Windows 应用使用项目的 Desktop JVM 路线。来源 [版本目录](../../multiplatform/gradle/libs.versions.toml) · [Shared 配置](../../multiplatform/shared/build.gradle.kts) · [Gradle Module Metadata](https://repo.maven.apache.org/maven2/org/jetbrains/compose/material3/material3/1.12.0-alpha03/material3-1.12.0-alpha03.module)。
+- 工程版本为 Compose Multiplatform `1.12.0-beta03`、Material3 `1.12.0-alpha03`。Gradle 根组件的 `.module` 发布了 common metadata、desktop、Android、iOS arm64 和 iOS simulator arm64 等变体。macOS 与 Windows 应用使用项目的 Desktop JVM 路线。来源 [版本目录](../../../multiplatform/gradle/libs.versions.toml) · [Shared 配置](../../../multiplatform/shared/build.gradle.kts) · [Gradle Module Metadata](https://repo.maven.apache.org/maven2/org/jetbrains/compose/material3/material3/1.12.0-alpha03/material3-1.12.0-alpha03.module)。
 - Desktop 用本机 Gradle 缓存的 JAR 执行 `jar tf` / `javap -public`，核对 JetBrains 同版本 sources JAR 的 `commonMain` 声明、默认参数与注解。Android 本机的 JetBrains AAR 是转接包，其 `classes.jar` 只有归档和 manifest 项。发布元数据将 API 指向 AndroidX Material3 `1.5.0-alpha22`。对该版本本机 AndroidX AAR 内的 class 和 Google Maven 同版本源码进行交叉核对。来源 [Android 转接元数据](https://repo.maven.apache.org/maven2/org/jetbrains/compose/material3/material3-android/1.12.0-alpha03/material3-android-1.12.0-alpha03.module) · [JetBrains 源码](https://repo.maven.apache.org/maven2/org/jetbrains/compose/material3/material3/1.12.0-alpha03/material3-1.12.0-alpha03-sources.jar) · [AndroidX 源码](https://dl.google.com/dl/android/maven2/androidx/compose/material3/material3-android/1.5.0-alpha22/material3-android-1.5.0-alpha22-sources.jar)。
 - Windows 本机 Gradle 缓存未见 iOS KLIB。以 Maven Central 精确版本在内存解包，核对发布模块的 SHA-256 和 `default/linkdata/package_androidx.compose.material3/*.knm` 字符串。原生 arm64 哈希前缀 `1c01d9b9`，模拟器 arm64 为 `46a55c65`。KLIB 中出现字符串只代表名字进入元数据，引用也可能出现。源码可见性和 JVM／Android 导出用于交叉判定，iOS 的项目级编译和链接仍待验证。来源 [iOS arm64 元数据](https://repo.maven.apache.org/maven2/org/jetbrains/compose/material3/material3-iosarm64/1.12.0-alpha03/material3-iosarm64-1.12.0-alpha03.module) · [iOS 模拟器元数据](https://repo.maven.apache.org/maven2/org/jetbrains/compose/material3/material3-iossimulatorarm64/1.12.0-alpha03/material3-iossimulatorarm64-1.12.0-alpha03.module)。
 
@@ -171,7 +171,7 @@ JetBrains `material3` root、Desktop 和 iOS 发布变体声明 `androidx.graphi
 
 ## 5. DESIGN.md 冲突与用户审定表
 
-下表把明确冲突、文档现状差异和必要澄清放在同一处。实施前由用户审定并同步对应规则，尤其是与 [AGENTS.md](../../AGENTS.md) 的同义条款。
+下表把明确冲突、文档现状差异和必要澄清放在同一处。实施前由用户审定并同步对应规则，尤其是与 [AGENTS.md](../../../AGENTS.md) 的同义条款。
 
 | 现行条款 | 本案改动／风险 | 建议审定文本方向 |
 | --- | --- | --- |

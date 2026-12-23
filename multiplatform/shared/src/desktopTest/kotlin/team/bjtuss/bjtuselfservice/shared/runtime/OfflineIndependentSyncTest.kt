@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +66,10 @@ import team.bjtuss.bjtuselfservice.shared.files.FileGatewayFailure
 import team.bjtuss.bjtuselfservice.shared.files.StreamingDestinationResult
 import team.bjtuss.bjtuselfservice.shared.files.UnavailableDirectoryGateway
 import team.bjtuss.bjtuselfservice.shared.files.UnavailableFileGateway
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PUBLIC_DATA_FIXTURE_V1_ETAG
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PUBLIC_DATA_FIXTURE_V1_JSON
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetchResult
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
 import team.bjtuss.bjtuselfservice.shared.media.PlaybackPlatformHooks
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
@@ -171,6 +176,38 @@ class OfflineIndependentSyncTest {
     }
 
     @Test
+    fun offlineAndLoginRequiredRefreshPublicDataSourceWithoutMis() {
+        for (mode in listOf(EntryMode.OFFLINE, EntryMode.LOGIN_REQUIRED)) {
+            val calls = AtomicInteger()
+            val fetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult {
+                    calls.incrementAndGet()
+                    return PublicDataSourceFetchResult.Updated(PUBLIC_DATA_FIXTURE_V1_JSON, PUBLIC_DATA_FIXTURE_V1_ETAG)
+                }
+            }
+            withFixture(preferences = QUIET_PREFERENCES, publicDataSourceFetcher = fetcher) {
+                val session = bindReady(mode)
+                val repository = session.presentation.publicDataSource!!
+                withTimeout(5_000) {
+                    repository.state.first { it.payload != null && !it.isRefreshing }
+                }
+                assertEquals(1, calls.get(), "$mode 启动后应刷新公开数据源")
+                val state = repository.state.value
+                assertNull(state.failureReason)
+                assertTrue(state.lastSuccessAtEpochSeconds != null)
+                assertTrue(state.announcements.any { it.title.contains("示例") }, "应能看到脱敏公告内容")
+                assertTrue(state.holidays.isNotEmpty(), "应能看到节假日内容")
+                assertTrue(state.payload?.originType?.label?.contains("非官方") == true)
+                val unexpected = requestedUrls.filter { !isPublicUpdateUrl(it) }
+                assertTrue(
+                    unexpected.isEmpty(),
+                    "$mode 公开数据源刷新不应触发 MIS 刷新: $unexpected",
+                )
+            }
+        }
+    }
+
+    @Test
     fun offlineAndLoginRequiredTriggerSitesLightSyncOnStartupWithoutMisRefresh() {
         for (mode in listOf(EntryMode.OFFLINE, EntryMode.LOGIN_REQUIRED)) {
             val site = CountingSiteClient()
@@ -261,9 +298,10 @@ class OfflineIndependentSyncTest {
         flowerNow: () -> Long = { INITIAL_FLOWER_NOW_MILLIS },
         lightSyncClient: CountingSiteClient? = null,
         lightSyncClock: () -> Long = { 1_800_000_000L },
+        publicDataSourceFetcher: PublicDataSourceFetcher? = null,
         block: suspend Fixture.() -> Unit,
     ) {
-        val fixture = Fixture(preferences, independentCredentials, flowerNow, lightSyncClient, lightSyncClock)
+        val fixture = Fixture(preferences, independentCredentials, flowerNow, lightSyncClient, lightSyncClock, publicDataSourceFetcher)
         try {
             runBlocking { fixture.block() }
         } finally {
@@ -315,6 +353,7 @@ class OfflineIndependentSyncTest {
         val flowerNow: () -> Long,
         private val lightSyncClient: CountingSiteClient?,
         private val lightSyncClock: () -> Long,
+        private val publicDataSourceFetcher: PublicDataSourceFetcher?,
     ) {
         val requestedUrls = CopyOnWriteArrayList<String>()
         private val workRoot = Files.createTempDirectory("offline-independent-sync-")
@@ -457,6 +496,7 @@ class OfflineIndependentSyncTest {
                 flowerQuoteHttpClient = flowerClient,
                 flowerQuoteRemoteUrls = listOf(FLOWER_QUOTE_URL),
                 flowerQuoteNowMillis = flowerNow,
+                publicDataSourceFetcher = publicDataSourceFetcher,
             )
             account = created
             return created

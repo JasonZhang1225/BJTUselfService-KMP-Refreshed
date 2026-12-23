@@ -52,6 +52,28 @@ class HomeworkRepositoryTest {
     }
 
     @Test
+    fun rateLimitBlockAndTimeoutFailuresPreserveCachedHomework() = runBlocking {
+        val cached = HomeworkSnapshot(listOf(homework(7, 70, "完整缓存")))
+        val cases = listOf(
+            HomeworkRemoteFailure.TIMEOUT to HomeworkSyncFailure.TIMEOUT,
+            HomeworkRemoteFailure.RATE_LIMITED to HomeworkSyncFailure.RATE_LIMITED,
+            HomeworkRemoteFailure.ACCESS_BLOCKED to HomeworkSyncFailure.ACCESS_BLOCKED,
+        )
+        cases.forEach { (remoteReason, expectedSyncReason) ->
+            val local = FakeLocal(cached)
+            val repository = DefaultHomeworkRepository(
+                "student-a",
+                local,
+                FakeRemote(error = HomeworkRemoteException(remoteReason)),
+            )
+            val failure = assertIs<HomeworkRefreshResult.Failure>(repository.refresh())
+            assertEquals(expectedSyncReason, failure.reason)
+            assertEquals(cached, failure.snapshot)
+            assertTrue(local.replacedAccounts.isEmpty())
+        }
+    }
+
+    @Test
     fun detailFailureIsTypedAndDoesNotExposeRemoteException() = runBlocking {
         val repository = DefaultHomeworkRepository(
             "student-a",

@@ -21,13 +21,41 @@ class IndependentAccountGuideTest {
         val guide = cache.start()
         for (site in listOf(GuideSite.ONLINE, GuideSite.LAB, GuideSite.DEMO, GuideSite.CITEL)) {
             assertEquals(site, guide.current)
+            assertFalse(guide.showNavigation)
+            guide.finishNavigation()
             assertTrue(guide.advance(site))
             assertFalse(guide.advance(site, neverShow = true))
             guide.skipAll(site)
             guide.initialize { error("host recreation must not restart the guide") }
         }
         assertNull(guide.current)
+        assertTrue(guide.showNavigation)
+        assertTrue(guide.blocking)
+        guide.finishNavigation()
+        assertFalse(guide.blocking)
         assertEquals(GuideSite.ONLINE, cache.start().current)
+    }
+
+    @Test fun navigationFollowsLastPendingSiteAndIsRememberedPerAccount() = checkGuide { cache ->
+        val all = GuideSite.entries.toTypedArray()
+        val guide = cache.start("first", GuideSite.LAB, GuideSite.DEMO, GuideSite.CITEL)
+        assertTrue(guide.advance(GuideSite.ONLINE, neverShow = true))
+        assertTrue(guide.showNavigation)
+        guide.initialize { error("do not restart after host recreation") }
+        guide.finishNavigation()
+        cache.clearAccountCache("first")
+        assertFalse(cache.start("first", *all).blocking)
+        assertTrue(cache.start("second", *all).showNavigation)
+        cache.clearAccountData("first")
+        assertTrue(cache.start("first", *all).showNavigation)
+    }
+
+    @Test fun failedInitializationDoesNotOpenNavigationOrMarkItSeen() = checkGuide { cache ->
+        val guide = IndependentAccountGuide(cache, "first")
+        assertTrue(guide.blocking)
+        guide.initialize { error("unavailable") }
+        assertFalse(guide.blocking)
+        assertTrue(cache.start("first", *GuideSite.entries.toTypedArray()).showNavigation)
     }
 
     @Test fun upgradeSkipsExistingAccountsIncludingDisabledSites() = checkGuide { cache ->
@@ -43,6 +71,8 @@ class IndependentAccountGuideTest {
         assertTrue(guide.advance(GuideSite.ONLINE, neverShow = true))
         guide.skipAll(GuideSite.LAB)
         assertNull(guide.current)
+        assertFalse(guide.blocking)
+        assertTrue(cache.start("first", *GuideSite.entries.toTypedArray()).showNavigation)
         cache.clearAccountCache("first")
         assertEquals(GuideSite.LAB, cache.start().current)
         assertEquals(GuideSite.ONLINE, cache.start("second").current)

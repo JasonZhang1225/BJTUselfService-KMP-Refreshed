@@ -74,12 +74,12 @@ class MobileRemoteAgentTest {
 
     @Test fun setupPromptUsesCurrentTemplateRelease() {
         assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 $REMOTE_TEMPLATE_RELEASE"))
-        assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 2.0.4-Expressive"))
+        assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 2.0.5-Beta"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("templateVersion=\"2.0.4\""))
         assertTrue(REMOTE_SETUP_PROMPT.contains("18 个工具"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("/api/v1/health"))
         assertFalse(Regex("(?<!api/v1)/health").containsMatchIn(REMOTE_SETUP_PROMPT))
-        assertFalse(REMOTE_SETUP_PROMPT.contains("2.0.5-Alpha"))
+        assertFalse(REMOTE_SETUP_PROMPT.contains("2.0.4-Expressive"))
         assertFalse(REMOTE_SETUP_PROMPT.contains("2.0.4.1"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("schema_migration"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("0007"))

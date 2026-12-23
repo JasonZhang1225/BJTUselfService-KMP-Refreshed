@@ -107,6 +107,7 @@ kotlin {
         // JVM 与 Android 共用 MP4 盒处理代码；Apple 仍使用原生 AVFoundation。
         val mediaJvmMain = maybeCreate("mediaJvmMain")
         mediaJvmMain.dependsOn(getByName("commonMain"))
+        mediaJvmMain.dependencies { implementation("com.google.zxing:core:3.5.3") }
         getByName("androidMain").dependsOn(mediaJvmMain)
         getByName("desktopMain").dependsOn(mediaJvmMain)
         commonMain.dependencies {
@@ -124,6 +125,9 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.sqldelight.runtime)
             implementation(libs.kotlinx.coroutines.core)
+            // 个人同步本地加密原型只使用 AES-256-GCM 与平台 CSPRNG；不引入手写密码学原语。
+            implementation(libs.cryptography.core)
+            implementation(libs.cryptography.provider.optimal)
         }
 
         commonTest.dependencies {
@@ -131,6 +135,7 @@ kotlin {
         }
 
         androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.okhttp)
             // Pin the concrete engine dependency instead of relying on Ktor's
             // transitive version so security review and upgrades are explicit.
@@ -180,6 +185,12 @@ compose.resources {
 // 需要验证其他时区的测试显式传入时区。
 tasks.withType<Test>().configureEach {
     systemProperty("user.timezone", "Asia/Shanghai")
+    // 个人同步加密原型测试启动的隔离本地测试服务（Node 脚本）；不联网、数据在临时目录。
+    systemProperty(
+        "personalSyncTestServiceScript",
+        rootProject.file("tools/personal-sync-test-service/server.mjs").absolutePath,
+    )
+    systemProperty("passwordSyncBridge", rootProject.file("remote-site-template/test/vault-bridge.mjs").absolutePath)
     providers.systemProperty("assignmentScrollTop.artifactDir").orNull?.let { directory ->
         systemProperty("assignmentScrollTop.artifactDir", directory)
     }

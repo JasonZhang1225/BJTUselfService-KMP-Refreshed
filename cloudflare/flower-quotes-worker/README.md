@@ -1,8 +1,10 @@
-# 小花台词池 Worker（方案 A）
+# 交大自由行公有后端 · 小花台词池 Worker（方案 A）
 
-面向「交大自由行」客户端的**全员共享每日小花台词池**。公开接口只读 KV；模型调用只发生在定时任务或持有管理口令的后台操作中。本目录是独立服务，不修改 App、`multiplatform/remote-site-template` 或仓库其他代码。
+「交大自由行公有后端」中的**全员共享每日小花台词池**。公开接口只读 KV；模型调用只发生在定时任务或持有管理口令的后台操作中。本目录是独立服务，不修改 App、`multiplatform/remote-site-template` 或仓库其他代码。
 
-当前协议为 **v2**：公开 JSON 携带 `revision`、`source`、`contextLabel`、`activeBuckets` 与可选的 `model`。参考语料 `corpusUsed` 只保留在 KV 与后台管理接口中，公开接口不再下发，客户端与抓包都看不到语料来源。服务端按北京时间自动计算农历、节气、节日和校历时点，并按星期分流生成、未生成分桶继承上一版。仍可读取旧的 v1 KV 行，读到时会在内存中升级为 v2 对外下发。
+当前公开小花协议为 **v2**：公开 JSON 携带 `revision`、`source`、`contextLabel`、`activeBuckets` 与可选的 `model`；内部 KV/后台 schema 可为 v3（含仅限本地/受鉴权的个人图书馆桶，公开投影固定输出 `version: 2` 并剥离 `libraryBuckets`，以保证 2.0.4 旧版客户端仍可解析）。参考语料 `corpusUsed` 只保留在 KV 与后台管理接口中，公开接口不再下发，客户端与抓包都看不到语料来源。服务端按北京时间自动计算农历、节气、节日和校历时点，并按星期分流生成、未生成分桶继承上一版。仍可读取旧的 v1 KV 行，读到时会在内存中升级后对外下发。
+
+同一 Worker 还提供独立的 **V3 公开数据入口** `GET /v3/public-data.json`：面向公告、节假日与圣诞/长津湖限时活动主题，使用单独的 KV key `config:public-data`，不迁移、不清空或改写既有小花 KV；契约见 [`docs/public-data/data-contract-v1.md`](../../docs/public-data/data-contract-v1.md)。
 
 ## 1. 安全设计
 
@@ -29,6 +31,7 @@ cloudflare/flower-quotes-worker/
 │  ├─ generation.ts     # 生成 → 校验 → 预览/发布 → 运行记录
 │  ├─ llm.ts            # OpenAI 兼容 Chat Completions、JSON 解析、修复重试
 │  ├─ prompt.ts         # 内置提示词、占位符替换
+│  ├─ publicData.ts     # V3 公开数据（公告/节假日/活动主题）校验、KV 与公开接口
 │  ├─ quotes.ts         # 客户端契约与台词校验
 │  ├─ security.ts       # 恒时比较、脱敏、ETag、nonce
 │  ├─ store.ts          # KV 读写、发布、回滚
@@ -51,8 +54,9 @@ cloudflare/flower-quotes-worker/
 | `config:prompt` | 运营者保存的提示词、服务商 Base URL、模型、校历/时点标签 |
 | `config:corpus` | 整段/整篇参考语料库（数组；缺失时使用内置示例） |
 | `meta:last-run` | 最近一次生成的脱敏运行记录 |
+| `config:public-data` | V3 公开数据（公告、节假日、活动主题），由后台 `/admin/api/public-data` 校验后发布；与小花 KV 完全隔离 |
 
-`quotes:latest` 的 `version` 是**契约版本，固定为 `2`**（读取时兼容 v1），不是内容版本；内容新鲜度看 `updatedAt`（每次发布严格递增）、`date` 和 `revision`（`${date}-${updatedAt}`）。后台手动 `PUT` 时，`version`、`updatedAt`、`revision`、`source` 与 `contextLabel` 由服务端重写，只使用请求里的 `date`、`buckets` 与可选的 `expectedUpdatedAt`。
+`quotes:latest` 的内部 schema 为 v3（读取时兼容 v1/v2 并升级），公开 V2 投影 `/v1/flower-quotes.json` 的 `version` 固定为 **2** 以保留 2.0.4 旧版客户端契约；V1 `/api/v1/quotes/latest` 的 `version` 固定为 **1**；两者都不是内容版本；内容新鲜度看 `updatedAt`（每次发布严格递增）、`date` 和 `revision`（`${date}-${updatedAt}`）。后台手动 `PUT` 时，`version`、`updatedAt`、`revision`、`source` 与 `contextLabel` 由服务端重写，只使用请求里的 `date`、`buckets` 与可选的 `expectedUpdatedAt`。
 
 ```json
 {
@@ -94,8 +98,9 @@ cloudflare/flower-quotes-worker/
 ### 公开接口（无需口令，永远不会调用模型）
 
 ```http
-GET /v1/flower-quotes.json    # v2 完整契约
+GET /v1/flower-quotes.json    # v2 完整契约（version: 2；旧版 App 兼容）
 GET /api/v1/quotes/latest     # 旧路径，固定输出 v1 投影（version: 1, date, updatedAt, buckets），独立 ETag
+GET /v3/public-data.json      # V3 公开数据契约（公告/节假日/活动主题，version: 1），独立 KV 与 ETag
 GET /api/v1/health
 ```
 
@@ -105,6 +110,13 @@ GET /api/v1/health
 - `Cache-Control: public, max-age=60, must-revalidate`；
 - `Access-Control-Allow-Origin: *`（只读公开数据）；
 - 未初始化或 KV 数据损坏时返回 `503` + `{"ok":false,"error":"quotes_unavailable"}`，不会临时调用模型补内容。
+
+`GET /v3/public-data.json` 成功时返回公开数据契约 v1 JSON，并带：
+
+- 基于正文 SHA-256 的强 `ETag`（与 V1/V2 独立），支持 `If-None-Match` → `304` 与 `HEAD`；
+- `Cache-Control: public, max-age=60, must-revalidate`、`Access-Control-Allow-Origin: *` 与只读 CORS；
+- 尚未发布或 KV 数据损坏时返回 `503` + `{"ok":false,"error":"public_data_unavailable"}`，不暴露 KV 细节；
+- 活动只允许 `id`、`announcement`、`startsAt`、`endsAt`、`priority`、`themeId`、`decorationId` 七个字段；主题白名单 `christmas`（`snowflake`/`pine_branch`）与 `changjinhu`（`snow_mountain`/`ice_pattern`）；`startsAt`/`endsAt` 必须显式带时区（如 `+08:00` 或 `Z`）。
 
 ### 后台接口（必须带 `Authorization: Bearer <ADMIN_TOKEN>`）
 
@@ -124,6 +136,9 @@ GET /api/v1/health
 | `GET` | `/admin/api/prompt` | 当前提示词 + 内置默认值 |
 | `PUT` | `/admin/api/prompt` | 保存提示词：`{ systemPrompt?, userPrompt? }` |
 | `DELETE` | `/admin/api/prompt` | 删除自定义提示词，恢复内置 |
+| `GET` | `/admin/api/public-data` | 读取当前 V3 公开数据（未发布时 `payload: null`） |
+| `PUT` | `/admin/api/public-data` | 校验并发布公开数据：`{ origin, announcements, holidays, activities, expectedUpdatedAt? }` |
+| `DELETE` | `/admin/api/public-data` | 清空 `config:public-data`（不影响任何小花 KV 与 V1/V2 接口） |
 
 所有后台响应都是 `no-store`。错误格式统一：
 
@@ -152,7 +167,8 @@ https://<worker-domain>/admin
 - 编辑并保存 `systemPrompt` / `userPrompt`；
 - 选择日期、每桶句数，生成预览；可勾选「生成后直接发布」；
 - 发布预览稿、回滚上一版；
-- 直接编辑完整 JSON 并校验发布。
+- 直接编辑完整 JSON 并校验发布；
+- 在「公开数据」标签中分别编辑 `announcements` / `holidays` / `activities` JSON 并发布到 `/v3/public-data.json`（非法 JSON、未知主题、装饰不匹配或缺少时区会被服务端拒绝，保留上一份有效内容）。
 
 页面不包含任何密钥；口令只在当前页面内存中，刷新后需重新输入。
 
@@ -206,15 +222,15 @@ Invoke-RestMethod -Uri "https://<worker-domain>/admin/api/generate" `
 
 ### 自定义域名（可选）
 
-在 `wrangler.toml` 增加：
+当前仓库已在 `wrangler.toml` 同时保留 `workers_dev = true` 与自定义域名 `flower.myaiworkplatformzjg.xyz`；后续新增绑在同一 Worker 上的备用域名时，只需向 `routes` 追加 `{ pattern = "...", custom_domain = true }` 并执行 `npm run deploy`：
 
 ```toml
 routes = [
-  { pattern = "flower.example.com", custom_domain = true }
+  { pattern = "flower.myaiworkplatformzjg.xyz", custom_domain = true },
 ]
 ```
 
-改完重新 `npm run deploy`。不要把管理口令放进任何 URL。
+客户端统一从 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 派生多域名降级列表（自定义域名优先、`workers.dev` 兜底）。不要把管理口令放进任何 URL。
 
 ## 6. 提示词与生成
 

@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.ADD_MANUAL_ASSIGNMENT_LABEL
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,7 +55,10 @@ import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkDetailWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.homework.loadHomeworkDetailsWithRecovery
+import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryTab
 import team.bjtuss.bjtuselfservice.shared.feature.library.LibraryWorkspace
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatEndpoints
+import team.bjtuss.bjtuselfservice.shared.feature.libraryseat.LibrarySeatWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxComposeScreen
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxUiState
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxWorkspace
@@ -103,9 +107,7 @@ internal fun ShellDestination(
     val fileGateway = ui.chrome.fileGateway
     val directoryGateway = ui.chrome.directoryGateway
     val systemCalendarGateway = ui.chrome.systemCalendarGateway
-    val compactBottomNavSections = remember(data.settingsState.preferences) {
-        bottomNavSections(data.settingsState.preferences)
-    }
+    val compactBottomNavSections = ui.chrome.navigationSections
     val gradeModel = session.gradeModel
     val gradeState = data.gradeState
     val courseScheduleModel = session.courseScheduleModel
@@ -159,6 +161,12 @@ internal fun ShellDestination(
     val flowerQuotes = homeModel.flowerQuotes
     val flowerQuoteState = flowerQuotes?.state?.collectAsState()?.value
     val flowerAiConfigured = settingsState.preferences.flowerAiEnabled && flowerQuoteState?.hasApiKey == true
+    val publicDataSource = session.publicDataSource
+    val publicDataState = publicDataSource?.state?.collectAsState()?.value
+    val previewActivityTheme = team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityTheme
+        .fromWire(settingsState.activityThemePreviewId)
+    val publicDataActivityView = team.bjtuss.bjtuselfservice.shared.feature.publicdata
+        .rememberPublicDataActivityView(publicDataState, previewTheme = previewActivityTheme)
     val homeChangeFeed = session.homeChangeFeed
     val homeScheduleEvents = data.homeScheduleEvents
     val homeChanges = data.homeChanges
@@ -171,6 +179,8 @@ internal fun ShellDestination(
     val otherFunctionModel = session.otherFunctionModel
     val libraryModel = session.libraryModel
     val libraryState = data.libraryState
+    val librarySeatModel = session.librarySeatModel
+    val librarySeatState = data.librarySeatState
     val libraryReminder = data.libraryReminder
     val staggeredClassTimes = data.staggeredClassTimes
     val remoteAgent = team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController.current
@@ -188,6 +198,9 @@ internal fun ShellDestination(
             // 回到首页时按 15 分钟冷却与跨天判断静默检查远端，后台执行、不阻塞首帧。
             homeModel.refreshQuotesIfDue()
         }
+    }
+    LaunchedEffect(publicDataSource, route) {
+        if (route == AppSection.HOME || route == AppSection.SETTINGS) publicDataSource?.refreshIfDue(scope)
     }
     LaunchedEffect(remoteAgent, route) {
         if (route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, AppSection.MANUAL_ASSIGNMENTS,
@@ -349,6 +362,8 @@ internal fun ShellDestination(
         }
 
     when (route) {
+        AppSection.CAMPUS_CARD, AppSection.CAMPUS_NETWORK, AppSection.ELECTRICITY ->
+            error("Campus shortcuts open a dialog without navigating")
         AppSection.HOME -> DestinationPage(
             title = AppSection.HOME.title,
             topBarActionLabel = "今".takeUnless { homeTodaySelected },
@@ -414,6 +429,10 @@ internal fun ShellDestination(
                     mailboxUnread = mailboxUnread,
                     libraryReminder = libraryReminder.takeIf { libraryState.user != null },
                     onOpenLibrary = { navigateToSection(AppSection.LIBRARY) },
+                    onOpenBookReturn = {
+                        libraryModel.updateTab(LibraryTab.CURRENT)
+                        navigateToSection(AppSection.LIBRARY)
+                    },
                     holdNetwork = entryLoggingIn,
                     homework = homeworkState.homework,
                     exams = examState.exams,
@@ -447,6 +466,27 @@ internal fun ShellDestination(
                     animateAgendaChanges = !homeSyncInProgress &&
                         homeSyncItems.none { it.state == HomeSyncItemState.SYNCING },
                     flowerQuotesEnabled = settingsState.preferences.flowerQuotesEnabled,
+                    publicDataActivity = publicDataActivityView.activity,
+                    publicDataActivityThemeApplied = publicDataActivityView.themeApplied,
+                    onDismissPublicDataActivityTheme = { activityId ->
+                        if (previewActivityTheme != null) {
+                            settingsModel.setActivityThemePreview(null)
+                        } else {
+                            publicDataSource?.dismissActivityTheme(activityId)
+                        }
+                    },
+                    onRestorePublicDataActivityTheme = { activityId ->
+                        if (previewActivityTheme != null) {
+                            settingsModel.setActivityThemePreview(previewActivityTheme.wireId)
+                        } else {
+                            publicDataSource?.restoreActivityTheme(activityId)
+                        }
+                    },
+                    publicDataAnnouncements = publicDataState?.announcements.orEmpty(),
+                    readAnnouncementIds = publicDataState?.readAnnouncementIds.orEmpty(),
+                    onMarkAnnouncementRead = { key -> publicDataSource?.markAnnouncementRead(key) },
+                    onMarkAnnouncementsRead = { keys -> publicDataSource?.markAnnouncementsRead(keys) },
+                    onOpenExternalUrl = onOpenExternalUrl,
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
                     onOpenHomework = { navigateToSection(AppSection.HOMEWORK) },
                     onOpenHomeworkDetail = { homework ->
@@ -546,9 +586,12 @@ internal fun ShellDestination(
             },
             // 离线/待登录时点状态查看同步详情；详情里有「前往登录页」出口。
             onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
-            // 「添加到日历」声明成文字 + 回调，好让系统导航栏能直接画它。
-            topBarActionLabel =
-                if (systemCalendarGateway.isAvailable) "添加到日历" else "导出",
+            // 「添加到日历 / 导出」声明成文字 + 回调，好让系统导航栏能直接画它。
+            topBarActionLabel = when {
+                courseState.scheduleType == team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleType.SELECTION -> "导出"
+                systemCalendarGateway.isAvailable -> "添加到日历"
+                else -> "导出"
+            },
             onTopBarActionClick = { showCourseCalendarExport = true },
             // 固定周表仅缩小表格内部；按日列表通过滚动内容末尾避让胶囊。
             // 顶栏 underlap 暂不启用：按日列表视口被固定的摘要/模式/日期三段头挡在栏下，
@@ -566,6 +609,7 @@ internal fun ShellDestination(
                 showCalendarExportSheet = showCourseCalendarExport,
                 onDismissCalendarExport = { showCourseCalendarExport = false },
                 onRefresh = refresh,
+                studentName = session.profile.name,
                 modifier = Modifier.fillMaxSize().then(
                     if (courseState.compactViewMode == CourseCompactViewMode.WEEK)
                         Modifier.padding(bottom = LocalBottomBarClearance.current)
@@ -938,6 +982,49 @@ internal fun ShellDestination(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        AppSection.LIBRARY_SEATS -> DestinationPage(
+            title = AppSection.LIBRARY_SEATS.title,
+            expanded = expanded,
+            refreshable = librarySeatModel != null,
+            isRefreshing = librarySeatState.loading || librarySeatState.refreshing,
+            showBack = isPushedHostDestination || route !in compactBottomNavSections,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+            showRefreshProgressBar = false,
+            idleStatusText = when {
+                librarySeatState.failure != null -> "查询失败"
+                librarySeatState.lastSyncEpochSeconds != null -> "已更新"
+                else -> "未查询"
+            },
+            topBarOverflowItems = librarySeatModel?.let { model ->
+                listOf(
+                    TopBarOverflowAction(
+                        title = "违约与取消记录",
+                        subtitle = "查看取消/违约次数、限制期与明细",
+                        glyph = TopBarMenuGlyph.INFO,
+                        iconKey = "info",
+                        onClick = { scope.launch { model.openRulePanel() } },
+                    ),
+                    TopBarOverflowAction(
+                        title = "在浏览器打开预约网页",
+                        subtitle = "学校官方座位预约页面",
+                        glyph = TopBarMenuGlyph.EXPORT,
+                        iconKey = "export",
+                        onClick = { onOpenExternalUrl(LibrarySeatEndpoints.SEAT_INDEX_URL) },
+                    ),
+                )
+            }.orEmpty(),
+        ) {
+            if (librarySeatModel != null) {
+                LibrarySeatWorkspace(
+                    model = librarySeatModel,
+                    expanded = expanded,
+                    onOpenExternalUrl = onOpenExternalUrl,
+                    holdNetwork = entryLoggingIn,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
         AppSection.CALENDAR -> DestinationPage(
             title = AppSection.CALENDAR.title,
             expanded = expanded,
@@ -1175,11 +1262,28 @@ internal fun ShellDestination(
                 onOpenAppearance = {
                     navigator.pushOrOpen(AppearanceRoute, APPEARANCE_ROUTE_ID)
                 },
+                onOpenNavigationSettings = {
+                    navigator.pushOrOpen(NavigationSettingsRoute, NAVIGATION_SETTINGS_ROUTE_ID)
+                },
                 onOpenStorageUsage = {
                     navigator.pushOrOpen(StorageUsageRoute, STORAGE_USAGE_ROUTE_ID)
                 },
                 // 更新日志仍按「更多」子页处理：返回一定回到更多目录，不会把设置挤成两级。
                 onOpenChangelog = { navigateToSection(AppSection.CHANGELOG) },
+                publicDataCard = publicDataState?.let { state ->
+                    {
+                        team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceCard(
+                            state = state,
+                            onRefresh = { scope.launch { publicDataSource?.refresh() } },
+                            expanded = expanded,
+                            nowInstant = homeworkState.nowInstant,
+                            timeZone = homeworkState.timeZone,
+                            onMarkAnnouncementRead = { key -> publicDataSource?.markAnnouncementRead(key) },
+                            onMarkAnnouncementsRead = { keys -> publicDataSource?.markAnnouncementsRead(keys) },
+                            onOpenExternalUrl = onOpenExternalUrl,
+                        )
+                    }
+                },
             )
         }
         AppSection.MAILBOX -> DestinationPage(
@@ -1326,6 +1430,7 @@ internal fun ShellDestination(
             CompositionLocalProvider(team.bjtuss.bjtuselfservice.shared.feature.settings.LocalRemoteAgentController provides remoteAgent) {
                 team.bjtuss.bjtuselfservice.shared.feature.settings.AiAssistantSettingsScreen(
                     settingsModel, platform, Modifier.fillMaxSize(),
+                    passwordAccounts = session.passwordAccounts,
                     onOpenCitelCache = if (citelEnabled && citelState.enabled) ({
                         navigator.pushOrOpen(CitelBatchCacheRoute, CITEL_BATCH_CACHE_ROUTE_ID)
                     }) else null,
@@ -1346,6 +1451,21 @@ internal fun ShellDestination(
                 wallpaperColorAvailable = team.bjtuss.bjtuselfservice.shared.platformSupportsDynamicColor(),
                 increasedContrast = team.bjtuss.bjtuselfservice.shared.system.rememberPlatformIncreasedContrast(),
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+        NavigationSettingsRoute -> DestinationPage(
+            title = nativeRouteTitle(NAVIGATION_SETTINGS_ROUTE_ID),
+            expanded = expanded,
+            refreshable = false,
+            isRefreshing = false,
+            showBack = true,
+            modifier = modifier,
+            scrollUnderTopBar = true,
+        ) {
+            team.bjtuss.bjtuselfservice.shared.feature.settings.NavigationSettingsScreen(
+                model = settingsModel,
+                layout = navigator.navigationLayout,
+                expanded = expanded,
             )
         }
         FlowerQuotesSettingsRoute -> DestinationPage(
@@ -1505,30 +1625,130 @@ internal fun ShellDestination(
                     }, onCleared = { settingsModel.setCitelEnabled(false) })
             }
         }
-        AppSection.MORE -> DestinationPage(
-            title = AppSection.MORE.title,
-            expanded = expanded,
-            refreshable = false,
-            isRefreshing = false,
-            showBack = isPushedHostDestination || route !in compactBottomNavSections,
-            modifier = modifier,
-            scrollUnderTopBar = true,
-        ) {
-            MoreWorkspace(
-                agentPluginTitle = team.bjtuss.bjtuselfservice.shared.feature.settings.agentPluginTitle(platform),
-                onOpenAgentPlugins = if (settingsState.preferences.isAgentPluginEnabled &&
-                    (platform.family == PlatformFamily.MacOS || remoteAgent != null)) ({
-                    navigator.pushOrOpen(AiAssistantSettingsRoute, AI_ASSISTANT_SETTINGS_ROUTE_ID)
-                }) else null,
-                preferences = settingsState.preferences,
-                physicsLabModel = session.physicsLabModel,
-                onOpenPhysicsDemo = session.physicsDemoModel?.takeIf { physicsDemoState.enabled }?.let { {
-                    navigator.pushOrOpen(PhysicsDemoRoute, PHYSICS_DEMO_ROUTE_ID)
-                } },
-                onOpenSection = { target -> navigateToSection(target) },
-                modifier = Modifier.fillMaxSize(),
-                platformFamily = platform.family,
-            )
+        AppSection.MORE -> {
+            var moreEditing by remember { mutableStateOf(false) }
+            var moreHiddenSheetVisible by remember { mutableStateOf(false) }
+            var moreResetConfirmVisible by remember { mutableStateOf(false) }
+            val moreAgentPluginTitle = team.bjtuss.bjtuselfservice.shared.feature.settings.agentPluginTitle(platform)
+            val moreIncludeAgentPlugins = settingsState.preferences.isAgentPluginEnabled &&
+                (platform.family == PlatformFamily.MacOS || remoteAgent != null)
+            val moreIncludePhysicsDemo = session.physicsDemoModel?.let { physicsDemoState.enabled } == true
+            val moreShowPhysicsLabTile = session.physicsLabModel != null
+            val moreTileSpecs = remember(
+                settingsState.preferences,
+                moreShowPhysicsLabTile,
+                moreIncludePhysicsDemo,
+                moreIncludeAgentPlugins,
+                moreAgentPluginTitle,
+            ) {
+                applicationTiles(
+                    preferences = settingsState.preferences,
+                    showPhysicsLabTile = moreShowPhysicsLabTile,
+                    includePhysicsDemo = moreIncludePhysicsDemo,
+                    includeAgentPlugins = moreIncludeAgentPlugins,
+                    agentPluginTitle = moreAgentPluginTitle,
+                )
+            }
+            val moreHiddenTiles = remember(
+                moreTileSpecs,
+                settingsState.preferences.applicationOrder,
+                settingsState.preferences.hiddenApplications,
+            ) {
+                val layout = resolveApplicationLayout(
+                    availableIds = moreTileSpecs.map { it.id },
+                    savedOrder = settingsState.preferences.applicationOrder,
+                    savedHidden = settingsState.preferences.hiddenApplications,
+                )
+                val specs = moreTileSpecs.associateBy { it.id }
+                layout.hiddenOrder.mapNotNull { specs[it] }
+            }
+            DestinationPage(
+                title = AppSection.MORE.title,
+                expanded = expanded,
+                refreshable = false,
+                isRefreshing = false,
+                showBack = isPushedHostDestination || route !in compactBottomNavSections,
+                modifier = modifier,
+                scrollUnderTopBar = true,
+                // 与作业页相同的顶栏组合：右上页面级动作（编辑↔完成）+「更多（三点）」溢出菜单。
+                topBarActionLabel = if (moreEditing) "完成" else "编辑",
+                onTopBarActionClick = { moreEditing = !moreEditing },
+                topBarOverflowItems = listOf(
+                    TopBarOverflowAction(
+                        title = "已隐藏",
+                        subtitle = if (moreHiddenTiles.isEmpty()) {
+                            "查看并恢复已隐藏的应用"
+                        } else {
+                            "已隐藏 ${moreHiddenTiles.size} 个应用，可一键恢复"
+                        },
+                        glyph = TopBarMenuGlyph.HIDDEN,
+                        iconKey = "hidden",
+                        onClick = { moreHiddenSheetVisible = true },
+                    ),
+                    TopBarOverflowAction(
+                        title = "恢复默认",
+                        subtitle = "还原默认显示顺序并显示全部应用",
+                        glyph = TopBarMenuGlyph.RESTORE,
+                        iconKey = "restore",
+                        onClick = { moreResetConfirmVisible = true },
+                    ),
+                ),
+            ) {
+                MoreWorkspace(
+                    agentPluginTitle = moreAgentPluginTitle,
+                    onOpenAgentPlugins = if (moreIncludeAgentPlugins) ({
+                        navigator.pushOrOpen(AiAssistantSettingsRoute, AI_ASSISTANT_SETTINGS_ROUTE_ID)
+                    }) else null,
+                    preferences = settingsState.preferences,
+                    physicsLabModel = session.physicsLabModel,
+                    showPhysicsLabTile = moreShowPhysicsLabTile,
+                    onOpenPhysicsDemo = session.physicsDemoModel?.takeIf { physicsDemoState.enabled }?.let { {
+                        navigator.pushOrOpen(PhysicsDemoRoute, PHYSICS_DEMO_ROUTE_ID)
+                    } },
+                    onOpenSection = { target -> navigateToSection(target) },
+                    modifier = Modifier.fillMaxSize(),
+                    platformFamily = platform.family,
+                    editMode = moreEditing,
+                    onPersistApplications = { order, hidden, orderChanged ->
+                        if (orderChanged) {
+                            settingsModel.setApplicationLayout(order, hidden)
+                        } else {
+                            settingsModel.setHiddenApplications(hidden)
+                        }
+                    },
+                )
+            }
+            if (moreHiddenSheetVisible) {
+                ApplicationHiddenApplicationsSheet(
+                    hiddenTiles = moreHiddenTiles,
+                    onDismissRequest = { moreHiddenSheetVisible = false },
+                    onRestore = { id ->
+                        val currentHidden = settingsState.preferences.hiddenApplications
+                        if (id in currentHidden) settingsModel.setHiddenApplications(currentHidden - id)
+                    },
+                    onRestoreAll = {
+                        settingsModel.setHiddenApplications(emptySet())
+                        moreHiddenSheetVisible = false
+                    },
+                )
+            }
+            if (moreResetConfirmVisible) {
+                AppleAlert(
+                    title = "恢复默认应用布局？",
+                    message = "将恢复默认显示顺序，并显示所有已隐藏的应用。",
+                    actions = listOf(
+                        AppleAlertAction(label = "取消", role = AppleAlertRole.Cancel) {
+                            moreResetConfirmVisible = false
+                        },
+                        AppleAlertAction(label = "恢复默认", role = AppleAlertRole.Destructive) {
+                            moreResetConfirmVisible = false
+                            moreEditing = false
+                            settingsModel.resetApplicationLayout()
+                        },
+                    ),
+                    onDismissRequest = { moreResetConfirmVisible = false },
+                )
+            }
         }
     }
 }

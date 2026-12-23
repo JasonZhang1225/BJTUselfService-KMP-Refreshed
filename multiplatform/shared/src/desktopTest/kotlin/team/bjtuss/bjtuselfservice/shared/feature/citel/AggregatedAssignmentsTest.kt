@@ -12,13 +12,14 @@ class AggregatedAssignmentsTest {
     @Test fun aggregationReplacesThreeEntrancesAndPreservesTheirSavedBottomBarChoices() {
         val prefs = AppPreferences(citelEnabled = true, bottomNavigationItems = listOf("HOMEWORK", "PHYVLAB", "CITEL"))
         val merged = prefs.copy(aggregateAssignments = true)
-        assertEquals(listOf(AppSection.HOME, AppSection.ASSIGNMENTS, AppSection.MORE), bottomNavSections(merged))
+        assertEquals(listOf(AppSection.HOME, AppSection.ASSIGNMENTS, AppSection.MORE, AppSection.SETTINGS), bottomNavSections(merged))
         assertTrue(applicationSections(merged).none { it in setOf(AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL) })
         // 聚合开启时手动作业在「作业」内；关闭后才作为「应用」里的独立入口出现。
         assertTrue(applicationSections(merged).none { it == AppSection.MANUAL_ASSIGNMENTS })
         assertTrue(applicationSections(merged.copy(aggregateAssignments = false)).contains(AppSection.MANUAL_ASSIGNMENTS))
         assertTrue(applicationSections(merged.copy(aggregateAssignments = false)).none { it == AppSection.ASSIGNMENTS })
-        assertEquals(listOf(AppSection.HOME, AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL, AppSection.MORE), bottomNavSections(merged.copy(aggregateAssignments = false)))
+        assertEquals(listOf(AppSection.HOME, AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.MORE, AppSection.SETTINGS), bottomNavSections(merged.copy(aggregateAssignments = false)))
+        assertEquals(listOf(AppSection.HOME, AppSection.HOMEWORK, AppSection.PHYVLAB, AppSection.CITEL, AppSection.MORE), bottomNavSections(merged.copy(aggregateAssignments = false, pinSettingsInNavigation = false)))
         assertEquals("课程平台作业", AppSection.HOMEWORK.title)
         assertEquals("作业", AppSection.ASSIGNMENTS.title)
         assertTrue(team.bjtuss.bjtuselfservice.shared.isNativeDetailRoute("ASSIGNMENTS"))

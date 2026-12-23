@@ -7,6 +7,14 @@ import UIKit
 // UITabBarController 的标准容器（tab / sidebar 自适应）。
 // 入口列表来自 Kotlin 的同一份 bottomNavSections。
 
+private extension TabRootNavigationController {
+    // 校园服务在当前页面弹出，不切换 tab 或修改导航栈。
+    func openCampusShortcut(_ routeId: String) -> Bool {
+        guard let owner = topViewController?.restorationIdentifier else { return false }
+        return nativeHostState.openCampusShortcut(routeId: routeId, ownerRouteId: owner)
+    }
+}
+
 /// 一级入口的系统玻璃 TabBar。tab 列表来自 Kotlin 的同一份 bottomNavSections，
 /// 两端不会漂移；图标改用 SF Symbols，交给系统做选中态填充与玻璃着色。
 private final class AppTabBarController: UIViewController, UITabBarDelegate, NativeTabsHosting {
@@ -26,6 +34,11 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
         "PLAYBACK": "play.rectangle",
         "CLASSROOM_OCCUPANCY": "building.2",
         "MAILBOX": "envelope",
+        "CAMPUS_CARD": "creditcard",
+        "CAMPUS_NETWORK": "wifi",
+        "ELECTRICITY": "bolt",
+        "LIBRARY": "books.vertical",
+        "LIBRARY_SEATS": "studentdesk",
         "CALENDAR": "calendar",
         "REPORT_CARD_DOWNLOAD": "doc.text",
         "SETTINGS": "gearshape",
@@ -150,8 +163,16 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
                 selectedImage: nil
             )
         }
-        let routeToSelect = previousRouteId.flatMap { nextRouteIds.contains($0) ? $0 : nil }
-            ?? nextRouteIds.first
+        let preserveUnpinnedSettings = previousRouteId == "SETTINGS" &&
+            !nextRouteIds.contains("SETTINGS") &&
+            nextRouteIds.contains("MORE")
+        if preserveUnpinnedSettings, let moreController = controllersByRoute["MORE"] {
+            moreController.loadViewIfNeeded()
+            moreController.openNativeRouteFromHost("SETTINGS", animated: false)
+        }
+        let routeToSelect = preserveUnpinnedSettings
+            ? "MORE"
+            : (previousRouteId.flatMap { nextRouteIds.contains($0) ? $0 : nil } ?? nextRouteIds.first)
         // A preference change can remove the currently selected item (PHYVLAB).
         // Update the item list and selection in one animation-disabled transaction;
         // otherwise UITabBar briefly keeps its old selected item and visibly slides
@@ -334,6 +355,12 @@ private final class AppTabBarController: UIViewController, UITabBarDelegate, Nat
     /// Kotlin 侧「一级入口互跳」转成系统 tab 切换；非一级路由仍在当前 tab 的
     /// UINavigationController 中 push，保持系统返回入口。
     private func select(routeId: String) {
+        if activeController?.openCampusShortcut(routeId) == true {
+            if let current = selectedRouteId, let index = tabRouteIds.firstIndex(of: current) {
+                nativeTabBar.selectedItem = nativeTabBar.items?[index]
+            }
+            return
+        }
         if let index = tabRouteIds.firstIndex(of: routeId) {
             selectedRouteId = routeId
             let next = controllersByRoute[routeId]!
@@ -463,14 +490,33 @@ private final class AdaptiveAppTabBarController: UITabBarController, UITabBarCon
                 image: UIImage(systemName: AppTabBarController.symbolNames[item.routeId] ?? "circle"),
                 identifier: item.routeId) { _ in controller }
         }
+        let preserveUnpinnedSettings = !accountChanged &&
+            previousSelection == "SETTINGS" &&
+            !nextIds.contains("SETTINGS") &&
+            nextIds.contains("MORE")
+        if preserveUnpinnedSettings, let moreController = controllersByRoute["MORE"] {
+            moreController.loadViewIfNeeded()
+            moreController.openNativeRouteFromHost("SETTINGS", animated: false)
+        }
         routeIds = nextIds
+        let targetSelection = preserveUnpinnedSettings ? "MORE" : previousSelection
         UIView.performWithoutAnimation {
             tabs = nextIds.compactMap { tabsByRoute[$0] }
-            selectedTab = previousSelection.flatMap { tabsByRoute[$0] } ?? tabs.first
+            selectedTab = targetSelection.flatMap { tabsByRoute[$0] } ?? tabs.first
         }
     }
 
+    private func openCampusShortcut(_ routeId: String) -> Bool {
+        guard let current = selectedTab?.identifier else { return false }
+        return controllersByRoute[current]?.openCampusShortcut(routeId) == true
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        !openCampusShortcut(tab.identifier)
+    }
+
     private func select(routeId: String) {
+        if openCampusShortcut(routeId) { return }
         if let tab = tabsByRoute[routeId] {
             selectedTab = tab
             if routeId == "HOME" {

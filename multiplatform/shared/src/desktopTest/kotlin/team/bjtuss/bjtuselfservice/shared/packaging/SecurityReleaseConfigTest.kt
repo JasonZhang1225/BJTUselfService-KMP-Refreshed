@@ -202,7 +202,7 @@ class SecurityReleaseConfigTest {
             val doc = templateDir.resolve(path).readText()
             assertTrue("/api/v1/health" in doc, path)
             assertFalse(Regex("(?<!api/v1)/health").containsMatchIn(doc), path)
-            assertFalse("2.0.5-Alpha" in doc, path)
+            assertFalse("2.0.4-Expressive" in doc, path)
             assertFalse("2.0.4.1" in doc, path)
         }
     }
@@ -237,6 +237,16 @@ class SecurityReleaseConfigTest {
             val text = root.resolve("multiplatform/iosApp/$plist").readText()
             assertTrue(Regex("<key>CFBundleVersion</key>\\s*<string>$build</string>").containsMatchIn(text), plist)
         }
+    }
+
+    @Test
+    fun windowsHotpatchBuildIsAlwaysNewerThanItsBaseBuild() {
+        // 基座 build 就是 CURRENT_BUILD；同 tag 热更 build 必须严格更大，否则整包被 build_not_newer 拒绝。
+        val windows = root.resolve("multiplatform/windowsApp/build.gradle.kts").readText()
+        assertTrue("currentUpdateBuild + 1" in windows)
+        assertTrue("check(windowsHotpatchBuild > windowsBaseBuild)" in windows)
+        val workflow = root.resolve(".github/workflows/kmp-package.yml").readText()
+        assertTrue("-PhotpatchBuild=\$hotpatchBuild" in workflow)
     }
 
     @Test

@@ -4,7 +4,10 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionCourseEntry
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 
 class CourseScheduleRepositoryTest {
@@ -46,6 +49,62 @@ class CourseScheduleRepositoryTest {
         val second = assertIs<CourseScheduleRefreshResult.Failure>(localFailure.refresh())
         assertEquals(CourseScheduleSyncFailure.CACHE, second.reason)
         assertEquals(cached, second.snapshot)
+    }
+
+    @Test
+    fun rateLimitBlockAndTimeoutFailuresPreserveCachedCoursesAndSelectionSchedule() = runBlocking {
+        val selection = team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule(
+            semester = "2026-2027-2",
+            courses = listOf(
+                team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionCourseEntry(
+                    seq = 1,
+                    code = "B101",
+                    section = "01",
+                    name = "数据结构",
+                    status = "待抽签",
+                ),
+            ),
+        )
+        val cached = CourseScheduleSnapshot(listOf(course(7, "完整缓存")), 6, selectionSchedule = selection)
+        val cases = listOf(
+            CourseScheduleRemoteFailure.TIMEOUT to CourseScheduleSyncFailure.TIMEOUT,
+            CourseScheduleRemoteFailure.RATE_LIMITED to CourseScheduleSyncFailure.RATE_LIMITED,
+            CourseScheduleRemoteFailure.ACCESS_BLOCKED to CourseScheduleSyncFailure.ACCESS_BLOCKED,
+        )
+        cases.forEach { (remoteReason, expectedSyncReason) ->
+            val local = FakeLocal(cached)
+            val repository = DefaultCourseScheduleRepository(
+                "student-a",
+                local,
+                FakeRemote(error = CourseScheduleRemoteException(remoteReason)),
+            )
+            val failure = assertIs<CourseScheduleRefreshResult.Failure>(repository.refresh())
+            assertEquals(expectedSyncReason, failure.reason)
+            assertEquals(cached, failure.snapshot)
+            assertEquals(selection, failure.snapshot.selectionSchedule)
+            assertTrue(local.replacedAccounts.isEmpty())
+        }
+    }
+
+    @Test
+    fun closedSelectionScheduleRefreshClearsPreviousCachedSelectionSchedule() = runBlocking {
+        val stale = ParsedSelectionSchedule(
+            semester = "2025-2026-2",
+            courses = listOf(
+                SelectionCourseEntry(seq = 1, code = "OLD001", section = "01", name = "旧选课"),
+            ),
+        )
+        val local = FakeLocal(CourseScheduleSnapshot(listOf(course(7, "旧课")), 2, selectionSchedule = stale))
+        val repository = DefaultCourseScheduleRepository(
+            "student-a",
+            local,
+            FakeRemote(RemoteCourseScheduleSnapshot(listOf(course(0, "新课")), 9, selectionSchedule = null)),
+        )
+
+        val result = assertIs<CourseScheduleRefreshResult.Success>(repository.refresh())
+
+        assertNull(result.snapshot.selectionSchedule)
+        assertNull(local.snapshot.selectionSchedule)
     }
 
     @Test

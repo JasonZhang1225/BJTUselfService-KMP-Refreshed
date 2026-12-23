@@ -10,7 +10,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import team.bjtuss.bjtuselfservice.shared.logging.AppLog
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
@@ -19,12 +21,15 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.HomeworkDetail
 import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.domain.homework.SubmittedHomeworkAttachment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.stableKey
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
 import team.bjtuss.bjtuselfservice.shared.network.SchoolMultipartFile
-import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
 import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 
 private const val ARTICLE_PATH = "/ve/back/coursePlatform/message.shtml"
@@ -45,11 +50,14 @@ private const val SUBMITTED_ATTACHMENT_PATH = "/ve//downloadZyFj.shtml"
  *   这正是移植版此前一直失败的原因。
  */
 private const val UPLOAD_PATH = "/ve/back/rp/common/homeworkUpload.shtml"
-// 与传输层智慧教学主机闸门（5）一致；真正的主机上限由 HostRequestGate 保证。
-private const val MAX_CONCURRENT_HOMEWORK_REQUESTS = 5
+// 与传输层智慧教学主机闸门（2）对齐，避免一次拉取 30+ 课程作业列表形成并发风暴触发限流或复位连接。
+private const val MAX_CONCURRENT_HOMEWORK_REQUESTS = 2
 
 enum class HomeworkRemoteFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     SECURE_CHANNEL_UNAVAILABLE,
@@ -102,6 +110,7 @@ class SchoolHomeworkRemoteDataSource(
     private val requestDelayMillis: Long = 0,
     private val endpoint: SmartPlatformEndpoint = SmartPlatformEndpoint.VerifiedHttps,
 ) : HomeworkRemoteDataSource {
+    private val initMutex = Mutex()
     private var initialized = false
     private var sessionId: String? = null
     private var courses: List<SmartCourse> = emptyList()
@@ -329,7 +338,8 @@ class SchoolHomeworkRemoteDataSource(
 
     /**
      * 只对 [HomeworkRemoteFailure.NETWORK] 重试一次：会话失效、安全通道拒绝和服务端回绝
-     * 都已有各自的恢复/提示路径，重试只会拖慢反馈。
+     * 都已有各自的恢复/提示路径，重试只会拖慢反馈。TIMEOUT 不重试：超时是「服务端可能已受理」
+     * 的歧义态，重放 multipart 上传或提交回执可能产生重复记录。
      */
     private suspend fun <T> retryOnceOnNetworkFailure(block: suspend () -> T): T = try {
         block()
@@ -350,6 +360,13 @@ class SchoolHomeworkRemoteDataSource(
 
     private suspend fun ensureInitialized() {
         if (initialized) return
+        initMutex.withLock {
+            if (initialized) return
+            ensureInitializedLocked()
+        }
+    }
+
+    private suspend fun ensureInitializedLocked() {
         try {
             endpoint.openSmartPlatform { request -> executeWithoutRedirects(request) }
         } catch (error: SmartHandshakeException) {
@@ -479,10 +496,11 @@ class SchoolHomeworkRemoteDataSource(
         if (!includeSmartHeaders && includeSessionHeader && includeSession) {
             sessionId?.let { session -> headers["sessionid"] = session }
         }
+        val url = endpoint.apiUrl(path, query)
         val response = executeWithoutRedirects(
             SchoolHttpRequest(
                 method = method,
-                url = endpoint.apiUrl(path, query),
+                url = url,
                 headers = headers,
                 formFields = formFields,
                 multipartFiles = multipartFiles,
@@ -493,6 +511,7 @@ class SchoolHomeworkRemoteDataSource(
         if (response.statusCode in 300..399) {
             // 自定义 sessionid 头不是 Authorization，Ktor 跨域跟随不会剥掉。
             // 3xx 必须在发出第二跳之前拒绝，不能等 finalUrl 再检查。
+            logClassifiedFailure("Homework", url, response, SchoolHttpFailureKind.SESSION_EXPIRED)
             invalidateSmartSession()
             sessionExpired()
         }
@@ -502,14 +521,17 @@ class SchoolHomeworkRemoteDataSource(
             response.statusCode == 404 &&
             endpoint.acceptsApiUrl(response.finalUrl)
         ) {
+            logClassifiedFailure("Homework", url, response, SchoolHttpFailureKind.NETWORK)
             secureChannelUnavailable()
         }
-        if (response.statusCode !in 200..299) network()
-        if (parseOffMain { response.looksLikeSessionExpired() }) {
-            invalidateSmartSession()
-            sessionExpired()
+        val failureKind = parseOffMain { response.classifyFailure() }
+        if (failureKind != null) {
+            logClassifiedFailure("Homework", url, response, failureKind)
+            if (failureKind == SchoolHttpFailureKind.SESSION_EXPIRED) invalidateSmartSession()
+            throw HomeworkRemoteException(failureKind.toHomeworkRemoteFailure())
         }
         if (!endpoint.acceptsApiUrl(response.finalUrl)) {
+            logClassifiedFailure("Homework", url, response, SchoolHttpFailureKind.SESSION_EXPIRED)
             invalidateSmartSession()
             sessionExpired()
         }
@@ -528,7 +550,9 @@ class SchoolHomeworkRemoteDataSource(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        network()
+        val kind = error.classifyNetworkFailure()
+        logClassifiedFailure("Homework", request.url, null, kind, error)
+        throw HomeworkRemoteException(kind.toHomeworkRemoteFailure())
     }
 
     private suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse = try {
@@ -537,7 +561,9 @@ class SchoolHomeworkRemoteDataSource(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        network()
+        val kind = error.classifyNetworkFailure()
+        logClassifiedFailure("Homework", request.url, null, kind, error)
+        throw HomeworkRemoteException(kind.toHomeworkRemoteFailure())
     }
 }
 
@@ -699,6 +725,15 @@ private fun List<HomeworkUploadReceipt>.toUploadFileListJson(): String = joinToS
 }
 
 private fun Int?.orEmptyNumber(): String = this?.toString().orEmpty()
+
+private fun SchoolHttpFailureKind.toHomeworkRemoteFailure(): HomeworkRemoteFailure = when (this) {
+    SchoolHttpFailureKind.NETWORK -> HomeworkRemoteFailure.NETWORK
+    SchoolHttpFailureKind.TIMEOUT -> HomeworkRemoteFailure.TIMEOUT
+    SchoolHttpFailureKind.RATE_LIMITED -> HomeworkRemoteFailure.RATE_LIMITED
+    SchoolHttpFailureKind.ACCESS_BLOCKED -> HomeworkRemoteFailure.ACCESS_BLOCKED
+    SchoolHttpFailureKind.SESSION_EXPIRED -> HomeworkRemoteFailure.SESSION_EXPIRED
+    SchoolHttpFailureKind.MALFORMED_RESPONSE -> HomeworkRemoteFailure.MALFORMED_RESPONSE
+}
 
 private fun network(): Nothing = throw HomeworkRemoteException(HomeworkRemoteFailure.NETWORK)
 private fun sessionExpired(): Nothing = throw HomeworkRemoteException(HomeworkRemoteFailure.SESSION_EXPIRED)

@@ -133,4 +133,11 @@ class SchoolHttpTransportTest {
         assertEquals("https://example.test/next", response.header("LOCATION"))
         assertEquals(null, response.header("Missing"))
     }
+
+    @Test
+    fun retryableFlagDefaultsToGetAndCanBeExplicitlyDisabled() {
+        assertTrue(SchoolHttpRequest(SchoolHttpMethod.GET, "https://example.test/x").retryable)
+        assertFalse(SchoolHttpRequest(SchoolHttpMethod.POST, "https://example.test/x").retryable)
+        assertFalse(SchoolHttpRequest(SchoolHttpMethod.GET, "https://example.test/x", retryable = false).retryable)
+    }
 }

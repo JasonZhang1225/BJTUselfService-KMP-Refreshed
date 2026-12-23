@@ -52,7 +52,11 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommandBus
 import team.bjtuss.bjtuselfservice.shared.feature.shell.DesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDesktopWindowChromeState
 import team.bjtuss.bjtuselfservice.shared.system.DesktopWindowAppearance
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+import team.bjtuss.bjtuselfservice.windows.update.RuntimeLeaseResult
 import team.bjtuss.bjtuselfservice.windows.update.WindowsAppUpdateDownloads
+import team.bjtuss.bjtuselfservice.windows.update.WindowsHotpatchUpdater
+import team.bjtuss.bjtuselfservice.windows.update.WindowsInstallMigrationCli
 import team.bjtuss.bjtuselfservice.windows.update.WindowsUpdateHost
 
 
@@ -63,6 +67,23 @@ fun main(args: Array<String>) {
     // 必须早于任何 AWT/Swing 类加载：缩放窗口时 Win32 WM_ERASEBKGND 不再用默认白底擦除，
     // 避免 Swapchain 重建间隙露白/闪烁。
     System.setProperty("sun.awt.noerasebackground", "true")
+    if (args.firstOrNull() == WindowsInstallMigrationCli.ARGUMENT) {
+        // 安装器迁移命令：不打开窗口，完成一次性旧整机→per-user 迁移并以状态码退出。
+        System.setProperty("java.awt.headless", "true")
+        val code = WindowsInstallMigrationCli.run(args.drop(1))
+        kotlin.system.exitProcess(code)
+    }
+    // GUI、后台同步和 CLI 都必须在接触凭据或 SQLite 前取得共享锁。
+    val runtimeLease = WindowsInstallMigrationCli.acquireRuntimeLease()
+    if (runtimeLease != RuntimeLeaseResult.ACQUIRED) {
+        // 包括“已持锁但存在未决 backup”的情况：绝不能当作无锁而直接无声 return。
+        WindowsInstallMigrationCli.reportStartupBlocked(runtimeLease)
+        return
+    }
+    // 热更引导激活的 slot 可能比编译期 CURRENT_BUILD 更新；更新提示判定必须使用运行期 build，
+    // 否则同 tag 的 winHotpatchBuild 会一直提示有更新。
+    val hotpatchRuntimeBuildProbe = WindowsHotpatchUpdater()
+    AppUpdateChecker.installRuntimeBuildProvider { hotpatchRuntimeBuildProbe.effectiveRunningBuild() }
     if (args.firstOrNull() == "agent") {
         // AI Agent 命令行：在任何 AWT 类加载前切到 headless，不打开窗口。
         System.setProperty("java.awt.headless", "true")
@@ -76,6 +97,8 @@ fun main(args: Array<String>) {
     if (BACKGROUND_LAUNCH_ARGUMENT !in args &&
         team.bjtuss.bjtuselfservice.shared.agent.host.AppRefreshHost.showExistingWindow(windowsAgentCliPlatform().cacheDirectory)
     ) {
+        // 只撤销本次引导预记的一次尝试，保留此前 GUI 启动失败记录。
+        WindowsHotpatchUpdater.cancelWindowLaunchAttempt()
         return
     }
     val accountSecurityStore = createWindowsAccountSecurityStore()
@@ -187,6 +210,8 @@ fun main(args: Array<String>) {
                         }
                     }
                     chromeReady = true
+                    // 首帧与自定义标题栏已就绪：完成两振出局健康握手并清理旧槽位。
+                    WindowsHotpatchUpdater.markCurrentBootHealthy()
                 }
                 LaunchedEffect(window) {
                     while (isActive) {

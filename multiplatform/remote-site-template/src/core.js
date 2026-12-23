@@ -177,6 +177,7 @@ function mergeScheduleScope(picks) {
     academicCalendar: base.academicCalendar ?? "inferred",
     weeks: base.weeks ?? [],
     sessions,
+    ...(base.selectionSchedule ? { selectionSchedule: base.selectionSchedule } : {}),
   };
 }
 
@@ -895,6 +896,19 @@ export class RemoteService {
     const scopePicks = new Map();
 
     for (const scope of SCOPES) {
+      // 图书馆座位预约不是刷新来源，按快照生成时间取最新一份，不经来源状态合并。
+      if (scope === "library") {
+        const candidates = snaps.filter((s) => s.allowed.includes(scope) && (s.body.scopes ?? []).includes(scope) && s.body.data?.library !== undefined);
+        if (!candidates.length) continue;
+        candidates.sort((x, y) => (y.row.generated_at - x.row.generated_at) || (y.row.received_at - x.row.received_at));
+        const snap = candidates[0];
+        data.library = snap.body.data.library;
+        used.add(snap);
+        sourceOrigins.push({ scope, source: scope, deviceName: snap.device.device_name });
+        origins[scope] = snap.device.device_name;
+        scopePicks.set(scope, [{ source: scope, snap }]);
+        continue;
+      }
       const picks = SCOPE_SOURCES[scope].map((source) => ({ source, snap: pick(scope, source) })).filter((p) => p.snap);
       if (!picks.length) continue;
       // 所有来源都来自同一份快照时直接保留原对象，避免丢失该范围里未来新增的字段。
@@ -1024,6 +1038,9 @@ export class RemoteService {
       deletions.push(this.q("DELETE FROM playback_progress"));
       deletions.push(this.q("DELETE FROM template_meta WHERE key = 'assignment_tombstones_pruned'"));
     }
+    if (Number((await this.q("SELECT value FROM template_meta WHERE key='schema_migration'").first())?.value) >= 8) {
+      deletions.push(this.q("DELETE FROM vault_transfer"), this.q("DELETE FROM private_vault"));
+    }
     await this.db.batch(deletions);
     return { cleared: true };
   }
@@ -1032,6 +1049,9 @@ export class RemoteService {
   async cleanup() {
     const now = this.now();
     const n = LIMITS.cleanupBatch;
+    if (Number((await this.q("SELECT value FROM template_meta WHERE key='schema_migration'").first())?.value) >= 8) {
+      await this.q("DELETE FROM vault_transfer WHERE expires_at<=?", now).run();
+    }
     const results = await this.db.batch([
       this.q(`UPDATE tasks SET status = 'expired', completed_at = ? WHERE rowid IN (
           SELECT rowid FROM tasks WHERE (status = 'queued' AND expires_at <= ?)

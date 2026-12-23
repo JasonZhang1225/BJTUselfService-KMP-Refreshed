@@ -95,6 +95,16 @@ class CitelModel(
         } finally { appSyncRunning = false }
     }
 
+    internal suspend fun restorePassword(expected: Credentials?, next: Credentials) {
+        initialize()
+        mutex.withLock {
+            val storage = checkNotNull(vault)
+            check(storage.load() == expected)
+            check(credentials == null || credentials == expected)
+            storeAccount(next, state.value.enabled, remember = true, imported = true)
+        }
+    }
+
     suspend fun initialize() = accountWork.inAccount { initializeInAccount() }
 
     private suspend fun initializeInAccount() {
@@ -237,7 +247,7 @@ class CitelModel(
         }
     }
 
-    private suspend fun storeAccount(next: Credentials, enabled: Boolean, remember: Boolean) {
+    private suspend fun storeAccount(next: Credentials, enabled: Boolean, remember: Boolean, imported: Boolean = false) {
         val account = next.username
         if (remember) (vault ?: throw CitelFailure("当前平台安全存储不可用，请取消记住密码。" )).save(next)
         else vault?.clear()
@@ -247,7 +257,7 @@ class CitelModel(
             cache.putMetadata(scope, "citel.tasks", "[]")
             cache.putMetadata(scope, "citel.lastSync", "")
         }
-        cache.putMetadata(scope, "citel.username", account)
+        cache.putMetadata(scope, "citel.username", if (imported) "" else account)
         cache.putMetadata(scope, "citel.remember", remember.toString())
         cache.putMetadata(scope, "citel.enabled", enabled.toString())
         credentials = next

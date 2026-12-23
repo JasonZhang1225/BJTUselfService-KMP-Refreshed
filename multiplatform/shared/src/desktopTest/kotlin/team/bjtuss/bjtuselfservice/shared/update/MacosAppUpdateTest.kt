@@ -343,7 +343,11 @@ class MacosAppUpdateTest {
         assertTrue(script.contains("rm -rf \"\$old\""))
         assertTrue(script.contains("rm -rf \"\$staged\""))
         assertTrue(script.contains("rm -f \"\$marker\""))
-        assertTrue(script.contains("\"\$opener\" \"\$app\""))
+        assertTrue(script.contains("\"\$opener\" \"\$app\" >/dev/null 2>&1"))
+        assertTrue(script.contains("\"\$opener\" -n \"\$app\""))
+        assertTrue(script.contains("running_any"))
+        assertTrue(script.contains("/usr/bin/pgrep -f \"\$app/Contents/MacOS/\""))
+        assertTrue(script.contains("relaunch"))
         assertFalse(script.contains("¥"))
     }
 
@@ -416,12 +420,13 @@ class MacosAppUpdateTest {
 
     private fun giteeMirrorJson(payload: String, dmgAsset: AppUpdateChecker.ReleaseAsset? = null): String {
         val base = "${giteeBase()}/releases/download/$tag"
-        val assets = listOf("apk", "ipa", "dmg", "msi").joinToString(",") { ext ->
+        val assets = listOf(".apk", ".ipa", ".dmg", "-Setup.exe").joinToString(",") { extension ->
+            val name = "app$extension"
             val fields = mutableListOf(
-                "\"name\":\"app.$ext\"",
-                "\"browser_download_url\":\"$base/app.$ext\"",
+                "\"name\":\"$name\"",
+                "\"browser_download_url\":\"$base/$name\"",
             )
-            if (ext == "dmg" && dmgAsset != null) {
+            if (extension == ".dmg" && dmgAsset != null) {
                 dmgAsset.size?.let { fields += "\"size\":$it" }
                 dmgAsset.digest?.let { fields += "\"digest\":\"$it\"" }
             }

@@ -2,6 +2,7 @@ package team.bjtuss.bjtuselfservice.shared.cleanup
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.nio.file.Files
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -215,6 +216,30 @@ class StorageMaintenanceTest {
     }
 
     @Test
+    fun temporaryPrefixMatchesExactChildNameInScanAndCleanup() = runBlocking {
+        val root = Files.createTempDirectory("storage-prefix-fixture-").toFile()
+        try {
+            val temporary = root.resolve("tmp").apply { mkdirs() }
+            val exact = temporary.resolve("bjtu-preview-").apply { mkdirs() }.resolve("a").apply { writeText("preview") }
+            val prefixed = temporary.resolve("bjtu-preview-two").apply { mkdirs() }.resolve("b").apply { writeText("ab") }
+            val unmatched = temporary.resolve("my-export").apply { mkdirs() }.resolve("c").apply { writeText("keep") }
+            withCache { cache, _ ->
+                val service = service(cache, StoragePaths(
+                    temporaryRoots = listOf(StorageTemporaryRoot(Path(temporary.absolutePath), setOf("bjtu-preview-"))),
+                ))
+                val scanned = service.scan().categories.single { it.category == StorageCategory.PREVIEWS_TEMP }
+                assertEquals(9L, scanned.bytes)
+                assertTrue(service.clear(setOf(StorageCategory.PREVIEWS_TEMP)).succeeded)
+                assertFalse(exact.exists())
+                assertFalse(prefixed.exists())
+                assertEquals("keep", unmatched.readText())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun otherAccountCleanupIsExplicitAndLeavesCurrentAccountAndExportsAlone() = runBlocking {
         val root = Files.createTempDirectory("storage-other-fixture-").toFile()
         try {
@@ -360,6 +385,318 @@ class StorageMaintenanceTest {
         }
     }
 
+    @Test
+    fun currentAccountCacheCleanupReturningFalseMarksDatabaseCategoryFailed() = runBlocking {
+        withCache { cache, _ ->
+            var attempts = 0
+            val service = StorageMaintenanceService(
+                cache = cache,
+                currentAccountScope = CURRENT,
+                platform = noOpPlatform,
+                clearCurrentAccountCache = {
+                    attempts++
+                    false
+                },
+                pathsProvider = { StoragePaths() },
+                nowMillis = { 1_700_000_000_000L },
+            )
+
+            val result = service.clear(setOf(StorageCategory.DATABASE_AND_RECORDS))
+
+            assertEquals(1, attempts)
+            assertFalse(result.succeeded)
+            assertEquals(setOf(StorageCategory.DATABASE_AND_RECORDS), result.failedCategories)
+        }
+    }
+
+    @Test
+    fun temporaryCleanupReturningFalseMarksPreviewsCategoryFailed() = runBlocking {
+        val root = Files.createTempDirectory("storage-temp-failure-fixture-").toFile()
+        try {
+            val temporary = root.resolve("tmp").apply { mkdirs() }
+            val preview = temporary.resolve("bjtu-preview-one").apply { mkdirs() }
+                .resolve("a").apply { writeText("preview") }
+            withCache { cache, _ ->
+                var attempts = 0
+                val service = StorageMaintenanceService(
+                    cache = cache,
+                    currentAccountScope = CURRENT,
+                    platform = noOpPlatform,
+                    pathsProvider = {
+                        StoragePaths(temporaryRoots = listOf(
+                            StorageTemporaryRoot(Path(temporary.absolutePath), setOf("bjtu-preview-")),
+                        ))
+                    },
+                    deleteTemporaryCandidate = {
+                        attempts++
+                        false
+                    },
+                    nowMillis = { 1_700_000_000_000L },
+                )
+
+                val result = service.clear(setOf(StorageCategory.PREVIEWS_TEMP))
+
+                assertEquals(1, attempts)
+                assertFalse(result.succeeded)
+                assertEquals(setOf(StorageCategory.PREVIEWS_TEMP), result.failedCategories)
+                assertTrue(preview.isFile)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun currentAccountPlaybackCleanupReturningFalseMarksPlaybackCategoryFailed() = runBlocking {
+        val store = FailingPlaybackStore(Path("fixture-current-playback-work"))
+        val requestedScopes = mutableListOf<String>()
+        val recovery = object : PlaybackRecoveryAccess {
+            override fun storeFor(accountScope: String): PlaybackTaskStore {
+                requestedScopes += accountScope
+                return store
+            }
+
+            override suspend fun restoreDestination(token: String, displayName: String): StreamingDestinationResult =
+                error("No export destination may be opened")
+        }
+        withCache { cache, _ ->
+            val service = StorageMaintenanceService(
+                cache = cache,
+                currentAccountScope = CURRENT,
+                platform = noOpPlatform,
+                playbackRecovery = recovery,
+                pathsProvider = {
+                    StoragePaths(playbackRoots = listOf(
+                        StoragePlaybackRoot(CURRENT, Path("fixture-current-playback-root"), persistent = true),
+                    ))
+                },
+                nowMillis = { 1_700_000_000_000L },
+            )
+
+            val result = service.clear(setOf(StorageCategory.PLAYBACK_WORK))
+
+            assertEquals(listOf(CURRENT), requestedScopes)
+            assertEquals(1, store.loadCount)
+            assertFalse(result.succeeded)
+            assertEquals(setOf(StorageCategory.PLAYBACK_WORK), result.failedCategories)
+        }
+    }
+
+    @Test
+    fun otherAccountPlaybackCleanupReturningFalseMarksOtherAccountsCategoryFailed() = runBlocking {
+        val store = FailingPlaybackStore(Path("fixture-other-playback-work"))
+        val requestedScopes = mutableListOf<String>()
+        val recovery = object : PlaybackRecoveryAccess {
+            override fun storeFor(accountScope: String): PlaybackTaskStore {
+                requestedScopes += accountScope
+                return store
+            }
+
+            override suspend fun restoreDestination(token: String, displayName: String): StreamingDestinationResult =
+                error("No export destination may be opened")
+        }
+        withCache { cache, _ ->
+            val service = StorageMaintenanceService(
+                cache = cache,
+                currentAccountScope = CURRENT,
+                platform = noOpPlatform,
+                playbackRecovery = recovery,
+                pathsProvider = {
+                    StoragePaths(playbackRoots = listOf(
+                        StoragePlaybackRoot(OTHER, Path("fixture-other-playback-root"), persistent = true),
+                    ))
+                },
+                nowMillis = { 1_700_000_000_000L },
+            )
+
+            val result = service.clear(setOf(StorageCategory.OTHER_ACCOUNTS))
+
+            assertEquals(listOf(OTHER), requestedScopes)
+            assertEquals(1, store.loadCount)
+            assertFalse(result.succeeded)
+            assertEquals(setOf(StorageCategory.OTHER_ACCOUNTS), result.failedCategories)
+        }
+    }
+
+    @Test
+    fun widgetCleanupReturningFalseMarksWidgetCategoryFailed() = runBlocking {
+        var attempts = 0
+        val platform = cleanupPlatform { allLocalData ->
+            assertFalse(allLocalData)
+            attempts++
+            false
+        }
+        withCache { cache, _ ->
+            val service = StorageMaintenanceService(
+                cache = cache,
+                currentAccountScope = CURRENT,
+                platform = platform,
+                pathsProvider = { StoragePaths() },
+                nowMillis = { 1_700_000_000_000L },
+            )
+
+            val result = service.clear(setOf(StorageCategory.WIDGET))
+
+            assertEquals(1, attempts)
+            assertFalse(result.succeeded)
+            assertEquals(setOf(StorageCategory.WIDGET), result.failedCategories)
+        }
+    }
+
+    @Test
+    fun failedCleanupDoesNotStopRemainingCategories() = runBlocking {
+        val root = Files.createTempDirectory("storage-partial-failure-fixture-").toFile()
+        try {
+            val temporary = root.resolve("tmp").apply { mkdirs() }
+            val preview = temporary.resolve("bjtu-preview-one").apply { mkdirs() }
+                .resolve("a").apply { writeText("preview") }
+            var temporaryAttempts = 0
+            var presentationAttempts = 0
+            val platform = cleanupPlatform {
+                presentationAttempts++
+                true
+            }
+            withCache { cache, _ ->
+                cache.replaceGrades(CURRENT, listOf(grade("current")))
+                val service = StorageMaintenanceService(
+                    cache = cache,
+                    currentAccountScope = CURRENT,
+                    platform = platform,
+                    pathsProvider = {
+                        StoragePaths(temporaryRoots = listOf(
+                            StorageTemporaryRoot(Path(temporary.absolutePath), setOf("bjtu-preview-")),
+                        ))
+                    },
+                    deleteTemporaryCandidate = {
+                        temporaryAttempts++
+                        false
+                    },
+                    nowMillis = { 1_700_000_000_000L },
+                )
+
+                val result = service.clear(setOf(
+                    StorageCategory.DATABASE_AND_RECORDS,
+                    StorageCategory.PREVIEWS_TEMP,
+                    StorageCategory.WIDGET,
+                ))
+
+                assertTrue(cache.grades(CURRENT).isEmpty())
+                assertEquals(1, temporaryAttempts)
+                assertEquals(1, presentationAttempts)
+                assertTrue(preview.isFile)
+                assertFalse(result.succeeded)
+                assertEquals(setOf(StorageCategory.PREVIEWS_TEMP), result.failedCategories)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cleanupCallbackCancellationPropagates() = runBlocking {
+        withCache { cache, _ ->
+            val service = StorageMaintenanceService(
+                cache = cache,
+                currentAccountScope = CURRENT,
+                platform = noOpPlatform,
+                clearCurrentAccountCache = {
+                    throw CancellationException("fixture cleanup cancellation")
+                },
+                pathsProvider = { StoragePaths() },
+                nowMillis = { 1_700_000_000_000L },
+            )
+
+            var cancellation: CancellationException? = null
+            try {
+                service.clear(setOf(StorageCategory.DATABASE_AND_RECORDS))
+            } catch (cancelled: CancellationException) {
+                cancellation = cancelled
+            }
+
+            assertEquals("fixture cleanup cancellation", cancellation?.message)
+        }
+    }
+
+    @Test
+    fun allCleanupsSucceedWhenCallbacksReturnTrue() = runBlocking {
+        val root = Files.createTempDirectory("storage-all-success-fixture-").toFile()
+        try {
+            val temporary = root.resolve("tmp").apply { mkdirs() }
+            val preview = temporary.resolve("bjtu-preview-one").apply { mkdirs() }
+                .resolve("a").apply { writeText("preview") }
+            val currentWork = root.resolve("current-work").apply { mkdirs() }
+            val otherWork = root.resolve("other-work").apply { mkdirs() }
+            val currentStore = MemoryStore(Path(currentWork.absolutePath), listOf(
+                StoredPlaybackTask(PlaybackTask("t123-1", "fixture", "current", emptyList(), false, PlaybackTaskPhase.DONE)),
+            ))
+            val otherStore = MemoryStore(Path(otherWork.absolutePath), listOf(
+                StoredPlaybackTask(PlaybackTask("t123-2", "fixture", "other", emptyList(), false, PlaybackTaskPhase.DONE)),
+            ))
+            val currentTaskFile = currentWork.resolve("t123-1").apply { mkdirs() }
+                .resolve("segment").apply { writeText("current") }
+            val otherTaskFile = otherWork.resolve("t123-2").apply { mkdirs() }
+                .resolve("segment").apply { writeText("other") }
+            val recovery = object : PlaybackRecoveryAccess {
+                override fun storeFor(accountScope: String): PlaybackTaskStore = when (accountScope) {
+                    CURRENT -> currentStore
+                    OTHER -> otherStore
+                    else -> error("Unexpected playback account scope: $accountScope")
+                }
+
+                override suspend fun restoreDestination(token: String, displayName: String): StreamingDestinationResult =
+                    error("No export destination may be opened")
+            }
+            var presentationAttempts = 0
+            val platform = cleanupPlatform {
+                presentationAttempts++
+                true
+            }
+            withCache { cache, _ ->
+                cache.replaceGrades(CURRENT, listOf(grade("current")))
+                cache.replaceGrades(OTHER, listOf(grade("other")))
+                val service = StorageMaintenanceService(
+                    cache = cache,
+                    currentAccountScope = CURRENT,
+                    platform = platform,
+                    playbackRecovery = recovery,
+                    pathsProvider = {
+                        StoragePaths(
+                            playbackRoots = listOf(
+                                StoragePlaybackRoot(CURRENT, Path(currentWork.absolutePath), persistent = true),
+                                StoragePlaybackRoot(OTHER, Path(otherWork.absolutePath), persistent = true),
+                            ),
+                            temporaryRoots = listOf(
+                                StorageTemporaryRoot(Path(temporary.absolutePath), setOf("bjtu-preview-")),
+                            ),
+                        )
+                    },
+                    nowMillis = { 1_700_000_000_000L },
+                )
+
+                val result = service.clear(setOf(
+                    StorageCategory.DATABASE_AND_RECORDS,
+                    StorageCategory.OTHER_ACCOUNTS,
+                    StorageCategory.PLAYBACK_WORK,
+                    StorageCategory.PREVIEWS_TEMP,
+                    StorageCategory.WIDGET,
+                ))
+
+                assertTrue(result.succeeded)
+                assertTrue(result.failedCategories.isEmpty())
+                assertTrue(cache.grades(CURRENT).isEmpty())
+                assertTrue(cache.grades(OTHER).isEmpty())
+                assertTrue(currentStore.records.isEmpty())
+                assertTrue(otherStore.records.isEmpty())
+                assertFalse(currentTaskFile.exists())
+                assertFalse(otherTaskFile.exists())
+                assertFalse(preview.exists())
+                assertEquals(1, presentationAttempts)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun otherRecordBytes(
         reports: Map<StorageCategory, StorageCategoryReport>,
         snapshot: team.bjtuss.bjtuselfservice.shared.cache.CacheStorageSnapshot,
@@ -378,6 +715,29 @@ class StorageMaintenanceTest {
         pathsProvider = { paths },
         nowMillis = { 1_700_000_000_000L },
     )
+
+    private class FailingPlaybackStore(
+        override val workRoot: Path,
+    ) : PlaybackTaskStore {
+        var loadCount = 0
+
+        override suspend fun load(): List<StoredPlaybackTask> {
+            loadCount++
+            throw IllegalStateException("fixture playback storage load failure")
+        }
+
+        override suspend fun save(tasks: List<StoredPlaybackTask>) {
+            error("Failed playback cleanup must not save")
+        }
+    }
+
+    private fun cleanupPlatform(
+        clearPresentation: suspend (Boolean) -> Boolean,
+    ): CleanupPlatform = object : CleanupPlatform {
+        override suspend fun clearPresentation(allLocalData: Boolean): Boolean = clearPresentation(allLocalData)
+        override suspend fun clearManagedTemporaryFiles() = true
+        override suspend fun clearDeviceSettings(removeAgent: Boolean) = true
+    }
 
     private class MemoryStore(
         override val workRoot: Path,

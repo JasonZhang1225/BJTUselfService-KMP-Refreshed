@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.WindowClass
+import team.bjtuss.bjtuselfservice.shared.feature.home.CampusAccountEntryDialog
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
 import team.bjtuss.bjtuselfservice.shared.webview.openExternalUrl
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppCommand
@@ -78,7 +79,11 @@ fun AuthenticatedAppShell(
         navigator.realignAfterAggregateChange(preferences.aggregateAssignments)
     }
     val refresher = remember(session) { ShellRefresher(session) }
-    val compactBottomNavSections = remember(preferences) { bottomNavSections(preferences) }
+    val layout = navigator.navigationLayout
+    val compactBottomNavSections = remember(preferences, layout) { bottomNavSections(preferences, layout) }
+    LaunchedEffect(navigator, compactBottomNavSections) {
+        navigator.realignAfterNavigationPreferencesChange(compactBottomNavSections)
+    }
     val systemBottomInset = WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding()
     // 紧凑底栏的真实遮挡高度：首帧用与实测同构的 fallback，随后由底栏自己回报
     // 「胶囊 + 悬浮间距 + 系统安全区」。绘制与否只认下面这一条判断。
@@ -105,6 +110,7 @@ fun AuthenticatedAppShell(
     val fileGateway = fileGatewayOverride ?: session.fileGateway
     val directoryGateway = directoryGatewayOverride ?: session.directoryGateway
     val chrome = ShellChrome(
+        navigationSections = compactBottomNavSections,
         entryLoggingIn = entryLoggingIn,
         sessionRecoveryInProgress = sessionRecoveryInProgress,
         compactBottomBarOverlayPadding = compactBottomBarOverlayPadding,
@@ -174,6 +180,11 @@ fun AuthenticatedAppShell(
     CompositionLocalProvider(LocalShellUi provides ui) {
         ShellOverlays(ui, forcedRouteId)
         ShellLayout(ui)
+        hostState.campusShortcut?.let { (owner, entry) ->
+            if (owner == forcedRouteId) {
+                CampusAccountEntryDialog(entry, platform.family) { hostState.campusShortcut = null }
+            }
+        }
     }
 }
 

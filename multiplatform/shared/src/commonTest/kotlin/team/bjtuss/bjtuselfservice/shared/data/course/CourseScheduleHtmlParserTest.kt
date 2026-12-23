@@ -2,7 +2,9 @@ package team.bjtuss.bjtuselfservice.shared.data.course
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CourseScheduleHtmlParserTest {
@@ -102,7 +104,176 @@ class CourseScheduleHtmlParserTest {
         assertEquals(0, parseCurrentWeekFromTimeList("<html>login</html>"))
         assertEquals(0, parseCurrentWeekFromTimeList("""{"STATUS":"0"}"""))
     }
+
+    @Test
+    fun detectsClosedSelectionSchedulePageWithoutMatchingArbitraryHtml() {
+        val closedHtml = closedSelectionScheduleHtml()
+        assertTrue(isSelectionScheduleClosedPage(closedHtml))
+        val closedWithLayoutTable = closedSelectionScheduleHtml(layoutTable = true)
+        assertTrue(isSelectionScheduleClosedPage(closedWithLayoutTable))
+        assertEquals(
+            CourseScheduleParseFailure.MALFORMED_GRID,
+            assertIs<CourseScheduleTableParseResult.Failure>(
+                parseCourseScheduleTable(closedWithLayoutTable, true, emptyMap()),
+            ).reason,
+        )
+        assertFalse(isSelectionScheduleClosedPage("<main>none</main>"))
+        assertFalse(isSelectionScheduleClosedPage("<html><body>500 Internal Error</body></html>"))
+        // 含表格的正常选课课表页不视为已关闭
+        assertFalse(isSelectionScheduleClosedPage(scheduleTable(0, 0, selectionCourseChild())))
+    }
+
+    @Test
+    fun extractsNextSemesterXnxqFromStuscheduleDropdownSafely() {
+        val autumnHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-1 学期",
+            links = listOf(
+                "?xnxq=2026-2027-2-2" to "2026-2027-2 学期",
+                "?xnxq=2026-2027-1-2" to "2026-2027-1 学期",
+                "?xnxq=2025-2026-2-2" to "2025-2026-2 学期",
+            ),
+        )
+        assertEquals("2026-2027-2-2", parseNextSemesterScheduleXnxq(autumnHtml))
+
+        val springHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-2 学期",
+            links = listOf(
+                "?xnxq=2027-2028-1-2" to "2027-2028-1 学期",
+                "?xnxq=2026-2027-2-2" to "2026-2027-2 学期",
+            ),
+        )
+        assertEquals("2027-2028-1-2", parseNextSemesterScheduleXnxq(springHtml))
+
+        val noNextHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-2 学期",
+            links = listOf(
+                "?xnxq=2026-2027-2-2" to "2026-2027-2 学期",
+                "?xnxq=2026-2027-1-2" to "2026-2027-1 学期",
+            ),
+        )
+        assertNull(parseNextSemesterScheduleXnxq(noNextHtml))
+
+        val unsafeHrefHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-1 学期",
+            links = listOf(
+                "?xnxq=2026-2027-2-2/../../evil" to "2026-2027-2 学期",
+            ),
+        )
+        assertNull(parseNextSemesterScheduleXnxq(unsafeHrefHtml))
+    }
+
+    @Test
+    fun parsesStuscheduleNextSemesterAsSelectionCoursesUsingCurrentCellLayout() {
+        val nextCell = """
+            <div>
+              <!-- 处理主修和辅修记录，生成课表 -->
+              M302001B [01]<br>
+              <span style="color:#000"> 算法设计与分析 [本] </span><br>
+              <div style="max-width:120px;"> 第01-16周 <i>王老师</i> </div>
+              <span class="text-muted">海淀西校区, 逸夫教学楼, YF401</span>
+            </div>
+        """.trimIndent()
+        val courses = assertIs<CourseScheduleTableParseResult.Success>(
+            parseCourseScheduleTable(
+                html = scheduleTable(slot = 2, day = 3, children = nextCell),
+                isSelectionSchedule = true,
+                teachersByCourse = emptyMap(),
+                useSelectionCellLayout = false,
+            ),
+        ).courses
+
+        val course = courses.single()
+        assertEquals("M302001B [01]", course.courseId)
+        assertEquals("算法设计与分析 [本]", course.courseName)
+        assertEquals("王老师", course.courseTeacher)
+        assertEquals("第01-16周", course.courseTime)
+        assertEquals("海淀西校区,逸夫教学楼,YF401", course.coursePlace)
+        assertEquals(2 * 8 + 3 + 1, course.courseLocationIndex)
+        assertTrue(course.isCurrentSemester)
+    }
+
+    @Test
+    fun findsScheduleGridTableEvenWhenDetailTableAppearsFirst() {
+        val detailFirstHtml = """
+            <table>
+              <tr><th>序号</th><th>课堂</th><th>学分</th></tr>
+              <tr><td>1</td><td>M302001B 算法设计 01</td><td>4.0</td></tr>
+            </table>
+            ${scheduleTable(slot = 1, day = 2, children = selectionCourseChild())}
+        """.trimIndent()
+
+        val courses = assertIs<CourseScheduleTableParseResult.Success>(
+            parseCourseScheduleTable(detailFirstHtml, isSelectionSchedule = true, teachersByCourse = emptyMap()),
+        ).courses
+
+        assertEquals(1, courses.size)
+        assertEquals("程序设计", courses.single().courseName)
+    }
+
+    @Test
+    fun skipsWideSelectionDetailTableWithSevenRowsBeforeScheduleGrid() {
+        val detailRows = (1..7).joinToString("") { index ->
+            "<tr>" + (1..13).joinToString("") { column -> "<td>明细$index-$column</td>" } + "</tr>"
+        }
+        val detailFirstHtml = """
+            <table>
+              <tr><th>序号</th><th>课程号</th><th>课序号</th><th>课程名</th><th>开课学院</th><th>任课教师</th><th>课程性质</th><th>选课状态</th><th>开课状态</th><th>容量</th><th>学时</th><th>学分</th><th>上课时间地点</th></tr>
+              $detailRows
+            </table>
+            ${scheduleTable(slot = 1, day = 2, children = selectionCourseChild())}
+        """.trimIndent()
+
+        val courses = assertIs<CourseScheduleTableParseResult.Success>(
+            parseCourseScheduleTable(detailFirstHtml, isSelectionSchedule = true, teachersByCourse = emptyMap()),
+        ).courses
+
+        assertEquals(1, courses.size)
+        assertEquals("程序设计", courses.single().courseName)
+        assertEquals(1 * 8 + 2 + 1, courses.single().courseLocationIndex)
+    }
 }
+
+internal fun closedSelectionScheduleHtml(
+    semester: String = "2026-2027-2",
+    layoutTable: Boolean = false,
+) = """
+    <html><body>
+      ${if (layoutTable) "<table class=\"layout-table\"><tr><td>页头导航</td></tr></table>" else ""}
+      <div class="widget-box custom no-padding-bottom">
+        <div class="widget-header only">
+          <span class="widget-title">
+            <span class="inline dropdown-hover"> $semester 学期 选课课表 </span>
+          </span>
+        </div>
+        <div class="widget-body">
+          <div class="widget-main">
+            <i class="fa fa-hand-o-right"></i> 选课课表已关闭：<span class="red">请耐心等待~</span>
+          </div>
+        </div>
+      </div>
+    </body></html>
+""".trimIndent()
+
+internal fun stuscheduleWithDropdown(
+    activeSemester: String,
+    links: List<Pair<String, String>>,
+    tableHtml: String = scheduleTable(0, 0, currentCourseChild()),
+) = """
+    <html><body>
+      <div class="widget-header">
+        <span class="widget-title">
+          <span>课表信息</span>
+          <div class="inline dropdown-hover">
+            <button class="btn btn-white btn-xs"> $activeSemester </button>
+            <ul class="dropdown-menu">
+              ${links.joinToString("") { (href, label) -> "<li><a href=\"$href\">$label</a></li>" }}
+            </ul>
+          </div>
+        </span>
+      </div>
+      $tableHtml
+    </body></html>
+""".trimIndent()
 
 internal fun teacherTable(name: String = "程序设计 02", teacher: String = "李老师") = """
     <table>

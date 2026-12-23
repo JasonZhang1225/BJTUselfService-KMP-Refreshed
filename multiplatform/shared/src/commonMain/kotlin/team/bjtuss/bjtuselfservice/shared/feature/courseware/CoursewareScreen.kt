@@ -1000,6 +1000,9 @@ private fun CoursewareFileFailureBanner(failure: CoursewareSyncFailure, onDismis
     AppErrorBanner(
         message = when (failure) {
             CoursewareSyncFailure.NETWORK -> "文件下载失败，请检查网络后重试。"
+            CoursewareSyncFailure.TIMEOUT -> "文件下载超时，请稍后重试。"
+            CoursewareSyncFailure.RATE_LIMITED -> "智慧教学平台繁忙或触发频控（429/503），请稍后重试。"
+            CoursewareSyncFailure.ACCESS_BLOCKED -> "请求被智慧教学平台拦截（403），请稍后再试。"
             CoursewareSyncFailure.SESSION_EXPIRED -> "登录会话已失效，请点击右上角刷新重试登录。"
             CoursewareSyncFailure.MALFORMED_RESPONSE -> "学校平台返回了无效的文件信息。"
             CoursewareSyncFailure.SECURE_CHANNEL_UNAVAILABLE -> "该资源地址不在允许的学校通道范围内。"
@@ -1013,9 +1016,24 @@ private fun CoursewareFileFailureBanner(failure: CoursewareSyncFailure, onDismis
 
 private fun failureMessage(failure: CoursewareSyncFailure, hasContent: Boolean): String = when (failure) {
     CoursewareSyncFailure.NETWORK -> if (hasContent) {
-        "同步失败，正在显示本地课件缓存。"
+        "网络不可达，正在显示本地课件缓存。"
     } else {
         "无法连接智慧教学平台，请检查网络后重试。"
+    }
+    CoursewareSyncFailure.TIMEOUT -> if (hasContent) {
+        "连接智慧教学平台超时，正在显示本地课件缓存，请稍后重试。"
+    } else {
+        "连接智慧教学平台超时，请稍后重试。"
+    }
+    CoursewareSyncFailure.RATE_LIMITED -> if (hasContent) {
+        "智慧教学平台当前繁忙或触发频控（429/503），正在显示本地课件缓存，请稍后重试。"
+    } else {
+        "智慧教学平台当前繁忙或触发频控（429/503），请稍后重试。"
+    }
+    CoursewareSyncFailure.ACCESS_BLOCKED -> if (hasContent) {
+        "请求被智慧教学平台拦截（403），正在显示本地课件缓存，请稍后再试。"
+    } else {
+        "请求被智慧教学平台拦截（403），请稍后再试。"
     }
     CoursewareSyncFailure.SESSION_EXPIRED -> "智慧教学平台会话已失效，请点击右上角刷新重试登录。"
     CoursewareSyncFailure.MALFORMED_RESPONSE -> "学校课件数据结构已变化，暂时无法解析。"

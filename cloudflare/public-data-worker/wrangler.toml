@@ -1,0 +1,15 @@
+# 独立的公开数据源测试 Worker：不绑定 KV/R2/D1，不设置 cron，不占用生产域名。
+# 只读返回 Git 中 config/public-data.v1.json 的内容；不要把它部署成生产 Worker。
+name = "bjtu-public-data-test"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# 把 Git 里的 JSON 配置按原始文本打包，Worker 原样返回，不做改写。
+[[rules]]
+type = "Text"
+globs = ["**/config/*.json"]
+fallthrough = true

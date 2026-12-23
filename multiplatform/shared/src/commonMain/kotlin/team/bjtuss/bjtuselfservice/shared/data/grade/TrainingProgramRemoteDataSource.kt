@@ -8,7 +8,9 @@ import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
-import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
 import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 
 private const val AA_PROGRAM_URL = "https://aa.bjtu.edu.cn/training/training/program/"
@@ -65,14 +67,17 @@ class SchoolTrainingProgramRemoteDataSource(
             )
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            throw GradeRemoteException(GradeRemoteFailure.NETWORK)
+        } catch (error: Exception) {
+            val kind = error.classifyNetworkFailure()
+            logClassifiedFailure("TrainingProgram", url, null, kind, error)
+            throw GradeRemoteException(kind.toGradeRemoteFailure())
         }
-        if (response.statusCode !in 200..299) {
-            throw GradeRemoteException(GradeRemoteFailure.NETWORK)
+        val failureKind = parseOffMain {
+            response.classifyFailure(expectedOriginPrefix = SchoolEndpoints.AA_ORIGIN)
         }
-        if (parseOffMain { response.looksLikeSessionExpired() } || !response.finalUrl.startsWith(SchoolEndpoints.AA_ORIGIN)) {
-            throw GradeRemoteException(GradeRemoteFailure.SESSION_EXPIRED)
+        if (failureKind != null) {
+            logClassifiedFailure("TrainingProgram", url, response, failureKind)
+            throw GradeRemoteException(failureKind.toGradeRemoteFailure())
         }
         response
     }

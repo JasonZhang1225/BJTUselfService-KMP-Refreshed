@@ -9,11 +9,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.ClassroomOccupancy
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancySemester
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
-import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
 import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 
 private const val CALENDAR_PAGE_URL = "https://bksy.bjtu.edu.cn/Admin/SemesterTranPage.aspx?noRemark=1"
@@ -28,6 +31,9 @@ private const val WEEK_DATES_TIMEOUT_MILLIS = 6_000L
 
 enum class ClassroomOccupancyRemoteFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
 }
@@ -139,20 +145,35 @@ class SchoolClassroomOccupancyRemoteDataSource(
                 SchoolHttpRequest(
                     method = SchoolHttpMethod.GET,
                     url = url,
-                    headers = mapOf("Host" to "aa.bjtu.edu.cn"),
+                    headers = mapOf(
+                        "Host" to "aa.bjtu.edu.cn",
+                        "Referer" to SchoolEndpoints.AA_HOME_URL,
+                    ),
                 ),
             )
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            throw ClassroomOccupancyRemoteException(ClassroomOccupancyRemoteFailure.NETWORK)
+        } catch (error: Exception) {
+            val kind = error.classifyNetworkFailure()
+            logClassifiedFailure("ClassroomOccupancy", url, null, kind, error)
+            throw ClassroomOccupancyRemoteException(kind.toClassroomOccupancyRemoteFailure())
         }
-        if (response.statusCode !in 200..299) {
-            throw ClassroomOccupancyRemoteException(ClassroomOccupancyRemoteFailure.NETWORK)
+        val failureKind = parseOffMain {
+            response.classifyFailure(expectedOriginPrefix = SchoolEndpoints.AA_ORIGIN)
         }
-        if (parseOffMain { response.looksLikeSessionExpired() } || !response.finalUrl.startsWith(SchoolEndpoints.AA_ORIGIN)) {
-            throw ClassroomOccupancyRemoteException(ClassroomOccupancyRemoteFailure.SESSION_EXPIRED)
+        if (failureKind != null) {
+            logClassifiedFailure("ClassroomOccupancy", url, response, failureKind)
+            throw ClassroomOccupancyRemoteException(failureKind.toClassroomOccupancyRemoteFailure())
         }
         return response
     }
+}
+
+private fun SchoolHttpFailureKind.toClassroomOccupancyRemoteFailure(): ClassroomOccupancyRemoteFailure = when (this) {
+    SchoolHttpFailureKind.NETWORK -> ClassroomOccupancyRemoteFailure.NETWORK
+    SchoolHttpFailureKind.TIMEOUT -> ClassroomOccupancyRemoteFailure.TIMEOUT
+    SchoolHttpFailureKind.RATE_LIMITED -> ClassroomOccupancyRemoteFailure.RATE_LIMITED
+    SchoolHttpFailureKind.ACCESS_BLOCKED -> ClassroomOccupancyRemoteFailure.ACCESS_BLOCKED
+    SchoolHttpFailureKind.SESSION_EXPIRED -> ClassroomOccupancyRemoteFailure.SESSION_EXPIRED
+    SchoolHttpFailureKind.MALFORMED_RESPONSE -> ClassroomOccupancyRemoteFailure.MALFORMED_RESPONSE
 }

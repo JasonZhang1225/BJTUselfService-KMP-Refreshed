@@ -53,10 +53,26 @@ class IndependentAccountNativeRouteTest {
     }
 
     @Test
+    fun navigationSettingsOpensAsANativeDetail() {
+        assertEquals(NavigationSettingsRoute, NAVIGATION_SETTINGS_ROUTE_ID.toAppRoute())
+        assertTrue(isNativeDetailRoute(NAVIGATION_SETTINGS_ROUTE_ID))
+        assertEquals("侧栏与底栏", nativeRouteTitle(NAVIGATION_SETTINGS_ROUTE_ID))
+        assertFalse(isNativeTabRoute(NAVIGATION_SETTINGS_ROUTE_ID))
+    }
+
+    @Test
     fun appearancePageCanOpenInAnAndroidActivity() {
         assertEquals(AppearanceRoute, APPEARANCE_ROUTE_ID.toAppRoute())
         assertTrue(isNativeDetailRoute(APPEARANCE_ROUTE_ID), "Android 拒绝了外观页")
         assertEquals("外观", nativeRouteTitle(APPEARANCE_ROUTE_ID))
         assertFalse(isNativeTabRoute(APPEARANCE_ROUTE_ID))
+    }
+
+    @Test
+    fun flowerQuotesSettingsPageCanOpenInAnAndroidActivity() {
+        assertEquals(FlowerQuotesSettingsRoute, FLOWER_QUOTES_SETTINGS_ROUTE_ID.toAppRoute())
+        assertTrue(isNativeDetailRoute(FLOWER_QUOTES_SETTINGS_ROUTE_ID), "Android 拒绝了小花台词配置页")
+        assertEquals("小花台词", nativeRouteTitle(FLOWER_QUOTES_SETTINGS_ROUTE_ID))
+        assertFalse(isNativeTabRoute(FLOWER_QUOTES_SETTINGS_ROUTE_ID))
     }
 }

@@ -23,6 +23,10 @@ internal data class HomeSyncItem(
      * 实测 CITEL 全量抓取经常要半分钟以上，用户会以为首页一直在加载。
      */
     val primary: Boolean = true,
+    /** 最近一次成功时间文案（如「最近成功：12月18日 08:00」）；null 表示该行不单独显示。 */
+    val lastSuccessText: String? = null,
+    /** 最近一次失败原因（纯原因文字，界面显示时加「失败原因：」前缀）；null 表示无失败。 */
+    val failureReason: String? = null,
 )
 
 internal fun homeSyncDialogTitle(

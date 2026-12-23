@@ -69,6 +69,10 @@ import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.FlowerQuoteRepository
+import team.bjtuss.bjtuselfservice.shared.feature.home.loadFlowerLibraryContext
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.FixturePublicDataSourceFetcher
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository
 import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.mailbox.MailboxScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.otherfunction.OtherFunctionScreenModel
@@ -89,7 +93,7 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
  * 都用它装配同一套 Repository/ScreenModel 和 [refreshCoordinator]，不复制第二套同步协议。
  * 构造本身不访问网络；[close] 取消在途刷新（退出登录、切换账号、宿主结束）。
  */
-class AppDataGraph(
+class AppDataGraph internal constructor(
     val profile: StudentProfile,
     transport: SchoolHttpTransport,
     val loginProtocol: SchoolLoginProtocol,
@@ -119,6 +123,10 @@ class AppDataGraph(
     flowerQuoteClient: io.ktor.client.HttpClient? = null,
     flowerQuoteRemoteUrls: List<String>? = null,
     flowerQuoteNowMillis: (() -> Long)? = null,
+    /** 测试/联调可注入公开数据源取数器；生产默认使用仓库内脱敏 fixture（原型阶段不部署远端）。 */
+    publicDataSourceFetcher: PublicDataSourceFetcher? = null,
+    publicDataSourceNowSeconds: (() -> Long)? = null,
+    publicDataSourceRepository: PublicDataSourceRepository? = null,
 ) {
     private val appCacheStore = cacheStore
     internal val cleanupCache get() = appCacheStore
@@ -361,6 +369,13 @@ class AppDataGraph(
         client = flowerQuoteClient ?: team.bjtuss.bjtuselfservice.shared.feature.home.sharedFlowerQuoteHttpClient,
         remoteUrls = flowerQuoteRemoteUrls ?: team.bjtuss.bjtuselfservice.shared.feature.home.FLOWER_QUOTES_REMOTE_URLS,
         nowMillis = flowerQuoteNowMillis ?: { kotlin.time.Clock.System.now().toEpochMilliseconds() },
+        libraryContextProvider = { _, nowMillis -> loadFlowerLibraryContext(appCacheStore, accountScope, nowMillis) },
+    )
+    /** 公开数据源（公告 + 节假日 + 可选活动主题）：离线/待登录也可刷新，不依赖学校会话。 */
+    internal val publicDataSource = publicDataSourceRepository ?: PublicDataSourceRepository(
+        cache = appCacheStore,
+        fetcher = publicDataSourceFetcher ?: FixturePublicDataSourceFetcher(),
+        nowEpochSeconds = publicDataSourceNowSeconds ?: { kotlin.time.Clock.System.now().epochSeconds },
     )
     val homeModel = HomeScreenModel(homeStatusRepository,
         accountWork = accountWork,

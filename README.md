@@ -20,7 +20,7 @@
   <a href="docs/releases"><b>📋 版本说明</b></a>
 </p>
 
-<p align="center"><a href="https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/"><img src="docs/images/promo.jpg" alt="交大自由行 KMP 2.0.4-Expressive：Material 3 Expressive 校园服务客户端，支持 Android、iOS、macOS、Windows 四端同步，集成首页小花陪伴、智能课程表、多源与手动作业聚合、成绩加权分析、校内邮箱及 15 套莫奈色卡" width="100%"></a></p>
+<p align="center"><a href="https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/"><img src="docs/images/promo.jpg" alt="交大自由行 KMP：北京交通大学校园服务，一个 App 多端同步；Material 3 Expressive 界面、自习室 2D 选座、15 套莫奈情绪画布、智能课程表、作业聚合、成绩分析、校内邮箱，更多功能不止于此" width="100%"></a></p>
 
 ## 📖 项目简介
 
@@ -46,7 +46,7 @@
 | **Android** | `arm64-v8a` `.apk` | Android 9.0+ | 包名 `team.bjtuss.bjtuselfservice.kmp`，可与原版共存；支持覆盖升级与应用内双源更新。 |
 | **iOS** | 未签名 `.ipa` | iOS 18.0+ | 需使用 SideStore 等工具自签侧载，**签名时须保留小组件扩展**（否则小组件无法读取课表），详见 [iOS 自签与安装指南](docs/iOS-sign-guide.md)。 |
 | **macOS** | `arm64` `.dmg` | macOS 12+（仅 Apple Silicon） | ad-hoc 签名、未经公证；支持应用内下载更新。 |
-| **Windows** | `x64` `.msi` | Windows 10 / 11（64 位） | 系统级安装，覆盖升级保留本地数据；支持系统托盘与应用内下载更新。 |
+| **Windows** | `x64` `*-Setup.exe` | Windows 10 / 11（64 位） | 下载 x64 `*-Setup.exe`；旧版首次升级请点「前往发布页」，或直接到 GitHub / Gitee 发行版页面下载。请勿先卸载旧版，以免丢失本地数据。 |
 
 - **macOS 首次打开提示**：若因未公证被系统拦截，将应用拖入「应用程序」后可在终端执行以下命令解除隔离属性：
   ```bash
@@ -134,7 +134,7 @@
 
 - **Android / iOS**：卸载即清除应用私有数据；缓存数据库已设置不随 iCloud/iTunes 备份上云。
 
-- **Windows**：MSI 卸载会自动删除 `%LOCALAPPDATA%\BJTUselfServiceKMP`（离线缓存）和 `HKCU\Software\JavaSoft\Prefs\team\bjtuss\bjtuselfservice`（DPAPI 加密凭据）；升级安装不会清除数据。
+- **Windows**：新版卸载后保留本地缓存和加密凭据。如需删除个人数据，请先在应用内清除全部本地数据，再卸载。旧版整机安装请直接运行新版 Setup.exe 迁移。
 
 - **macOS**：拖拽删除 `.app` **不会清除用户数据**。卸载前请在应用内「设置 → 本地数据与会话 → 清除全部本地数据」执行全量清理；如已删除应用，可手动删除：
 
@@ -202,8 +202,8 @@ chmod +x gradlew
 # 5. macOS DMG（需在 Apple Silicon Mac 上执行）
 ./gradlew :desktopApp:packageDmg
 
-# 6. Windows MSI（需在 Windows x64 上执行，并指定含 jpackage 的 JDK）
-./gradlew :windowsApp:packageMsi
+# 6. Windows Setup.exe（需在 Windows x64 上执行）
+./gradlew :windowsApp:packageWindowsSetup
 
 # 7. iOS 未签名构建（打包自签侧载 IPA 的完整步骤见 .github/workflows/kmp-package.yml）
 xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \

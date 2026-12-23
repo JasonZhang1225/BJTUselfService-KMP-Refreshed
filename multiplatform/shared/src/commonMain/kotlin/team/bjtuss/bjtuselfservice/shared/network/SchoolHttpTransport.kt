@@ -22,6 +22,11 @@ data class SchoolHttpRequest(
      * 断网或卡死时照常失败。普通接口请求保持默认的短超时。
      */
     val largeTransfer: Boolean = false,
+    /**
+     * 是否允许 [HostRequestGate] 在限流/瞬时网络异常时自动重试。
+     * 默认沿用 HTTP 方法语义（仅 GET 可重试）；以 GET 发出的非幂等写操作必须显式设为 false。
+     */
+    val retryable: Boolean = method == SchoolHttpMethod.GET,
 ) {
     init {
         require(rawBody == null || (formFields.isEmpty() && multipartFiles.isEmpty())) {

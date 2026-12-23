@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.settings.UpdateCheckState
@@ -154,5 +156,108 @@ class AppUpdateCoordinatorTest {
         assertFailsWith<CancellationException> { job.await() }
         assertFalse(coordinator.automaticCheckAttempted)
         assertIs<UpdateCheckState.Idle>(coordinator.state.value)
+    }
+
+    @Test
+    fun sameVersionWindowsHotpatchReleaseOnlyPromptsAndTriggersOnWindows(): Unit = runBlocking {
+        val windows = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
+        val nonWindowsPlatforms = listOf(
+            PlatformInfo(PlatformFamily.MacOS, "macOS", isWindows = false),
+            PlatformInfo(PlatformFamily.Android, "Android", isWindows = false),
+            PlatformInfo(PlatformFamily.IOS, "iOS", isWindows = false),
+        )
+        val release = AppUpdateChecker.Release(
+            tagName = AppUpdateChecker.CURRENT_VERSION,
+            htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/${AppUpdateChecker.CURRENT_VERSION}",
+            winHotpatchBuild = AppUpdateChecker.CURRENT_BUILD + 1,
+            winHotpatchRuntime = "0123456789abcdef".repeat(4),
+        )
+        for (platform in nonWindowsPlatforms + windows) {
+            val isWindows = platform.isWindows
+            var prefs = AppPreferences()
+            val coordinator = AppUpdateCoordinator(
+                preferencesProvider = { prefs },
+                updatePreferences = { transform -> prefs = prefs.transform(); true },
+                fetchLatest = { AppUpdateChecker.Result.Success(release) },
+                platform = platform,
+            )
+            coordinator.checkForUpdate(silentOnMiss = true)
+            assertTrue(coordinator.automaticCheckSucceeded)
+            if (isWindows) {
+                assertTrue(
+                    assertIs<UpdateCheckState.Done>(coordinator.state.value).hasUpdate,
+                    "coordinator platform=${platform.displayName}",
+                )
+            } else {
+                // Non-Windows silent checks must not surface a same-version prompt at all.
+                assertIs<UpdateCheckState.Idle>(coordinator.state.value)
+            }
+            coordinator.checkForUpdate(silentOnMiss = false)
+            assertEquals(
+                isWindows,
+                assertIs<UpdateCheckState.Done>(coordinator.state.value).hasUpdate,
+                "coordinator manual platform=${platform.displayName}",
+            )
+
+            val settings = SettingsScreenModel(
+                initialPreferences = prefs,
+                persistPreferences = { prefs = it; true },
+                clearAccountCache = { true },
+                wipeAllLocalData = { true },
+                checkLatestRelease = { AppUpdateChecker.Result.Success(release) },
+                platform = platform,
+            )
+            settings.checkForUpdate(silentOnMiss = true)
+            if (isWindows) {
+                assertTrue(assertIs<UpdateCheckState.Done>(settings.state.value.updateCheck).hasUpdate)
+            } else {
+                assertIs<UpdateCheckState.Idle>(settings.state.value.updateCheck)
+            }
+            settings.checkForUpdate(silentOnMiss = false)
+            assertEquals(
+                isWindows,
+                assertIs<UpdateCheckState.Done>(settings.state.value.updateCheck).hasUpdate,
+                "settings platform=${platform.displayName}",
+            )
+        }
+    }
+
+    @Test
+    fun runtimeBuildFromActivatedHotpatchIsUsedByCoordinatorAndSettings(): Unit = runBlocking {
+        val windows = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
+        val runningBuild = AppUpdateChecker.CURRENT_BUILD + 1
+        val release = AppUpdateChecker.Release(
+            tagName = AppUpdateChecker.CURRENT_VERSION,
+            htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/${AppUpdateChecker.CURRENT_VERSION}",
+            winHotpatchBuild = runningBuild,
+            winHotpatchRuntime = "0123456789abcdef".repeat(4),
+        )
+        var prefs = AppPreferences()
+        val coordinator = AppUpdateCoordinator(
+            preferencesProvider = { prefs },
+            updatePreferences = { transform -> prefs = prefs.transform(); true },
+            fetchLatest = { AppUpdateChecker.Result.Success(release) },
+            platform = windows,
+            currentBuildProvider = { runningBuild },
+        )
+        coordinator.checkForUpdate(silentOnMiss = true)
+        assertTrue(coordinator.automaticCheckSucceeded)
+        assertIs<UpdateCheckState.Idle>(coordinator.state.value)
+        coordinator.checkForUpdate(silentOnMiss = false)
+        assertFalse(assertIs<UpdateCheckState.Done>(coordinator.state.value).hasUpdate)
+
+        val settings = SettingsScreenModel(
+            initialPreferences = prefs,
+            persistPreferences = { prefs = it; true },
+            clearAccountCache = { true },
+            wipeAllLocalData = { true },
+            checkLatestRelease = { AppUpdateChecker.Result.Success(release) },
+            platform = windows,
+            currentBuildProvider = { runningBuild },
+        )
+        settings.checkForUpdate(silentOnMiss = true)
+        assertIs<UpdateCheckState.Idle>(settings.state.value.updateCheck)
+        settings.checkForUpdate(silentOnMiss = false)
+        assertFalse(assertIs<UpdateCheckState.Done>(settings.state.value.updateCheck).hasUpdate)
     }
 }

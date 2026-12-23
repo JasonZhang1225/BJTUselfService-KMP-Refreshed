@@ -226,7 +226,7 @@ internal object PlaybackPreviewRepository {
  * 轻量取帧：只解析播放列表、定位目标时间所在的单个分片并转封装，
  * 由平台解码首帧后立即释放解码器；不会起完整播放器，也不会全量缓冲。
  */
-private suspend fun capturePlaybackPreviewJpeg(
+internal suspend fun capturePlaybackPreviewJpeg(
     url: String,
     positionMillis: Int,
     maxWidthPx: Int,

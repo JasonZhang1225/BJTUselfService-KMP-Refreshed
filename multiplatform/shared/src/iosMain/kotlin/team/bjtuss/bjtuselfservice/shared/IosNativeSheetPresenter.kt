@@ -49,7 +49,7 @@ class IosNativeSheetPresenter private constructor(
 
     override fun createPresentation(): NativeSheetPresenter = IosNativeSheetPresenter(host)
 
-    override fun createAlert(): NativeAlertPresentation = IosNativeAlertPresentation(host.owner)
+    override fun createAlert(): NativeAlertPresentation = IosNativeAlertPresentation(host)
 
     private var interactiveDismissDisabled = false
 
@@ -212,6 +212,8 @@ class IosNativeSheetPresenter private constructor(
             // 打开动画期间收到的关闭请求（例如刚弹出就点了选项）在这里补做。
             if (pendingDismiss && sheetController === sheet) {
                 performDismiss(sheet)
+            } else {
+                host.flushPendingAlerts()
             }
         }
         // 适配呈现可能选择另一 presentation controller，再对实际控制器确认绑定。
@@ -395,9 +397,13 @@ class IosNativeSheetPresenter private constructor(
 
     private fun flushQueuedPresentation() {
         if (host.dismissingSheet != null || host.activeSheet != null) return
-        val next = host.pollNextQueued() ?: return
-        AppLog.d("native-sheet", "flushing queued present")
-        next.presenter.present(next.needsFullHeight)
+        val next = host.pollNextQueued()
+        if (next != null) {
+            AppLog.d("native-sheet", "flushing queued present")
+            next.presenter.present(next.needsFullHeight)
+        } else {
+            host.flushPendingAlerts()
+        }
     }
 
     private fun handleDismissed(sheet: UIViewController) {
@@ -426,7 +432,7 @@ class IosNativeSheetPresenter private constructor(
         }
     }
 
-    private class SheetDelegate(
+    internal class SheetDelegate(
         private val onDidDismiss: () -> Unit,
     ) : NSObject(), UIAdaptivePresentationControllerDelegateProtocol {
         override fun presentationControllerDidDismiss(presentationController: UIPresentationController) {
@@ -434,8 +440,8 @@ class IosNativeSheetPresenter private constructor(
         }
     }
 
-    /** 协调同一 UIKit 宿主控制器上串行切换的原生弹层转场，避免多张 AppleSheet 抢占同一呈现槽位。 */
-    private class SheetHostCoordinator(
+    /** 协调同一 UIKit 宿主控制器上串行切换的原生弹层转场，避免多张 AppleSheet 或 AppleAlert 抢占同一呈现槽位。 */
+    internal class SheetHostCoordinator(
         val owner: () -> UIViewController,
     ) {
         data class QueuedPresentation(
@@ -448,6 +454,26 @@ class IosNativeSheetPresenter private constructor(
         var dismissingSheet: UIViewController? = null
         var dismissingDelegate: SheetDelegate? = null
         private val queuedPresentations = mutableListOf<QueuedPresentation>()
+        private val pendingAlerts = mutableListOf<IosNativeAlertPresentation>()
+
+        fun isSheetTransitioning(): Boolean = dismissingSheet != null || presentingSheet != null
+
+        fun queueAlert(alert: IosNativeAlertPresentation) {
+            if (pendingAlerts.none { it === alert }) {
+                pendingAlerts.add(alert)
+            }
+        }
+
+        fun clearQueuedAlert(alert: IosNativeAlertPresentation) {
+            pendingAlerts.removeAll { it === alert }
+        }
+
+        fun flushPendingAlerts() {
+            if (isSheetTransitioning() || pendingAlerts.isEmpty()) return
+            val snapshot = pendingAlerts.toList()
+            pendingAlerts.clear()
+            snapshot.forEach { it.presentIfPending() }
+        }
 
         fun markDismissing(sheet: UIViewController, delegate: SheetDelegate?) {
             dismissingSheet = sheet

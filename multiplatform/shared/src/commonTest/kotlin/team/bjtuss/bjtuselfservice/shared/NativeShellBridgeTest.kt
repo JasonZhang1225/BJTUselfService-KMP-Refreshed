@@ -1,8 +1,11 @@
 package team.bjtuss.bjtuselfservice.shared
 
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection
 import team.bjtuss.bjtuselfservice.shared.feature.shell.HOMEWORK_DETAIL_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PLAYBACK_PLAYER_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.PlaybackPlayerRoute
+import team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections
 import team.bjtuss.bjtuselfservice.shared.feature.shell.toAppRoute
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MAILBOX_COMPOSE_ROUTE_ID
 import team.bjtuss.bjtuselfservice.shared.feature.shell.MAILBOX_DETAIL_ROUTE_ID
@@ -31,15 +34,15 @@ class NativeShellBridgeTest {
 
     @Test
     fun compactBottomBarEntriesAreNativeTabs() {
-        listOf("HOME", "SCHEDULE", "GRADES", "HOMEWORK", "MORE", "PHYVLAB").forEach {
+        listOf("HOME", "SCHEDULE", "GRADES", "MORE", "SETTINGS").forEach {
             assertTrue(isNativeTabRoute(it), "$it 应被识别为一级入口")
         }
     }
 
     @Test
     fun secondLevelAndUnknownRoutesAreNotNativeTabs() {
-        listOf("MAILBOX", "SETTINGS", "MAILBOX_DETAIL", "CLASSROOM_DETAIL", "UNKNOWN_ROUTE").forEach {
-            assertFalse(isNativeTabRoute(it), "$it 不是一级入口")
+        listOf("MAILBOX", "CHANGELOG", "HOMEWORK", "PHYVLAB", "MAILBOX_DETAIL", "CLASSROOM_DETAIL", "UNKNOWN_ROUTE").forEach {
+            assertFalse(isNativeTabRoute(it), "$it 不是默认五槽位一级入口")
         }
     }
 
@@ -64,13 +67,25 @@ class NativeShellBridgeTest {
     }
 
     @Test
-    fun firstLevelPhysicalOnlineStaysInTheNativeTabBar() {
-        assertFalse(shouldOpenNativeSectionRoute("PHYVLAB", useNativeSecondaryRoutes = true))
+    fun firstLevelTabsStayInTheNativeTabBar() {
+        assertFalse(shouldOpenNativeSectionRoute("GRADES", useNativeSecondaryRoutes = true))
+        assertFalse(shouldOpenNativeSectionRoute("SCHEDULE", useNativeSecondaryRoutes = true))
+        // 物理在线在 5 槽位默认配置下归入「应用」，手动加进底栏后不压栈。
+        assertTrue(shouldOpenNativeSectionRoute("PHYVLAB", useNativeSecondaryRoutes = true))
         // 回退壳（iOS 26 以下）不开原生二级路由时仍走 Compose 栈。
         assertFalse(shouldOpenNativeSectionRoute("PHYVLAB", useNativeSecondaryRoutes = false))
         // 目录本身与真正在底栏上的入口都不该被压栈。
         assertFalse(shouldOpenNativeSectionRoute("MORE", useNativeSecondaryRoutes = true))
-        assertFalse(shouldOpenNativeSectionRoute("GRADES", useNativeSecondaryRoutes = true))
+        assertFalse(shouldOpenNativeSectionRoute("SETTINGS", useNativeSecondaryRoutes = true))
+    }
+
+    @Test
+    fun bottomBarNeverExceedsFiveSlotsEvenAfterLegacyUpgrade() {
+        val upgraded = bottomNavSections(
+            AppPreferences(bottomNavigationItems = listOf("ASSIGNMENTS", "SCHEDULE", "LIBRARY_SEATS")),
+        )
+        assertEquals(5, upgraded.size)
+        assertEquals(listOf(AppSection.HOME, AppSection.ASSIGNMENTS, AppSection.SCHEDULE, AppSection.MORE, AppSection.SETTINGS), upgraded)
     }
 
 }

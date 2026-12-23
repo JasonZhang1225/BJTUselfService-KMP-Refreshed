@@ -17,12 +17,15 @@ import {
 import { ValidationError } from "./errors.ts";
 import {
   BUCKET_NAMES,
+  LIBRARY_BUCKET_NAMES,
   LLM_PROVIDER_IDS,
   REASONING_EFFORTS,
   type BucketName,
   type ChatMessage,
+  type LibraryBucketName,
   type LlmProviderId,
   type PromptConfig,
+  type QuoteBucketName,
   type ReasoningEffort,
 } from "./types.ts";
 import type { ValidationIssue } from "./quotes.ts";
@@ -48,6 +51,23 @@ export const BUCKET_LABELS: Record<BucketName, string> = {
     "距开课超过 60 分钟，今天稍后还有课且时间宽裕、从容；禁止出现「快出门」「马上上课」「要迟到了」「冲去教室」等催促词",
 };
 
+/**
+ * V3 personal library-seat reminder buckets. They may only be generated when
+ * a local/authenticated library context is explicitly supplied; public/shared
+ * dictionary generation never includes personal reservation data.
+ */
+export const LIBRARY_BUCKET_LABELS: Record<LibraryBucketName, string> = {
+  LIBRARY_MORNING:
+    "今晚已无课且明早有图书馆座位预约（个人语境，仅本地/受鉴权生成；提醒早睡早起去馆，不写入公开词库）",
+  LIBRARY_CHECKIN:
+    "临近图书馆座位签到窗口（个人语境，仅本地/受鉴权生成；提醒具体签到截止时刻，可用 {checkInAt} 表示 HH:mm 截止）",
+};
+
+const ALL_BUCKET_LABELS: Record<QuoteBucketName, string> = {
+  ...BUCKET_LABELS,
+  ...LIBRARY_BUCKET_LABELS,
+};
+
 const DEFAULT_SYSTEM_PROMPT = `你是北京交通大学校园应用「交大自由行」的文案编辑。你为一朵会变形的小花写首页状态台词。
 
 写作要求：
@@ -58,7 +78,8 @@ const DEFAULT_SYSTEM_PROMPT = `你是北京交通大学校园应用「交大自�
 5. 单句严格不超过 18 个汉字（含标点），宁短勿长。
 6. 如提供天气参考，合适场景可自然点缀 1–2 句冷暖体感、温差变化、雨雪或预警关心；避免像天气预报那样生硬报数，也不要每句都强行提天气。
 7. 分桶语义要准确：IN_CLASS 写课中陪伴；UPCOMING_SOON 写 60 分钟内开课的准备、带齐东西和临近感；UPCOMING_LATER 写 60 分钟以后才开课的从容感，严禁出现「快出门」「马上上课」「要迟到了」「冲去教室」等催促词。
-8. 按本次指定的分桶输出，只输出一个 JSON 对象，不要解释，不要代码块。`;
+8. 公开/共享词库不混入个人预约信息：馆室、座位号、签到时刻只能来自上下文明确提供的“图书馆座位预约语境”，且仅用于 LIBRARY_MORNING / LIBRARY_CHECKIN 两个个人桶。LIBRARY_MORNING 提醒今晚早睡、明早去馆；LIBRARY_CHECKIN 必须写清上下文给出的签到截止 HH:mm。没有该语境时禁止输出这两个桶，也不得编造预约。
+9. 按本次指定的分桶输出，只输出一个 JSON 对象，不要解释，不要代码块。`;
 
 const DEFAULT_USER_PROMPT = `今天是 {{date}}。请为北京交通大学学生的首页空闲状态写一组小花台词，每个场景 {{perBucket}} 句。
 
@@ -280,7 +301,7 @@ export function renderPromptTemplate(
     .replaceAll("{{corpus}}", () => corpus);
 }
 
-function outputShape(activeBuckets: readonly BucketName[]): string {
+function outputShape(activeBuckets: readonly QuoteBucketName[]): string {
   const entries = activeBuckets
     .map((bucket) => `"${bucket}":["..."]`)
     .join(",");
@@ -288,11 +309,11 @@ function outputShape(activeBuckets: readonly BucketName[]): string {
 }
 
 function contractBlock(
-  activeBuckets: readonly BucketName[],
+  activeBuckets: readonly QuoteBucketName[],
   perBucket: number,
 ): string {
   const bucketLines = activeBuckets.map(
-    (bucket) => `- ${bucket}：${BUCKET_LABELS[bucket]}，目标 ${perBucket} 句`,
+    (bucket) => `- ${bucket}：${ALL_BUCKET_LABELS[bucket]}，目标 ${perBucket} 句`,
   );
   return [
     "本次输出硬约束：",
@@ -300,17 +321,18 @@ function contractBlock(
     ...bucketLines,
     `2. JSON 必须严格使用这个结构（不要增加或删减分桶）：${outputShape(activeBuckets)}`,
     "3. 单句按实际显示长度（占位符按两位数字计）严格不超过 18 字；不要换行、不要引号包裹整句、不要序号。",
-    "4. 占位符规则：URGENT_DDL 仅允许 {ddlCount}；FRIDAY_FINISHED、FINISHED_HEAVY_DAY、FINISHED_TODAY 仅允许 {count}；其余桶（含 IN_CLASS、UPCOMING_SOON、UPCOMING_LATER）禁止任何花括号。占位符必须原样保留，不要替换成具体数字。",
+    "4. 占位符规则：URGENT_DDL 仅允许 {ddlCount}；FRIDAY_FINISHED、FINISHED_HEAVY_DAY、FINISHED_TODAY 仅允许 {count}；LIBRARY_CHECKIN 仅允许 {checkInAt}（表示 HH:mm 签到截止）；其余桶（含 IN_CLASS、UPCOMING_SOON、UPCOMING_LATER、LIBRARY_MORNING）禁止任何花括号。占位符必须原样保留，不要替换成具体数字。",
     "5. UPCOMING_SOON 仅用于距开课不超过 60 分钟的临近场景（准备出门、带齐东西、往教室走、别迟到）；UPCOMING_LATER 仅用于距开课超过 60 分钟的从容场景（今天稍后还有课、时间宽裕、先缓一缓或做点别的事），严禁出现「快出门」「马上上课」「要迟到了」「冲去教室」等催促词。",
     "6. 参考语料只能帮助把握意象和语气，不得编造不存在的原句，不得连续照抄；没有把握就只写自己的原创短句。",
     "7. 如提供天气参考，合适场景可自然点缀 1–2 句冷暖体感、温差变化、雨雪或预警关心；避免像天气预报那样生硬报数，也不要每句都强行提天气。",
+    "8. 公开/共享词库不混入个人预约信息；LIBRARY_MORNING / LIBRARY_CHECKIN 只在提供本地或受鉴权“图书馆座位预约语境”且明确列入本次输出分桶时生成，并严格遵守 18 字显示上限与 40 字原始上限。",
   ].join("\n");
 }
 
 export interface PromptContextOptions {
   context?: string;
   corpus?: string;
-  activeBuckets?: readonly BucketName[];
+  activeBuckets?: readonly QuoteBucketName[];
   corpusUsed?: readonly string[];
 }
 

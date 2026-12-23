@@ -4,7 +4,7 @@
 // 改任何参数、字段或文案都必须同时改两边，并更新 fixtures/agent-query/ 的契约样例（两端测试都读它）。
 
 export const DATASET_SCHEMA_VERSION = 3;
-export const COMMANDS = Object.freeze(["status", "calendar", "homework", "exams", "grades", "mail"]);
+export const COMMANDS = Object.freeze(["status", "calendar", "homework", "exams", "grades", "mail", "library"]);
 export const QUERY_PARAMS = Object.freeze({
   status: [],
   calendar: ["range", "date", "from", "to", "week", "kinds", "course"],
@@ -12,9 +12,10 @@ export const QUERY_PARAMS = Object.freeze({
   exams: ["status", "course"],
   grades: ["course", "term"],
   mail: ["unread", "keyword", "limit"],
+  library: ["range", "date", "from", "to"],
 });
 export const RANGES = Object.freeze(["today", "tomorrow", "this_week", "next_week", "next_7_days"]);
-export const CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open"]);
+export const CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open", "library"]);
 export const DEFAULT_CALENDAR_KINDS = Object.freeze(["class", "lab", "exam", "assignment_due", "assignment_discount"]);
 export const ASSIGNMENT_SOURCES = Object.freeze(["course_platform", "phyvlab", "citel", "manual"]);
 export const HOMEWORK_STATUSES = Object.freeze(["pending", "unsubmitted", "overdue", "ignored", "submitted", "all"]);
@@ -26,6 +27,7 @@ export const TIME_ZONE = "Asia/Shanghai";
 export const SOURCE_LABELS = Object.freeze([
   ["home", "首页"], ["mailUnread", "邮箱"], ["homework", "课程平台作业"], ["exams", "考试"], ["courses", "课表"],
   ["grades", "成绩"], ["physicsLab", "物理实验"], ["physicsDemo", "演示实验"], ["citel", "CITEL"], ["phyvlab", "物理在线"],
+  ["library", "图书馆座位"],
 ]);
 
 const COMMAND_SOURCES = Object.freeze({
@@ -34,6 +36,7 @@ const COMMAND_SOURCES = Object.freeze({
   exams: ["exams"],
   grades: ["grades"],
   mail: ["mailUnread"],
+  library: ["library"],
 });
 
 export const DUE_NOTE = "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。";
@@ -208,6 +211,7 @@ export function runAgentQuery(dataset, sources, query, now, origin) {
       case "exams": body = examsBody(dataset, query, now); break;
       case "grades": body = gradesBody(dataset, query); break;
       case "mail": body = mailBody(dataset, query, origin); break;
+      case "library": body = libraryBody(dataset, query, now); break;
       default: bad(`未知查询：${query.command}`);
     }
     const result = envelope(dataset, query.command, now, origin);
@@ -424,6 +428,16 @@ function calendarBody(dataset, query, now) {
       events.push({ date: e.date, sortTime: e.start, kind: "exam", title: e.course, json });
     }
   }
+  if (kinds.includes("library")) {
+    for (const r of dataset.library?.items ?? []) {
+      if (!inRange(r.date) || (query.course !== null && !containsKeyword(r.room, query.course))) continue;
+      const json = { time: `${r.start}-${r.end}`, kind: "library", kindLabel: "图书馆座位", title: `${r.room} ${r.seat}`,
+        room: r.room, seat: r.seat, status: r.status, statusLabel: r.statusLabel, timing: r.timing,
+        timingLabel: r.timing === "immediate" ? "现约" : "提前预约" };
+      if (r.checkIn) Object.assign(json, libraryCheckInJson(r.checkIn));
+      events.push({ date: r.date, sortTime: r.start, kind: "library", title: `${r.room} ${r.seat}`, json });
+    }
+  }
   let deadlines = 0;
   let deadlinesPending = 0;
   for (const a of dataset.assignments?.items ?? []) {
@@ -555,6 +569,54 @@ function mailBody(dataset, query, origin) {
   };
 }
 
+function libraryCheckInJson(checkIn) {
+  return {
+    checkInStart: checkIn.start.text,
+    checkInEnd: checkIn.end.text,
+    checkInWindow: `${checkIn.start.time}–${checkIn.end.time}`,
+    checkInStartEpoch: checkIn.start.epoch,
+    checkInEndEpoch: checkIn.end.epoch,
+    checkInSource: checkIn.source,
+    checkInTiming: checkIn.timing,
+  };
+}
+
+function libraryBody(dataset, query, now) {
+  const today = todayOf(now);
+  const range = resolveRange(query, dataset, now, false) ?? { from: today, to: addDays(today, 1), label: "今明两天" };
+  const fromText = range.from;
+  const toText = range.to;
+  const data = dataset.library ?? null;
+  const all = data?.items ?? [];
+  const shown = all.filter((r) => cmp(r.date, fromText) >= 0 && cmp(r.date, toText) <= 0)
+    .sort((a, b) => (a.startEpoch - b.startEpoch) || (a.id - b.id));
+  const items = shown.map((r) => {
+    const out = { id: r.id, room: r.room, seat: r.seat, date: r.date, weekday: weekdayName(r.date),
+      time: `${r.start}-${r.end}`, start: r.start, end: r.end, startEpoch: r.startEpoch, endEpoch: r.endEpoch,
+      status: r.status, statusLabel: r.statusLabel, timing: r.timing, timingLabel: r.timing === "immediate" ? "现约" : "提前预约" };
+    if (r.checkIn) {
+      Object.assign(out, libraryCheckInJson(r.checkIn));
+      out.checkInState = now < r.checkIn.start.epoch ? "upcoming" : now <= r.checkIn.end.epoch ? "open" : "closed";
+      if (now <= r.checkIn.end.epoch) out.checkInRemaining = remainingText(r.checkIn.end.epoch - now);
+    }
+    return out;
+  });
+  const summary = {
+    available: data !== null,
+    total: all.length,
+    shown: shown.length,
+    waitCheckIn: shown.filter((r) => r.status === "wait_check_in").length,
+    withCheckInWindow: shown.filter((r) => r.checkIn != null).length,
+  };
+  const notes = [];
+  if (data === null) notes.push("没有图书馆座位预约数据：未授权读取图书馆座位，或本机还没有同步过。");
+  if (shown.length > 0) notes.push("签到窗口以 checkInStart～checkInEnd 为准，超过 checkInEnd 未签到可能记违约；checkInStart/checkInEnd 是完整北京时间原文。");
+  if (shown.some((r) => r.checkIn?.timing === "immediate")) notes.push("现约（immediate）的签到窗口从预约创建时刻起算，默认 20 分钟截止。");
+  const echo = { from: fromText, to: toText };
+  if (range.label) echo.rangeLabel = range.label;
+  return { query: echo, summary, items, notes };
+}
+
 function statusBody(dataset) {
   const schedule = { available: !!dataset.schedule };
   if (dataset.schedule) Object.assign(schedule, { from: dataset.schedule.from, to: dataset.schedule.to, academicCalendar: dataset.schedule.academicCalendar, sessions: (dataset.schedule.sessions ?? []).length });
@@ -574,6 +636,8 @@ function statusBody(dataset) {
       exams: { available: !!dataset.exams, total: dataset.exams?.items?.length ?? 0 },
       grades: { available: !!dataset.grades, total: dataset.grades?.items?.length ?? 0 },
       mail: { available: !!dataset.mail, cached: dataset.mail?.items?.length ?? 0, unread: (dataset.mail?.items ?? []).filter((m) => m.unread).length },
+      library: { available: !!dataset.library, total: dataset.library?.items?.length ?? 0,
+        waitCheckIn: (dataset.library?.items ?? []).filter((r) => r.status === "wait_check_in").length },
     },
     notes: [],
   };

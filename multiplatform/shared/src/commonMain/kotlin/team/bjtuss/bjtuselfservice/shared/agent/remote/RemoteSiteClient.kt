@@ -124,6 +124,9 @@ class KtorRemoteSiteClient(
 ) : RemoteSiteClient {
     private val base: String = requireNotNull(normalizeSiteUrl(siteUrl)) { "Site 地址必须是 https" }
 
+    internal suspend fun vaultCall(method: HttpMethod, binding: RemoteManualBinding, body: JsonObject) =
+        call(method, "/api/v1/device/private-vault", body, JsonObject.serializer(), JsonObject.serializer(), manualBinding = binding)
+
     override suspend fun pair(request: RemotePairRequest) =
         call(HttpMethod.Post, "/api/v1/device/pair", request, RemotePairRequest.serializer(), RemotePairResponse.serializer(), device = false)
 

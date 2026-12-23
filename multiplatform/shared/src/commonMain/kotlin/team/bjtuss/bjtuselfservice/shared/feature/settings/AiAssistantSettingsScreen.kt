@@ -25,6 +25,7 @@ internal fun AiAssistantSettingsScreen(
     platform: PlatformInfo,
     modifier: Modifier = Modifier,
     onOpenCitelCache: (() -> Unit)? = null,
+    passwordAccounts: PasswordAccounts? = null,
 ) {
     val preferences by model.state.collectAsState()
     val integration = remember(platform.family) {
@@ -36,14 +37,19 @@ internal fun AiAssistantSettingsScreen(
     var statusRefreshKey by remember { mutableStateOf(0) }
 
     val openCitelCache by rememberUpdatedState(onOpenCitelCache)
-    val settings = remember(integration, remote, model) { movableContentOf {
+    val settings = remember(integration, remote, model, passwordAccounts) { movableContentOf {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         integration?.let {
             AgentAssistantCard(it, preferences.preferences.agentGradesAllowed, model::setAgentGradesAllowed,
                 showStatus = false, statusRefreshKey = statusRefreshKey,
                 onStatusChange = { status -> localStatus = status; localLoading = false })
         }
-        remote?.let { RemoteAgentCard(it, showStatus = false) }
+        remote?.let {
+            RemoteAgentCard(it, showStatus = false)
+            if (passwordAccounts != null) StatusPanel("子账号密码同步") {
+                PasswordSyncSettings(it, passwordAccounts)
+            }
+        }
         openCitelCache?.let { open ->
             StatusPanel("CITEL 题面缓存") {
                 OutlinedButton(onClick = open) { Text("查看并拉取未缓存题目") }

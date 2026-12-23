@@ -39,7 +39,8 @@ fun NewMigrationUiProbe() {
     val courses = remember { listOf(Course(1, "fixture", "数据科学测试课程", "测试教师", 28, "第1周", "思源楼，SY101", false)) }
     val settings = remember { SettingsScreenModel(AppPreferences(physicsLabEnabled = true), { true }, { true }, { true }, { AppUpdateChecker.Result.Unavailable }) }
     val preferences = settings.state.collectAsState().value.preferences
-    val tabs = bottomNavSections(preferences)
+    val tabs = bottomNavSections(preferences, navigationLayout(currentPlatform(), expanded = false))
+    var campusEntry by remember { mutableStateOf<CampusAccountEntry?>(null) }
     val home = remember { HomeScreenModel(object : HomeStatusRepository {
         override fun load() = HomeStatus("0", "50", "30")
         override suspend fun refresh() = HomeStatusRefreshResult.Success(load())
@@ -90,7 +91,10 @@ fun NewMigrationUiProbe() {
                     else -> Text("已打开${section.title}", modifier = Modifier.padding(24.dp))
                 }
             }
-            CompactBottomNavigation(section, tabs, { section = it })
+            CompactBottomNavigation(section, tabs, {
+                if (it.campusEntry != null) campusEntry = it.campusEntry else section = it
+            })
+            campusEntry?.let { CampusAccountEntryDialog(it, currentPlatform().family) { campusEntry = null } }
         }
         }
         }

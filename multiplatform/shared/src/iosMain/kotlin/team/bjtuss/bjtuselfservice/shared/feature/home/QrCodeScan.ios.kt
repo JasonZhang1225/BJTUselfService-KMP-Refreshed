@@ -53,7 +53,7 @@ private fun saveAndOpenScanner(image: QrCodeImage, onResult: (String) -> Unit) {
                 if (!saved) {
                     onResult(QR_SAVE_FAILED)
                 } else {
-                    openWeChatScanner { opened ->
+                    openWeChat(WECHAT_SCANNER_URL) { opened ->
                         onResult(if (opened) QR_SAVED_AND_SCANNER_OPENED else QR_SAVED_WECHAT_MISSING)
                     }
                 }
@@ -79,8 +79,14 @@ private fun render(image: QrCodeImage): UIImage? {
     }
 }
 
-private fun openWeChatScanner(onOpened: (Boolean) -> Unit) {
-    val url = NSURL(string = WECHAT_SCANNER_URL)
+// 学校的普通 HTTPS 地址没有微信专用跳转参数，打开微信后由用户粘贴已复制的链接。
+@Composable
+internal actual fun rememberWeChatLauncher(): WeChatLauncher? = { _, onOpened ->
+    openWeChat("weixin://", onOpened)
+}
+
+private fun openWeChat(scheme: String, onOpened: (Boolean) -> Unit) {
+    val url = NSURL(string = scheme)
     UIApplication.sharedApplication.openURL(url, options = emptyMap<Any?, Any>()) { opened ->
         onOpened(opened)
     }

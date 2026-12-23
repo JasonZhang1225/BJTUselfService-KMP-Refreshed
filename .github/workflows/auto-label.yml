@@ -1,0 +1,122 @@
+name: Auto-label PR
+
+# 仅用目标仓库的工作流读取 GitHub 元数据。不要检出、运行或插值 PR 中的代码。
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: auto-label-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Match title and files, respecting manual labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
+          number = int(os.environ["PR_NUMBER"])
+          pull = f"{repo}/pulls/{number}"
+          issue = f"{repo}/issues/{number}"
+
+          def pages(path):
+              raw = subprocess.check_output(["gh", "api", path + "?per_page=100", "--paginate", "--slurp"])
+              return [item for page in json.loads(raw) for item in page]
+
+          prefixes = {
+              "feat": "feature", "fix": "bug", "docs": "documentation", "perf": "performance",
+              "refactor": "refactor", "chore": "chore", "ci": "ci", "release": "release",
+          }
+          paths = {
+              "Android": r"^multiplatform/(androidApp|shared/src/androidMain)/",
+              "iOS": r"^multiplatform/(iosApp|shared/src/iosMain)/",
+              "Windows": r"^multiplatform/windowsApp/",
+              "macOS": r"^multiplatform/desktopApp/",
+              "ci": r"^\.github/workflows/",
+              "widget": r"^multiplatform/.*(Widget|LiveActivity|LiveActivities|LiveUpdate)",
+              "agent": r"^multiplatform/(remote-site-template/|.*/((Desktop|Windows|Mobile)?(Remote)?Agent|AiAssistant|MCP))",
+          }
+
+          # 发版会同时改动多端配置、Widget 和远程模板。仅当所有增删行都只是换版本时忽略。
+          def version_only(file):
+              path = file["filename"]
+              if file["status"] != "modified" or not path.endswith((
+                  "/build.gradle.kts", "/Info.plist", "/package.json", "/plugin.json",
+                  "/protocol.js", "/device-status.test.js", "/RemoteSetupGuide.kt", "/MobileRemoteAgentTest.kt",
+              )):
+                  return False
+              lines = (file.get("patch") or "").splitlines()
+              old = [line[1:] for line in lines if line.startswith("-")]
+              new = [line[1:] for line in lines if line.startswith("+")]
+              if not old or len(old) + len(new) != file["changes"]:
+                  return False
+
+              def normalize(line):
+                  if path.endswith("/build.gradle.kts") and not re.match(
+                      r"\s*(//|(?:val )?(?:versionName|versionCode|desktopPackageVersion|package(?:Build)?Version)\s*=)", line
+                  ):
+                      return line
+                  line = re.sub(r"\b\d+\.\d+\.\d+[-+.\w]*", "<version>", line)
+                  return re.sub(r'((?:versionCode|packageBuildVersion)\s*=\s*"?|<string>|Build )\d+',
+                                r"\g<1><build>", line)
+
+              return list(map(normalize, old)) == list(map(normalize, new))
+
+          # 读取当前状态，避免排队期间改名或更新代码后仍使用旧的事件快照。
+          pr = json.loads(subprocess.check_output(["gh", "api", pull]))
+          if pr["state"] != "open":
+              raise SystemExit(0)
+          wanted = set()
+          match = re.match(r"^\s*(\w+)(?:\([^)]+\))?!?\s*[:：]", pr["title"])
+          if match and match[1].lower() in prefixes:
+              wanted.add(prefixes[match[1].lower()])
+
+          files = pages(pull + "/files")
+          for file in files:
+              path = file["filename"]
+              if path.endswith(".md") or version_only(file):
+                  continue
+              for label, pattern in paths.items():
+                  if re.search(pattern, path, re.IGNORECASE):
+                      wanted.add(label)
+
+          # 按最后一次操作区分人工标注和 Actions 自动标注。人工移除的标签也不重新添加。
+          current = {label["name"] for label in pr["labels"]}
+          managed = set(prefixes.values()) | set(paths)
+          last = {}
+          for event in pages(issue + "/events"):
+              if event["event"] in ("labeled", "unlabeled"):
+                  last[event["label"]["name"]] = event
+
+          def automatic(event):
+              return (event.get("actor") or {}).get("login") == "github-actions[bot]"
+
+          add = sorted(label for label in wanted - current
+                       if label not in last or automatic(last[label]))
+          remove = sorted(label for label in (current & managed) - wanted
+                          if label in last and last[label]["event"] == "labeled" and automatic(last[label]))
+          if len(files) != pr["changed_files"]:
+              print("Incomplete file list, skipping label removals.")
+              remove = []
+
+          print(f"PR #{number}: add {add}, remove {remove}")
+          if add:
+              subprocess.run(["gh", "api", "--method", "POST", issue + "/labels", "--input", "-", "--silent"],
+                             input=json.dumps({"labels": add}), text=True, check=True)
+          for label in remove:
+              subprocess.run(["gh", "api", "--method", "DELETE", issue + "/labels/" + label, "--silent"],
+                             check=True)

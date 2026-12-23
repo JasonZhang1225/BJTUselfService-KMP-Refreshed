@@ -16,7 +16,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.SelectionScheduleJsonPayload
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.exportSelectionScheduleJson
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.exportSelectionScheduleJsonFromCourses
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.parseExamCalendarTime
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatBooking
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservationStatus
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.librarySeatBookingTiming
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.librarySeatCheckInWindow
 import team.bjtuss.bjtuselfservice.shared.domain.homework.typeLabel
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.AssignmentSource
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabEnrollment
@@ -83,6 +90,8 @@ data class AgentScheduleData(
     val academicCalendar: String,
     val weeks: List<AgentWeek> = emptyList(),
     val sessions: List<AgentSession> = emptyList(),
+    /** 选课课表结构化快照（不依赖校历与具体日期）；无选课课表时省略，保持旧协议兼容。 */
+    val selectionSchedule: SelectionScheduleJsonPayload? = null,
 )
 
 @Serializable
@@ -187,6 +196,39 @@ data class AgentMailItem(
 @Serializable
 data class AgentMailData(val items: List<AgentMailItem> = emptyList())
 
+/** 单条图书馆座位预约的签到窗口；起止均为预换算好的北京时间原文。 */
+@Serializable
+data class AgentLibraryCheckInWindow(
+    val start: AgentTimePoint,
+    val end: AgentTimePoint,
+    /** advance / immediate */
+    val timing: String,
+    /** system_window / system_expire / advance_rule / immediate_rule */
+    val source: String,
+)
+
+/** 图书馆座位预约；[date] 是预约使用日（开始时间所在北京时间日期）。 */
+@Serializable
+data class AgentLibraryReservation(
+    val id: Long,
+    val room: String,
+    val seat: String,
+    val date: String,
+    val start: String,
+    val end: String,
+    val startEpoch: Long,
+    val endEpoch: Long,
+    /** wait_check_in / in_use / away / supervised / other */
+    val status: String,
+    val statusLabel: String,
+    /** advance / immediate */
+    val timing: String,
+    val checkIn: AgentLibraryCheckInWindow? = null,
+)
+
+@Serializable
+data class AgentLibraryData(val items: List<AgentLibraryReservation> = emptyList())
+
 /** 键与远程上云范围一致：schedule / exams / assignments / grades / mail。缺省表示没有这类数据（未授权或未读取）。 */
 @Serializable
 data class AgentDataset(
@@ -195,6 +237,8 @@ data class AgentDataset(
     val assignments: AgentAssignmentData? = null,
     val grades: AgentGradeData? = null,
     val mail: AgentMailData? = null,
+    /** 图书馆座位预约与签到窗口；仅在开启 library 范围/授权时存在。 */
+    val library: AgentLibraryData? = null,
 )
 
 /** 数据集 JSON：省略 null，键序稳定；远程快照与契约样例都用它。 */
@@ -209,7 +253,7 @@ fun AgentDataset.toJson(): JsonObject = agentDatasetJson.encodeToJsonElement(Age
 fun agentDatasetFromJson(data: JsonObject): AgentDataset = agentDatasetJson.decodeFromJsonElement(AgentDataset.serializer(), data)
 
 /** 生成数据集时要包含哪些部分。 */
-enum class AgentDatasetPart { SCHEDULE, EXAMS, ASSIGNMENTS, GRADES, MAIL }
+enum class AgentDatasetPart { SCHEDULE, EXAMS, ASSIGNMENTS, GRADES, MAIL, LIBRARY }
 
 /** 远程快照里课表覆盖的范围：前 7 天到后 8 周。更远的日期走即时查询。 */
 const val REMOTE_SCHEDULE_DAYS_BEFORE = 7
@@ -253,7 +297,51 @@ fun buildAgentDataset(
             grade.courseTeacher.ifBlank { null })
     }) else null,
     mail = if (AgentDatasetPart.MAIL in parts) AgentMailData(snapshot.mailInbox) else null,
+    library = if (AgentDatasetPart.LIBRARY in parts) agentLibraryData(snapshot.libraryReservations) else null,
 )
+
+private fun agentLibraryData(bookings: List<LibrarySeatBooking>): AgentLibraryData {
+    val items = bookings.mapNotNull { booking ->
+        if (booking.startEpochMillis <= 0L) return@mapNotNull null
+        val startLocal = Instant.fromEpochMilliseconds(booking.startEpochMillis).toLocalDateTime(AGENT_TIME_ZONE)
+        val endLocal = Instant.fromEpochMilliseconds(booking.endEpochMillis.takeIf { it > 0L } ?: booking.startEpochMillis)
+            .toLocalDateTime(AGENT_TIME_ZONE)
+        val timing = librarySeatBookingTiming(booking)
+        val checkIn = if (booking.status == LibrarySeatReservationStatus.WAIT_CHECK_IN) {
+            librarySeatCheckInWindow(booking)?.let { window ->
+                AgentLibraryCheckInWindow(
+                    start = agentTimePoint(window.startEpochMillis / 1000, deadline = false),
+                    end = agentTimePoint(window.endEpochMillis / 1000, deadline = false),
+                    timing = window.timing.wire,
+                    source = window.source.wire,
+                )
+            }
+        } else null
+        AgentLibraryReservation(
+            id = booking.id,
+            room = booking.roomName.trim(),
+            seat = booking.seatNum.trim(),
+            date = startLocal.date.toString(),
+            start = "${startLocal.hour.toString().padStart(2, '0')}:${startLocal.minute.toString().padStart(2, '0')}",
+            end = "${endLocal.hour.toString().padStart(2, '0')}:${endLocal.minute.toString().padStart(2, '0')}",
+            startEpoch = (booking.startEpochMillis / 1000).coerceAtLeast(0L),
+            endEpoch = ((booking.endEpochMillis.takeIf { it > 0L } ?: booking.startEpochMillis) / 1000).coerceAtLeast(0L),
+            status = librarySeatStatusWire(booking.status),
+            statusLabel = booking.status.label,
+            timing = timing.wire,
+            checkIn = checkIn,
+        )
+    }.sortedWith(compareBy({ it.startEpoch }, { it.id }))
+    return AgentLibraryData(items)
+}
+
+internal fun librarySeatStatusWire(status: LibrarySeatReservationStatus): String = when (status) {
+    LibrarySeatReservationStatus.WAIT_CHECK_IN -> "wait_check_in"
+    LibrarySeatReservationStatus.IN_USE -> "in_use"
+    LibrarySeatReservationStatus.AWAY -> "away"
+    LibrarySeatReservationStatus.SUPERVISED -> "supervised"
+    LibrarySeatReservationStatus.OTHER -> "other"
+}
 
 private fun scheduleData(snapshot: AgentSnapshot, from: LocalDate, to: LocalDate, now: Instant): AgentScheduleData {
     // 课程与实验各自标出来源，物理实验/演示实验与普通课程可精确区分。
@@ -280,6 +368,26 @@ private fun scheduleData(snapshot: AgentSnapshot, from: LocalDate, to: LocalDate
                 )
             }
     }.sortedWith(compareBy({ it.date }, { it.start }, { it.end }, { it.title }))
+    // 选课课表（可选，不依赖校历）：远程快照绝不携带学生姓名/学号，student 固定置空。
+    val selectionPayload = when {
+        snapshot.selectionSchedule != null && snapshot.selectionSchedule.courses.isNotEmpty() ->
+            exportSelectionScheduleJson(
+                parsed = snapshot.selectionSchedule.copy(student = ""),
+                student = "",
+                exportedAt = now,
+                staggeredSecondSlot = snapshot.preferences.staggeredSecondSlot,
+                pretty = false,
+            ).payload.takeIf { it.courses.isNotEmpty() }
+        snapshot.courses.any { it.isCurrentSemester && it.scheduleEventKind == null } ->
+            exportSelectionScheduleJsonFromCourses(
+                courses = snapshot.courses,
+                student = "",
+                exportedAt = now,
+                staggeredSecondSlot = snapshot.preferences.staggeredSecondSlot,
+                pretty = false,
+            ).payload.takeIf { it.courses.isNotEmpty() }
+        else -> null
+    }
     return AgentScheduleData(
         from = from.toString(),
         to = to.toString(),
@@ -287,6 +395,7 @@ private fun scheduleData(snapshot: AgentSnapshot, from: LocalDate, to: LocalDate
         academicCalendar = if (snapshot.academicWeeksInferred) "inferred" else "cached",
         weeks = snapshot.academicWeeks.map { AgentWeek(it.week, it.startDate.toString()) }.sortedBy { it.week },
         sessions = sessions,
+        selectionSchedule = selectionPayload,
     )
 }
 

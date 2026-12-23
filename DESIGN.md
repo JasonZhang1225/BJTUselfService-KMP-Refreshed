@@ -5,7 +5,7 @@
 - 规则用 **必须 / 禁止 / 建议** 三级表述。“必须”“禁止”是硬性要求，不满足的 PR 视为未完成；“建议”可以有理由地偏离，但要在 PR 说明里写出理由。
 - 本文描述的是**当前代码已经在用的做法**，每条都给出参考实现。代码与本文冲突时，先以代码为准，并把冲突告诉用户，不要自行“统一”成第三种样子。
 - 本文总结自项目历次用户验收（M17 液态玻璃壳、Duo 横屏、图书馆、作业搜索、ChatGPT 插件页、2.0.4 外观与 Material 3 Expressive 升级）和 Apple Design / Google Material 3 Expressive 规范。写不进本文的新情况，**先问用户，不要自行发挥。**
-- 2.0.4 Expressive 调研证据与逐页实施细则见 [`docs/plans/m3-expressive-research.md`](docs/plans/m3-expressive-research.md) 与 [`docs/plans/m3-expressive-redesign.md`](docs/plans/m3-expressive-redesign.md)。
+- 2.0.4 Expressive 调研证据与逐页实施细则（已完成并归档）见 [`docs/archive/2.0.4-plans/m3-expressive-research.md`](docs/archive/2.0.4-plans/m3-expressive-research.md) 与 [`docs/archive/2.0.4-plans/m3-expressive-redesign.md`](docs/archive/2.0.4-plans/m3-expressive-redesign.md)。
 
 ---
 
@@ -366,5 +366,5 @@ Apple 的八条设计原则（Purpose / Agency / Responsibility / Familiarity / 
 | 课程类别色 | `.../presentation/course/CourseCategoryPalette.kt` |
 | 接入示例：浮动胶囊、页头随列表滚动 | `.../feature/library/LibraryScreen.kt` |
 | 接入示例：最简玻璃顶栏页 | `.../feature/changelog/ChangelogWorkspace.kt` |
-| M3 Expressive 调研与逐页蓝图 | `docs/plans/m3-expressive-research.md`、`docs/plans/m3-expressive-redesign.md` |
+| M3 Expressive 调研与逐页蓝图（已完成归档） | `docs/archive/2.0.4-plans/m3-expressive-research.md`、`docs/archive/2.0.4-plans/m3-expressive-redesign.md` |
 | 历史决策与实机证据 | `history_full.md`（检索“M17 Liquid”“顶栏玻璃”“下拉刷新”），`docs/archive/migration/m17-apple-liquid-glass-shell-plan.md`（其中 2026-09-19 条目是实验记录，以 2026-09-20 更正为准） |

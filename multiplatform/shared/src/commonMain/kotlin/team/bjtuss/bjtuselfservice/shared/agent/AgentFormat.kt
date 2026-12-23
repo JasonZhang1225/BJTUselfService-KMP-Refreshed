@@ -139,6 +139,28 @@ internal fun agentResultMarkdown(result: JsonObject): String = buildString {
                 appendLine("- ${if (item.text("unread") == "true") "● " else ""}${item.text("subject")} — ${item.text("from")} · ${item.text("received") ?: "时间未知"}")
             }
         }
+        AgentQueryCommand.LIBRARY -> {
+            val query = result["query"]?.jsonObject
+            appendLine("# 图书馆座位预约（显示 ${summary.text("shown")} 条，待签到 ${summary.text("waitCheckIn")} 条）")
+            query?.text("from")?.let { from ->
+                val to = query.text("to")
+                val label = query.text("rangeLabel")?.takeIf { it != "今明两天" }?.let { "（$it）" } ?: ""
+                appendLine("范围：$from ~ $to$label")
+            }
+            val items = result.array("items")
+            if (items.isEmpty()) {
+                appendLine()
+                appendLine("（没有图书馆座位预约）")
+            }
+            items.forEach { item ->
+                appendLine()
+                appendLine("- **${item.text("date")} ${item.text("weekday")} ${item.text("time")}** ${item.text("room")} ${item.text("seat")} 座 · ${item.text("statusLabel")}（${item.text("timingLabel")}）")
+                item.text("checkInStart")?.let { start ->
+                    appendLine("  签到窗口：$start 至 ${item.text("checkInEnd")}" +
+                        (item.text("checkInRemaining")?.let { " · $it" } ?: ""))
+                }
+            }
+        }
         else -> {
             appendLine("# 交大自由行 · 缓存状态")
             result.text("appVersion")?.let { appendLine("- 版本：$it") }

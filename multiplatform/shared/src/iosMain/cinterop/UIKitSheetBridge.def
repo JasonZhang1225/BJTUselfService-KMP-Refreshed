@@ -1,5 +1,5 @@
 language = Objective-C
 headers = UIKitSheetBridge.h
 compilerOpts = -framework UIKit
-linkerOpts = -framework UIKit
+linkerOpts = -framework UIKit -framework CoreImage -framework AVFoundation
 package = team.bjtuss.bjtuselfservice.shared

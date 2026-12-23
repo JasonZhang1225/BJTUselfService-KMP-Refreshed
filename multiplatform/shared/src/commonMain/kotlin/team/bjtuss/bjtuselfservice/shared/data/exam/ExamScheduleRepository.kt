@@ -8,6 +8,9 @@ data class ExamScheduleSnapshot(val exams: List<ExamSchedule>)
 
 enum class ExamScheduleSyncFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     CACHE,
@@ -81,6 +84,9 @@ class DefaultExamScheduleRepository(
 
 private fun ExamScheduleRemoteFailure.toSyncFailure(): ExamScheduleSyncFailure = when (this) {
     ExamScheduleRemoteFailure.NETWORK -> ExamScheduleSyncFailure.NETWORK
+    ExamScheduleRemoteFailure.TIMEOUT -> ExamScheduleSyncFailure.TIMEOUT
+    ExamScheduleRemoteFailure.RATE_LIMITED -> ExamScheduleSyncFailure.RATE_LIMITED
+    ExamScheduleRemoteFailure.ACCESS_BLOCKED -> ExamScheduleSyncFailure.ACCESS_BLOCKED
     ExamScheduleRemoteFailure.SESSION_EXPIRED -> ExamScheduleSyncFailure.SESSION_EXPIRED
     ExamScheduleRemoteFailure.MALFORMED_RESPONSE -> ExamScheduleSyncFailure.MALFORMED_RESPONSE
 }

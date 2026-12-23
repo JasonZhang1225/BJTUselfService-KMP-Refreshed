@@ -35,7 +35,7 @@ private fun String.sanitizeExportName(fallback: String): String {
             append(if (character.isUnsafeExportCharacter()) '_' else character)
         }
     }.trim().trimEnd('.')
-    return sanitized.takeUnless { it.isBlank() || it == "." || it == ".." } ?: fallback
+    return sanitized.ifBlank { fallback }
 }
 
 private fun Char.isUnsafeExportCharacter(): Boolean =

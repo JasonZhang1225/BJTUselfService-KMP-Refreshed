@@ -219,7 +219,14 @@ class GradeScreenModel(
         require(maxAttempts >= 1)
         repeat(maxAttempts) { index ->
             refresh()
-            if (mutableState.value.failure != GradeSyncFailure.NETWORK) return
+            val failure = mutableState.value.failure
+            if (
+                failure != GradeSyncFailure.NETWORK &&
+                failure != GradeSyncFailure.TIMEOUT &&
+                failure != GradeSyncFailure.RATE_LIMITED
+            ) {
+                return
+            }
             if (index < maxAttempts - 1) delay(delayMillis)
         }
     }

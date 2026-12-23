@@ -21,6 +21,9 @@ import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.security.AccountSecurityCoordinator
 import team.bjtuss.bjtuselfservice.shared.security.AccountSecurityStore
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.PlaybackRecoveryAccess
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.defaultPublicDataSourceFetcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -50,6 +53,25 @@ class AppRuntime(
         val security = AccountSecurityCoordinator(store)
         cleanupResources = CleanupResources(cache, security, recovery, cacheAvailable)
         cleanupCoordinator.bindJournal(security.cleanupJournal)
+    }
+
+    /**
+     * 设备级公开数据源：不依赖 MIS 登录或账号会话，在登录页就会出现并刷新。
+     * 账号会话通过 [obtainAccountSession] 复用同一实例，缓存键也是设备级。
+     */
+    internal var publicDataSourceRepository: PublicDataSourceRepository? = null
+        private set
+
+    internal fun bindPublicDataSource(
+        cache: CacheStore,
+        fetcher: PublicDataSourceFetcher = defaultPublicDataSourceFetcher(),
+    ) {
+        if (publicDataSourceRepository != null) return
+        publicDataSourceRepository = PublicDataSourceRepository(
+            cache = cache,
+            fetcher = fetcher,
+            nowEpochSeconds = { kotlin.time.Clock.System.now().epochSeconds },
+        )
     }
 
     /** Recovery uses storage ports only; it never creates a login, page model, or native window. */

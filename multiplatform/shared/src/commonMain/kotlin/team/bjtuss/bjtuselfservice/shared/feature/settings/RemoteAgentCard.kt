@@ -83,10 +83,10 @@ internal fun RemoteAgentCard(controller: RemoteAgentController, showStatus: Bool
             title = if (mobile) "ChatGPT 插件" else "远程查询（ChatGPT 插件）",
             subtitle = if (mobile) {
                 "在 ChatGPT 里查询课表、作业、考试和邮箱。每次在 App 里刷新后，把这台设备的缓存上传到你自己的私人 Site，" +
-                    "不会上传学校系统密码。手机不在后台常驻，也不执行“要最新数据”这类即时查询（那需要电脑端在线）。"
+                    "普通快照不含密码。子账号密文需另行开启。手机不在后台常驻，也不执行“要最新数据”这类即时查询（那需要电脑端在线）。"
             } else {
                 "在手机等设备的 ChatGPT 里查询课表、作业、考试和邮箱。电脑定时把本机缓存上传到你自己的私人 Site，" +
-                    "不会上传学校系统密码；电脑需要保持开机并运行交大自由行。"
+                    "普通快照不含密码。子账号密文需另行开启。电脑需要保持开机并运行交大自由行。"
             },
         ) {
             SetupSteps(paired = config.paired, copied = promptCopied, mobile = mobile) {
@@ -249,6 +249,7 @@ internal fun remoteScopeDetail(scope: RemoteScope): String = when (scope) {
     RemoteScope.ASSIGNMENTS -> "课程平台、物理在线、CITEL 的作业与截止时间"
     RemoteScope.GRADES -> "全部成绩（默认关闭）"
     RemoteScope.MAIL -> "收件箱最近邮件的发件人、主题与摘要；可按需读取正文（默认关闭）"
+    RemoteScope.LIBRARY -> "图书馆座位预约、座位号与签到窗口起止时刻（默认关闭）"
     RemoteScope.PLAYBACK -> "课程回放的课节标识与观看位置，用于跨设备续播（默认关闭）"
 }
 

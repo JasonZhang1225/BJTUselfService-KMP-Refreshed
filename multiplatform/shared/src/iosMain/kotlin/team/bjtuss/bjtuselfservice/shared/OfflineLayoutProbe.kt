@@ -70,7 +70,7 @@ fun OfflineLayoutBootstrap(owner: IosAppRuntimeOwner, onReady: (AuthenticatedSes
             settingsModel = source.settingsModel, loginSyncPreferences = preferences,
             mailboxModel = source.mailboxModel, phyVlabModel = source.phyVlabModel,
             homeModel = source.homeModel, homeChangeFeed = source.homeChangeFeed,
-            libraryModel = source.libraryModel, citelModel = citel,
+            libraryModel = source.libraryModel, librarySeatModel = source.librarySeatModel, citelModel = citel,
             fileGateway = source.fileGateway, directoryGateway = source.directoryGateway,
             systemCalendarGateway = source.systemCalendarGateway, onLogout = {},
         )

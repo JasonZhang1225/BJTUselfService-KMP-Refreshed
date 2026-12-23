@@ -61,7 +61,8 @@ internal fun ManualAssignmentDetailWorkspace(
         modifier = modifier.fillMaxSize().desktopTouchScroll(state),
         contentPadding = PaddingValues(
             start = inset, end = inset,
-            top = 16.dp + LocalTopBarClearance.current,
+            // 与课程平台 / 物理在线 / CITEL 详情工作区一致（均为 12.dp），宽屏右栏首张 Hero 卡顶边对齐。
+            top = 12.dp + LocalTopBarClearance.current,
             bottom = 16.dp + LocalBottomBarClearance.current,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),

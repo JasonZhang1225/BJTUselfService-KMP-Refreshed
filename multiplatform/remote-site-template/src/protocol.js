@@ -10,7 +10,7 @@ export const MANUAL_ASSIGNMENT_SCHEMA_VERSION = 2;
 /** 轻量用户态资源（作业忽略/完成覆盖、回放续播）的 schema；与快照、手动作业各自独立。 */
 export const USER_STATE_SCHEMA_VERSION = 1;
 /** npm/plugin package release, kept aligned with the App's current development line. */
-export const RELEASE_VERSION = "2.0.4-Expressive";
+export const RELEASE_VERSION = "2.0.5-Beta";
 /** Monotonic Site-template fingerprint; distinguishes this template from earlier 2.0.4 builds. */
 export const TEMPLATE_VERSION = "2.0.4";
 
@@ -19,7 +19,7 @@ export const DEVICE_KINDS = Object.freeze(["desktop", "mobile"]);
 export const MAX_ACTIVE_DEVICES = 5;
 
 /** 允许上云的数据范围。grades、mail（收件箱摘要）默认不上传，由用户在电脑端单独开启。 */
-export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail", "playback"]);
+export const SCOPES = Object.freeze(["schedule", "exams", "assignments", "grades", "mail", "library", "playback"]);
 export const DEFAULT_SCOPES = Object.freeze(["schedule", "exams", "assignments"]);
 
 /** 与 RefreshSource.wire 一致的来源名。 */
@@ -254,6 +254,16 @@ export function validateSnapshot(body, device) {
   for (const key of Object.keys(data)) {
     if (!scopes.includes(key)) throw bad("scope_violation", `data.${key} 不在已授权范围内`);
   }
+  const schedule = data.schedule;
+  if (schedule != null) {
+    requireObject(schedule, "data.schedule");
+    if (schedule.selectionSchedule !== undefined && schedule.selectionSchedule !== null) {
+      const sel = requireObject(schedule.selectionSchedule, "data.schedule.selectionSchedule");
+      if (sel.courses !== undefined && (!Array.isArray(sel.courses) || sel.courses.some((c) => !c || typeof c !== "object" || Array.isArray(c)))) {
+        throw bad("bad_request", "data.schedule.selectionSchedule.courses 必须是对象数组");
+      }
+    }
+  }
   const assignments = data.assignments;
   if (assignments != null) {
     requireObject(assignments, "data.assignments");
@@ -272,6 +282,13 @@ export function validateSnapshot(body, device) {
         throw bad("bad_request", "data.assignments.sources 包含无效或重复的来源");
       }
       seen.add(info.source);
+    }
+  }
+  const library = data.library;
+  if (library != null) {
+    requireObject(library, "data.library");
+    if (!Array.isArray(library.items) || library.items.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+      throw bad("bad_request", "data.library.items 必须是对象数组");
     }
   }
   const manualEntry = (item) => item?.source === "manual" || (typeof item?.id === "string" && item.id.startsWith("manual:"));

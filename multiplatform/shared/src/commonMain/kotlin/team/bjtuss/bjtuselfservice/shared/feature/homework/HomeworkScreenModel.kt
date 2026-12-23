@@ -205,7 +205,15 @@ class HomeworkScreenModel(
         require(maxAttempts >= 1)
         repeat(maxAttempts) { index ->
             refresh()
-            if (mutableState.value.failure == null) return
+            val failure = mutableState.value.failure
+            if (failure == null) return
+            if (
+                failure != HomeworkSyncFailure.NETWORK &&
+                failure != HomeworkSyncFailure.TIMEOUT &&
+                failure != HomeworkSyncFailure.RATE_LIMITED
+            ) {
+                return
+            }
             if (index < maxAttempts - 1) delay(delayMillis)
         }
     }

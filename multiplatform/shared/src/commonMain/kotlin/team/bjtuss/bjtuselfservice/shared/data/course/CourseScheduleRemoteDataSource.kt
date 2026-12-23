@@ -6,11 +6,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.shared.data.homework.SmartPlatformEndpoint
 import team.bjtuss.bjtuselfservice.shared.data.homework.openSmartPlatform
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.logging.AppLog
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
-import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
 import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 
 private const val TEACHER_URL =
@@ -24,10 +29,14 @@ private const val TIME_LIST_PATH = "/ve/back/coursePlatform/course.shtml"
 data class RemoteCourseScheduleSnapshot(
     val courses: List<Course>,
     val currentWeek: Int,
+    val selectionSchedule: ParsedSelectionSchedule? = null,
 )
 
 enum class CourseScheduleRemoteFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
 }
@@ -52,21 +61,21 @@ class SchoolCourseScheduleRemoteDataSource(
         val teachers = fetchTeacherMapOrNull()
 
         val currentResponse = request(CURRENT_SCHEDULE_URL)
+        val currentHtml = currentResponse.bodyText()
         val currentCourses = parseOffMain {
             parseSchedule(
-                html = currentResponse.bodyText(),
+                html = currentHtml,
                 isSelectionSchedule = false,
                 teachers = teachers,
             )
         }
         val selectionResponse = request(SELECTION_SCHEDULE_URL)
-        val selectionCourses = parseOffMain {
-            parseSchedule(
-                html = selectionResponse.bodyText(),
-                isSelectionSchedule = true,
-                teachers = teachers,
-            )
-        }
+        val selectionHtml = selectionResponse.bodyText()
+        val (selectionCourses, selectionSchedule) = parseSelectionOrFallback(
+            currentHtml = currentHtml,
+            selectionHtml = selectionHtml,
+            teachers = teachers,
+        )
 
         return RemoteCourseScheduleSnapshot(
             courses = (currentCourses + selectionCourses).distinctBy { course ->
@@ -79,6 +88,7 @@ class SchoolCourseScheduleRemoteDataSource(
                 ).joinToString("\u0000")
             },
             currentWeek = resolveCurrentWeek(),
+            selectionSchedule = selectionSchedule,
         )
     }
 
@@ -165,22 +175,28 @@ class SchoolCourseScheduleRemoteDataSource(
             SchoolHttpRequest(
                 method = SchoolHttpMethod.GET,
                 url = url,
-                headers = mapOf("Host" to "aa.bjtu.edu.cn"),
+                headers = mapOf(
+                    "Host" to "aa.bjtu.edu.cn",
+                    "Referer" to SchoolEndpoints.AA_HOME_URL,
+                ),
             ),
         ).also { response ->
-            if (response.statusCode !in 200..299) {
-                throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.NETWORK)
+            val failureKind = parseOffMain {
+                response.classifyFailure(expectedOriginPrefix = SchoolEndpoints.AA_ORIGIN)
             }
-            if (parseOffMain { response.looksLikeSessionExpired() } || !response.finalUrl.startsWith(SchoolEndpoints.AA_ORIGIN)) {
-                throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.SESSION_EXPIRED)
+            if (failureKind != null) {
+                logClassifiedFailure("CourseSchedule", url, response, failureKind)
+                throw CourseScheduleRemoteException(failureKind.toCourseScheduleRemoteFailure())
             }
         }
     } catch (error: CancellationException) {
         throw error
     } catch (error: CourseScheduleRemoteException) {
         throw error
-    } catch (_: Exception) {
-        throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.NETWORK)
+    } catch (error: Exception) {
+        val kind = error.classifyNetworkFailure()
+        logClassifiedFailure("CourseSchedule", url, null, kind, error)
+        throw CourseScheduleRemoteException(kind.toCourseScheduleRemoteFailure())
     }
 
     private suspend fun executeSoft(request: SchoolHttpRequest) = try {
@@ -201,6 +217,76 @@ class SchoolCourseScheduleRemoteDataSource(
         null
     }
 
+    /**
+     * 选课课表在选课轮次关闭期间会返回 HTTP 200 的「选课课表已关闭：请耐心等待~」（无表格）。
+     * 该状态不是页面结构变化：优先从本学期课表页头下拉读取下一学期 `?xnxq=` 课表作为选课课表兜底，
+     * 尚无下一学期或兜底非会话失败时优雅降级为空列表，不阻断本学期课表与当前周同步。
+     */
+    private suspend fun parseSelectionOrFallback(
+        currentHtml: String,
+        selectionHtml: String,
+        teachers: Map<String, String>,
+    ): Pair<List<Course>, ParsedSelectionSchedule?> {
+        val parsed = parseOffMain {
+            parseCourseScheduleTable(
+                html = selectionHtml,
+                isSelectionSchedule = true,
+                teachersByCourse = teachers,
+            )
+        }
+        return when (parsed) {
+            is CourseScheduleTableParseResult.Success -> {
+                val selectionSchedule = parseOffMain {
+                    parseSelectionScheduleDocument(
+                        html = selectionHtml,
+                        teachersByCourse = teachers,
+                        sourceUrl = SELECTION_SCHEDULE_URL,
+                    )
+                }
+                parsed.courses to selectionSchedule
+            }
+            is CourseScheduleTableParseResult.Failure -> {
+                // 关闭页可能带导航/页头等布局 table，导致解析先报 MALFORMED_GRID；文本判定对任意 Failure 都生效。
+                val closed = parseOffMain { isSelectionScheduleClosedPage(selectionHtml) }
+                if (!closed) malformed()
+                AppLog.d("CourseSchedule", "Selection schedule is closed; attempting next-semester stuschedule fallback")
+                val fallbackCourses = fetchNextSemesterFallbackCourses(currentHtml, teachers)
+                fallbackCourses to null
+            }
+        }
+    }
+
+    private suspend fun fetchNextSemesterFallbackCourses(
+        currentHtml: String,
+        teachers: Map<String, String>,
+    ): List<Course> {
+        val nextXnxq = parseOffMain { parseNextSemesterScheduleXnxq(currentHtml) } ?: return emptyList()
+        return try {
+            val response = request("$CURRENT_SCHEDULE_URL?xnxq=$nextXnxq")
+            val nextHtml = response.bodyText()
+            when (
+                val parsed = parseOffMain {
+                    parseCourseScheduleTable(
+                        html = nextHtml,
+                        isSelectionSchedule = true,
+                        teachersByCourse = teachers,
+                        useSelectionCellLayout = false,
+                    )
+                }
+            ) {
+                is CourseScheduleTableParseResult.Success -> parsed.courses
+                is CourseScheduleTableParseResult.Failure -> emptyList()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: CourseScheduleRemoteException) {
+            if (error.reason == CourseScheduleRemoteFailure.SESSION_EXPIRED) throw error
+            emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun parseSchedule(
         html: String,
         isSelectionSchedule: Boolean,
@@ -214,4 +300,13 @@ class SchoolCourseScheduleRemoteDataSource(
 
     private fun malformed(): Nothing =
         throw CourseScheduleRemoteException(CourseScheduleRemoteFailure.MALFORMED_RESPONSE)
+}
+
+private fun SchoolHttpFailureKind.toCourseScheduleRemoteFailure(): CourseScheduleRemoteFailure = when (this) {
+    SchoolHttpFailureKind.NETWORK -> CourseScheduleRemoteFailure.NETWORK
+    SchoolHttpFailureKind.TIMEOUT -> CourseScheduleRemoteFailure.TIMEOUT
+    SchoolHttpFailureKind.RATE_LIMITED -> CourseScheduleRemoteFailure.RATE_LIMITED
+    SchoolHttpFailureKind.ACCESS_BLOCKED -> CourseScheduleRemoteFailure.ACCESS_BLOCKED
+    SchoolHttpFailureKind.SESSION_EXPIRED -> CourseScheduleRemoteFailure.SESSION_EXPIRED
+    SchoolHttpFailureKind.MALFORMED_RESPONSE -> CourseScheduleRemoteFailure.MALFORMED_RESPONSE
 }

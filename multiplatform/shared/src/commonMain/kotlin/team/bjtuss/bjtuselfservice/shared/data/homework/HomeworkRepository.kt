@@ -12,6 +12,9 @@ data class HomeworkSnapshot(val homework: List<Homework>)
 
 enum class HomeworkSyncFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     SECURE_CHANNEL_UNAVAILABLE,
@@ -199,6 +202,9 @@ class DefaultHomeworkRepository(
 
 private fun HomeworkRemoteFailure.toSyncFailure(): HomeworkSyncFailure = when (this) {
     HomeworkRemoteFailure.NETWORK -> HomeworkSyncFailure.NETWORK
+    HomeworkRemoteFailure.TIMEOUT -> HomeworkSyncFailure.TIMEOUT
+    HomeworkRemoteFailure.RATE_LIMITED -> HomeworkSyncFailure.RATE_LIMITED
+    HomeworkRemoteFailure.ACCESS_BLOCKED -> HomeworkSyncFailure.ACCESS_BLOCKED
     HomeworkRemoteFailure.SESSION_EXPIRED -> HomeworkSyncFailure.SESSION_EXPIRED
     HomeworkRemoteFailure.MALFORMED_RESPONSE -> HomeworkSyncFailure.MALFORMED_RESPONSE
     HomeworkRemoteFailure.SECURE_CHANNEL_UNAVAILABLE -> HomeworkSyncFailure.SECURE_CHANNEL_UNAVAILABLE

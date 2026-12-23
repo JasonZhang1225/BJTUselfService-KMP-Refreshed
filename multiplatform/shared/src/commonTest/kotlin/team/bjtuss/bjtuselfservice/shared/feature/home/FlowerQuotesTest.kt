@@ -24,7 +24,7 @@ class FlowerQuotesTest {
             FLOWER_QUOTES_REMOTE_URLS.all { it.startsWith("https://") && it.endsWith("/v1/flower-quotes.json") },
             "官方远端语料地址应为 HTTPS v2 接口",
         )
-        assertNull(parseFlowerQuotePayload("""{"version":3,"buckets":{}}"""))
+        assertNull(parseFlowerQuotePayload("""{"version":4,"buckets":{}}"""))
         val exact18 = "周".repeat(18)
         assertEquals(exact18, sanitizeFlowerQuoteLine(exact18, HomeIdleBucket.FREE_WEEKEND))
         assertNull(sanitizeFlowerQuoteLine("周".repeat(19), HomeIdleBucket.FREE_WEEKEND))

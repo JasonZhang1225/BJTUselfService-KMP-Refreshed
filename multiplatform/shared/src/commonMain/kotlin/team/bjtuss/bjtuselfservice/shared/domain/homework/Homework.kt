@@ -6,6 +6,7 @@ import kotlinx.datetime.TimeZone
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.time.SchoolTimeZone
 import team.bjtuss.bjtuselfservice.shared.domain.time.displayTimeZone
+import team.bjtuss.bjtuselfservice.shared.domain.time.isWithinDueSoonWindow
 import team.bjtuss.bjtuselfservice.shared.domain.time.schoolEpochSeconds
 import kotlinx.datetime.toInstant
 import kotlinx.serialization.builtins.ListSerializer
@@ -217,7 +218,7 @@ fun isHomeworkDueSoon(
     val deadline = parseSchoolLocalDateTime(homework.endTime) ?: return false
     // 直接比较真实时刻，不能把回拨期间的重复钟面时间重新推断为较早的偏移。
     val remaining = deadline.toInstant(SchoolTimeZone) - nowInstant
-    return !remaining.isNegative() && remaining.inWholeHours in 0..48
+    return isWithinDueSoonWindow(remaining)
 }
 
 fun dueSoonHomeworkCount(

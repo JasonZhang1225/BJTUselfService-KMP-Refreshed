@@ -5,16 +5,21 @@ import {
   BUCKET_NAMES,
   CLASS_BUCKET_NAMES,
   LEGACY_BUCKET_NAMES,
+  LIBRARY_BUCKET_NAMES,
   QUOTE_SOURCES,
   type BucketName,
   type FlowerQuotes,
   type FlowerQuotesV1,
   type LegacyQuoteBuckets,
+  type LibraryBucketName,
+  type LibraryQuoteBuckets,
+  type QuoteBucketName,
   type QuoteBuckets,
   type QuoteSource,
 } from "./types.ts";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+export const PREVIOUS_SCHEMA_VERSION = 2;
 export const LEGACY_SCHEMA_VERSION = 1;
 export const MAX_DISPLAY_QUOTE_LENGTH = 18;
 export const LEGACY_MAX_DISPLAY_QUOTE_LENGTH = 24;
@@ -40,7 +45,7 @@ const COMPAT_FALLBACK_QUOTES: Record<BucketName, readonly string[]> = {
   UPCOMING_LATER: ["今天稍后还有课，先缓一缓"],
 };
 
-const ALLOWED_PLACEHOLDERS: Record<BucketName, ReadonlySet<string>> = {
+const ALLOWED_PLACEHOLDERS: Record<QuoteBucketName, ReadonlySet<string>> = {
   URGENT_DDL: new Set(["ddlCount"]),
   LATE_NIGHT: new Set(),
   FRIDAY_FINISHED: new Set(["count"]),
@@ -51,6 +56,15 @@ const ALLOWED_PLACEHOLDERS: Record<BucketName, ReadonlySet<string>> = {
   IN_CLASS: new Set(),
   UPCOMING_SOON: new Set(),
   UPCOMING_LATER: new Set(),
+  LIBRARY_MORNING: new Set(),
+  LIBRARY_CHECKIN: new Set(["checkInAt"]),
+};
+
+/** Placeholders count toward the 18-char display cap as their rendered sample. */
+const PLACEHOLDER_SAMPLES: Record<string, string> = {
+  ddlCount: "99",
+  count: "99",
+  checkInAt: "23:59",
 };
 
 const OUTER_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
@@ -79,8 +93,8 @@ export function stripOuterQuotes(raw: string): string {
 
 export function displayLengthOfQuote(text: string): number {
   const rendered = text.replace(
-    /\{(?:ddlCount|count)\}/g,
-    PLACEHOLDER_SAMPLE_VALUE,
+    /\{(ddlCount|count|checkInAt)\}/g,
+    (_match, name: string) => PLACEHOLDER_SAMPLES[name] ?? PLACEHOLDER_SAMPLE_VALUE,
   );
   return Array.from(rendered).length;
 }
@@ -91,7 +105,7 @@ export function displayLengthOfQuote(text: string): number {
  * Returns the normalized quote string or null if invalid.
  */
 export function normalizeQuoteForBucket(
-  bucket: BucketName,
+  bucket: QuoteBucketName,
   raw: unknown,
   maxDisplayLength: number = MAX_DISPLAY_QUOTE_LENGTH,
   requireHan: boolean = true,
@@ -118,7 +132,7 @@ export function normalizeQuoteForBucket(
 }
 
 export function isStrictValidQuoteForBucket(
-  bucket: BucketName,
+  bucket: QuoteBucketName,
   raw: string,
 ): boolean {
   return normalizeQuoteForBucket(bucket, raw, MAX_DISPLAY_QUOTE_LENGTH, true) !== null;
@@ -138,15 +152,20 @@ export function projectToV1(payload: FlowerQuotes): FlowerQuotesV1 {
 }
 
 /**
- * Public v2 representation: identical to the stored payload except that the
- * reference corpus list is intentionally omitted. Clients only need the
- * generated lines, labels and the model that produced them.
+ * Public v2 representation (route `/v1/flower-quotes.json`): identical to the
+ * stored payload except that the reference corpus list and personal library
+ * buckets are intentionally omitted. `version` stays at the published v2
+ * contract value (2) so older 2.0.4 clients keep accepting the response while
+ * the stored/admin schema may be v3 (personal library buckets never go public).
  */
-export function projectToPublicV2(
-  payload: FlowerQuotes,
-): Omit<FlowerQuotes, "corpusUsed"> {
+export interface PublicFlowerQuotesV2
+  extends Omit<FlowerQuotes, "version" | "corpusUsed" | "libraryBuckets"> {
+  version: 2;
+}
+
+export function projectToPublicV2(payload: FlowerQuotes): PublicFlowerQuotesV2 {
   return {
-    version: SCHEMA_VERSION,
+    version: PREVIOUS_SCHEMA_VERSION,
     date: payload.date,
     updatedAt: payload.updatedAt,
     revision: payload.revision,
@@ -176,6 +195,8 @@ export interface QuoteMetadata {
   activeBuckets?: BucketName[];
   corpusUsed?: string[];
   model?: string;
+  /** Personal library-seat reminders; authenticated/local use only. */
+  libraryBuckets?: LibraryQuoteBuckets;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -199,9 +220,9 @@ export function extractBucketsCandidate(value: unknown): unknown {
 
 function validateBuckets(
   value: unknown,
-  buckets: readonly BucketName[],
+  buckets: readonly QuoteBucketName[],
   options: BucketValidationOptions,
-): Partial<QuoteBuckets> {
+): Partial<Record<QuoteBucketName, string[]>> {
   const minPerBucket = options.minPerBucket ?? MIN_QUOTES_PER_BUCKET;
   const maxPerBucket = options.maxPerBucket ?? MAX_QUOTES_PER_BUCKET;
   const requireHan = options.requireHan ?? true;
@@ -219,7 +240,7 @@ function validateBuckets(
     throw new ValidationError("台词桶必须是 JSON 对象", { issues });
   }
 
-  const result: Partial<QuoteBuckets> = {};
+  const result: Partial<Record<QuoteBucketName, string[]>> = {};
 
   for (const bucket of buckets) {
     const rawBucket = root[bucket];
@@ -338,10 +359,57 @@ export function validatePartialQuoteBuckets(
   if (requiredBuckets.length === 0) {
     throw new ValidationError("至少需要一个要生成的台词桶");
   }
-  return validateBuckets(value, requiredBuckets, options);
+  return validateBuckets(value, requiredBuckets, options) as Partial<QuoteBuckets>;
 }
 
-function formatAllowedPlaceholders(bucket: BucketName): string {
+/**
+ * Validates optional personal library buckets (v3). Missing/null returns
+ * undefined; unknown keys and invalid lines are rejected under the same strict
+ * 18-char display / 40-char raw / no-URL rules.
+ */
+export function validateLibraryQuoteBuckets(
+  value: unknown,
+): LibraryQuoteBuckets | undefined {
+  if (value === undefined || value === null) return undefined;
+  const root = asRecord(value);
+  if (!root) throw new ValidationError("libraryBuckets 必须是 JSON 对象");
+  const issues: ValidationIssue[] = [];
+  const present = LIBRARY_BUCKET_NAMES.filter((bucket) => bucket in root);
+  for (const key of Object.keys(root)) {
+    if (!(LIBRARY_BUCKET_NAMES as readonly string[]).includes(key)) {
+      issues.push({ path: `libraryBuckets.${key}`, message: "未知分桶" });
+    }
+  }
+  if (present.length === 0) {
+    if (issues.length > 0) throw new ValidationError("libraryBuckets 不符合客户端契约", { issues });
+    return undefined;
+  }
+  const picked = Object.fromEntries(present.map((bucket) => [bucket, root[bucket]]));
+  let validated: Partial<Record<QuoteBucketName, string[]>>;
+  try {
+    validated = validateBuckets(picked, present, {
+      minPerBucket: MIN_QUOTES_PER_BUCKET,
+      maxPerBucket: MAX_QUOTES_PER_BUCKET,
+      requireHan: true,
+    });
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      const details = error.details as { issues?: ValidationIssue[] } | undefined;
+      issues.push(...(details?.issues ?? []));
+      throw new ValidationError("libraryBuckets 不符合客户端契约", { issues });
+    }
+    throw error;
+  }
+  if (issues.length > 0) throw new ValidationError("libraryBuckets 不符合客户端契约", { issues });
+  const result: LibraryQuoteBuckets = {};
+  for (const bucket of present) {
+    const lines = validated[bucket];
+    if (lines && lines.length > 0) result[bucket as LibraryBucketName] = lines;
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function formatAllowedPlaceholders(bucket: QuoteBucketName): string {
   const allowed = Array.from(ALLOWED_PLACEHOLDERS[bucket]);
   return allowed.length === 0 ? "无占位符" : allowed.map((name) => `{${name}}`).join("、");
 }
@@ -459,6 +527,7 @@ export function buildFlowerQuotes(
   const contextLabel =
     metadata.contextLabel ?? buildCalendarContext(date).contextLabel;
   const model = normalizeModelName(metadata.model);
+  const libraryBuckets = validateLibraryQuoteBuckets(metadata.libraryBuckets);
   return {
     version: SCHEMA_VERSION,
     date,
@@ -469,6 +538,7 @@ export function buildFlowerQuotes(
     activeBuckets: metadata.activeBuckets ?? [...BUCKET_NAMES],
     corpusUsed: metadata.corpusUsed ?? [],
     ...(model ? { model } : {}),
+    ...(libraryBuckets ? { libraryBuckets } : {}),
     buckets,
   };
 }
@@ -558,9 +628,9 @@ function normalizeCorpusUsed(value: unknown, issues: ValidationIssue[]): string[
 }
 
 /**
- * Validates a stored or published payload. v1 payloads are upgraded in memory
- * to the v2 contract so an existing KV row keeps serving clients until the
- * next publish.
+ * Validates a stored or published payload. v1/v2 payloads are upgraded in
+ * memory to the v3 contract so an existing KV row keeps serving clients until
+ * the next publish. Personal `libraryBuckets` are only accepted on v3.
  */
 export function validateFlowerQuotes(
   value: unknown,
@@ -571,10 +641,16 @@ export function validateFlowerQuotes(
     throw new ValidationError("quotes:latest 必须是 JSON 对象");
   }
   const issues: ValidationIssue[] = [];
-  if (root.version !== SCHEMA_VERSION && root.version !== LEGACY_SCHEMA_VERSION) {
+  const supportsMetadata =
+    root.version === SCHEMA_VERSION || root.version === PREVIOUS_SCHEMA_VERSION;
+  if (
+    root.version !== SCHEMA_VERSION &&
+    root.version !== PREVIOUS_SCHEMA_VERSION &&
+    root.version !== LEGACY_SCHEMA_VERSION
+  ) {
     issues.push({
       path: "version",
-      message: `必须为 ${SCHEMA_VERSION}（兼容 ${LEGACY_SCHEMA_VERSION}）`,
+      message: `必须为 ${SCHEMA_VERSION}（兼容 ${PREVIOUS_SCHEMA_VERSION}/${LEGACY_SCHEMA_VERSION}）`,
     });
   }
   if (typeof root.date !== "string" || !isValidDateString(root.date)) {
@@ -603,7 +679,25 @@ export function validateFlowerQuotes(
     }
   }
 
+  let libraryBuckets: LibraryQuoteBuckets | undefined;
   if (root.version === SCHEMA_VERSION) {
+    if (root.libraryBuckets !== undefined) {
+      try {
+        libraryBuckets = validateLibraryQuoteBuckets(root.libraryBuckets);
+      } catch (error) {
+        if (error instanceof ValidationError) {
+          const details = error.details as { issues?: ValidationIssue[] } | undefined;
+          issues.push(...(details?.issues ?? []));
+        } else {
+          throw error;
+        }
+      }
+    }
+  } else if (root.libraryBuckets !== undefined) {
+    issues.push({ path: "libraryBuckets", message: "仅 v3 支持个人图书馆分桶" });
+  }
+
+  if (supportsMetadata) {
     if (typeof root.revision !== "string" || root.revision.trim().length === 0) {
       issues.push({ path: "revision", message: "必须是非空字符串" });
     }
@@ -632,33 +726,26 @@ export function validateFlowerQuotes(
 
   const date = root.date as string;
   const updatedAt = root.updatedAt as number;
-  const model =
-    root.version === SCHEMA_VERSION ? normalizeModelName(root.model) : undefined;
+  const model = supportsMetadata ? normalizeModelName(root.model) : undefined;
   return {
     version: SCHEMA_VERSION,
     date,
     updatedAt,
-    revision:
-      root.version === SCHEMA_VERSION
-        ? (root.revision as string)
-        : revisionFor(date, updatedAt),
-    source:
-      root.version === SCHEMA_VERSION
-        ? (root.source as QuoteSource)
-        : "worker_fallback",
-    contextLabel:
-      root.version === SCHEMA_VERSION
-        ? (root.contextLabel as string)
-        : buildCalendarContext(date).contextLabel,
-    activeBuckets:
-      root.version === SCHEMA_VERSION
-        ? normalizeActiveBuckets(root.activeBuckets, [])
-        : [...BUCKET_NAMES],
-    corpusUsed:
-      root.version === SCHEMA_VERSION
-        ? normalizeCorpusUsed(root.corpusUsed, [])
-        : [],
+    revision: supportsMetadata
+      ? (root.revision as string)
+      : revisionFor(date, updatedAt),
+    source: supportsMetadata
+      ? (root.source as QuoteSource)
+      : "worker_fallback",
+    contextLabel: supportsMetadata
+      ? (root.contextLabel as string)
+      : buildCalendarContext(date).contextLabel,
+    activeBuckets: supportsMetadata
+      ? normalizeActiveBuckets(root.activeBuckets, [])
+      : [...BUCKET_NAMES],
+    corpusUsed: supportsMetadata ? normalizeCorpusUsed(root.corpusUsed, []) : [],
     ...(model ? { model } : {}),
+    ...(libraryBuckets ? { libraryBuckets } : {}),
     buckets: buckets as QuoteBuckets,
   };
 }
@@ -680,10 +767,16 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
     throw new ValidationError("quotes:latest 必须是 JSON 对象");
   }
   const issues: ValidationIssue[] = [];
-  if (root.version !== SCHEMA_VERSION && root.version !== LEGACY_SCHEMA_VERSION) {
+  const supportsMetadata =
+    root.version === SCHEMA_VERSION || root.version === PREVIOUS_SCHEMA_VERSION;
+  if (
+    root.version !== SCHEMA_VERSION &&
+    root.version !== PREVIOUS_SCHEMA_VERSION &&
+    root.version !== LEGACY_SCHEMA_VERSION
+  ) {
     issues.push({
       path: "version",
-      message: `必须为 ${SCHEMA_VERSION}（兼容 ${LEGACY_SCHEMA_VERSION}）`,
+      message: `必须为 ${SCHEMA_VERSION}（兼容 ${PREVIOUS_SCHEMA_VERSION}/${LEGACY_SCHEMA_VERSION}）`,
     });
   }
   if (typeof root.date !== "string" || !isValidDateString(root.date)) {
@@ -714,7 +807,7 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
     // with safe fallbacks below instead of failing with 503.
   }
 
-  if (root.version === SCHEMA_VERSION) {
+  if (supportsMetadata) {
     if (typeof root.revision !== "string" || root.revision.trim().length === 0) {
       issues.push({ path: "revision", message: "必须是非空字符串" });
     }
@@ -744,6 +837,10 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
   const sanitizedBuckets = {} as QuoteBuckets;
   let usedFallback = false;
   const classBuckets = new Set<string>(CLASS_BUCKET_NAMES);
+  const maxDisplayLength =
+    root.version === SCHEMA_VERSION
+      ? MAX_DISPLAY_QUOTE_LENGTH
+      : LEGACY_MAX_DISPLAY_QUOTE_LENGTH;
   for (const bucket of BUCKET_NAMES) {
     const rawBucket = bucketsRoot[bucket];
     if (!Array.isArray(rawBucket)) {
@@ -758,7 +855,7 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
       const normalized = normalizeQuoteForBucket(
         bucket,
         item,
-        LEGACY_MAX_DISPLAY_QUOTE_LENGTH,
+        maxDisplayLength,
         true,
       );
       if (normalized && !seen.has(normalized)) {
@@ -774,37 +871,61 @@ export function validateStoredFlowerQuotes(value: unknown): FlowerQuotes {
     }
   }
 
+  let storedLibraryBuckets: LibraryQuoteBuckets | undefined;
+  if (root.version === SCHEMA_VERSION && root.libraryBuckets !== undefined && root.libraryBuckets !== null) {
+    const libraryRoot = asRecord(root.libraryBuckets);
+    if (libraryRoot) {
+      const result: LibraryQuoteBuckets = {};
+      for (const bucket of LIBRARY_BUCKET_NAMES) {
+        const rawBucket = libraryRoot[bucket];
+        if (!Array.isArray(rawBucket)) continue;
+        const seen = new Set<string>();
+        const kept: string[] = [];
+        for (const item of rawBucket) {
+          if (kept.length >= MAX_QUOTES_PER_BUCKET) break;
+          const normalized = normalizeQuoteForBucket(
+            bucket,
+            item,
+            MAX_DISPLAY_QUOTE_LENGTH,
+            true,
+          );
+          if (normalized && !seen.has(normalized)) {
+            seen.add(normalized);
+            kept.push(normalized);
+          }
+        }
+        if (kept.length > 0) result[bucket] = kept;
+      }
+      if (Object.keys(result).length > 0) storedLibraryBuckets = result;
+    }
+  }
+
   const date = root.date as string;
   const updatedAt = root.updatedAt as number;
-  const model =
-    root.version === SCHEMA_VERSION ? normalizeModelName(root.model) : undefined;
+  const model = supportsMetadata ? normalizeModelName(root.model) : undefined;
   return {
     version: SCHEMA_VERSION,
     date,
     updatedAt,
-    revision:
-      root.version === SCHEMA_VERSION
-        ? (root.revision as string)
-        : revisionFor(date, updatedAt),
-    source:
-      root.version === SCHEMA_VERSION
-        ? usedFallback
-          ? "worker_fallback"
-          : (root.source as QuoteSource)
-        : "worker_fallback",
-    contextLabel:
-      root.version === SCHEMA_VERSION
-        ? (root.contextLabel as string)
-        : buildCalendarContext(date).contextLabel,
-    activeBuckets:
-      root.version === SCHEMA_VERSION
-        ? normalizeStoredActiveBuckets(root.activeBuckets, [])
-        : [...BUCKET_NAMES],
-    corpusUsed:
-      root.version === SCHEMA_VERSION
-        ? normalizeCorpusUsed(root.corpusUsed, [])
-        : [],
+    revision: supportsMetadata
+      ? (root.revision as string)
+      : revisionFor(date, updatedAt),
+    source: supportsMetadata
+      ? usedFallback
+        ? "worker_fallback"
+        : (root.source as QuoteSource)
+      : "worker_fallback",
+    contextLabel: supportsMetadata
+      ? (root.contextLabel as string)
+      : buildCalendarContext(date).contextLabel,
+    activeBuckets: supportsMetadata
+      ? normalizeStoredActiveBuckets(root.activeBuckets, [])
+      : [...BUCKET_NAMES],
+    corpusUsed: supportsMetadata
+      ? normalizeCorpusUsed(root.corpusUsed, [])
+      : [],
     ...(model ? { model } : {}),
+    ...(storedLibraryBuckets ? { libraryBuckets: storedLibraryBuckets } : {}),
     buckets: sanitizedBuckets,
   };
 }

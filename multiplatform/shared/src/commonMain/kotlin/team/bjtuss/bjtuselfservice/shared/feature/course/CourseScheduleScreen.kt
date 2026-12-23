@@ -244,6 +244,7 @@ fun CourseScheduleWorkspace(
     onDismissCalendarExport: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier,
+    studentName: String = "",
                                         ) {
     var showSchedulePicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -541,18 +542,22 @@ fun CourseScheduleWorkspace(
 
     if (showCalendarExportSheet) {
         val staggered = LocalStaggeredClassTimes.current
-        // 导出面板要放课程选择 + 两个动作，半屏放不下 → 全屏展开。
+        // 导出面板要放课程选择 + 导出动作，半屏放不下 → 全屏展开并可滚动到底。
         AppleSheet(
             onDismissRequest = onDismissCalendarExport,
-            title = "添加到日历",
+            title = if (state.scheduleType == CourseScheduleType.SELECTION) "导出选课课表" else "添加到日历",
             needsFullHeight = true,
         ) {
+            val exportScrollState = rememberScrollState()
             CourseCalendarExportSheet(
                 courseState = state,
                 staggeredClassTimes = staggered,
+                courseTypesByCode = courseTypesByCode,
+                studentName = studentName,
                 fileGateway = fileGateway,
                 systemCalendarGateway = systemCalendarGateway,
                 onDone = onDismissCalendarExport,
+                modifier = Modifier.sheetBodyScroll(exportScrollState),
             )
         }
     }
@@ -2341,9 +2346,24 @@ private fun CourseFailureBanner(
     AppErrorBanner(
         message = when (failure) {
             CourseScheduleSyncFailure.NETWORK -> if (hasContent) {
-                "同步失败，正在显示本地课表。"
+                "网络不可达，正在显示本地课表。"
             } else {
                 "无法连接教务系统，请检查网络后重试。"
+            }
+            CourseScheduleSyncFailure.TIMEOUT -> if (hasContent) {
+                "连接教务系统超时，正在显示本地课表，请稍后重试。"
+            } else {
+                "连接教务系统超时，请稍后重试。"
+            }
+            CourseScheduleSyncFailure.RATE_LIMITED -> if (hasContent) {
+                "教务系统当前繁忙或触发频控（429/503），正在显示本地课表，请稍后重试。"
+            } else {
+                "教务系统当前繁忙或触发频控（429/503），请稍后重试。"
+            }
+            CourseScheduleSyncFailure.ACCESS_BLOCKED -> if (hasContent) {
+                "请求被学校网关拦截（403），正在显示本地课表，请稍后再试。"
+            } else {
+                "请求被学校网关拦截（403），请稍后再试或检查校园网状态。"
             }
             CourseScheduleSyncFailure.SESSION_EXPIRED -> "教务会话已失效，请点击右上角刷新重试登录。"
             CourseScheduleSyncFailure.MALFORMED_RESPONSE -> "教务课表页面结构已变化，暂时无法解析。"

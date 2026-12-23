@@ -141,6 +141,62 @@ class SmartPlatformFallbackTest {
         assertEquals(1, requests)
     }
 
+    @Test fun primaryHandshakeAllowsSsoAuthorizeHop() = runBlocking {
+        val ssoHop = "https://sso.bjtu.edu.cn/o/authorize/?client_id=smart&state=1"
+        val callback = "${legacy.apiOrigin}/oauth/token/callBack?code=ok"
+        val landing = "${legacy.apiOrigin}/ve/back/coursePlatform/coursePlatform.shtml"
+        val routes = mapOf(
+            old to redirect(old, ssoHop),
+            ssoHop to redirect(ssoHop, callback),
+            callback to redirect(callback, landing),
+            landing to response(landing),
+        )
+        val settled = legacy.openSmartPlatform { req ->
+            routes[req.url] ?: error("Unexpected ${req.url}")
+        }
+        assertEquals(landing, settled.finalUrl)
+    }
+
+    @Test fun fallbackHandlesPortalAndQxKlWithQueryParams() = runBlocking {
+        val homeWithQuery = "$home?from=sso"
+        val bootstrapWithQuery = "${legacy.apiOrigin}/ve/back/core/main/qx_kl.jsp?ticket=1"
+        val index = "${legacy.apiOrigin}/ve/back/core/main/index.shtml?method=index&type=qxkt"
+        val landing = "${legacy.apiOrigin}/ve/back/coursePlatform/index.shtml"
+        val routes = mapOf(
+            old to response(old, 503),
+            portal to redirect(portal, homeWithQuery),
+            homeWithQuery to response(homeWithQuery),
+            bridge to redirect(bridge, bootstrapWithQuery),
+            bootstrapWithQuery to response(bootstrapWithQuery),
+            index to redirect(index, landing),
+            landing to response(landing),
+        )
+        val settled = legacy.openSmartPlatform { req ->
+            routes[req.url] ?: error("Unexpected ${req.url}")
+        }
+        assertEquals(landing, settled.finalUrl)
+    }
+
+    @Test fun portal429And403WafAreClassifiedAccurately() = runBlocking {
+        val rateLimited = assertFailsWith<SmartHandshakeException> {
+            legacy.openSmartPlatform {
+                if (it.url == old) response(old, 503) else response(portal, 429)
+            }
+        }
+        assertEquals(SmartHandshakeFailure.RATE_LIMITED, rateLimited.reason)
+
+        val blocked = assertFailsWith<SmartHandshakeException> {
+            legacy.openSmartPlatform {
+                if (it.url == old) response(old, 503) else SchoolHttpResponse(
+                    403,
+                    portal,
+                    body = "<html><title>403 Forbidden</title></html>".encodeToByteArray(),
+                )
+            }
+        }
+        assertEquals(SmartHandshakeFailure.ACCESS_BLOCKED, blocked.reason)
+    }
+
     private fun response(url: String, status: Int = 200) = SchoolHttpResponse(status, url)
     private fun redirect(from: String, to: String) = SchoolHttpResponse(302, from, mapOf("Location" to listOf(to)))
 }

@@ -23,8 +23,8 @@ internal object WindowsFileDialog {
     private val ole by lazy { Native.load("ole32", Ole32::class.java) }
     private const val CANCELLED = -2147023673 // HRESULT_FROM_WIN32(ERROR_CANCELLED)
 
-    fun save(suggestedName: String, owner: Pointer? = null): File? = show(false, suggestedName, owner)
-    fun folder(owner: Pointer? = null): File? = show(true, null, owner)
+    fun save(suggestedName: String, owner: Pointer?): File? = show(false, suggestedName, owner)
+    fun folder(owner: Pointer?): File? = show(true, null, owner)
 
     private fun show(folder: Boolean, suggestedName: String?, owner: Pointer?): File? {
         // IO 调度线程可能之前使用过其他 COM 模型，因此在独立 STA 线程中运行。

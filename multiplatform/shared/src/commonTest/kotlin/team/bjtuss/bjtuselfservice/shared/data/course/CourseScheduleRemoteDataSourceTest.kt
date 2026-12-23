@@ -179,6 +179,224 @@ class CourseScheduleRemoteDataSourceTest {
 
         assertEquals(2, snapshot.courses.size)
         assertEquals(0, snapshot.currentWeek)
+        assertTrue(snapshot.selectionSchedule != null)
+        assertEquals(1, snapshot.selectionSchedule?.courses?.size)
+    }
+
+    @Test
+    fun distinguishes401Session403Waf429RateLimitAndTimeout() = runBlocking {
+        val unauthorized = assertFailsWith<CourseScheduleRemoteException> {
+            SchoolCourseScheduleRemoteDataSource(
+                QueueTransport(
+                    mutableListOf(
+                        SchoolHttpResponse(401, "https://aa.bjtu.edu.cn/course_selection/courseselectabsent/absent_list/"),
+                    ),
+                ),
+                requestDelayMillis = 0,
+            ).fetchSchedule()
+        }
+        assertEquals(CourseScheduleRemoteFailure.SESSION_EXPIRED, unauthorized.reason)
+
+        val blocked = assertFailsWith<CourseScheduleRemoteException> {
+            SchoolCourseScheduleRemoteDataSource(
+                QueueTransport(
+                    mutableListOf(
+                        response(teacherTable()),
+                        SchoolHttpResponse(
+                            403,
+                            "https://aa.bjtu.edu.cn/course_selection/courseselect/stuschedule/",
+                            body = "<html><title>403 Forbidden</title></html>".encodeToByteArray(),
+                        ),
+                    ),
+                ),
+                requestDelayMillis = 0,
+            ).fetchSchedule()
+        }
+        assertEquals(CourseScheduleRemoteFailure.ACCESS_BLOCKED, blocked.reason)
+
+        val rateLimited = assertFailsWith<CourseScheduleRemoteException> {
+            SchoolCourseScheduleRemoteDataSource(
+                QueueTransport(
+                    mutableListOf(
+                        response(teacherTable()),
+                        SchoolHttpResponse(429, "https://aa.bjtu.edu.cn/course_selection/courseselect/stuschedule/"),
+                    ),
+                ),
+                requestDelayMillis = 0,
+            ).fetchSchedule()
+        }
+        assertEquals(CourseScheduleRemoteFailure.RATE_LIMITED, rateLimited.reason)
+    }
+
+    @Test
+    fun closedSelectionScheduleFallsBackToNextSemesterStuscheduleWithoutFailing() = runBlocking {
+        val currentHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-1 学期",
+            links = listOf(
+                "?xnxq=2026-2027-2-2" to "2026-2027-2 学期",
+                "?xnxq=2026-2027-1-2" to "2026-2027-1 学期",
+            ),
+            tableHtml = scheduleTable(0, 0, currentCourseChild(id = "C100 [01]", name = "离散数学")),
+        )
+        val nextSemesterHtml = scheduleTable(
+            slot = 1,
+            day = 2,
+            children = currentCourseChild(id = "M302 [01]", name = "算法设计与分析"),
+        )
+        val transport = QueueTransport(
+            mutableListOf(
+                response("<html><body>冲突查询已关闭：请耐心等待~</body></html>"),
+                response(currentHtml),
+                response(closedSelectionScheduleHtml()),
+                response(nextSemesterHtml),
+                response("", finalUrl = "https://aa.bjtu.edu.cn/classroom/timeholdresult/room_view/?zc=15"),
+            ),
+        )
+
+        val snapshot = SchoolCourseScheduleRemoteDataSource(
+            transport = transport,
+            requestDelayMillis = 0,
+        ).fetchSchedule()
+
+        assertEquals(15, snapshot.currentWeek)
+        assertEquals(2, snapshot.courses.size)
+        val currentCourse = snapshot.courses.single { !it.isCurrentSemester }
+        val selectionCourse = snapshot.courses.single { it.isCurrentSemester }
+        assertEquals("离散数学", currentCourse.courseName)
+        assertEquals("算法设计与分析", selectionCourse.courseName)
+        assertEquals("张老师", selectionCourse.courseTeacher)
+        assertEquals(null, snapshot.selectionSchedule)
+        assertTrue(transport.requests.any { it.url.endsWith("/stuschedule/?xnxq=2026-2027-2-2") })
+    }
+
+    @Test
+    fun closedSelectionScheduleWithLayoutTableStillFallsBackInsteadOfMalformed() = runBlocking {
+        val currentHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-1 学期",
+            links = listOf("?xnxq=2026-2027-2-2" to "2026-2027-2 学期"),
+            tableHtml = scheduleTable(0, 0, currentCourseChild(id = "C100 [01]", name = "离散数学")),
+        )
+        val nextSemesterHtml = scheduleTable(
+            slot = 1,
+            day = 2,
+            children = currentCourseChild(id = "M302 [01]", name = "算法设计与分析"),
+        )
+        val transport = QueueTransport(
+            mutableListOf(
+                response(teacherTable()),
+                response(currentHtml),
+                response(closedSelectionScheduleHtml(layoutTable = true)),
+                response(nextSemesterHtml),
+                response("", finalUrl = "https://aa.bjtu.edu.cn/classroom/timeholdresult/room_view/?zc=15"),
+            ),
+        )
+
+        val snapshot = SchoolCourseScheduleRemoteDataSource(
+            transport = transport,
+            requestDelayMillis = 0,
+        ).fetchSchedule()
+
+        assertEquals(15, snapshot.currentWeek)
+        assertEquals(2, snapshot.courses.size)
+        assertEquals("算法设计与分析", snapshot.courses.single { it.isCurrentSemester }.courseName)
+        assertEquals(null, snapshot.selectionSchedule)
+    }
+
+    @Test
+    fun closedSelectionScheduleWithoutNextSemesterDegradesToCurrentScheduleOnly() = runBlocking {
+        val currentHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-2 学期",
+            links = listOf(
+                "?xnxq=2026-2027-2-2" to "2026-2027-2 学期",
+                "?xnxq=2026-2027-1-2" to "2026-2027-1 学期",
+            ),
+        )
+        val transport = QueueTransport(
+            mutableListOf(
+                response("<html><body>冲突查询已关闭：请耐心等待~</body></html>"),
+                response(currentHtml),
+                response(closedSelectionScheduleHtml()),
+                response("", finalUrl = "https://aa.bjtu.edu.cn/classroom/timeholdresult/room_view/?zc=5"),
+            ),
+        )
+
+        val snapshot = SchoolCourseScheduleRemoteDataSource(
+            transport = transport,
+            requestDelayMillis = 0,
+        ).fetchSchedule()
+
+        assertEquals(5, snapshot.currentWeek)
+        assertEquals(1, snapshot.courses.size)
+        assertFalse(snapshot.courses.single().isCurrentSemester)
+        assertEquals(4, transport.requests.size)
+    }
+
+    @Test
+    fun closedSelectionScheduleFallbackFailureStillKeepsCurrentSchedule() = runBlocking {
+        val currentHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-1 学期",
+            links = listOf("?xnxq=2026-2027-2-2" to "2026-2027-2 学期"),
+        )
+        val transport = QueueTransport(
+            mutableListOf(
+                response(teacherTable()),
+                response(currentHtml),
+                response(closedSelectionScheduleHtml()),
+                SchoolHttpResponse(404, "https://aa.bjtu.edu.cn/course_selection/courseselect/stuschedule/?xnxq=2026-2027-2-2"),
+                response("", finalUrl = "https://aa.bjtu.edu.cn/classroom/timeholdresult/room_view/?zc=15"),
+            ),
+        )
+
+        val snapshot = SchoolCourseScheduleRemoteDataSource(
+            transport = transport,
+            requestDelayMillis = 0,
+        ).fetchSchedule()
+
+        assertEquals(1, snapshot.courses.size)
+        assertEquals(15, snapshot.currentWeek)
+    }
+
+    @Test
+    fun closedSelectionScheduleFallbackSessionExpiryStillPropagates() {
+        val currentHtml = stuscheduleWithDropdown(
+            activeSemester = "2026-2027-1 学期",
+            links = listOf("?xnxq=2026-2027-2-2" to "2026-2027-2 学期"),
+        )
+        val error = assertFailsWith<CourseScheduleRemoteException> {
+            runBlocking {
+                SchoolCourseScheduleRemoteDataSource(
+                    QueueTransport(
+                        mutableListOf(
+                            response(teacherTable()),
+                            response(currentHtml),
+                            response(closedSelectionScheduleHtml()),
+                            response("", finalUrl = "https://sso.bjtu.edu.cn/sso/login"),
+                        ),
+                    ),
+                    requestDelayMillis = 0,
+                ).fetchSchedule()
+            }
+        }
+        assertEquals(CourseScheduleRemoteFailure.SESSION_EXPIRED, error.reason)
+    }
+
+    @Test
+    fun unrecognizedMissingTableOnSelectionScheduleStillFailsAsMalformed() {
+        val error = assertFailsWith<CourseScheduleRemoteException> {
+            runBlocking {
+                SchoolCourseScheduleRemoteDataSource(
+                    QueueTransport(
+                        mutableListOf(
+                            response(teacherTable()),
+                            response(scheduleTable(0, 0, currentCourseChild())),
+                            response("<html><body><main>unexpected layout without table</main></body></html>"),
+                        ),
+                    ),
+                    requestDelayMillis = 0,
+                ).fetchSchedule()
+            }
+        }
+        assertEquals(CourseScheduleRemoteFailure.MALFORMED_RESPONSE, error.reason)
     }
 
     private class QueueTransport(

@@ -25,6 +25,7 @@ import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleRepository
 import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSnapshot
 import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSyncFailure
 import team.bjtuss.bjtuselfservice.shared.data.classroomoccupancy.ClassroomOccupancyRepository
+import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.academicWeekSlots
 import team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLab
@@ -214,6 +215,8 @@ data class CourseScheduleUiState(
     val dateOutsideTeachingWeeks: Boolean = false,
     /** 当前分页落在校历补出的非教学自然周时使用；0 周仍保留“全部教学周”语义。 */
     val selectedNonTeachingWeekStart: LocalDate? = null,
+    /** 选课课表富快照（不依赖校历），用于导出结构化 JSON。 */
+    val selectionSchedule: ParsedSelectionSchedule? = null,
 ) {
     val hasCurrentTeachingWeek: Boolean
         get() = scheduleType == CourseScheduleType.CURRENT && currentWeek > 0
@@ -405,7 +408,16 @@ class CourseScheduleScreenModel(
         require(maxAttempts >= 1)
         repeat(maxAttempts) { index ->
             refresh()
-            if (mutableState.value.failure == null) return
+            val failure = mutableState.value.failure
+            if (failure == null) return
+            // 只对瞬时网络/超时/限流重试；会话失效交壳层恢复，403 风控和解析失败不硬刷。
+            if (
+                failure != CourseScheduleSyncFailure.NETWORK &&
+                failure != CourseScheduleSyncFailure.TIMEOUT &&
+                failure != CourseScheduleSyncFailure.RATE_LIMITED
+            ) {
+                return
+            }
             if (index < maxAttempts - 1) delay(delayMillis)
         }
     }
@@ -742,6 +754,9 @@ class CourseScheduleScreenModel(
         val visibleIds = snapshot.courses.mapTo(mutableSetOf(), Course::id)
         mutableState.value = current.copy(
             courses = snapshot.courses,
+            // 远端选课课表关闭/兜底时快照会明确为 null，必须清掉当前会话里上一轮的选课富快照；
+            // 否则 JSON 导出仍会优先使用 current 中的旧学期数据。
+            selectionSchedule = snapshot.selectionSchedule,
             currentWeek = effectiveCurrentWeek,
             weekResolved = weekResolved,
             calendarFailed = if (currentCalendarKnown) false else current.calendarFailed,

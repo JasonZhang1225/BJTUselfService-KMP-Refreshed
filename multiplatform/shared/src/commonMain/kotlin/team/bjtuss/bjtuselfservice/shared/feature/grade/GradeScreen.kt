@@ -1223,9 +1223,24 @@ private fun GradeFailureBanner(
     AppErrorBanner(
         message = when (failure) {
             GradeSyncFailure.NETWORK -> if (hasContent) {
-                "同步失败，正在显示本地缓存。"
+                "网络不可达，正在显示本地缓存。"
             } else {
                 "无法连接教务系统，请检查网络后重试。"
+            }
+            GradeSyncFailure.TIMEOUT -> if (hasContent) {
+                "连接教务系统超时，正在显示本地缓存，请稍后重试。"
+            } else {
+                "连接教务系统超时，请稍后重试。"
+            }
+            GradeSyncFailure.RATE_LIMITED -> if (hasContent) {
+                "教务系统当前繁忙或触发频控（429/503），正在显示本地缓存，请稍后重试。"
+            } else {
+                "教务系统当前繁忙或触发频控（429/503），请稍后重试。"
+            }
+            GradeSyncFailure.ACCESS_BLOCKED -> if (hasContent) {
+                "请求被学校网关拦截（403），正在显示本地缓存，请稍后再试。"
+            } else {
+                "请求被学校网关拦截（403），请稍后再试。"
             }
             GradeSyncFailure.SESSION_EXPIRED -> "教务会话已失效，请点击右上角刷新重试登录。"
             GradeSyncFailure.MALFORMED_RESPONSE -> "教务成绩页面结构已变化，暂时无法解析。"

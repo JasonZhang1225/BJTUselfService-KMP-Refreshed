@@ -16,8 +16,9 @@ class GradeScreenNavigationTest {
         assertTrue(shouldOpenNativeSectionRoute("CLASSROOMS", useNativeSecondaryRoutes = true))
         assertTrue(shouldOpenNativeSectionRoute("CLASSROOM_OCCUPANCY", useNativeSecondaryRoutes = true))
         assertTrue(shouldOpenNativeSectionRoute("EXAMS", useNativeSecondaryRoutes = true))
-        // 物理在线开启后就是原生底栏一级入口，不应再被宿主压成二级页。
-        assertFalse(shouldOpenNativeSectionRoute("PHYVLAB", useNativeSecondaryRoutes = true))
+        // 默认在底栏上的入口不压栈；物理在线归入「应用」后可压栈。
+        assertFalse(shouldOpenNativeSectionRoute("GRADES", useNativeSecondaryRoutes = true))
+        assertTrue(shouldOpenNativeSectionRoute("PHYVLAB", useNativeSecondaryRoutes = true))
         assertFalse(shouldOpenNativeSectionRoute("MAILBOX", useNativeSecondaryRoutes = false))
         assertFalse(shouldOpenNativeSectionRoute("EXAMS", useNativeSecondaryRoutes = false))
     }

@@ -86,12 +86,30 @@ private fun saveToAlbum(context: Context, image: QrCodeImage) {
     }
 }
 
+/** 只把 HTTPS 链接交给微信。若当前版本不接收网页 Intent，打开微信让用户粘贴。 */
+@Composable
+internal actual fun rememberWeChatLauncher(): WeChatLauncher? {
+    val context = LocalContext.current
+    return remember(context) {
+        { payment, onResult ->
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(payment.url))
+                .setPackage(WECHAT_PACKAGE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            onResult(runCatching { context.startActivity(intent) }.isSuccess || openWeChatHome(context))
+        }
+    }
+}
+
 private fun openWeChatScanner(context: Context): Boolean {
     val scanner = Intent()
         .setComponent(ComponentName(WECHAT_PACKAGE, "$WECHAT_PACKAGE.ui.LauncherUI"))
         .putExtra("LauncherUI.From.Scaner.Shortcut", true)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     if (runCatching { context.startActivity(scanner) }.isSuccess) return true
+    return openWeChatHome(context)
+}
+
+private fun openWeChatHome(context: Context): Boolean {
     val launcher = context.packageManager.getLaunchIntentForPackage(WECHAT_PACKAGE) ?: return false
     return runCatching { context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 }

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import team.bjtuss.bjtuselfservice.shared.domain.homework.parseSchoolLocalDateTime
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
@@ -117,17 +118,27 @@ class SchoolLibraryRemoteDataSource(
         // data.result 的语义取决于 fail：失败时是 loanId -> 失败原因，全部成功时是
         // loanId -> 新的应还日期。之前把成功时的日期当失败原因显示，是续借成功却提示失败的根因。
         val failed = data.int("fail")
-        val resultValues = (data["result"] as? JsonObject)
-            ?.values
-            ?.mapNotNull { value -> (value as? JsonPrimitive)?.contentOrNull }
-            ?.filter { it.isNotBlank() }
-            .orEmpty()
+        val renewed = data.int("success")
+        val results = (data["result"] as? JsonObject).orEmpty().mapNotNull { (key, value) ->
+            val text = (value as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            text?.let { key to it }
+        }
+        val resultValues = results.map { it.second }.distinct()
+        val renewedDates = if (failed == 0 && renewed == loanIds.size) {
+            results.mapNotNull { (key, date) ->
+                val id = key.toLongOrNull()?.takeIf { it in loanIds } ?: return@mapNotNull null
+                if (date.toLocalDateOrNull() == null) return@mapNotNull null
+                if (date.length > 10 && parseSchoolLocalDateTime(date) == null) return@mapNotNull null
+                id to date
+            }.toMap()
+        } else emptyMap()
         return LibraryRenewResult(
             attempted = loanIds.size,
-            renewed = data.int("success"),
+            renewed = renewed,
             failed = failed,
-            failureReasons = if (failed > 0) resultValues.distinct() else emptyList(),
-            renewedDueDates = if (failed == 0) resultValues.distinct() else emptyList(),
+            failureReasons = if (failed > 0) resultValues else emptyList(),
+            renewedDueDates = if (failed == 0) resultValues else emptyList(),
+            renewedDueDatesByLoanId = renewedDates,
         )
     }
 

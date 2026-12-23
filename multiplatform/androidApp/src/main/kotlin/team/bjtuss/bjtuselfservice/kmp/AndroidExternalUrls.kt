@@ -12,5 +12,7 @@ import android.net.Uri
  */
 internal fun openHttpsUrl(activity: Activity, url: String) {
     if (!url.startsWith("https://")) return
-    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    runCatching {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
 }

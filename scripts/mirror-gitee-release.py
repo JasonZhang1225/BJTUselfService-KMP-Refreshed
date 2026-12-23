@@ -20,7 +20,9 @@ TEST_TARGET_TAG = 'v2.0.0'
 MAX_FILE = 100_000_000
 # Leave headroom for ordinary repository attachments, which are not listed here.
 RELEASE_BUDGET = 900_000_000
-EXTENSIONS = {'.apk', '.ipa', '.dmg', '.msi'}
+EXTENSIONS = {'.apk', '.ipa', '.dmg'}
+WINDOWS_SETUP_NAME = re.compile(r'[A-Za-z0-9._-]+-Setup\.exe')
+WINDOWS_PATCH_NAME = re.compile(r'[A-Za-z0-9._-]+-win-patch\.zip')
 
 
 class MirrorError(Exception):
@@ -95,14 +97,35 @@ class Gitee:
         raise MirrorError('Pagination exceeded safety limit')
 
 
-def validate_assets(assets):
+def validate_assets(assets, *, require_setup=False):
     names = [a['name'] for a in assets]
-    if len(assets) != 4 or {Path(n).suffix for n in names} != EXTENSIONS:
-        raise MirrorError('Expected exactly four platform installers: APK, IPA, DMG, MSI')
     if any(not re.fullmatch(r'[A-Za-z0-9._-]+', n) for n in names):
         raise MirrorError('Unsafe asset filename')
+    installers = [n for n in names if Path(n).suffix in EXTENSIONS]
+    if len(installers) != 3 or {Path(n).suffix for n in installers} != EXTENSIONS:
+        raise MirrorError('Expected one APK, IPA and DMG')
+    # A historical release may be mirrored again, but new releases are EXE-only.
+    setups = [n for n in names if WINDOWS_SETUP_NAME.fullmatch(n)]
+    legacy = [n for n in names if n.endswith('.msi')]
+    patches = [n for n in names if WINDOWS_PATCH_NAME.fullmatch(n)]
+    if len(setups) + len(legacy) != 1 or (require_setup and not setups):
+        raise MirrorError('Expected exactly one Windows installer (*-Setup.exe for new releases)')
+    if len(patches) > 1 or len(names) != 4 + len(patches):
+        raise MirrorError('Only one optional Windows hotpatch is allowed')
     if any(not 0 < a['size'] <= MAX_FILE for a in assets):
         raise MirrorError('An installer exceeds the conservative Gitee 100 MB limit')
+
+
+def prepare_release(directory, notes):
+    files = [f for f in directory.iterdir() if f.is_file()]
+    validate_assets([dict(name=f.name, size=f.stat().st_size) for f in files], require_setup=True)
+    setup = next(f.name for f in files if f.name.endswith('-Setup.exe'))
+    notice = (
+        f'**Windows 旧版首次升级请运行 {setup}，请勿先卸载旧版。**\n\n'
+        '在旧版更新窗口选择「前往发布页」，下载上面的 EXE。若只看到「开始更新」或未检测到新版本，'
+        '请从设置 → 项目仓库进入 GitHub 或 Gitee 的发行版页面。迁移完成后可继续在应用内更新。'
+    )
+    notes.write_text(notice + '\n\n' + notes.read_text(encoding='utf-8'), encoding='utf-8')
 
 
 def check_budget(existing_bytes, missing_assets):
@@ -225,7 +248,13 @@ def main(promote_test=False):
 
 if __name__ == '__main__':
     try:
-        main(promote_test=os.environ.get('PROMOTE_GITEE_TEST', 'false') == 'true')
+        import sys
+        if len(sys.argv) == 4 and sys.argv[1] == '--prepare-release':
+            prepare_release(Path(sys.argv[2]), Path(sys.argv[3]))
+        elif len(sys.argv) == 1:
+            main(promote_test=os.environ.get('PROMOTE_GITEE_TEST', 'false') == 'true')
+        else:
+            raise MirrorError('Unexpected arguments')
     except MirrorError as error:
         print(f'::error::{error}')
         raise SystemExit(1)

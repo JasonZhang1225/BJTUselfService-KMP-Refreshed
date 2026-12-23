@@ -319,7 +319,7 @@ test("manual publish writes v2 and stores a rollback copy", async () => {
   );
   assert.equal(first.status, 200);
   const firstBody = await readJson<{ latest: FlowerQuotes }>(first);
-  assert.equal(firstBody.latest.version, 2);
+  assert.equal(firstBody.latest.version, 3);
   assert.equal(firstBody.latest.source, "manual_override");
   assert.equal("model" in firstBody.latest, false);
   assert.ok(firstBody.latest.updatedAt > 0);
@@ -340,7 +340,7 @@ test("manual publish writes v2 and stores a rollback copy", async () => {
   );
   assert.equal(second.status, 200);
   const secondBody = await readJson<{ latest: FlowerQuotes }>(second);
-  assert.equal(secondBody.latest.version, 2);
+  assert.equal(secondBody.latest.version, 3);
   assert.ok(secondBody.latest.updatedAt > firstBody.latest.updatedAt);
   assert.equal(secondBody.latest.date, "2026-12-12");
   assert.ok(env.FLOWER_KV.raw(KEY_PREVIOUS));
@@ -413,7 +413,7 @@ test("admin generation publishes and stores a draft without leaking the key", as
     assert.equal(text.includes("admin-test-SECRET-7890"), false);
     const body = JSON.parse(text);
     assert.equal(body.ok, true);
-    assert.equal(body.published.version, 2);
+    assert.equal(body.published.version, 3);
     assert.equal(body.published.source, "ai_generated");
     assert.equal(body.published.model, "test-model");
     // First-ever generation has no previous buckets to inherit, so all 10 are generated.
@@ -490,7 +490,7 @@ test("generation preview can be published separately", async () => {
     );
     assert.equal(published.status, 200);
     const publishedBody = await readJson<{ latest: FlowerQuotes }>(published);
-    assert.equal(publishedBody.latest.version, 2);
+    assert.equal(publishedBody.latest.version, 3);
     assert.equal(publishedBody.latest.date, "2026-12-11");
     assert.equal(publishedBody.latest.model, "test-model");
     assert.ok(env.FLOWER_KV.raw(KEY_LATEST));
@@ -599,7 +599,7 @@ test("rollback restores the previous payload with a fresh updatedAt", async () =
   );
   assert.equal(response.status, 200);
   const body = await readJson<{ latest: FlowerQuotes }>(response);
-  assert.equal(body.latest.version, 2);
+  assert.equal(body.latest.version, 3);
   assert.equal(body.latest.date, "2026-12-11");
   assert.ok(body.latest.updatedAt > second.updatedAt);
   assert.match(body.latest.buckets.FREE_WEEKDAY[0], /回滚目标/);
@@ -891,6 +891,7 @@ test("admin console uses a nonce CSP and contains no secrets", async () => {
   assert.equal(body.includes("sk-test-SECRET-123456"), false);
   assert.equal(body.includes("admin-test-SECRET-7890"), false);
   assert.match(body, /<script nonce="[a-f0-9]+">/);
+  assert.match(body, /交大自由行公有后端/);
   assert.match(body, /小花台词池/);
 });
 
@@ -1185,7 +1186,7 @@ test("rollback after cron heals legacy 19-char v1 KV succeeds with strict 7-buck
   );
   assert.equal(rollbackRes.status, 200);
   const rolled = (await readJson<{ latest: FlowerQuotes }>(rollbackRes)).latest;
-  assert.equal(rolled.version, 2);
+  assert.equal(rolled.version, 3);
   assert.ok(rolled.updatedAt > healed.updatedAt);
   // Strict validation of all 10 buckets must pass without error.
   assert.doesNotThrow(() => validateQuoteBuckets(rolled.buckets));

@@ -32,7 +32,8 @@ object AgentQueryCommand {
     const val EXAMS = "exams"
     const val GRADES = "grades"
     const val MAIL = "mail"
-    val ALL = listOf(STATUS, CALENDAR, HOMEWORK, EXAMS, GRADES, MAIL)
+    const val LIBRARY = "library"
+    val ALL = listOf(STATUS, CALENDAR, HOMEWORK, EXAMS, GRADES, MAIL, LIBRARY)
 }
 
 /** 每个命令允许的参数；名字与 MCP 工具参数、CLI 选项（--名字）一致。 */
@@ -43,10 +44,11 @@ val AGENT_QUERY_PARAMS: Map<String, Set<String>> = mapOf(
     AgentQueryCommand.EXAMS to setOf("status", "course"),
     AgentQueryCommand.GRADES to setOf("course", "term"),
     AgentQueryCommand.MAIL to setOf("unread", "keyword", "limit"),
+    AgentQueryCommand.LIBRARY to setOf("range", "date", "from", "to"),
 )
 
 val AGENT_RANGES = listOf("today", "tomorrow", "this_week", "next_week", "next_7_days")
-val AGENT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open")
+val AGENT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount", "assignment_open", "library")
 val AGENT_DEFAULT_CALENDAR_KINDS = listOf("class", "lab", "exam", "assignment_due", "assignment_discount")
 val AGENT_ASSIGNMENT_SOURCES = listOf("course_platform", "phyvlab", "citel", "manual")
 val AGENT_HOMEWORK_STATUSES = listOf("pending", "unsubmitted", "overdue", "ignored", "submitted", "all")
@@ -58,6 +60,7 @@ const val AGENT_STALE_AFTER_HOURS = 4
 val AGENT_SOURCE_LABELS: List<Pair<String, String>> = listOf(
     "home" to "首页", "mailUnread" to "邮箱", "homework" to "课程平台作业", "exams" to "考试", "courses" to "课表",
     "grades" to "成绩", "physicsLab" to "物理实验", "physicsDemo" to "演示实验", "citel" to "CITEL", "phyvlab" to "物理在线",
+    "library" to "图书馆座位",
 )
 
 private val COMMAND_SOURCES = mapOf(
@@ -66,6 +69,7 @@ private val COMMAND_SOURCES = mapOf(
     AgentQueryCommand.EXAMS to listOf("exams"),
     AgentQueryCommand.GRADES to listOf("grades"),
     AgentQueryCommand.MAIL to listOf("mailUnread"),
+    AgentQueryCommand.LIBRARY to listOf("library"),
 )
 
 const val AGENT_DUE_NOTE = "due 是已换算好的北京时间截止，回答时直接照抄原文（例如“2026-10-25（周日）24:00”）。24:00 表示当天结束：不要改写成次日 0 点或当天 0 点，也不要再加减一天。"
@@ -244,6 +248,7 @@ fun runAgentQuery(
         AgentQueryCommand.EXAMS -> examsBody(dataset, query, now)
         AgentQueryCommand.GRADES -> gradesBody(dataset, query)
         AgentQueryCommand.MAIL -> mailBody(dataset, query, origin)
+        AgentQueryCommand.LIBRARY -> libraryBody(dataset, query, now)
         else -> bad("未知查询：${query.command}")
     }
     envelope(dataset, query.command, now, origin) {
@@ -472,6 +477,23 @@ private fun calendarBody(dataset: AgentDataset, query: AgentQuery, now: Long): B
                 e.location?.let { put("location", it) }
             })
         }
+    if ("library" in kinds) dataset.library?.items.orEmpty()
+        .filter { inRange(it.date) && (query.course == null || it.room.containsKeyword(query.course)) }
+        .forEach { r ->
+            events += CalendarEvent(r.date, r.start, "library", "${r.room} ${r.seat}", buildJsonObject {
+                put("time", "${r.start}-${r.end}")
+                put("kind", "library")
+                put("kindLabel", "图书馆座位")
+                put("title", "${r.room} ${r.seat}")
+                put("room", r.room)
+                put("seat", r.seat)
+                put("status", r.status)
+                put("statusLabel", r.statusLabel)
+                put("timing", r.timing)
+                put("timingLabel", if (r.timing == "immediate") "现约" else "提前预约")
+                r.checkIn?.let { putLibraryCheckIn(it) }
+            })
+        }
     var deadlines = 0
     var deadlinesPending = 0
     dataset.assignments?.items.orEmpty().filter { it.enrollment != "not_booked" && courseMatches(it.course) }.forEach { a ->
@@ -626,6 +648,73 @@ private fun mailBody(dataset: AgentDataset, query: AgentQuery, origin: String): 
         items = items, notes = notes)
 }
 
+private fun JsonObjectBuilder.putLibraryCheckIn(checkIn: AgentLibraryCheckInWindow) {
+    put("checkInStart", checkIn.start.text)
+    put("checkInEnd", checkIn.end.text)
+    put("checkInWindow", "${checkIn.start.time}–${checkIn.end.time}")
+    put("checkInStartEpoch", checkIn.start.epoch)
+    put("checkInEndEpoch", checkIn.end.epoch)
+    put("checkInSource", checkIn.source)
+    put("checkInTiming", checkIn.timing)
+}
+
+private fun libraryBody(dataset: AgentDataset, query: AgentQuery, now: Long): Body {
+    val today = today(now)
+    val range = resolveRange(query, dataset, now, required = false)
+        ?: ResolvedRange(today, today.plus(1, DateTimeUnit.DAY), "今明两天")
+    val fromText = range.from.toString()
+    val toText = range.to.toString()
+    val data = dataset.library
+    val all = data?.items.orEmpty()
+    val shown = all.filter { it.date >= fromText && it.date <= toText }
+        .sortedWith(compareBy({ it.startEpoch }, { it.id }))
+    val items = JsonArray(shown.map { r ->
+        buildJsonObject {
+            put("id", r.id)
+            put("room", r.room)
+            put("seat", r.seat)
+            put("date", r.date)
+            put("weekday", weekdayName(LocalDate.parse(r.date)))
+            put("time", "${r.start}-${r.end}")
+            put("start", r.start)
+            put("end", r.end)
+            put("startEpoch", r.startEpoch)
+            put("endEpoch", r.endEpoch)
+            put("status", r.status)
+            put("statusLabel", r.statusLabel)
+            put("timing", r.timing)
+            put("timingLabel", if (r.timing == "immediate") "现约" else "提前预约")
+            r.checkIn?.let { checkIn ->
+                putLibraryCheckIn(checkIn)
+                put("checkInState", when {
+                    now < checkIn.start.epoch -> "upcoming"
+                    now <= checkIn.end.epoch -> "open"
+                    else -> "closed"
+                })
+                if (now <= checkIn.end.epoch) put("checkInRemaining", remainingText(checkIn.end.epoch - now))
+            }
+        }
+    })
+    val summary = buildJsonObject {
+        put("available", data != null)
+        put("total", all.size)
+        put("shown", shown.size)
+        put("waitCheckIn", shown.count { it.status == "wait_check_in" })
+        put("withCheckInWindow", shown.count { it.checkIn != null })
+    }
+    val notes = buildList {
+        if (data == null) add("没有图书馆座位预约数据：未授权读取图书馆座位，或本机还没有同步过。")
+        if (shown.isNotEmpty()) add("签到窗口以 checkInStart～checkInEnd 为准，超过 checkInEnd 未签到可能记违约；checkInStart/checkInEnd 是完整北京时间原文。")
+        if (shown.any { it.checkIn?.timing == "immediate" }) add("现约（immediate）的签到窗口从预约创建时刻起算，默认 20 分钟截止。")
+    }
+    val echo = buildJsonObject {
+        put("from", fromText)
+        put("to", toText)
+        range.label?.let { put("rangeLabel", it) }
+    }
+    return Body(echo, summary, items = items, notes = notes)
+}
+
 private fun statusBody(dataset: AgentDataset): Body {
     val summary = buildJsonObject {
         put("schedule", buildJsonObject {
@@ -658,6 +747,11 @@ private fun statusBody(dataset: AgentDataset): Body {
             put("available", dataset.mail != null)
             put("cached", dataset.mail?.items?.size ?: 0)
             put("unread", dataset.mail?.items?.count { it.unread } ?: 0)
+        })
+        put("library", buildJsonObject {
+            put("available", dataset.library != null)
+            put("total", dataset.library?.items?.size ?: 0)
+            put("waitCheckIn", dataset.library?.items?.count { it.status == "wait_check_in" } ?: 0)
         })
     }
     return Body(JsonObject(emptyMap()), summary)

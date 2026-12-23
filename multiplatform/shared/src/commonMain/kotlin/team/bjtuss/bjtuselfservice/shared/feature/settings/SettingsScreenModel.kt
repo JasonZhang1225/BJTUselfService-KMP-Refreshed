@@ -1,6 +1,9 @@
 package team.bjtuss.bjtuselfservice.shared.feature.settings
 
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.feature.theme.MonetVariant
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataActivityTheme
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
@@ -18,11 +21,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection
+import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
+import team.bjtuss.bjtuselfservice.shared.feature.shell.applicationSections
+import team.bjtuss.bjtuselfservice.shared.feature.shell.navigationShortcuts
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ThemeMode
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageCategory
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageMaintenance
 import team.bjtuss.bjtuselfservice.shared.cleanup.StorageScanResult
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+
+/** 设备可能保留其他账号的功能开关。引导只展示当前账号已配置且开启的物理实验。 */
+internal fun AppPreferences.navigationGuidePreferences(physicsLabConfigured: Boolean): AppPreferences =
+    if (physicsLabConfigured) this else copy(physicsLabEnabled = false)
 
 sealed interface OfflineCacheActionState {
     data object Idle : OfflineCacheActionState
@@ -60,6 +71,8 @@ data class SettingsUiState(
     val saveFailed: Boolean = false,
     val updateCheck: UpdateCheckState = UpdateCheckState.Idle,
     val storage: StorageMaintenanceState = StorageMaintenanceState(),
+    /** Debug 本地预览的活动主题 wireId；只存在内存，不改保存的外观偏好。 */
+    val activityThemePreviewId: String? = null,
 )
 
 /**
@@ -78,6 +91,9 @@ class SettingsScreenModel(
     private val accountWork: AccountWork? = null,
     initialAutomaticUpdateChecked: Boolean = false,
     private val storageMaintenance: StorageMaintenance? = null,
+    private val platform: PlatformInfo = currentPlatform(),
+    /** 运行期实际生效的 build（Windows 热更后为 active slot 的签名 build），默认读 AppUpdateChecker 的 provider。 */
+    private val currentBuildProvider: () -> Int = { AppUpdateChecker.currentRunningBuild() },
 ) {
     private val mutableState = MutableStateFlow(SettingsUiState(initialPreferences.copy(
         autoSyncGrades = true, autoSyncHomework = true, autoSyncSchedule = true, autoSyncExams = true,
@@ -92,39 +108,82 @@ class SettingsScreenModel(
     private var storageScanGeneration = 0L
     val storageMaintenanceAvailable: Boolean get() = storageMaintenance != null
 
-    fun setBottomNavigationItem(routeId: String, enabled: Boolean) {
+    /** 确认引导只写入顺序，不把临时过滤后的功能开关写回设置。 */
+    internal fun saveNavigationGuide(
+        selected: List<AppSection>,
+        layout: NavigationLayout,
+        physicsLabConfigured: Boolean,
+    ): Boolean {
+        val allowed = state.value.preferences.navigationGuidePreferences(physicsLabConfigured)
+        val ids = selected.map { it.name }
+        if (navigationShortcuts(allowed.copy(bottomNavigationItems = ids), layout) != selected) return false
+        updatePreferences { copy(bottomNavigationItems = ids) }
+        return !state.value.saveFailed
+    }
+
+    internal fun setBottomNavigationItem(routeId: String, enabled: Boolean, layout: NavigationLayout = NavigationLayout.IOS) {
         val current = mutableState.value.preferences
-        val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(current.isPhyVlabEnabled, current.isPhysicsLabEnabled, current.isCitelEnabled, current.aggregateAssignments)
+        val candidates = applicationSections(current)
         if (candidates.none { it.name == routeId }) return
-        val selected = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections(current)
-            .filter { it in candidates }.map { it.name }
-        if (enabled && routeId !in selected && selected.size >= 4) return
+        val limit = layout.shortcutLimit(current.pinSettingsInNavigation)
+        val selected = navigationShortcuts(current, layout).map { it.name }
+        if (enabled == (routeId in selected) || (enabled && limit != null && selected.size >= limit)) return
+        val updated = if (enabled) selected + routeId else selected - routeId
+        val order = updated + current.hiddenSidebarItems(layout, selected.size)
         updatePreferences {
-            copy(bottomNavigationItems = if (enabled) (selected + routeId).distinct() else selected - routeId)
+            copy(bottomNavigationItems = order)
         }
     }
 
-    fun setBottomNavigationOrder(routeIds: List<String>): Boolean {
+    /** Windows 窄窗只编辑当前可见的前几项。后面的侧栏项依次保留，移出时自动补位。 */
+    private fun AppPreferences.hiddenSidebarItems(layout: NavigationLayout, visibleCount: Int): List<String> =
+        if (layout == NavigationLayout.WINDOWS_BAR) {
+            navigationShortcuts(this, NavigationLayout.WINDOWS_SIDEBAR).drop(visibleCount).map { it.name }
+        } else emptyList()
+
+    fun setPinSettingsInNavigation(enabled: Boolean) = updatePreferences {
+        copy(pinSettingsInNavigation = enabled)
+    }
+
+    internal fun setBottomNavigationOrder(routeIds: List<String>, layout: NavigationLayout = NavigationLayout.IOS): Boolean {
         val current = mutableState.value.preferences
-        val candidates = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavigationCandidates(current.isPhyVlabEnabled, current.isPhysicsLabEnabled, current.isCitelEnabled, current.aggregateAssignments)
-        val selected = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections(current)
-            .filter { it in candidates }.map { it.name }
+        val selected = navigationShortcuts(current, layout).map { it.name }
         // Reordering cannot add, remove, duplicate, or move the fixed entries.
         if (routeIds.size != selected.size || routeIds.toSet() != selected.toSet()) return false
-        updatePreferences { copy(bottomNavigationItems = routeIds.toList()) }
+        val order = routeIds + current.hiddenSidebarItems(layout, selected.size)
+        updatePreferences { copy(bottomNavigationItems = order) }
         return !mutableState.value.saveFailed
     }
 
-    fun moveBottomNavigationItem(routeId: String, direction: Int): Boolean {
+    internal fun moveBottomNavigationItem(routeId: String, direction: Int, layout: NavigationLayout = NavigationLayout.IOS): Boolean {
         if (direction != -1 && direction != 1) return false
         val current = mutableState.value.preferences
-        val selected = team.bjtuss.bjtuselfservice.shared.feature.shell.bottomNavSections(current)
-            .filter { it.name != "HOME" && it.name != "MORE" }.map { it.name }.toMutableList()
+        val selected = navigationShortcuts(current, layout).map { it.name }.toMutableList()
         val index = selected.indexOf(routeId)
         val target = index + direction
         if (index < 0 || target !in selected.indices) return false
         selected.add(target, selected.removeAt(index))
-        updatePreferences { copy(bottomNavigationItems = selected) }
+        return setBottomNavigationOrder(selected, layout)
+    }
+
+    /**
+     * 保存「应用」页的显示顺序与已隐藏集合。
+     * 调用方只在松手 / 隐藏等单次动作结束后调用，拖动过程中不触碰这里。
+     */
+    internal fun setApplicationLayout(order: List<String>, hidden: Set<String>): Boolean {
+        updatePreferences { copy(applicationOrder = order, hiddenApplications = hidden) }
+        return !mutableState.value.saveFailed
+    }
+
+    /** 只更新已隐藏集合（隐藏/恢复单个入口时保留默认顺序或既有自定义顺序）。 */
+    internal fun setHiddenApplications(hidden: Set<String>): Boolean {
+        updatePreferences { copy(hiddenApplications = hidden) }
+        return !mutableState.value.saveFailed
+    }
+
+    /** 「恢复默认」：清除自定义顺序并恢复显示全部应用入口。 */
+    internal fun resetApplicationLayout(): Boolean {
+        updatePreferences { copy(applicationOrder = null, hiddenApplications = emptySet()) }
         return !mutableState.value.saveFailed
     }
 
@@ -205,6 +264,12 @@ class SettingsScreenModel(
 
     /** 纯黑（OLED）：只影响深色。 */
     fun setPureBlack(enabled: Boolean) = updatePreferences { copy(pureBlack = enabled) }
+
+    /** Debug 本地预览活动主题；不改用户保存的色卡、壁纸取色或自定义配色。 */
+    fun setActivityThemePreview(themeId: String?) {
+        val resolved = PublicDataActivityTheme.fromWire(themeId)?.wireId
+        mutableState.value = mutableState.value.copy(activityThemePreviewId = resolved)
+    }
 
     suspend fun clearOfflineCache() = accountWork.inAccount { clearOfflineCacheInAccount() }
 
@@ -365,7 +430,9 @@ class SettingsScreenModel(
         }
         val nextUpdateCheck = when (result) {
             is AppUpdateChecker.Result.Success -> {
-                val hasUpdate = AppUpdateChecker.isNewer(result.release)
+                val hasUpdate = AppUpdateChecker.isNewerForPlatform(
+                    result.release, platform, currentBuild = currentBuildProvider(),
+                )
                 if ((!silentOnMiss || nowMillis() >= postponedUntilMillis) && (hasUpdate || !silentOnMiss)) {
                     UpdateCheckState.Done(release = result.release, hasUpdate = hasUpdate)
                 } else {

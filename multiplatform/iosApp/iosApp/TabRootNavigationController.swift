@@ -178,11 +178,11 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
         updateInteractivePopEnabled()
     }
 
-    func openNativeRouteFromHost(_ routeId: String) {
-        openNativeRoute(routeId)
+    func openNativeRouteFromHost(_ routeId: String, animated: Bool = true) {
+        openNativeRoute(routeId, animated: animated)
     }
 
-    private func openNativeRoute(_ routeId: String) {
+    private func openNativeRoute(_ routeId: String, animated: Bool = true) {
         guard topViewController?.restorationIdentifier != routeId else { return }
         let binding = NativeChromeBinding()
         let composeDestination = MainViewControllerKt.NativeDestinationViewController(
@@ -232,7 +232,7 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
         destination.view.setNeedsLayout()
         destination.view.layoutIfNeeded()
         pinComposeSurfaceColor(destination.view)
-        pushViewController(destination, animated: true)
+        pushViewController(destination, animated: animated)
     }
 
     // MARK: - NativeChromeHosting
@@ -353,7 +353,9 @@ final class TabRootNavigationController: UINavigationController, UINavigationCon
             view.bringSubviewToFront(navigationBar)
         }
         if let centeredTitleLabel { navigationBar.bringSubviewToFront(centeredTitleLabel) }
-        let ownsVisiblePage = !usesSystemBars || tabBarController?.selectedViewController === self
+        let ownsVisiblePage = (!usesSystemBars || tabBarController?.selectedViewController === self) &&
+            presentedViewController == nil &&
+            tabBarController?.presentedViewController == nil
         if view.window != nil, ownsVisiblePage,
            abs(topInset - pushedTopInset) > 0.5 || abs(Float(topInset) - nativeHostState.glassTopBarInsetDp) > 0.5 {
             pushedTopInset = topInset

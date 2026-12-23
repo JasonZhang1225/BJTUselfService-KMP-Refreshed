@@ -5,10 +5,13 @@ import team.bjtuss.bjtuselfservice.shared.network.SchoolEndpoints
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
-import team.bjtuss.bjtuselfservice.shared.network.looksLikeSessionExpired
+import team.bjtuss.bjtuselfservice.shared.network.classifyFailure
+import team.bjtuss.bjtuselfservice.shared.network.classifyNetworkFailure
+import team.bjtuss.bjtuselfservice.shared.network.logClassifiedFailure
 import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 
 private const val AA_GRADE_URL =
@@ -16,6 +19,9 @@ private const val AA_GRADE_URL =
 
 enum class GradeRemoteFailure {
     NETWORK,
+    TIMEOUT,
+    RATE_LIMITED,
+    ACCESS_BLOCKED,
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
 }
@@ -39,11 +45,12 @@ class SchoolGradeRemoteDataSource(
         val allGrades = mutableListOf<Grade>()
         listOf("ln", "lr").forEach { courseType ->
             if (requestDelayMillis > 0) delay(requestDelayMillis)
+            val url = AA_GRADE_URL + courseType
             val response = try {
                 transport.execute(
                     SchoolHttpRequest(
                         method = SchoolHttpMethod.GET,
-                        url = AA_GRADE_URL + courseType,
+                        url = url,
                         headers = mapOf(
                             "Host" to "aa.bjtu.edu.cn",
                             "Referer" to SchoolEndpoints.AA_HOME_URL,
@@ -52,17 +59,21 @@ class SchoolGradeRemoteDataSource(
                 )
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                throw GradeRemoteException(GradeRemoteFailure.NETWORK)
+            } catch (error: Exception) {
+                val kind = error.classifyNetworkFailure()
+                logClassifiedFailure("Grade", url, null, kind, error)
+                throw GradeRemoteException(kind.toGradeRemoteFailure())
             }
-            if (response.statusCode !in 200..299) {
-                throw GradeRemoteException(GradeRemoteFailure.NETWORK)
+            val failureKind = parseOffMain {
+                response.classifyFailure(expectedOriginPrefix = SchoolEndpoints.AA_ORIGIN)
             }
-            if (parseOffMain { response.looksLikeSessionExpired() } || !response.finalUrl.startsWith(SchoolEndpoints.AA_ORIGIN)) {
-                throw GradeRemoteException(GradeRemoteFailure.SESSION_EXPIRED)
+            if (failureKind != null) {
+                logClassifiedFailure("Grade", url, response, failureKind)
+                throw GradeRemoteException(failureKind.toGradeRemoteFailure())
             }
             when (val parsed = parseOffMain { parseGradeTable(response.bodyText()) }) {
                 is GradeTableParseResult.Failure -> {
+                    logClassifiedFailure("Grade", url, response, SchoolHttpFailureKind.MALFORMED_RESPONSE)
                     throw GradeRemoteException(GradeRemoteFailure.MALFORMED_RESPONSE)
                 }
                 is GradeTableParseResult.Success -> allGrades += parsed.grades
@@ -72,4 +83,13 @@ class SchoolGradeRemoteDataSource(
             Triple(grade.courseName, grade.courseScore, grade.courseCredits)
         }
     }
+}
+
+internal fun SchoolHttpFailureKind.toGradeRemoteFailure(): GradeRemoteFailure = when (this) {
+    SchoolHttpFailureKind.NETWORK -> GradeRemoteFailure.NETWORK
+    SchoolHttpFailureKind.TIMEOUT -> GradeRemoteFailure.TIMEOUT
+    SchoolHttpFailureKind.RATE_LIMITED -> GradeRemoteFailure.RATE_LIMITED
+    SchoolHttpFailureKind.ACCESS_BLOCKED -> GradeRemoteFailure.ACCESS_BLOCKED
+    SchoolHttpFailureKind.SESSION_EXPIRED -> GradeRemoteFailure.SESSION_EXPIRED
+    SchoolHttpFailureKind.MALFORMED_RESPONSE -> GradeRemoteFailure.MALFORMED_RESPONSE
 }

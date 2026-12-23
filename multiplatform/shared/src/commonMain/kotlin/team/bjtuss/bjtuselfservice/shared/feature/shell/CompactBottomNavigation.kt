@@ -396,13 +396,14 @@ internal fun CompactBottomNavigation(
     }.coerceAtLeast(0)
     val systemBottom = WindowInsets.bottomSystemBars.asPaddingValues().calculateBottomPadding()
     val bottomMargin = compactBottomBarBottomMargin(systemBottom)
+    val sideMargin = CompactBottomBarHorizontalMargin
     Column(
         modifier = modifier
             .onSizeChanged { size -> onMeasuredHeight(with(density) { size.height.toDp() }) }
             .fillMaxWidth()
             .padding(
-                start = CompactBottomBarHorizontalMargin,
-                end = CompactBottomBarHorizontalMargin,
+                start = sideMargin,
+                end = sideMargin,
                 bottom = bottomMargin,
             ),
     ) {
@@ -542,7 +543,7 @@ private fun FloatingGlassBar(
         return layout.indexAt(layout.centerAt(pos)).coerceIn(0, count - 1)
     }
 
-    val gesture = Modifier.pointerInput(count, barWidthPx, contentHeightPx, direction, reduceMotion, liftEnabled, glassEnabled) {
+    val gesture = Modifier.pointerInput(sections, barWidthPx, contentHeightPx, direction, reduceMotion, liftEnabled, glassEnabled) {
         if (barWidthPx <= 0f || count <= 0) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -625,6 +626,8 @@ private fun FloatingGlassBar(
                 reduceMotion = reduceMotion,
             )
             if (commit && finalIndex != currentSelectedIndex) {
+                // 弹窗快捷项不会切换路由，松手后把选中指示器归还给原页面。
+                if (sections[finalIndex].campusEntry != null) controller.syncSelectedIndex(currentSelectedIndex, reduceMotion)
                 currentOnSelected(finalIndex)
             }
             // Keep unused ref suppressed cleanly
@@ -1032,6 +1035,12 @@ private fun DockTabItemsRow(
 /** 底部导航图标：与登录页密码眼睛一致用 Canvas 绘制，不引入图标库依赖。 */
 @Composable
 internal fun CompactTabIcon(section: AppSection) {
+    when (section) {
+        AppSection.CAMPUS_CARD -> return CampusCardTileIcon()
+        AppSection.CAMPUS_NETWORK -> return NetworkTileIcon()
+        AppSection.ELECTRICITY -> return ElectricityTileIcon()
+        else -> Unit
+    }
     val color = LocalContentColor.current
     Canvas(modifier = Modifier.size(24.dp)) {
         val strokeWidth = 1.8.dp.toPx()
@@ -1175,6 +1184,19 @@ internal fun CompactTabIcon(section: AppSection) {
                 drawLine(color, Offset(12.dp.toPx(), 4.dp.toPx()), Offset(12.dp.toPx(), 20.dp.toPx()), strokeWidth)
                 drawLine(color, Offset(6.5.dp.toPx(), 8.dp.toPx()), Offset(10.dp.toPx(), 8.dp.toPx()), strokeWidth)
                 drawLine(color, Offset(14.dp.toPx(), 8.dp.toPx()), Offset(17.5.dp.toPx(), 8.dp.toPx()), strokeWidth)
+            }
+            AppSection.LIBRARY_SEATS -> {
+                // 自习室座位/书桌图标：椅背、座面与桌腿，简洁高辨识。
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(6.dp.toPx(), 4.dp.toPx()),
+                    size = Size(12.dp.toPx(), 8.dp.toPx()),
+                    cornerRadius = CornerRadius(2.dp.toPx()),
+                    style = Stroke(width = strokeWidth),
+                )
+                drawLine(color, Offset(4.5.dp.toPx(), 14.5.dp.toPx()), Offset(19.5.dp.toPx(), 14.5.dp.toPx()), strokeWidth, cap = StrokeCap.Round)
+                drawLine(color, Offset(7.dp.toPx(), 14.5.dp.toPx()), Offset(7.dp.toPx(), 20.dp.toPx()), strokeWidth, cap = StrokeCap.Round)
+                drawLine(color, Offset(17.dp.toPx(), 14.5.dp.toPx()), Offset(17.dp.toPx(), 20.dp.toPx()), strokeWidth, cap = StrokeCap.Round)
             }
             AppSection.MAILBOX -> {
                 drawRoundRect(color, Offset(3.dp.toPx(), 5.dp.toPx()), Size(18.dp.toPx(), 14.dp.toPx()), CornerRadius(2.dp.toPx()), style = Stroke(strokeWidth))

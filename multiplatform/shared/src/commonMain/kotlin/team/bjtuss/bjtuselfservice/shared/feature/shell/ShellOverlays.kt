@@ -1,12 +1,17 @@
 package team.bjtuss.bjtuselfservice.shared.feature.shell
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import kotlinx.coroutines.launch
+import team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteAgentConfig
+import team.bjtuss.bjtuselfservice.shared.agent.remote.RemoteAgentStatus
+import team.bjtuss.bjtuselfservice.shared.agent.remote.RemotePhase
 import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.feature.assignment.*
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeChangeNoticeDialog
@@ -14,9 +19,15 @@ import team.bjtuss.bjtuselfservice.shared.feature.home.LiveActivityPermissionInt
 import team.bjtuss.bjtuselfservice.shared.feature.home.homeSyncDialogTitle
 import team.bjtuss.bjtuselfservice.shared.feature.home.rememberLiveActivityPermissionIntro
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabCaptchaSheet
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataState
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.SitesPersonalSyncSnapshot
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.publicDataSourceSyncItem
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.sitesPersonalSyncItem
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateResultDialog
 import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountGuideSheet
+import team.bjtuss.bjtuselfservice.shared.feature.settings.NavigationGuideSheet
 import team.bjtuss.bjtuselfservice.shared.feature.settings.configuredGuideSites
+import team.bjtuss.bjtuselfservice.shared.feature.settings.remotePhaseText
 
 @Composable
 internal fun ShellOverlays(
@@ -37,6 +48,27 @@ internal fun ShellOverlays(
     val homeSyncInProgress = data.homeSyncInProgress
     val homeSyncFailureItems = data.homeSyncFailureItems
     val homeSyncItems = data.homeSyncItems
+    // 公开数据源与 Sites 个人同步在同步状态面板中各自独立成行，互不合并，也不改变既有 Sites 同步行为。
+    val publicDataState = session.publicDataSource?.state?.collectAsState()?.value ?: PublicDataState()
+    val remoteAgentController = session.remoteAgent ?: session.hostRemoteAgent
+    val remoteStatus = remoteAgentController?.status?.collectAsState()?.value ?: RemoteAgentStatus()
+    val remoteConfig = remoteAgentController?.config?.collectAsState()?.value ?: RemoteAgentConfig()
+    val syncDetailItems = homeSyncItems + listOf(
+        publicDataSourceSyncItem(publicDataState),
+        sitesPersonalSyncItem(
+            SitesPersonalSyncSnapshot(
+                available = remoteAgentController != null,
+                paired = remoteConfig.paired,
+                phaseRunning = remoteStatus.phase == RemotePhase.RUNNING,
+                phaseFailure = remoteStatus.phase == RemotePhase.ACCOUNT_MISMATCH ||
+                    remoteStatus.phase == RemotePhase.NEEDS_PAIRING ||
+                    remoteStatus.phase == RemotePhase.PROTOCOL_MISMATCH,
+                phaseLabel = remotePhaseText(remoteStatus.phase),
+                lastSuccessAtEpochSeconds = remoteStatus.lastUploadAt,
+                lastError = remoteStatus.lastError,
+            ),
+        ),
+    )
     val navigateToSection: (AppSection) -> Unit = ui.actions::navigateToSection
     val refresh: () -> Unit = ui.actions::refresh
     val openPhyVlabCaptcha: (Boolean) -> Unit = ui.actions::openPhyVlabCaptcha
@@ -55,7 +87,7 @@ internal fun ShellOverlays(
     if (guide != null) LaunchedEffect(guide) {
         guide.initialize(session::configuredGuideSites)
     }
-    val blockingGuideVisible = guide != null && (!guide.initialized || guide.current != null)
+    val blockingGuideVisible = guide?.blocking == true
 
     if (citelSyncDialogVisible && !blockingGuideVisible) AppleAlert(
         title = "CITEL 同步状态",
@@ -78,6 +110,15 @@ internal fun ShellOverlays(
         null
     }
     when {
+        guide != null && guide.showNavigation -> key(guide) {
+            NavigationGuideSheet(
+                model = settingsModel,
+                layout = ui.navigator.navigationLayout,
+                // 上一步可能刚验证成功，不能复用引导启动时的站点快照。
+                physicsLabConfigured = session.physicsLabModel?.state?.collectAsState()?.value?.configured == true,
+                onFinish = guide::finishNavigation,
+            )
+        }
         guide != null && blockingGuideVisible -> guide.current?.let { site ->
             key(guide, site) { IndependentAccountGuideSheet(session, guide, site) }
         }
@@ -102,7 +143,7 @@ internal fun ShellOverlays(
                 hasFailures = homeSyncFailureItems.isNotEmpty(),
                 entryMode = data.entryMode,
             ),
-            items = homeSyncItems,
+            items = syncDetailItems,
             canRetry = !entryLoggingIn && homeSyncFailureItems.isNotEmpty() && !homeSyncInProgress,
             onRetry = {
                 homeSyncDialogVisible = false

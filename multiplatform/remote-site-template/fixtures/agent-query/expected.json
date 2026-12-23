@@ -2174,6 +2174,379 @@
     }
   },
   {
+    "name": "今明图书馆座位预约与签到窗",
+    "result": {
+      "schemaVersion": 3,
+      "command": "library",
+      "origin": "cloud_snapshot",
+      "generatedAt": "2026-10-21（周三）22:30",
+      "today": "2026-10-21",
+      "timeZone": "Asia/Shanghai",
+      "currentWeek": 8,
+      "query": {
+        "from": "2026-10-21",
+        "to": "2026-10-22",
+        "rangeLabel": "今明两天"
+      },
+      "freshness": {
+        "staleAfterHours": 4,
+        "sources": [],
+        "stale": [],
+        "unknown": [],
+        "failed": []
+      },
+      "summary": {
+        "available": true,
+        "total": 3,
+        "shown": 3,
+        "waitCheckIn": 3,
+        "withCheckInWindow": 3
+      },
+      "items": [
+        {
+          "id": 9003,
+          "room": "第一自习室（5层）",
+          "seat": "101",
+          "date": "2026-10-22",
+          "weekday": "周四",
+          "time": "00:10-01:10",
+          "start": "00:10",
+          "end": "01:10",
+          "startEpoch": 1792599000,
+          "endEpoch": 1792602600,
+          "status": "wait_check_in",
+          "statusLabel": "待签到",
+          "timing": "advance",
+          "timingLabel": "提前预约",
+          "checkInStart": "2026-10-21（周三）23:50",
+          "checkInEnd": "2026-10-22（周四）00:30",
+          "checkInWindow": "23:50–00:30",
+          "checkInStartEpoch": 1792597800,
+          "checkInEndEpoch": 1792600200,
+          "checkInSource": "advance_rule",
+          "checkInTiming": "advance",
+          "checkInState": "upcoming",
+          "checkInRemaining": "还剩 2 小时 0 分钟"
+        },
+        {
+          "id": 9002,
+          "room": "第二自习室",
+          "seat": "007",
+          "date": "2026-10-22",
+          "weekday": "周四",
+          "time": "08:00-10:00",
+          "start": "08:00",
+          "end": "10:00",
+          "startEpoch": 1792627200,
+          "endEpoch": 1792634400,
+          "status": "wait_check_in",
+          "statusLabel": "待签到",
+          "timing": "immediate",
+          "timingLabel": "现约",
+          "checkInStart": "2026-10-22（周四）08:05",
+          "checkInEnd": "2026-10-22（周四）08:25",
+          "checkInWindow": "08:05–08:25",
+          "checkInStartEpoch": 1792627500,
+          "checkInEndEpoch": 1792628700,
+          "checkInSource": "immediate_rule",
+          "checkInTiming": "immediate",
+          "checkInState": "upcoming",
+          "checkInRemaining": "还剩 9 小时 55 分钟"
+        },
+        {
+          "id": 9001,
+          "room": "第一自习室（5层）",
+          "seat": "042",
+          "date": "2026-10-22",
+          "weekday": "周四",
+          "time": "14:00-16:00",
+          "start": "14:00",
+          "end": "16:00",
+          "startEpoch": 1792648800,
+          "endEpoch": 1792656000,
+          "status": "wait_check_in",
+          "statusLabel": "待签到",
+          "timing": "advance",
+          "timingLabel": "提前预约",
+          "checkInStart": "2026-10-22（周四）13:40",
+          "checkInEnd": "2026-10-22（周四）14:20",
+          "checkInWindow": "13:40–14:20",
+          "checkInStartEpoch": 1792647600,
+          "checkInEndEpoch": 1792650000,
+          "checkInSource": "advance_rule",
+          "checkInTiming": "advance",
+          "checkInState": "upcoming",
+          "checkInRemaining": "还剩 15 小时 50 分钟"
+        }
+      ],
+      "notes": [
+        "签到窗口以 checkInStart～checkInEnd 为准，超过 checkInEnd 未签到可能记违约；checkInStart/checkInEnd 是完整北京时间原文。",
+        "现约（immediate）的签到窗口从预约创建时刻起算，默认 20 分钟截止。"
+      ]
+    }
+  },
+  {
+    "name": "按日期查看图书馆座位预约",
+    "result": {
+      "schemaVersion": 3,
+      "command": "library",
+      "origin": "cloud_snapshot",
+      "generatedAt": "2026-10-21（周三）22:30",
+      "today": "2026-10-21",
+      "timeZone": "Asia/Shanghai",
+      "currentWeek": 8,
+      "query": {
+        "from": "2026-10-22",
+        "to": "2026-10-22"
+      },
+      "freshness": {
+        "staleAfterHours": 4,
+        "sources": [],
+        "stale": [],
+        "unknown": [],
+        "failed": []
+      },
+      "summary": {
+        "available": true,
+        "total": 3,
+        "shown": 3,
+        "waitCheckIn": 3,
+        "withCheckInWindow": 3
+      },
+      "items": [
+        {
+          "id": 9003,
+          "room": "第一自习室（5层）",
+          "seat": "101",
+          "date": "2026-10-22",
+          "weekday": "周四",
+          "time": "00:10-01:10",
+          "start": "00:10",
+          "end": "01:10",
+          "startEpoch": 1792599000,
+          "endEpoch": 1792602600,
+          "status": "wait_check_in",
+          "statusLabel": "待签到",
+          "timing": "advance",
+          "timingLabel": "提前预约",
+          "checkInStart": "2026-10-21（周三）23:50",
+          "checkInEnd": "2026-10-22（周四）00:30",
+          "checkInWindow": "23:50–00:30",
+          "checkInStartEpoch": 1792597800,
+          "checkInEndEpoch": 1792600200,
+          "checkInSource": "advance_rule",
+          "checkInTiming": "advance",
+          "checkInState": "upcoming",
+          "checkInRemaining": "还剩 2 小时 0 分钟"
+        },
+        {
+          "id": 9002,
+          "room": "第二自习室",
+          "seat": "007",
+          "date": "2026-10-22",
+          "weekday": "周四",
+          "time": "08:00-10:00",
+          "start": "08:00",
+          "end": "10:00",
+          "startEpoch": 1792627200,
+          "endEpoch": 1792634400,
+          "status": "wait_check_in",
+          "statusLabel": "待签到",
+          "timing": "immediate",
+          "timingLabel": "现约",
+          "checkInStart": "2026-10-22（周四）08:05",
+          "checkInEnd": "2026-10-22（周四）08:25",
+          "checkInWindow": "08:05–08:25",
+          "checkInStartEpoch": 1792627500,
+          "checkInEndEpoch": 1792628700,
+          "checkInSource": "immediate_rule",
+          "checkInTiming": "immediate",
+          "checkInState": "upcoming",
+          "checkInRemaining": "还剩 9 小时 55 分钟"
+        },
+        {
+          "id": 9001,
+          "room": "第一自习室（5层）",
+          "seat": "042",
+          "date": "2026-10-22",
+          "weekday": "周四",
+          "time": "14:00-16:00",
+          "start": "14:00",
+          "end": "16:00",
+          "startEpoch": 1792648800,
+          "endEpoch": 1792656000,
+          "status": "wait_check_in",
+          "statusLabel": "待签到",
+          "timing": "advance",
+          "timingLabel": "提前预约",
+          "checkInStart": "2026-10-22（周四）13:40",
+          "checkInEnd": "2026-10-22（周四）14:20",
+          "checkInWindow": "13:40–14:20",
+          "checkInStartEpoch": 1792647600,
+          "checkInEndEpoch": 1792650000,
+          "checkInSource": "advance_rule",
+          "checkInTiming": "advance",
+          "checkInState": "upcoming",
+          "checkInRemaining": "还剩 15 小时 50 分钟"
+        }
+      ],
+      "notes": [
+        "签到窗口以 checkInStart～checkInEnd 为准，超过 checkInEnd 未签到可能记违约；checkInStart/checkInEnd 是完整北京时间原文。",
+        "现约（immediate）的签到窗口从预约创建时刻起算，默认 20 分钟截止。"
+      ]
+    }
+  },
+  {
+    "name": "日程只看图书馆座位预约",
+    "result": {
+      "schemaVersion": 3,
+      "command": "calendar",
+      "origin": "cloud_snapshot",
+      "generatedAt": "2026-10-21（周三）22:30",
+      "today": "2026-10-21",
+      "timeZone": "Asia/Shanghai",
+      "currentWeek": 8,
+      "query": {
+        "from": "2026-10-22",
+        "to": "2026-10-22",
+        "kinds": [
+          "library"
+        ]
+      },
+      "freshness": {
+        "staleAfterHours": 4,
+        "sources": [
+          {
+            "source": "homework",
+            "label": "课程平台作业",
+            "syncedAt": "2026-10-21（周三）21:55",
+            "age": "35 分钟前",
+            "status": "success"
+          },
+          {
+            "source": "exams",
+            "label": "考试",
+            "syncedAt": "2026-10-21（周三）21:55",
+            "age": "35 分钟前",
+            "status": "success"
+          },
+          {
+            "source": "courses",
+            "label": "课表",
+            "syncedAt": "2026-10-21（周三）21:55",
+            "age": "35 分钟前",
+            "status": "success"
+          },
+          {
+            "source": "physicsLab",
+            "label": "物理实验",
+            "syncedAt": "2026-10-21（周三）21:55",
+            "age": "35 分钟前",
+            "status": "success"
+          },
+          {
+            "source": "citel",
+            "label": "CITEL",
+            "syncedAt": "2026-10-21（周三）15:00",
+            "age": "7 小时前",
+            "status": "failed",
+            "reason": "network"
+          },
+          {
+            "source": "phyvlab",
+            "label": "物理在线",
+            "syncedAt": "2026-10-21（周三）15:00",
+            "age": "7 小时前",
+            "status": "success"
+          }
+        ],
+        "stale": [
+          "citel",
+          "phyvlab"
+        ],
+        "unknown": [],
+        "failed": [
+          "citel"
+        ]
+      },
+      "summary": {
+        "days": 1,
+        "classes": 0,
+        "labs": 0,
+        "exams": 0,
+        "deadlines": 0,
+        "deadlinesPending": 0
+      },
+      "days": [
+        {
+          "date": "2026-10-22",
+          "weekday": "周四",
+          "week": 8,
+          "items": [
+            {
+              "time": "00:10-01:10",
+              "kind": "library",
+              "kindLabel": "图书馆座位",
+              "title": "第一自习室（5层） 101",
+              "room": "第一自习室（5层）",
+              "seat": "101",
+              "status": "wait_check_in",
+              "statusLabel": "待签到",
+              "timing": "advance",
+              "timingLabel": "提前预约",
+              "checkInStart": "2026-10-21（周三）23:50",
+              "checkInEnd": "2026-10-22（周四）00:30",
+              "checkInWindow": "23:50–00:30",
+              "checkInStartEpoch": 1792597800,
+              "checkInEndEpoch": 1792600200,
+              "checkInSource": "advance_rule",
+              "checkInTiming": "advance"
+            },
+            {
+              "time": "08:00-10:00",
+              "kind": "library",
+              "kindLabel": "图书馆座位",
+              "title": "第二自习室 007",
+              "room": "第二自习室",
+              "seat": "007",
+              "status": "wait_check_in",
+              "statusLabel": "待签到",
+              "timing": "immediate",
+              "timingLabel": "现约",
+              "checkInStart": "2026-10-22（周四）08:05",
+              "checkInEnd": "2026-10-22（周四）08:25",
+              "checkInWindow": "08:05–08:25",
+              "checkInStartEpoch": 1792627500,
+              "checkInEndEpoch": 1792628700,
+              "checkInSource": "immediate_rule",
+              "checkInTiming": "immediate"
+            },
+            {
+              "time": "14:00-16:00",
+              "kind": "library",
+              "kindLabel": "图书馆座位",
+              "title": "第一自习室（5层） 042",
+              "room": "第一自习室（5层）",
+              "seat": "042",
+              "status": "wait_check_in",
+              "statusLabel": "待签到",
+              "timing": "advance",
+              "timingLabel": "提前预约",
+              "checkInStart": "2026-10-22（周四）13:40",
+              "checkInEnd": "2026-10-22（周四）14:20",
+              "checkInWindow": "13:40–14:20",
+              "checkInStartEpoch": 1792647600,
+              "checkInEndEpoch": 1792650000,
+              "checkInSource": "advance_rule",
+              "checkInTiming": "advance"
+            }
+          ]
+        }
+      ],
+      "notes": []
+    }
+  },
+  {
     "name": "总体状态",
     "result": {
       "schemaVersion": 3,
@@ -2311,6 +2684,11 @@
           "available": true,
           "cached": 3,
           "unread": 2
+        },
+        "library": {
+          "available": true,
+          "total": 3,
+          "waitCheckIn": 3
         }
       },
       "notes": []

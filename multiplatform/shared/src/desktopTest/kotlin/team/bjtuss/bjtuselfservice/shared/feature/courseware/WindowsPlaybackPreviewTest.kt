@@ -4,8 +4,9 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.assertFailsWith
 import org.junit.Assume.assumeTrue
 import team.bjtuss.bjtuselfservice.shared.data.courseware.HlsMediaPlaylist
 import team.bjtuss.bjtuselfservice.shared.network.*
@@ -26,6 +27,7 @@ class WindowsPlaybackPreviewTest {
         val requested = mutableListOf<String>()
         val root = "https://lmt6.bjtu.edu.cn:8880/vod/preview-fixture/"
         val segment = checkNotNull(javaClass.getResourceAsStream("/media/synthetic-0.ts")).use { it.readBytes() }
+        assertTrue(segment.size <= 64 * 1024 * 1024, "测试分片大小应在生产下载限制内")
         val transport = object : SchoolHttpTransport {
             override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
                 requested += request.url
@@ -36,11 +38,48 @@ class WindowsPlaybackPreviewTest {
             }
             override fun clearSession() = Unit
         }
-        val image = captureWindowsPlaybackPreview(root + "playlist.m3u8", helper, transport)
-        assertTrue(image.width > 0 && image.height > 0)
-        assertEquals(2, requested.size)
-        assertEquals(root + "segment-60.ts", requested.last())
-        assertFailsWith<IllegalArgumentException> { captureWindowsPlaybackPreview("https://example.com/private", helper, transport) }
-        assertEquals(2, requested.size, "非白名单地址不能发出请求")
+        val property = "bjtu.video-frame.helper"
+        val previous = System.getProperty(property)
+        try {
+            System.setProperty(property, helper.absolutePath)
+            val jpeg = assertNotNull(
+                capturePlaybackPreviewJpeg(
+                    url = root + "playlist.m3u8",
+                    positionMillis = PLAYBACK_PREVIEW_POSITION_MILLIS,
+                    maxWidthPx = PLAYBACK_PREVIEW_MAX_WIDTH_PX,
+                    transport = transport,
+                )
+            )
+            val image = assertNotNull(decodePlaybackPreviewImage(jpeg))
+            assertTrue(image.width > 0 && image.height > 0)
+            assertEquals(2, requested.size)
+            assertEquals(root + "segment-60.ts", requested.last())
+        } finally {
+            if (previous == null) {
+                System.clearProperty(property)
+            } else {
+                System.setProperty(property, previous)
+            }
+        }
+    }
+
+    @Test fun nonWhitelistedPreviewUrlReturnsNullWithoutRequests() = runBlocking {
+        val requested = mutableListOf<String>()
+        val transport = object : SchoolHttpTransport {
+            override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
+                requested += request.url
+                return SchoolHttpResponse(200, request.url, body = ByteArray(0))
+            }
+            override fun clearSession() = Unit
+        }
+        assertNull(
+            capturePlaybackPreviewJpeg(
+                url = "https://example.com/private",
+                positionMillis = PLAYBACK_PREVIEW_POSITION_MILLIS,
+                maxWidthPx = PLAYBACK_PREVIEW_MAX_WIDTH_PX,
+                transport = transport,
+            )
+        )
+        assertTrue(requested.isEmpty(), "非白名单地址不能发出请求")
     }
 }

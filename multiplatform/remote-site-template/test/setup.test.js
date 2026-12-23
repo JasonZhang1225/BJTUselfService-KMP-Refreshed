@@ -61,7 +61,7 @@ const upgrade = guide('UPGRADE.md');
 
 test('安装提示词固定发布来源，无法确定原站时不得新建', () => {
   for (const text of [prompt, setup]) {
-    assert.ok(text.includes('/tree/v2.0.4-Expressive/multiplatform/remote-site-template'));
+    assert.ok(text.includes('/tree/v2.0.5-Beta/multiplatform/remote-site-template'));
     assert.doesNotMatch(text, /tree\/main|优先最近活跃/);
     for (const term of ['多个候选', '停止', 'owner-private', 'project_id', '已配对设备无需重配']) {
       assert.ok(text.includes(term), term);

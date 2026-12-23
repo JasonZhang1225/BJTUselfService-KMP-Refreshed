@@ -8,6 +8,28 @@ internal data class ChangelogRelease(val tag: String, val label: String, val sec
 
 internal object BundledChangelog {
     val entries: List<ChangelogRelease> = listOf(
+        ChangelogRelease("v2.0.5-Beta", "2.0.5-Beta", listOf(
+            ChangelogSection("新增", listOf(
+                ChangelogItem("图书馆自习室选座", "支持查看全馆三时段空余座位，在可缩放的 2D 平面图上直接选座和跨时段预约，并可在同一页面查看「我的预约」、违约与取消记录；首页小花也会结合你的预约状态陪伴提醒。"),
+                ChangelogItem("首页还书提醒", "图书馆当前未还图书会自动出现在首页当日日程、周历待办计数和未来 48 小时截止提醒里，点按直达当前借阅，续借成功后自动更新日期和数量。"),
+                ChangelogItem("首页公告提醒与节日主题", "新增首页顶部轻量公告条，有新公告时自动出现、点按查看全文并支持标记已读或关闭，历史公告仍可在「设置 → 公开数据源」随时回看；同步新增圣诞等节日首页主题与校历提示。"),
+                ChangelogItem("电费缴纳入口", "新增电费缴纳快捷入口，方便直达宿舍电费页面。"),
+                ChangelogItem("选课课表快速导出", "在选课课表页右上角点击「导出」，即使新学期校历还没发布，也可以先导出为 .json 文件（自动排除未抽中与已退选的课程）。"),
+                ChangelogItem("自定义导航与应用排序", "统一各端一级导航上限，支持控制「设置」是否常驻导航栏并配有首次引导；应用页支持自由调整功能排序以及隐藏或恢复常用入口。"),
+                ChangelogItem("Windows 新版安装程序", "Windows 端改为更轻便的 BJTUselfServiceKMP-…-Setup.exe 安装程序，默认安装到当前用户目录，从旧版升级时会自动备份并迁移现有数据；后续更新也支持更轻量的增量更新。"),
+                ChangelogItem("同步与加密预埋", "预埋了一些关于同步与加密的新功能，目前尚未正式启用，不影响日常正常使用。"),
+            )),
+            ChangelogSection("优化", listOf(
+                ChangelogItem("教务与课程平台同步", "优化教务系统与课程平台的同步节奏与重试体验，同步失败时给出更明确的提示并继续保留本机缓存。"),
+                ChangelogItem("选座与外观细节", "将「我的预约」置顶方便查看，统一多套配色及深浅色模式下的座位图例与平面图显示效果，并优化滚动、回顶与公告时间显示。"),
+                ChangelogItem("宽屏与网页总览", "调整宽屏下手动作业详情排版，改善网页端数据总览的可读性，更方便配合 AI 助手查看。"),
+            )),
+            ChangelogSection("修复", listOf(
+                ChangelogItem("选课课表关闭期", "修复选课轮次关闭期间，因教务选课课表页暂不显示表格而误报页面结构变化的问题，关闭期间不再影响本学期课表正常同步。"),
+                ChangelogItem("图书馆", "修复自习室选座跨日后缓存未及时更新、登录状态偶发误判，以及同日还书提醒时间判断不准确的问题。"),
+                ChangelogItem("跨端体验", "修复壁纸取色下外观预览卡配色不一致、空间清理偶发误报成功、macOS 应用内更新后未自动重新打开以及 Android 页面跳转异常等问题。"),
+            )),
+        )),
         ChangelogRelease("v2.0.4-Expressive", "2.0.4-Expressive", listOf(
             ChangelogSection("新增", listOf(
                 ChangelogItem("全新的外观设计与 App 形象", "引入 Material 3 Expressive 设计，在「设置 → 外观」里提供壁纸取色与 15 组精美的配色及边栏背景模糊、按钮液态玻璃等效果，视设备支持情况默认使用「交大蓝」或者壁纸取色主题。"),
