@@ -580,7 +580,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg)
             modules("java.sql", "jdk.httpserver")
             packageName = desktopPackageName
-            // Compose Desktop 的 packageVersion 仅允许 MAJOR.MINOR.PATCH；应用内版本 2.0.5-Alpha / Build 50。
+            // Compose Desktop 的 packageVersion 仅允许 MAJOR.MINOR.PATCH；应用内版本 2.0.5-Beta / Build 50。
             packageVersion = desktopPackageVersion
             description = "交大自由行 Kotlin Multiplatform macOS 应用"
             vendor = "BJTUselfService Contributors"

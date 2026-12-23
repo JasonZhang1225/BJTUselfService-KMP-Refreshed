@@ -1,15 +1,21 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-22）
+> ## 顶部摘要（2026-12-23）
 >
-> - **2.0.5 本轮更新**：圣诞首页、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 Setup.exe、选课课表无校历 JSON 导出与教务/课程平台作业同步修复。四端打包走分支 KMP package，不发布 Release。
-> - **当前分支** `feat/2.0.5-dev`（未合入 `main`、未打标签），版本 **2.0.5-Alpha / Build 50**。远端 `origin`、Windows 与 Mac 均已清理已合入的旧工作树与旧分支，仅保留 `main` 与 `feat/2.0.5-dev`。
+> - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
+> - **当前分支** `feat/2.0.5-dev`（未合入 `main`、未打标签），版本 **2.0.5-Beta / Build 50**。远端 `origin`、Windows 与 Mac 均已清理已合入的旧工作树与旧分支，仅保留 `main` 与 `feat/2.0.5-dev`。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **12 月 23 日 · 2.0.5-Beta 版本号升级、Windows CI `JpackageShim` 修复、首页公告展示优化与发布说明（`feat/2.0.5-dev`，未合入 `main`）**：
+  - **Windows `JpackageShim.cs` 修复**：GitHub Actions `windows-latest` 进程环境块同时存在 `Path` 与 `PATH`，`.NET Framework 4.x` 访问 `ProcessStartInfo.EnvironmentVariables` 会抛 `ArgumentException`；改为在启动子进程前调用 `Environment.SetEnvironmentVariable("BJTU_LEGACY_NOTICE_DLL", ...)`，并补充 `scripts/tests/test_windows_hotpatch_workflow.py` 回归断言。
+  - **首页公告提升与时间格式化**：在 `HomeWorkspace` 主锚点卡片正上方新增单行紧凑 `HomeAnnouncementBar`（仅在有未读活跃公告时出现，按置顶 > 级别 > 优先级 > 发布时间倒序，无 `·` 分隔符），点击打开 `PublicDataAnnouncementSheet`（手机走 `AppleSheet`，宽屏走 `AppleSheetOrAlert`）支持切换全部活跃公告、安全打开 HTTPS 外链与「我知道了」标记已读；已读集合按公告 `id`（缺省回退稳定哈希）持久化于 `CacheStore` 并在离线冷启动与刷新失败时保留；设置页 `PublicDataSourceCard` 保留全部历史公告入口、支持点开重看已读公告并将原始 ISO 时间格式化为人类可读本地时间（同年 `12月23日 10:32`，跨年带年份）。
+  - **版本号与发布说明**：全仓版本升至 `2.0.5-Beta / Build 50`（Android `versionName`、`AppUpdateChecker.CURRENT_VERSION`、`remote-site-template`、测试与 `hotpatch-baseline.json`；三段数值版本保持 `2.0.5` / Build `50`），新增 `docs/releases/v2.0.5-Beta.md` 并同步 `BundledChangelog.kt`。
+  - **验证**：`PYTHONUTF8=1 python scripts/sync-bundled-changelog.py --check` 通过；`python -B -m unittest discover -s scripts/tests` **69/69 通过**；`multiplatform/remote-site-template` `npm test` **145/145 通过**；`multiplatform/` JDK 21 运行 `:shared:desktopTest`（25 个测试类 **159/159 通过**，含 `PublicDataAnnouncementsTest` / `PublicDataSourceRepositoryTest` / `PublicDataUiTest` / `SecurityReleaseConfigTest` / `AppUpdateCheckerTest` / `MobileRemoteAgentTest`）、`:windowsApp:windowsTest --tests '*.windows.update.*'`（9 个测试类 **69/69 通过**）、`:windowsApp:compileJpackageShim`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:assembleDebug` 全部通过，并检查了深浅色与首页公告条离屏渲染图。未验证 iOS/macOS 真机与模拟器交互（交由 GitHub Actions `kmp-security-check` / `kmp-package` 及实机验收）。
 
 - **12 月 23 日 · 选课课表关闭期误报“结构变化”修复（`feat/2.0.5-dev`，未合入 `main`）**：
   - 通过 `kimi-webbridge` 实测教务系统确认：本学期课表 `stuschedule/`、`room_view` 与 `bksy` 校历均正常，但选课轮次结束后 `courseselecttask/schedule/` 返回 HTTP 200 无表格页（「选课课表已关闭：请耐心等待~」），`absent_list/` 同步返回「冲突查询已关闭」；原 `SchoolCourseScheduleRemoteDataSource.fetchSchedule()` 无条件把无表格当成 `MALFORMED_RESPONSE`，拖垮整份「课程表与校历周数」同步。

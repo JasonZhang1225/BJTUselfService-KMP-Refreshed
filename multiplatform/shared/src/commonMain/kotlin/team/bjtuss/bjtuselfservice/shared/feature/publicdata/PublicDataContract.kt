@@ -27,6 +27,7 @@ private const val MAX_ID_CHARS = 64
 private const val MAX_TITLE_CHARS = 80
 private const val MAX_BODY_CHARS = 600
 private const val MAX_PUBLISHED_AT_CHARS = 40
+private const val MAX_ANNOUNCEMENT_LEVEL_CHARS = 24
 private const val MAX_URL_CHARS = 300
 private const val MAX_HOLIDAY_DATE_CHARS = 10
 private const val MAX_HOLIDAY_NAME_CHARS = 60
@@ -39,13 +40,16 @@ private val WHITESPACE_RUN = Regex("""[ \t\n\r]+""")
 private const val INVALID_PAYLOAD_MESSAGE = "返回内容不符合公开数据源格式"
 
 @Serializable
-internal data class PublicDataAnnouncement(
+data class PublicDataAnnouncement(
     val id: String = "",
     val title: String = "",
     val body: String = "",
     val publishedAt: String = "",
     val expiresAt: String? = null,
     val url: String? = null,
+    val pinned: Boolean = false,
+    val level: String = "",
+    val priority: Int = 0,
 )
 
 @Serializable
@@ -201,6 +205,7 @@ private fun normalizeAnnouncement(raw: PublicDataAnnouncement): PublicDataAnnoun
     val publishedAt = cleanSingleLine(raw.publishedAt, MAX_PUBLISHED_AT_CHARS).orEmpty()
     val expiresAt = cleanSingleLine(raw.expiresAt.orEmpty(), MAX_PUBLISHED_AT_CHARS)?.takeIf(String::isNotBlank)
     val url = normalizeHttpsUrl(raw.url)
+    val level = cleanSingleLine(raw.level, MAX_ANNOUNCEMENT_LEVEL_CHARS)?.lowercase().orEmpty()
     return PublicDataAnnouncement(
         id = id,
         title = title,
@@ -208,6 +213,9 @@ private fun normalizeAnnouncement(raw: PublicDataAnnouncement): PublicDataAnnoun
         publishedAt = publishedAt,
         expiresAt = expiresAt,
         url = url,
+        pinned = raw.pinned,
+        level = level,
+        priority = raw.priority,
     )
 }
 

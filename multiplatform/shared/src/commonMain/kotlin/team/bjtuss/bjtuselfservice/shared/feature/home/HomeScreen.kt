@@ -179,6 +179,11 @@ import team.bjtuss.bjtuselfservice.shared.feature.course.CourseWeekScrollDirecti
 import team.bjtuss.bjtuselfservice.shared.feature.course.courseWeekScrollNavigation
 import team.bjtuss.bjtuselfservice.shared.domain.home.HOME_MAX_TEACHING_WEEK
 import team.bjtuss.bjtuselfservice.shared.domain.home.resolveHomeAgendaWeekStart
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.HomeAnnouncementBar
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataAnnouncement
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataAnnouncementSheet
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.activePublicDataAnnouncements
+import team.bjtuss.bjtuselfservice.shared.feature.publicdata.stableReadKey
 import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 import team.bjtuss.bjtuselfservice.shared.feature.shell.sheetBodyScroll
 import team.bjtuss.bjtuselfservice.shared.feature.common.expressiveClick
@@ -232,6 +237,12 @@ fun HomeWorkspace(
     publicDataActivityThemeApplied: Boolean = true,
     onDismissPublicDataActivityTheme: (String) -> Unit = {},
     onRestorePublicDataActivityTheme: (String) -> Unit = {},
+    /** 公开数据源公告与已读状态；仅在存在未读活跃公告时在主锚点正上方展示单行紧凑公告条。 */
+    publicDataAnnouncements: List<PublicDataAnnouncement> = emptyList(),
+    readAnnouncementIds: Set<String> = emptySet(),
+    onMarkAnnouncementRead: (String) -> Unit = {},
+    onMarkAnnouncementsRead: (Collection<String>) -> Unit = {},
+    onOpenExternalUrl: ((String) -> Unit)? = null,
     onOpenBookReturn: () -> Unit = onOpenLibrary,
 ) {
     val state by model.state.collectAsState()
@@ -242,7 +253,32 @@ fun HomeWorkspace(
     var selectedChangeDomain by remember { mutableStateOf<HomeChangeDomain?>(null) }
     var selectedChangeCourse by remember { mutableStateOf<Course?>(null) }
     var selectedAgendaCourse by remember { mutableStateOf<HomeCourseOccurrence?>(null) }
+    var selectedAnnouncementKey by remember { mutableStateOf<String?>(null) }
+    val activeAnnouncements = remember(publicDataAnnouncements, nowInstant) {
+        activePublicDataAnnouncements(publicDataAnnouncements, nowInstant)
+    }
+    val unreadAnnouncements = remember(activeAnnouncements, readAnnouncementIds) {
+        activeAnnouncements.filter { it.stableReadKey() !in readAnnouncementIds }
+    }
     val homeSchedule = LocalHomeSchedule.current
+    selectedAnnouncementKey?.let { key ->
+        if (activeAnnouncements.isNotEmpty()) {
+            PublicDataAnnouncementSheet(
+                announcements = activeAnnouncements,
+                initialAnnouncementKey = key,
+                readIds = readAnnouncementIds,
+                expanded = expanded,
+                nowInstant = nowInstant,
+                timeZone = timeZone,
+                onMarkRead = onMarkAnnouncementRead,
+                onMarkAllRead = onMarkAnnouncementsRead,
+                onOpenExternalUrl = onOpenExternalUrl,
+                onDismiss = { selectedAnnouncementKey = null },
+            )
+        } else {
+            selectedAnnouncementKey = null
+        }
+    }
     selectedChangeDomain?.let { domain ->
         HomeChangeDialog(
             domain = domain,
@@ -440,6 +476,18 @@ fun HomeWorkspace(
                             modifier = Modifier.padding(top = failureGap),
                             color = MaterialTheme.colorScheme.error,
                         )
+                    }
+                }
+                if (unreadAnnouncements.isNotEmpty()) {
+                    val announcementGap = gap()
+                    item(key = "home-public-data-announcement") {
+                        Box(Modifier.fillMaxWidth().padding(top = announcementGap)) {
+                            HomeAnnouncementBar(
+                                unreadAnnouncements = unreadAnnouncements,
+                                onOpen = { selectedAnnouncementKey = it.stableReadKey() },
+                                onDismissTop = { onMarkAnnouncementRead(it.stableReadKey()) },
+                            )
+                        }
                     }
                 }
                 val anchorGap = gap()

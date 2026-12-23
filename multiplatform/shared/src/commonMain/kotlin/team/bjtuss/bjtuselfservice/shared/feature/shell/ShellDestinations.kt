@@ -200,7 +200,7 @@ internal fun ShellDestination(
         }
     }
     LaunchedEffect(publicDataSource, route) {
-        if (route == AppSection.SETTINGS) publicDataSource?.refreshIfDue(scope)
+        if (route == AppSection.HOME || route == AppSection.SETTINGS) publicDataSource?.refreshIfDue(scope)
     }
     LaunchedEffect(remoteAgent, route) {
         if (route in setOf(AppSection.ASSIGNMENTS, AppSection.HOMEWORK, AppSection.MANUAL_ASSIGNMENTS,
@@ -482,6 +482,11 @@ internal fun ShellDestination(
                             publicDataSource?.restoreActivityTheme(activityId)
                         }
                     },
+                    publicDataAnnouncements = publicDataState?.announcements.orEmpty(),
+                    readAnnouncementIds = publicDataState?.readAnnouncementIds.orEmpty(),
+                    onMarkAnnouncementRead = { key -> publicDataSource?.markAnnouncementRead(key) },
+                    onMarkAnnouncementsRead = { keys -> publicDataSource?.markAnnouncementsRead(keys) },
+                    onOpenExternalUrl = onOpenExternalUrl,
                     onOpenMailbox = { navigateToSection(AppSection.MAILBOX) },
                     onOpenHomework = { navigateToSection(AppSection.HOMEWORK) },
                     onOpenHomeworkDetail = { homework ->
@@ -1270,6 +1275,12 @@ internal fun ShellDestination(
                         team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceCard(
                             state = state,
                             onRefresh = { scope.launch { publicDataSource?.refresh() } },
+                            expanded = expanded,
+                            nowInstant = homeworkState.nowInstant,
+                            timeZone = homeworkState.timeZone,
+                            onMarkAnnouncementRead = { key -> publicDataSource?.markAnnouncementRead(key) },
+                            onMarkAnnouncementsRead = { keys -> publicDataSource?.markAnnouncementsRead(keys) },
+                            onOpenExternalUrl = onOpenExternalUrl,
                         )
                     }
                 },

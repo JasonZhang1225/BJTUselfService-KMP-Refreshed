@@ -183,6 +183,10 @@ class ProductionKeyTests(unittest.TestCase):
         execute = wxs.split("<InstallExecuteSequence>")[1].split("</InstallExecuteSequence>")[0]
         self.assertIn('Action="BjtuCheckLegacyInstall" Before="LaunchConditions">NOT Installed AND NOT REMOVE', execute)
         self.assertIn("BJTU_LEGACY_NOTICE_DLL", wxs)
+        shim = (ROOT / "multiplatform/windowsApp/packaging/JpackageShim.cs").read_text(encoding="utf-8")
+        shim_code = "\n".join(line for line in shim.splitlines() if not line.lstrip().startswith("//"))
+        self.assertIn('Environment.SetEnvironmentVariable("BJTU_LEGACY_NOTICE_DLL"', shim_code)
+        self.assertNotIn("EnvironmentVariables", shim_code)
         self.assertIn("BjtuCheckLegacyInstall", PACKAGE_WORKFLOW.read_text(encoding="utf-8"))
         notice = (ROOT / "multiplatform/windowsApp/packaging/LegacyInstallNotice.cpp").read_text(encoding="utf-8")
         self.assertIn("8F3A1C2E-7B64-4D91-A5E0-2C9B6F4D8A17", notice)

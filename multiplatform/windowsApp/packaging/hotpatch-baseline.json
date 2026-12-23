@@ -1,7 +1,7 @@
 {
   "format": "bjtu-win-hotpatch-baseline-v1",
   "runtimeFingerprint": "e52e434d3ec4d240711c4300ff7e545b3ba04e232599080d3dc7bc09bcaed95f",
-  "sourceVersion": "2.0.5-Alpha",
+  "sourceVersion": "2.0.5-Beta",
   "sourceBuild": 50,
   "jars": {
     "animation-core-desktop-1.12.0-beta03-e9420621a5a999d679c6cbd2f1a42.jar": { "size": 397123, "sha256": "d988b6b7d867146825a9da38e1522fc50580aa14986ab22a8b724fcdcef17875" },

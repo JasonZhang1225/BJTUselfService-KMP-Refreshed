@@ -118,13 +118,18 @@ internal static class JpackageShim
                 + "\nargs=" + QuoteArgs(effectiveArgs) + "\n",
             new UTF8Encoding(false));
 
+        // Do not access ProcessStartInfo.EnvironmentVariables on .NET Framework 4.x:
+        // Windows CI runners can carry both "Path" and "PATH" in the inherited environment block,
+        // causing StringDictionary's case-insensitive Hashtable to throw ArgumentException.
+        // Updating the current process environment via Win32 SetEnvironmentVariable lets the child
+        // inherit BJTU_LEGACY_NOTICE_DLL directly without rebuilding the environment dictionary.
+        Environment.SetEnvironmentVariable("BJTU_LEGACY_NOTICE_DLL", Path.Combine(binDir, "LegacyInstallNotice.dll"));
         var start = new ProcessStartInfo
         {
             FileName = realJpackage,
             UseShellExecute = false,
             Arguments = launchArguments,
         };
-        start.EnvironmentVariables["BJTU_LEGACY_NOTICE_DLL"] = Path.Combine(binDir, "LegacyInstallNotice.dll");
         using (var process = Process.Start(start))
         {
             if (process == null)

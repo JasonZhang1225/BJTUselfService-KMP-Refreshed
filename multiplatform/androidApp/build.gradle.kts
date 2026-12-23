@@ -16,7 +16,7 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = 50
-        versionName = "2.0.5-Alpha"
+        versionName = "2.0.5-Beta"
     }
 
     buildFeatures {

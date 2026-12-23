@@ -74,7 +74,7 @@ class MobileRemoteAgentTest {
 
     @Test fun setupPromptUsesCurrentTemplateRelease() {
         assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 $REMOTE_TEMPLATE_RELEASE"))
-        assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 2.0.5-Alpha"))
+        assertTrue(REMOTE_SETUP_PROMPT.contains("发布版本 2.0.5-Beta"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("templateVersion=\"2.0.4\""))
         assertTrue(REMOTE_SETUP_PROMPT.contains("18 个工具"))
         assertTrue(REMOTE_SETUP_PROMPT.contains("/api/v1/health"))

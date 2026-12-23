@@ -26,6 +26,8 @@ internal data class PublicDataState(
     val isRefreshing: Boolean = false,
     /** 用户临时关闭过活动主题的活动 ID；只影响主题覆盖，不隐藏公告，也不改外观偏好。 */
     val dismissedActivityThemeIds: Set<String> = emptySet(),
+    /** 用户在首页或详情中已确认/关闭过的公告唯一键；离线冷启动或刷新失败时始终保留。 */
+    val readAnnouncementIds: Set<String> = emptySet(),
 ) {
     val hasContent: Boolean get() = payload != null
 
@@ -81,6 +83,47 @@ internal class PublicDataSourceRepository(
         val updated = current - id
         persistDismissedActivityThemes(updated)
         updateState { it.copy(dismissedActivityThemeIds = updated) }
+    }
+
+    /** 将单条公告标记为已读并持久化，首页公告条不再弹出；设置页仍可随时查看。 */
+    fun markAnnouncementRead(key: String) {
+        markAnnouncementsRead(listOf(key))
+    }
+
+    /** 批量标记公告已读并持久化（按写入顺序保留最近记录，避免无限增长）。 */
+    fun markAnnouncementsRead(keys: Collection<String>) {
+        val cleaned = keys.map(String::trim).filter(String::isNotBlank)
+        if (cleaned.isEmpty()) return
+        var persisted: List<String>? = null
+        updateState { current ->
+            val ordered = LinkedHashSet(current.readAnnouncementIds)
+            var changed = false
+            for (key in cleaned) {
+                if (ordered.add(key)) changed = true
+            }
+            if (!changed) {
+                current
+            } else {
+                val trimmed = if (ordered.size > MAX_READ_ANNOUNCEMENT_IDS) {
+                    ordered.toList().takeLast(MAX_READ_ANNOUNCEMENT_IDS)
+                } else {
+                    ordered.toList()
+                }
+                persisted = trimmed
+                current.copy(readAnnouncementIds = LinkedHashSet(trimmed))
+            }
+        }
+        persisted?.let(::persistReadAnnouncementIds)
+    }
+
+    private fun persistReadAnnouncementIds(ids: List<String>) {
+        runCatching {
+            if (ids.isEmpty()) {
+                cache.deleteSetting(KEY_READ_ANNOUNCEMENT_IDS)
+            } else {
+                cache.putSetting(KEY_READ_ANNOUNCEMENT_IDS, ids.joinToString("\n"))
+            }
+        }
     }
 
     private fun persistDismissedActivityThemes(ids: Set<String>) {
@@ -248,11 +291,19 @@ internal class PublicDataSourceRepository(
             ?.take(MAX_DISMISSED_ACTIVITY_THEMES)
             ?.toSet()
             .orEmpty()
+        val readAnnouncements = cache.setting(KEY_READ_ANNOUNCEMENT_IDS)
+            ?.split('\n')
+            ?.map(String::trim)
+            ?.filter(String::isNotBlank)
+            ?.takeLast(MAX_READ_ANNOUNCEMENT_IDS)
+            ?.let(::LinkedHashSet)
+            ?: emptySet()
         return PublicDataState(
             payload = payload,
             lastSuccessAtEpochSeconds = if (payload != null) lastSuccess else null,
             failureReason = failureReason,
             dismissedActivityThemeIds = dismissed,
+            readAnnouncementIds = readAnnouncements,
         )
     }
 
@@ -267,6 +318,8 @@ internal class PublicDataSourceRepository(
         const val KEY_FAILURE_REASON = "public_data.v1.last_failure_reason"
         const val KEY_LAST_FAILURE_AT = "public_data.v1.last_failure_at"
         const val KEY_DISMISSED_ACTIVITY_THEMES = "public_data.v1.dismissed_activity_themes"
+        const val KEY_READ_ANNOUNCEMENT_IDS = "public_data.v1.read_announcement_ids"
         const val MAX_DISMISSED_ACTIVITY_THEMES = 32
+        const val MAX_READ_ANNOUNCEMENT_IDS = 120
     }
 }

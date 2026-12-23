@@ -1,4 +1,4 @@
-# 交大自由行远程模板（Site 端，发布版本 2.0.5-Alpha，模板指纹 2.0.4，协议 v1，快照 schema 2，数据集 schema 3）
+# 交大自由行远程模板（Site 端，发布版本 2.0.5-Beta，模板指纹 2.0.4，协议 v1，快照 schema 2，数据集 schema 3）
 
 本目录是 Agent Remote 计划 PR 3 的服务端最小实现：每位用户部署一份**只属于自己**的私人 Site，
 Windows 上的交大自由行主动连接它，上报快照、领取即时任务。Site 不登录学校。普通快照不含学校凭据，可选密码同步只保存设备加密后的密文。
@@ -43,7 +43,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 
 | 方法与路径 | 调用方 | 说明 |
 | --- | --- | --- |
-| `GET /api/v1/health` | 任意 | 协议、模板指纹 `templateVersion`（本版本为 `2.0.4`）和发布版本 `releaseVersion`（本版本为 `2.0.5-Alpha`） |
+| `GET /api/v1/health` | 任意 | 协议、模板指纹 `templateVersion`（本版本为 `2.0.4`）和发布版本 `releaseVersion`（本版本为 `2.0.5-Beta`） |
 | `POST /api/v1/owner/pairings` | 拥有者 | 生成 8 位一次性配对码，10 分钟有效 |
 | `POST /api/v1/owner/connection` | 拥有者 | 用户登录后自行生成完整配对信息，含本站服务访问授权；搭建助手不调用 |
 | `POST /api/v1/device/pair` | 电脑/手机 | 用配对码换设备令牌并验证 Site 专用的学校账号 SHA-256 摘要；`deviceKind` 为 `desktop`（默认）或 `mobile`。0.4.0 起可同时绑定多台设备（上限 5），只撤销同名同类型的旧绑定；10 分钟内失败 10 次锁定 |
@@ -189,7 +189,7 @@ node scripts/package-template.mjs <绝对输出路径.tar.gz>
 
 完整、可复用搭建步骤见模板内 [SETUP.md](SETUP.md)，升级文件清单见 [UPGRADE.md](UPGRADE.md)，可复制的短提示词见 [PROMPT.md](PROMPT.md)，查询约定见 [agent-query-contract.md](agent-query-contract.md)。搭建助手先核实原站（原地升级 / 全新安装），再完成私人部署、拥有者初始化配置、设备连接机密和 canonical 插件 Skill；最后统一交付 Site 与插件入口。用户随后登录 Site 自行生成配对信息，不在搭建对话中取码。
 
-> App 内“复制提示词”仍随 App 版本发布；本模板已把提示词收敛到 `PROMPT.md` 并压缩 `SETUP.md`。`2.0.5-Alpha` 是当前发布版本，不能单独用于判断模板是否升级；应检查 `GET /api/v1/health` 返回的 `templateVersion` 是否为 `2.0.4`，并核对迁移 0008。本版本提供 18 个 MCP 工具，不要因旧提示词中的工具数而重建 Site。
+> App 内“复制提示词”仍随 App 版本发布；本模板已把提示词收敛到 `PROMPT.md` 并压缩 `SETUP.md`。`2.0.5-Beta` 是当前发布版本，不能单独用于判断模板是否升级；应检查 `GET /api/v1/health` 返回的 `templateVersion` 是否为 `2.0.4`，并核对迁移 0008。本版本提供 18 个 MCP 工具，不要因旧提示词中的工具数而重建 Site。
 
 自 1.8.6-Beta2 起（含 1.8.6-KMP、2.0.0-KMP 和 2.0.1-KMP），“生成配对信息”会通过拥有者专属 API 返回绑定本站、十分钟有效的配对信息。新版 App 从中取得一次性码和本站服务访问授权，存入系统安全存储。普通八位码保留为旧接口兼容；全新设备请使用完整配对信息，不需要助手访问本机安全存储。
 

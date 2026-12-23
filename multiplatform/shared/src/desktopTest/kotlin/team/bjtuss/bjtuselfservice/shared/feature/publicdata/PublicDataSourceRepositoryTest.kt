@@ -499,4 +499,115 @@ class PublicDataSourceRepositoryTest {
             client.close()
         }
     }
+
+    @Test
+    fun readAnnouncementIdsPersistAcrossRestartFailureAndNewAnnouncementArrival() = runBlocking {
+        val fixture = memoryStore()
+        try {
+            var now = 1_000L
+            var mode = "v1"
+            val v1Json = """
+                {
+                  "version": 1,
+                  "updatedAt": 1797990000000,
+                  "announcements": [
+                    {
+                      "id": "ann-1",
+                      "title": "版本更新公告",
+                      "body": "欢迎使用新版本",
+                      "publishedAt": "2026-12-23T10:32:00+08:00"
+                    },
+                    {
+                      "id": "ann-2",
+                      "title": "另一条公告",
+                      "body": "次条内容",
+                      "publishedAt": "2026-12-22T09:00:00+08:00"
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val v2Json = """
+                {
+                  "version": 1,
+                  "updatedAt": 1797995000000,
+                  "announcements": [
+                    {
+                      "id": "ann-1",
+                      "title": "版本更新公告",
+                      "body": "欢迎使用新版本",
+                      "publishedAt": "2026-12-23T10:32:00+08:00"
+                    },
+                    {
+                      "id": "ann-3",
+                      "title": "新到达公告",
+                      "body": "全新内容",
+                      "publishedAt": "2026-12-23T11:30:00+08:00"
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val fetcher = object : PublicDataSourceFetcher {
+                override suspend fun fetch(etag: String?): PublicDataSourceFetchResult = when (mode) {
+                    "v1" -> PublicDataSourceFetchResult.Updated(v1Json, "\"e-v1\"")
+                    "fail" -> PublicDataSourceFetchResult.Failure("网络超时")
+                    "v2" -> PublicDataSourceFetchResult.Updated(v2Json, "\"e-v2\"")
+                    else -> error("unexpected mode $mode")
+                }
+            }
+
+            val repo = PublicDataSourceRepository(cache = fixture.store, fetcher = fetcher, nowEpochSeconds = { now })
+            assertIs<PublicDataRefreshResult.Updated>(repo.refresh())
+            val checkNow = kotlin.time.Instant.parse("2026-12-23T12:00:00+08:00")
+            assertEquals(
+                listOf("ann-1", "ann-2"),
+                unreadActivePublicDataAnnouncements(repo.state.value.announcements, repo.state.value.readAnnouncementIds, checkNow).map { it.id },
+            )
+
+            // 点击关闭/已读单条后，持久化且不再出现在未读列表
+            repo.markAnnouncementRead("ann-1")
+            assertEquals(setOf("ann-1"), repo.state.value.readAnnouncementIds)
+            assertEquals(
+                listOf("ann-2"),
+                unreadActivePublicDataAnnouncements(repo.state.value.announcements, repo.state.value.readAnnouncementIds, checkNow).map { it.id },
+            )
+
+            // 离线冷启动（新建仓库实例，不刷新）：保留缓存公告与已读集合
+            val coldStarted = PublicDataSourceRepository(cache = fixture.store, fetcher = fetcher, nowEpochSeconds = { now })
+            assertEquals(setOf("ann-1"), coldStarted.state.value.readAnnouncementIds)
+            assertEquals(listOf("ann-1", "ann-2"), coldStarted.state.value.announcements.map { it.id })
+
+            // 刷新失败时保留缓存公告与已读状态，不覆盖不清空
+            mode = "fail"
+            now = 2_000L
+            assertIs<PublicDataRefreshResult.Failure>(coldStarted.refresh())
+            assertEquals(setOf("ann-1"), coldStarted.state.value.readAnnouncementIds)
+            assertEquals(listOf("ann-1", "ann-2"), coldStarted.state.value.announcements.map { it.id })
+
+            // 批量已读剩余公告后，未读清空
+            coldStarted.markAnnouncementsRead(listOf("ann-2"))
+            assertTrue(
+                unreadActivePublicDataAnnouncements(
+                    coldStarted.state.value.announcements,
+                    coldStarted.state.value.readAnnouncementIds,
+                    checkNow,
+                ).isEmpty(),
+            )
+
+            // 远端推送新 ID 公告后，新公告自动重新出现，旧已读仍保持已读
+            mode = "v2"
+            now = 3_000L
+            assertIs<PublicDataRefreshResult.Updated>(coldStarted.refresh())
+            assertEquals(setOf("ann-1", "ann-2"), coldStarted.state.value.readAnnouncementIds)
+            assertEquals(
+                listOf("ann-3"),
+                unreadActivePublicDataAnnouncements(
+                    coldStarted.state.value.announcements,
+                    coldStarted.state.value.readAnnouncementIds,
+                    checkNow,
+                ).map { it.id },
+            )
+        } finally {
+            fixture.close()
+        }
+    }
 }
