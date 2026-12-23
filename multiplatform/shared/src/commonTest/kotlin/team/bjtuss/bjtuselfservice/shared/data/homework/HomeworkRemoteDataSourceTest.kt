@@ -7,6 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
@@ -84,6 +85,39 @@ class HomeworkRemoteDataSourceTest {
         )
         assertTrue(transport.requests.drop(2).any { it.headers["sessionid"] == "session-value" })
         assertFalse(transport.requests.any { "123.121.147.7:1936" in it.url })
+    }
+
+    @Test
+    fun expiredPortalStopsBeforeUploadAndFreshSessionCanSubmitOnce() = runBlocking {
+        val transport = QueueTransport(
+            // 主入口 403 后走本科平台备用入口，遇到登录页仍应触发会话恢复。
+            SchoolHttpResponse(403, "https://mis.bjtu.edu.cn/module/module/28/"),
+            SchoolHttpResponse(200, "https://bksy.bjtu.edu.cn/login_introduce_t.html"),
+            SchoolHttpResponse(
+                302,
+                "https://bksycenter.bjtu.edu.cn/NoMasterJumpPage.aspx?URL=jwcZhjx&FPC=page:jwcZhjx",
+                mapOf("Location" to listOf("https://bksycenter.bjtu.edu.cn/CommonLogin.aspx")),
+            ),
+            legacyResponse("<html></html>"),
+            legacyResponse("""{"sessionId":"fresh"}"""),
+            legacyResponse("""{"STATUS":"0","result":[{"xqCode":"2026-1"}]}"""),
+            legacyResponse("""{"STATUS":"0","courseList":[{"id":17,"name":"程序设计","teacher_id":28}]}"""),
+            legacyResponse("""{"STATUS":"0","fileNameNoExt":"answer","fileExtName":"pdf","fileSize":"1","visitName":"visit"}"""),
+            legacyResponse("""{"flag":"success"}"""),
+        )
+        val remote = SchoolHomeworkRemoteDataSource(transport, endpoint = SmartPlatformEndpoint.LegacyHttp)
+        val files = listOf(FileContent("扫描件 22.54.pdf", "application/pdf", byteArrayOf(1)))
+
+        val error = assertFailsWith<HomeworkRemoteException> { remote.submitHomework(homework(), "", files) }
+        assertEquals(HomeworkRemoteFailure.SESSION_EXPIRED, error.reason)
+        assertEquals(3, transport.requests.size)
+        assertTrue("NoMasterJumpPage.aspx" in transport.requests.last().url)
+        assertTrue(transport.requests.all { it.method == SchoolHttpMethod.GET })
+
+        remote.submitHomework(homework(), "", files)
+        assertEquals(1, transport.requests.count { it.multipartFiles.isNotEmpty() })
+        assertEquals(1, transport.requests.count { "sendStuHomeWorks" in it.url })
+        assertTrue(transport.requests.takeLast(2).all { it.headers["sessionid"] == "fresh" })
     }
 
     @Test

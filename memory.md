@@ -1,15 +1,19 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-23）
+> ## 顶部摘要（2026-12-24）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/2.0.5-dev`（未合入 `main`、未打标签），版本 **2.0.5-Beta / Build 50**。远端 `origin`、Windows 与 Mac 均已清理已合入的旧工作树与旧分支，仅保留 `main` 与 `feat/2.0.5-dev`。
+> - **当前分支** `homeworkfix`，基于 `main` 的 `8631420`（已合入 PR #120），版本 **2.0.5-Beta / Build 50**。作业提交会话修复和回归测试待合入 `main`，定向测试 170/170 通过，Android Debug 与两端桌面编译通过，待真机验证。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **12 月 24 日 · 课程平台提交作业时误报通道受限（`homeworkfix`）**。无登录态只读访问本科平台课程入口，两组请求头均收到 302 到同源 HTTPS `/CommonLogin.aspx`。原握手将登录页当成越界地址，跳过会话恢复。仅识别该精确登录页并停止跟随，交回现有单次恢复流程，保留其他跳转限制。提交错误提示去除已分类异常的内部类名和默认消息。未获取截图设备的跳转链，未向学校上传或提交文件。
+  - **PR #120 对照**。在 `.artifacts/homeworkfix/` 隔离加载合入前 `dcec954`、合入后 `8631420` 的握手和端点源码，与工作区共用脱敏模拟响应。主入口 403 且备用入口要求登录时，三者分别返回会话失效、通道受限、会话失效。主入口 503 且备用入口要求登录时，两版均误报通道受限，本地修复返回会话失效。12 月 23 日 `8be7433` 调整的上传超时重试发生在握手之后。未改上传接口或重试次数。
+  - **验证**。Windows JDK 21，`multiplatform/` 下 `.\gradlew.bat --offline --no-configuration-cache --console=plain --continue :shared:desktopTest --tests "*Homework*" --tests "*SmartPlatform*" --tests "*SessionRefreshCoordinatorTest" --tests "*SchoolResponseClassifierTest" --tests "*AssignmentUploadUiTest" --tests "*CoursewareRemoteDataSourceTest" --tests "*CourseScheduleRemoteDataSourceTest" :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug` 成功，26 个测试类 170 项通过。arm64 Debug APK 经 `apksigner verify` 校验通过。桌面离屏查看错误提示浅色宽屏与深色窄屏 1.5 倍字体。未验证手机实际交互、登录态实网提交、iOS 和 macOS 原生运行。
 
 - **12 月 23 日 · 2.0.5-Beta 版本号升级、Windows CI `JpackageShim` 修复、首页公告展示优化与发布说明（`feat/2.0.5-dev`，未合入 `main`）**：
   - **Windows `JpackageShim.cs` 与英文系统代码页修复**：GitHub Actions `windows-latest` 进程环境块同时存在 `Path` 与 `PATH`，`.NET Framework 4.x` 访问 `ProcessStartInfo.EnvironmentVariables` 会抛 `ArgumentException`，改为 `Environment.SetEnvironmentVariable(...)`；同时 `jpackage` 启动器（`交大自由行 KMP.exe`）在非中文系统代码页（`en-US CP1252`）下会把 `-Djpackage.app-path` 中的中文转成 `?` 导致 `WindowsBootstrapMain.resolveAppDir()` 抛 `InvalidPathException`、`Setup.exe --verify-stage` 返回 1，已在 `WindowsBootstrapMain.java`、`WindowsSetupUpdater.kt` 与 `WindowsRemoteAgent.kt` 增加 Win32 UTF-16 `ProcessHandle.current().info().command()` / `CodeSource` 回退修复，并在 `Setup.cs` 与 `kmp-package.yml` 补齐 `--verify-stage` stderr 诊断；同步为 `kmp-package.yml` 与 `kmp-security-check.yml` 的 Android/Windows 任务改用带 `restore-keys` 兜底的显式 Gradle 依赖缓存以防版本改写后整盘失效撞上限流。

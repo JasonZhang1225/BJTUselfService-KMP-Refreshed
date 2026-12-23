@@ -513,13 +513,13 @@ private class HomeworkTransferState(
                         HomeworkSyncFailure.TIMEOUT -> "上传超时，请稍后重试。"
                         HomeworkSyncFailure.RATE_LIMITED -> "课程平台当前繁忙或触发限流（429/503），请稍后重试。"
                         HomeworkSyncFailure.ACCESS_BLOCKED -> "请求被课程平台拦截（403），请稍后再试。"
-                        HomeworkSyncFailure.SESSION_EXPIRED -> "登录会话已失效，请点击右上角刷新重试登录。"
+                        HomeworkSyncFailure.SESSION_EXPIRED -> "课程平台登录已失效，请重新登录后再提交。"
                         // 服务端原文（如「上传文件类型不支持，请更换文件！」）比通用文案更有用；
                         // 回执没有可读原因时仍要给出可执行的下一步。
                         HomeworkSyncFailure.SUBMIT_REJECTED -> finalResult.serverMessage
                             ?: "学校平台没有接受这次提交，请更换文件或稍后重试。"
                         HomeworkSyncFailure.MALFORMED_RESPONSE -> "学校平台没有确认提交成功，请稍后重试。"
-                        HomeworkSyncFailure.SECURE_CHANNEL_UNAVAILABLE -> "该资源地址不在允许的学校通道范围内。"
+                        HomeworkSyncFailure.SECURE_CHANNEL_UNAVAILABLE -> "无法安全连接到课程平台，已停止提交。请刷新作业列表后重试。"
                         HomeworkSyncFailure.CACHE -> "提交已停止，本地缓存不可用。"
                     }
                     uploadFeedback = finalResult.diagnostic

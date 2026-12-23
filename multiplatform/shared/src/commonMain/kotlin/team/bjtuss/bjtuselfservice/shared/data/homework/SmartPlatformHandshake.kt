@@ -133,7 +133,12 @@ private suspend fun SmartPlatformEndpoint.followPortal(
         val parsed = runCatching { Url(target) }.getOrNull() ?: fail(SmartHandshakeFailure.SECURE_CHANNEL_UNAVAILABLE)
         val portalAllowed = parsed.protocol.name == "https" && parsed.port == 443 &&
             parsed.user.isNullOrEmpty() && parsed.password.isNullOrEmpty() && parsed.fragment.isEmpty() && when (parsed.host) {
-                "bksycenter.bjtu.edu.cn" -> parsed.encodedPath in setOf("/oauth2.ashx", "/NoMasterJumpPage.aspx")
+                "bksycenter.bjtu.edu.cn" -> when (parsed.encodedPath) {
+                    // 本科平台会话失效时，课程入口 302 到登录页。停止跟随，让调用方恢复会话。
+                    "/CommonLogin.aspx" -> fail(SmartHandshakeFailure.SESSION_EXPIRED)
+                    "/oauth2.ashx", "/NoMasterJumpPage.aspx" -> true
+                    else -> false
+                }
                 "bksy.bjtu.edu.cn" -> parsed.encodedPath == "/login_introduce_t.html"
                 "cas.bjtu.edu.cn", "sso.bjtu.edu.cn", "mis.bjtu.edu.cn" -> true
                 else -> false

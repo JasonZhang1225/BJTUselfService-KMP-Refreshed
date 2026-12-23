@@ -112,6 +112,26 @@ class HomeworkRepositoryTest {
     }
 
     @Test
+    fun submitHandshakeFailureDoesNotExposeInternalException() = runBlocking {
+        for (reason in listOf(HomeworkRemoteFailure.SESSION_EXPIRED, HomeworkRemoteFailure.SECURE_CHANNEL_UNAVAILABLE)) {
+            val repository = DefaultHomeworkRepository(
+                "student-a",
+                FakeLocal(HomeworkSnapshot(emptyList())),
+                FakeRemote(submitError = HomeworkRemoteException(reason)),
+            )
+            val failure = assertIs<HomeworkOperationResult.Failure>(
+                repository.submitHomework(
+                    homework(1, 1, "作业"),
+                    content = "",
+                    files = listOf(FileContent("答案.pdf", "application/pdf", byteArrayOf(1))),
+                ),
+            )
+            assertEquals(reason.name, failure.reason.name)
+            assertEquals(null, failure.diagnostic)
+        }
+    }
+
+    @Test
     fun networkSubmitFailureDoesNotExposeInternalMessage() = runBlocking {
         val repository = DefaultHomeworkRepository(
             "student-a",

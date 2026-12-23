@@ -94,6 +94,28 @@ class SmartPlatformFallbackTest {
         assertEquals(SmartHandshakeFailure.SESSION_EXPIRED, error.reason)
     }
 
+    @Test fun portalLoginRedirectExpiresSessionWithoutFollowingLoginPage() = runBlocking {
+        for (login in listOf(
+            "https://bksycenter.bjtu.edu.cn/CommonLogin.aspx",
+            "/CommonLogin.aspx?returnUrl=fixture",
+        )) {
+            val requested = mutableListOf<String>()
+            val error = assertFailsWith<SmartHandshakeException> {
+                legacy.openSmartPlatform {
+                    requested += it.url
+                    when (it.url) {
+                        old -> response(old, 503)
+                        portal -> response(home)
+                        bridge -> redirect(bridge, login)
+                        else -> error("Unexpected request")
+                    }
+                }
+            }
+            assertEquals(SmartHandshakeFailure.SESSION_EXPIRED, error.reason)
+            assertEquals(listOf(old, portal, bridge), requested)
+        }
+    }
+
     @Test fun httpsPolicyNeverUsesCleartextFallback() = runBlocking {
         var requests = 0
         assertFailsWith<SmartHandshakeException> {
@@ -106,18 +128,24 @@ class SmartPlatformFallbackTest {
         for (target in listOf(
             "https://bksycenter.bjtu.edu.cn.evil.test/oauth2.ashx?code=fixture",
             "http://bksycenter.bjtu.edu.cn/admin",
+            "http://bksycenter.bjtu.edu.cn/CommonLogin.aspx",
+            "https://bksycenter.bjtu.edu.cn:444/CommonLogin.aspx",
+            "https://bksycenter.bjtu.edu.cn.evil.test/CommonLogin.aspx",
+            "https://attacker@bksycenter.bjtu.edu.cn/CommonLogin.aspx",
+            "https://bksycenter.bjtu.edu.cn/CommonLogin.aspx/other",
             "https://bksycenter.bjtu.edu.cn:444/oauth2.ashx",
             "https://attacker@bksycenter.bjtu.edu.cn/oauth2.ashx",
             "http://123.121.147.7:1936/ve/",
             "https://bksy.bjtu.edu.cn/other.html",
         )) {
             val requested = mutableListOf<String>()
-            assertFailsWith<SmartHandshakeException> {
+            val error = assertFailsWith<SmartHandshakeException> {
                 legacy.openSmartPlatform {
                     requested += it.url
                     if (it.url == old) response(old, 503) else redirect(portal, target)
                 }
             }
+            assertEquals(SmartHandshakeFailure.SECURE_CHANNEL_UNAVAILABLE, error.reason)
             assertEquals(listOf(old, portal), requested)
         }
     }
