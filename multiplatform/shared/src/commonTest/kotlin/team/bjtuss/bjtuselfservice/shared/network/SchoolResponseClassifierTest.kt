@@ -93,6 +93,31 @@ class SchoolResponseClassifierTest {
     }
 
     @Test
+    fun detectsSmartPlatformTimeoutJspAndGbkSessionExpired() {
+        val timeoutJsp = SchoolHttpResponse(
+            statusCode = 200,
+            finalUrl = "http://123.121.147.7:88/ve/Timeout.jsp",
+            headers = mapOf("Content-Type" to listOf("text/html;charset=GBK")),
+            // GBK bytes for "<title>会话结束</title>"
+            body = byteArrayOf(
+                0x3c, 0x74, 0x69, 0x74, 0x6c, 0x65, 0x3e,
+                0xbb.toByte(), 0xe1.toByte(), 0xbb.toByte(), 0xb0.toByte(),
+                0xbd.toByte(), 0xe1.toByte(), 0xca.toByte(), 0xf8.toByte(),
+                0x3c, 0x2f, 0x74, 0x69, 0x74, 0x6c, 0x65, 0x3e,
+            ),
+        )
+        assertEquals(SchoolHttpFailureKind.SESSION_EXPIRED, timeoutJsp.classifyFailure())
+
+        val gbkBodyOnApiUrl = SchoolHttpResponse(
+            statusCode = 200,
+            finalUrl = "http://123.121.147.7:88/ve/back/coursePlatform/message.shtml",
+            headers = mapOf("Content-Type" to listOf("text/html;charset=GBK")),
+            body = timeoutJsp.body,
+        )
+        assertEquals(SchoolHttpFailureKind.SESSION_EXPIRED, gbkBodyOnApiUrl.classifyFailure())
+    }
+
+    @Test
     fun endpointLabelRedactsQueryTokens() {
         val labeled = safeEndpointLabel("https://sso.bjtu.edu.cn/o/authorize/?code=SECRET_TOKEN&ticket=ST-123#frag")
         assertEquals("https://sso.bjtu.edu.cn/o/authorize/", labeled)

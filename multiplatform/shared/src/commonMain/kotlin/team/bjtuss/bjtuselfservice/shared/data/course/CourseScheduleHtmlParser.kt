@@ -52,13 +52,20 @@ fun parseTeacherTable(html: String): TeacherTableParseResult {
 
 /**
  * 解析 v1.7.0 的 7 节次 × 7 天表格。历史字段 isCurrentSemester=true 实际表示“选课课表”。
+ *
+ * @param isSelectionSchedule 输出 [Course.isCurrentSemester] 标记（true = 选课课表）。
+ * @param useSelectionCellLayout 单元格 HTML 布局：`courseselecttask/schedule/` 把课号与课名包在
+ *   首个 `<span>` 内，而 `stuschedule/`（含按 `?xnxq=` 切到下学期的回退页）直接放在外层 `<div>` 内。
  */
 fun parseCourseScheduleTable(
     html: String,
     isSelectionSchedule: Boolean,
     teachersByCourse: Map<String, String>,
+    useSelectionCellLayout: Boolean = isSelectionSchedule,
 ): CourseScheduleTableParseResult {
-    val table = Ksoup.parse(html).selectFirst("table")
+    val tables = Ksoup.parse(html).select("table")
+    val table = tables.firstOrNull(::isScheduleGridTable)
+        ?: tables.firstOrNull()
         ?: return CourseScheduleTableParseResult.Failure(CourseScheduleParseFailure.TABLE_MISSING)
     val rows = table.select("tr").drop(1)
     if (rows.size < 7) {
@@ -78,6 +85,7 @@ fun parseCourseScheduleTable(
                     child = child,
                     locationIndex = locationIndex,
                     isSelectionSchedule = isSelectionSchedule,
+                    useSelectionCellLayout = useSelectionCellLayout,
                     teachersByCourse = teachersByCourse,
                 )?.let(courses::add)
             }
@@ -85,6 +93,84 @@ fun parseCourseScheduleTable(
     }
     return CourseScheduleTableParseResult.Success(courses)
 }
+
+/**
+ * 选课轮次结束后，教务 `courseselecttask/schedule/` 仍返回 HTTP 200，但不渲染任何 `<table>`，
+ * 仅在主体显示「选课课表已关闭：请耐心等待~」。该状态属于正常季节性关闭，不能按页面结构变化报错。
+ */
+fun isSelectionScheduleClosedPage(html: String): Boolean {
+    val doc = Ksoup.parse(html)
+    if (doc.selectFirst("table") != null) return false
+    val text = doc.body().text()
+    if (text.isBlank()) return false
+    if (EXPLICIT_SELECTION_CLOSED_PHRASES.any { text.contains(it) }) return true
+    return text.contains("选课课表") && SELECTION_CLOSED_STATE_TOKENS.any { text.contains(it) }
+}
+
+/**
+ * 从 `stuschedule/` 页头学期下拉（`.widget-header`）提取紧随当前学期之后的下一学期 `xnxq` 参数
+ * （如当前 `2026-2027-1 学期` → 下一学期 `2026-2027-2-2`）。
+ * 找不到下一学期或参数不符合安全格式时返回 null，绝不返回当前或历史学期。
+ */
+fun parseNextSemesterScheduleXnxq(currentScheduleHtml: String): String? {
+    val doc = Ksoup.parse(currentScheduleHtml)
+    val header = doc.selectFirst(".widget-header") ?: doc.body()
+    val activeLabel = header.selectFirst("button")
+        ?.text()
+        ?.let { SEMESTER_LABEL_REGEX.find(it)?.value }
+        ?: header.selectFirst(".widget-title")
+            ?.ownText()
+            ?.let { SEMESTER_LABEL_REGEX.find(it)?.value }
+        ?: return null
+    val expectedNext = nextAcademicSemesterLabel(activeLabel) ?: return null
+    val candidates = header.select("a[href]")
+    for (link in candidates) {
+        val href = link.attr("href").trim()
+        val xnxq = XNXQ_QUERY_REGEX.find(href)?.groupValues?.getOrNull(1) ?: continue
+        if (!SAFE_XNXQ_VALUE_REGEX.matches(xnxq)) continue
+        if (xnxq == expectedNext || xnxq.startsWith("$expectedNext-")) {
+            return xnxq
+        }
+    }
+    return null
+}
+
+private fun isScheduleGridTable(table: Element): Boolean {
+    val rows = table.select("tr").drop(1)
+    return rows.size >= 7 && rows.take(7).all { it.select("td").size >= 8 }
+}
+
+private fun nextAcademicSemesterLabel(label: String): String? {
+    val match = SEMESTER_LABEL_REGEX.matchEntire(label) ?: return null
+    val firstYear = match.groupValues[1].toIntOrNull() ?: return null
+    val secondYear = match.groupValues[2].toIntOrNull() ?: return null
+    return when (match.groupValues[3]) {
+        "1" -> "$firstYear-$secondYear-2"
+        "2" -> "$secondYear-${secondYear + 1}-1"
+        else -> null
+    }
+}
+
+private val EXPLICIT_SELECTION_CLOSED_PHRASES = listOf(
+    "选课课表已关闭",
+    "选课已关闭",
+    "暂未开放选课",
+    "选课未开放",
+    "未开放选课",
+)
+
+private val SELECTION_CLOSED_STATE_TOKENS = listOf(
+    "已关闭",
+    "暂未开放",
+    "未开放",
+    "未开启",
+    "尚未开放",
+    "暂停开放",
+)
+
+private val SEMESTER_LABEL_REGEX = Regex("""(\d{4})-(\d{4})-([12])""")
+private val XNXQ_QUERY_REGEX = Regex("""(?:^|[?&])xnxq=([^&#]+)""")
+private val SAFE_XNXQ_VALUE_REGEX = Regex("""\d{4}-\d{4}-[12](?:-[A-Za-z0-9_]+)?""")
 
 fun parseCurrentWeekFromUrl(url: String): Int =
     Regex("(?:[?&])zc=(\\d+)")
@@ -109,9 +195,10 @@ private fun parseCourseChild(
     child: Element,
     locationIndex: Int,
     isSelectionSchedule: Boolean,
+    useSelectionCellLayout: Boolean,
     teachersByCourse: Map<String, String>,
 ): Course? {
-    val rawIdAndName = if (isSelectionSchedule) {
+    val rawIdAndName = if (useSelectionCellLayout) {
         child.selectFirst("span")?.html().orEmpty()
     } else {
         child.html()
@@ -119,7 +206,7 @@ private fun parseCourseChild(
     val idAndName = rawIdAndName.split(Regex("(?i)<br\\s*/?>"), limit = 2)
     if (idAndName.size < 2) return null
     val courseId = Ksoup.parse(idAndName[0]).text().trim()
-    val courseName = if (isSelectionSchedule) {
+    val courseName = if (useSelectionCellLayout) {
         Ksoup.parse(idAndName[1]).text().trim()
     } else {
         Ksoup.parse(idAndName[1]).selectFirst("span")?.text()?.trim().orEmpty()

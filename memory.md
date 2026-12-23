@@ -11,6 +11,11 @@
 
 ## 进行中
 
+- **12 月 23 日 · 选课课表关闭期误报“结构变化”修复（`feat/2.0.5-dev`，未合入 `main`）**：
+  - 通过 `kimi-webbridge` 实测教务系统确认：本学期课表 `stuschedule/`、`room_view` 与 `bksy` 校历均正常，但选课轮次结束后 `courseselecttask/schedule/` 返回 HTTP 200 无表格页（「选课课表已关闭：请耐心等待~」），`absent_list/` 同步返回「冲突查询已关闭」；原 `SchoolCourseScheduleRemoteDataSource.fetchSchedule()` 无条件把无表格当成 `MALFORMED_RESPONSE`，拖垮整份「课程表与校历周数」同步。
+  - 改动：`CourseScheduleHtmlParser.kt` 新增 `isSelectionScheduleClosedPage()`、`parseNextSemesterScheduleXnxq()` 及 `parseCourseScheduleTable(..., useSelectionCellLayout)`（多表时优先匹配 7×8 网格表）；`CourseScheduleRemoteDataSource.kt` 在识别到选课课表关闭页时，自动从 `stuschedule/` 页头下拉读取下一学期 `?xnxq=` 课表（按本学期单元格布局解析并归入选课课表）兜底，无下一学期或兜底非会话失败时优雅降级为空列表、不阻断本学期课表与当前周同步；`SchoolResponseClassifier.kt` 顺手补齐智慧教学 `/timeout.jsp` 及 GBK 编码「会话结束」的会话过期识别。
+  - 验证：`multiplatform/` 下 JDK 21 运行 `.\gradlew.bat --offline --no-configuration-cache :shared:desktopTest --tests '*CourseSchedule*' --tests '*SelectionSchedule*' --tests '*SchoolResponseClassifier*' --tests '*HomeworkRemoteDataSource*' --tests '*SmartPlatform*' :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug` 通过，15 个测试类 **134/134 通过**（0 失败 0 跳过）。未验证 iOS/macOS 原生编译测试及真机实网回归。
+
 - **首页还书提醒** 使用图书馆当前借阅，把每本未还书加入应还日、周历待完成计数及未来 48 小时截止卡。应还日仅有日期时按北京时间次日零点计算窗口，只显示日期。借阅历史不参与，沿用既有同步与内存状态。点按进入图书馆当前借阅。续借全部成功且回执明确给出借阅编号和新日期时立即更新，自动回查借阅列表由账号作用域执行，返回首页后继续，部分成功时按回查结果处理。日期和数量随借阅状态变化重算。
   - 首轮 `:shared:desktopTest` 全量 2150 项，2143 通过、1 跳过、6 失败，与同基线 `tp` 工作树既有 Windows 桌面集成、卸载清理和符号链接失败方法逐项一致。全量在续借补充前运行。
   - 续借补充后在 `multiplatform/` 用 JDK 21 运行 `.\gradlew.bat --offline --no-configuration-cache --continue :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug :shared:desktopTest --tests '*HomeBookReturnTest*' --tests '*HomeDueSoon*' --tests '*HomeAgenda*' --tests '*HomeWeek*' --tests '*Library*' --tests '*HomeManualAssignmentTest*' --tests '*HomeAssignmentRemindersTest*' --tests '*PresentationComposerTest*' --tests '*AccountPageStateModelTest*'`，编译与打包成功，25 个测试类 130 项全部通过。覆盖回执按借阅编号匹配、回查旧日期或失败、部分成功后立即离页、同一首页实例更新数字。桌面 Compose 合成数据 375/960 宽、浅深色及 1.6 倍字号渲染图见 `multiplatform/.artifacts/home-due-soon-card/ui/`（library、renewed）。未在真实图书馆续借，未验证 Android 设备、iOS 和 macOS 原生环境。

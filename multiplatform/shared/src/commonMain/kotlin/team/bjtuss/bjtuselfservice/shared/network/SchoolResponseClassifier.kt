@@ -64,6 +64,7 @@ fun SchoolHttpResponse.looksLikeLoginOrSessionExpiredBodyOrUrl(): Boolean {
     if (
         url.contains("/auth/login") ||
         url.contains("/login/") ||
+        url.contains("/timeout.jsp") ||
         url.contains("cas.bjtu.edu.cn/auth/") ||
         url.contains("sso.bjtu.edu.cn/o/authorize") ||
         url.contains("sso.bjtu.edu.cn/sso/")
@@ -76,6 +77,16 @@ fun SchoolHttpResponse.looksLikeLoginOrSessionExpiredBodyOrUrl(): Boolean {
     if (start < 0) return false
     if (SESSION_EXPIRED_KEYWORDS.any { bodyText.contains(it, ignoreCase = true) }) {
         return true
+    }
+    // 智慧教学平台老页面（如 /ve/Timeout.jsp）使用 GBK 编码返回「会话结束」，UTF-8 解码会变成乱码。
+    if (
+        body.size <= MAX_CLASSIFIER_SCAN_BYTES &&
+        header("Content-Type")?.contains("gb", ignoreCase = true) == true
+    ) {
+        val gbkText = bodyTextGbk()
+        if (SESSION_EXPIRED_KEYWORDS.any { gbkText.contains(it, ignoreCase = true) }) {
+            return true
+        }
     }
 
     val looksLikeHtml = bodyText.startsWith("<!doctype html", start, ignoreCase = true) ||

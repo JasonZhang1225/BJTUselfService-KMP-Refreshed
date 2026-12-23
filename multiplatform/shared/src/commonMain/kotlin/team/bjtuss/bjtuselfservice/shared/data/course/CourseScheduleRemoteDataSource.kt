@@ -8,6 +8,7 @@ import team.bjtuss.bjtuselfservice.shared.data.homework.SmartPlatformEndpoint
 import team.bjtuss.bjtuselfservice.shared.data.homework.openSmartPlatform
 import team.bjtuss.bjtuselfservice.shared.domain.calendar.ParsedSelectionSchedule
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.logging.AppLog
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpFailureKind
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpMethod
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
@@ -60,26 +61,21 @@ class SchoolCourseScheduleRemoteDataSource(
         val teachers = fetchTeacherMapOrNull()
 
         val currentResponse = request(CURRENT_SCHEDULE_URL)
+        val currentHtml = currentResponse.bodyText()
         val currentCourses = parseOffMain {
             parseSchedule(
-                html = currentResponse.bodyText(),
+                html = currentHtml,
                 isSelectionSchedule = false,
                 teachers = teachers,
             )
         }
         val selectionResponse = request(SELECTION_SCHEDULE_URL)
         val selectionHtml = selectionResponse.bodyText()
-        val (selectionCourses, selectionSchedule) = parseOffMain {
-            parseSchedule(
-                html = selectionHtml,
-                isSelectionSchedule = true,
-                teachers = teachers,
-            ) to parseSelectionScheduleDocument(
-                html = selectionHtml,
-                teachersByCourse = teachers,
-                sourceUrl = SELECTION_SCHEDULE_URL,
-            )
-        }
+        val (selectionCourses, selectionSchedule) = parseSelectionOrFallback(
+            currentHtml = currentHtml,
+            selectionHtml = selectionHtml,
+            teachers = teachers,
+        )
 
         return RemoteCourseScheduleSnapshot(
             courses = (currentCourses + selectionCourses).distinctBy { course ->
@@ -219,6 +215,76 @@ class SchoolCourseScheduleRemoteDataSource(
         throw error
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * 选课课表在选课轮次关闭期间会返回 HTTP 200 的「选课课表已关闭：请耐心等待~」（无表格）。
+     * 该状态不是页面结构变化：优先从本学期课表页头下拉读取下一学期 `?xnxq=` 课表作为选课课表兜底，
+     * 尚无下一学期或兜底非会话失败时优雅降级为空列表，不阻断本学期课表与当前周同步。
+     */
+    private suspend fun parseSelectionOrFallback(
+        currentHtml: String,
+        selectionHtml: String,
+        teachers: Map<String, String>,
+    ): Pair<List<Course>, ParsedSelectionSchedule?> {
+        val parsed = parseOffMain {
+            parseCourseScheduleTable(
+                html = selectionHtml,
+                isSelectionSchedule = true,
+                teachersByCourse = teachers,
+            )
+        }
+        return when (parsed) {
+            is CourseScheduleTableParseResult.Success -> {
+                val selectionSchedule = parseOffMain {
+                    parseSelectionScheduleDocument(
+                        html = selectionHtml,
+                        teachersByCourse = teachers,
+                        sourceUrl = SELECTION_SCHEDULE_URL,
+                    )
+                }
+                parsed.courses to selectionSchedule
+            }
+            is CourseScheduleTableParseResult.Failure -> {
+                val closed = parsed.reason == CourseScheduleParseFailure.TABLE_MISSING &&
+                    parseOffMain { isSelectionScheduleClosedPage(selectionHtml) }
+                if (!closed) malformed()
+                AppLog.d("CourseSchedule", "Selection schedule is closed; attempting next-semester stuschedule fallback")
+                val fallbackCourses = fetchNextSemesterFallbackCourses(currentHtml, teachers)
+                fallbackCourses to null
+            }
+        }
+    }
+
+    private suspend fun fetchNextSemesterFallbackCourses(
+        currentHtml: String,
+        teachers: Map<String, String>,
+    ): List<Course> {
+        val nextXnxq = parseOffMain { parseNextSemesterScheduleXnxq(currentHtml) } ?: return emptyList()
+        return try {
+            val response = request("$CURRENT_SCHEDULE_URL?xnxq=$nextXnxq")
+            val nextHtml = response.bodyText()
+            when (
+                val parsed = parseOffMain {
+                    parseCourseScheduleTable(
+                        html = nextHtml,
+                        isSelectionSchedule = true,
+                        teachersByCourse = teachers,
+                        useSelectionCellLayout = false,
+                    )
+                }
+            ) {
+                is CourseScheduleTableParseResult.Success -> parsed.courses
+                is CourseScheduleTableParseResult.Failure -> emptyList()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: CourseScheduleRemoteException) {
+            if (error.reason == CourseScheduleRemoteFailure.SESSION_EXPIRED) throw error
+            emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun parseSchedule(
