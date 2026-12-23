@@ -60,6 +60,20 @@ jobs:
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v4
+        with:
+          # setup-java 的内建 gradle 缓存键含全部构建脚本哈希，改版本号就会整盘失效；
+          # 改为显式缓存 + restore-keys 前缀兜底，减少冷启动依赖拉取抖动。
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/transforms-*
+            ~/.gradle/caches/*/scripts
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('multiplatform/**/*.gradle.kts', 'multiplatform/**/gradle.properties', 'multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+            setup-java-${{ runner.os }}-x64-gradle-
+
       - name: Restore Gradle distribution
         uses: actions/cache@v4
         with:
@@ -72,7 +86,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -162,6 +175,20 @@ jobs:
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v4
+        with:
+          # setup-java 的内建 gradle 缓存键含全部构建脚本哈希，改版本号就会整盘失效；
+          # 改为显式缓存 + restore-keys 前缀兜底，减少冷启动依赖拉取抖动。
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/transforms-*
+            ~/.gradle/caches/*/scripts
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('multiplatform/**/*.gradle.kts', 'multiplatform/**/gradle.properties', 'multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+            setup-java-${{ runner.os }}-x64-gradle-
+
       - name: Restore Gradle distribution
         uses: actions/cache@v4
         with:
@@ -174,7 +201,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Cache JetBrains Runtime for Windows packaging
         uses: actions/cache@v4
@@ -321,16 +347,26 @@ jobs:
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $setup = "BJTUselfServiceKMP-$version-build$($env:BJTU_PACKAGE_BUILD_ID)-Setup.exe"
           Copy-Item "windowsApp/build/compose/binaries/main/setup/Setup.exe" $setup
-          $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-stage" -Wait -PassThru
-          if ($probe.ExitCode -ne 0) { throw "Windows setup staging failed: $($probe.ExitCode)" }
-          $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-installer" -Wait -PassThru
-          if ($probe.ExitCode -ne 0) { throw "Setup cannot use Windows Installer: $($probe.ExitCode)" }
+          $stageErr = Join-Path $env:RUNNER_TEMP "setup-verify-stage.err"
+          $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-stage" -RedirectStandardError $stageErr -Wait -PassThru
+          if ($probe.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $stageErr) { Get-Content -LiteralPath $stageErr | Write-Host }
+            throw "Windows setup staging failed: $($probe.ExitCode)"
+          }
+          $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-installer" -RedirectStandardError $stageErr -Wait -PassThru
+          if ($probe.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $stageErr) { Get-Content -LiteralPath $stageErr | Write-Host }
+            throw "Setup cannot use Windows Installer: $($probe.ExitCode)"
+          }
           # An existing file cannot be used as a temporary directory.
           $savedTemp, $savedTmp = $env:TEMP, $env:TMP
           try {
             $env:TEMP = $env:TMP = (Resolve-Path $setup).Path
-            $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-stage" -Wait -PassThru
-            if ($probe.ExitCode -ne 0) { throw "Windows setup failed with unavailable TEMP" }
+            $probe = Start-Process -WindowStyle Hidden -FilePath (Resolve-Path $setup).Path -ArgumentList "--verify-stage" -RedirectStandardError $stageErr -Wait -PassThru
+            if ($probe.ExitCode -ne 0) {
+              if (Test-Path -LiteralPath $stageErr) { Get-Content -LiteralPath $stageErr | Write-Host }
+              throw "Windows setup failed with unavailable TEMP"
+            }
           } finally {
             $env:TEMP, $env:TMP = $savedTemp, $savedTmp
           }

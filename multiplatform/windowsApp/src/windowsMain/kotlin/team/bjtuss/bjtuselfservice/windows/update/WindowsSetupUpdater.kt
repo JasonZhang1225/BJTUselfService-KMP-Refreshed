@@ -31,9 +31,25 @@ internal fun detectInstalledWindowsApp(
     appPath: String? = System.getProperty("jpackage.app-path"),
     isFile: (File) -> Boolean = { it.isFile },
     isDirectory: (File) -> Boolean = { it.isDirectory },
+    processExecutable: () -> String? = { runCatching { ProcessHandle.current().info().command().orElse(null) }.getOrNull() },
 ): InstalledWindowsApp? {
     val raw = appPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val executable = File(raw).absoluteFile
+    resolvePackagedWindowsApp(raw, isFile, isDirectory)?.let { return it }
+    // 非中文系统 ANSI 代码页（如 en-US CP1252）下，jpackage 原生启动器会把中文 exe 名替换为 `?`；
+    // 仅当 jpackage.app-path 本身含 `?` 或路径非法时，回退到 Win32 UTF-16 进程镜像路径。
+    val mangled = '?' in raw || runCatching { File(raw).toPath() }.isFailure
+    if (!mangled) return null
+    val fallback = processExecutable()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return resolvePackagedWindowsApp(fallback, isFile, isDirectory)
+}
+
+private fun resolvePackagedWindowsApp(
+    raw: String,
+    isFile: (File) -> Boolean,
+    isDirectory: (File) -> Boolean,
+): InstalledWindowsApp? {
+    if ('?' in raw) return null
+    val executable = runCatching { File(raw).also { it.toPath() }.absoluteFile }.getOrNull() ?: return null
     if (!executable.name.endsWith(".exe", ignoreCase = true)) return null
     if (executable.name.equals("java.exe", ignoreCase = true) ||
         executable.name.equals("javaw.exe", ignoreCase = true)

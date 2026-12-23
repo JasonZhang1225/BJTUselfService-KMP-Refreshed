@@ -133,6 +133,8 @@ jobs:
     if: ${{ needs.changes.outputs.android == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.internal.repository.max.retries=5 -Dorg.gradle.internal.repository.initial.backoff=500
     defaults:
       run:
         working-directory: multiplatform
@@ -142,6 +144,18 @@ jobs:
 
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/transforms-*
+            ~/.gradle/caches/*/scripts
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('multiplatform/**/*.gradle.kts', 'multiplatform/**/gradle.properties', 'multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+            setup-java-${{ runner.os }}-x64-gradle-
 
       - name: Restore Gradle distribution
         uses: actions/cache@v4
@@ -155,7 +169,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Create isolated compile-only signing fixture
         run: |

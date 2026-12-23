@@ -39,12 +39,19 @@ internal static class Setup
         throw new InvalidOperationException("无法确认旧版安装目录，已停止安装。");
     }
 
-    static int Run(string exe, string args)
+    static int Run(string exe, string args, bool echoStderr = false)
     {
-        using (var process = Process.Start(new ProcessStartInfo(exe, args) {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exe)
-        })) {
+        var psi = new ProcessStartInfo(exe, args) {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(exe),
+            RedirectStandardError = echoStderr
+        };
+        using (var process = Process.Start(psi)) {
+            string stderr = echoStderr ? process.StandardError.ReadToEnd() : null;
             process.WaitForExit();
+            if (echoStderr && process.ExitCode != 0 && !String.IsNullOrWhiteSpace(stderr))
+                Console.Error.WriteLine(stderr);
             return process.ExitCode;
         }
     }
@@ -195,7 +202,7 @@ internal static class Setup
         string image = Directory.GetParent(manifests[0]).Parent.FullName;
         var launchers = Directory.GetFiles(image, "*.exe");
         if (launchers.Length != 1) throw new InvalidOperationException("无法确定迁移程序。");
-        if (verify) return Run(launchers[0], "--bjtu-migrate-install --verify-stage \"" + payload + "\"");
+        if (verify) return Run(launchers[0], "--bjtu-migrate-install --verify-stage \"" + payload + "\"", echoStderr: true);
         return Run(launchers[0], "--bjtu-migrate-install \"" + payload + "\"");
     }
 
@@ -365,7 +372,7 @@ internal static class Setup
             }
         }
         catch (OperationCanceledException) { return 1223; }
-        catch (Exception ex) { if (verify || serviceProbe) return 1; MessageBox.Show(ex.Message, "交大自由行", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+        catch (Exception ex) { if (verify || serviceProbe) { Console.Error.WriteLine(ex.ToString()); return 1; } MessageBox.Show(ex.Message, "交大自由行", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
         finally { Cleanup(temp); }
     }
 }

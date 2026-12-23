@@ -95,6 +95,31 @@ class WindowsSetupUpdaterTest {
             val javaExe = File(installDirectory, "java.exe").apply { writeBytes(byteArrayOf(1)) }
             assertNull(detectInstalledWindowsApp(appPath = javaExe.absolutePath))
 
+            // 英文系统（CP1252）下 jpackage.app-path 中的中文会被替换为 `?`，应回退到进程 UTF-16 路径。
+            val mangledPath = "${installDirectory.absolutePath}\\????? KMP.exe"
+            val recovered = assertNotNull(
+                detectInstalledWindowsApp(
+                    appPath = mangledPath,
+                    processExecutable = { executable.absolutePath },
+                ),
+            )
+            assertEquals(executable.absoluteFile, recovered.executable)
+            assertEquals(installDirectory.absoluteFile, recovered.installDirectory)
+            // 非法的 missing.exe 不含 `?` 时绝不误回退。
+            assertNull(
+                detectInstalledWindowsApp(
+                    appPath = File(installDirectory, "missing.exe").absolutePath,
+                    processExecutable = { executable.absolutePath },
+                ),
+            )
+            // 回退路径若为 java.exe 同样拒绝。
+            assertNull(
+                detectInstalledWindowsApp(
+                    appPath = mangledPath,
+                    processExecutable = { javaExe.absolutePath },
+                ),
+            )
+
             assertFalse(
                 WindowsSetupUpdater(
                     app = null,

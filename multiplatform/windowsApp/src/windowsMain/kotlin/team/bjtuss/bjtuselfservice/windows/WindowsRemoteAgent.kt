@@ -82,7 +82,7 @@ internal class WindowsRemoteHost : RemoteHostPlatform {
  * 直接调用注册表 API（Unicode），不经 reg.exe：安装路径含中文，reg.exe 的输出是系统代码页。
  */
 internal class WindowsStartupHost(
-    private val appExecutable: String? = System.getProperty("jpackage.app-path")?.takeIf { File(it).isFile },
+    private val appExecutable: String? = team.bjtuss.bjtuselfservice.windows.update.detectInstalledWindowsApp()?.executable?.absolutePath,
     private val preferences: DesktopStartupPreferences = DesktopStartupPreferences(),
 ) : AppStartupHost {
     override val autostartSupported: Boolean get() = appExecutable != null

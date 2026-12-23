@@ -618,4 +618,46 @@ class WindowsBootstrapMainTest {
             assertEquals(1, parsed.entries().size)
         }
     }
+
+    @Test
+    fun resolveAppDirAndRepairHandleMangledJpackageAppPathOnNonCjkWindows() {
+        HotpatchTestFixtures.withTemp { root ->
+            val stageDir = File(root, "stage").apply { mkdirs() }
+            val appDir = File(stageDir, "app").apply { mkdirs() }
+            val bootstrapJar = File(appDir, "windows-bootstrap.jar").apply { writeBytes(byteArrayOf(1)) }
+            val launcherExe = File(stageDir, "交大自由行 KMP.exe").apply { writeBytes(byteArrayOf(1)) }
+            val mangledAppPath = "${stageDir.absolutePath}\\????? KMP.exe"
+
+            // 非中文代码页下 jpackage.app-path 含 `?` 时不抛 InvalidPathException，正确定位 app 目录。
+            assertEquals(
+                appDir.toPath().toAbsolutePath().normalize(),
+                WindowsBootstrapMain.resolveAppDir(mangledAppPath, launcherExe.absolutePath, bootstrapJar.toPath()),
+            )
+            // 即使 processCommand 不可用，仍能退回 windows-bootstrap.jar 所在目录。
+            assertEquals(
+                appDir.toPath().toAbsolutePath().normalize(),
+                WindowsBootstrapMain.resolveAppDir(mangledAppPath, null, bootstrapJar.toPath()),
+            )
+
+            val previousProp = System.getProperty("jpackage.app-path")
+            try {
+                System.setProperty("jpackage.app-path", mangledAppPath)
+                val repaired = WindowsBootstrapMain.repairJpackageAppPath(
+                    appDir.toPath(),
+                    mangledAppPath,
+                    launcherExe.absolutePath,
+                )
+                assertEquals(launcherExe.toPath().toAbsolutePath().normalize(), repaired)
+                assertEquals(launcherExe.toPath().toAbsolutePath().normalize().toString(), System.getProperty("jpackage.app-path"))
+
+                // 开发态无 jpackage.app-path 时不得凭空伪造属性。
+                System.clearProperty("jpackage.app-path")
+                assertNull(WindowsBootstrapMain.repairJpackageAppPath(appDir.toPath(), null, launcherExe.absolutePath))
+                assertNull(System.getProperty("jpackage.app-path"))
+            } finally {
+                if (previousProp == null) System.clearProperty("jpackage.app-path")
+                else System.setProperty("jpackage.app-path", previousProp)
+            }
+        }
+    }
 }

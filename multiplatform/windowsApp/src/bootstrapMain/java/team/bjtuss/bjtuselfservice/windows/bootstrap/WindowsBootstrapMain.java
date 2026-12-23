@@ -10,6 +10,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -60,6 +61,7 @@ public final class WindowsBootstrapMain {
         Path appDir;
         try {
             appDir = resolveAppDir();
+            repairJpackageAppPath(appDir, System.getProperty("jpackage.app-path"), currentProcessCommand());
         } catch (Throwable error) {
             System.err.println("BJTU bootstrap could not locate the application directory.");
             error.printStackTrace(System.err);
@@ -429,24 +431,83 @@ public final class WindowsBootstrapMain {
     }
 
     private static Path resolveAppDir() throws Exception {
-        String appPath = System.getProperty("jpackage.app-path");
-        if (appPath != null && !appPath.isBlank()) {
-            Path executable = Paths.get(appPath).toAbsolutePath().normalize();
+        URI location = WindowsBootstrapMain.class.getProtectionDomain().getCodeSource().getLocation().toURI();
+        return resolveAppDir(
+                System.getProperty("jpackage.app-path"),
+                currentProcessCommand(),
+                Paths.get(location));
+    }
+
+    public static Path resolveAppDir(String appPath, String processCommand, Path codeSourceLocation) throws IOException {
+        Path executable = resolveLauncherExecutable(appPath, processCommand);
+        if (executable != null) {
             Path installDir = executable.getParent();
             if (installDir != null) {
                 Path candidate = installDir.resolve("app").normalize();
                 if (Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) return candidate;
-                return installDir;
+                if (Files.isDirectory(installDir, LinkOption.NOFOLLOW_LINKS)) return installDir;
             }
         }
-        URI location = WindowsBootstrapMain.class.getProtectionDomain().getCodeSource().getLocation().toURI();
-        Path codeLocation = Paths.get(location).toAbsolutePath().normalize();
-        if (Files.isRegularFile(codeLocation)) {
-            Path parent = codeLocation.getParent();
-            if (parent != null) return parent;
+        if (codeSourceLocation != null) {
+            Path codeLocation = codeSourceLocation.toAbsolutePath().normalize();
+            if (Files.isRegularFile(codeLocation)) {
+                Path parent = codeLocation.getParent();
+                if (parent != null) return parent;
+            }
+            if (Files.isDirectory(codeLocation)) return codeLocation;
         }
-        if (Files.isDirectory(codeLocation)) return codeLocation;
         throw new IOException("Cannot locate application directory");
+    }
+
+    /**
+     * On non-CJK Windows (e.g. en-US CP1252), the jpackage native launcher encodes
+     * -Djpackage.app-path via CP_ACP, turning Chinese launcher names into "?????".
+     * When jpackage.app-path is set yet mangled/missing, repair it using the Win32
+     * UTF-16 process image path so downstream migration/updater checks see the real exe.
+     */
+    public static Path repairJpackageAppPath(Path appDir, String currentAppPath, String processCommand) {
+        if (currentAppPath == null || currentAppPath.isBlank()) return null;
+        if (validLauncherPath(currentAppPath) != null) return null;
+        Path actual = validLauncherPath(processCommand);
+        if (actual == null) return null;
+        Path normalizedAppDir = appDir.toAbsolutePath().normalize();
+        Path actualDir = actual.getParent();
+        if (actualDir == null) return null;
+        if (!actualDir.equals(normalizedAppDir.getParent()) && !actualDir.equals(normalizedAppDir)) return null;
+        System.setProperty("jpackage.app-path", actual.toString());
+        return actual;
+    }
+
+    private static Path resolveLauncherExecutable(String rawAppPath, String processCommand) {
+        Path direct = validLauncherPath(rawAppPath);
+        if (direct != null) return direct;
+        if (rawAppPath != null && !rawAppPath.isBlank()) {
+            return validLauncherPath(processCommand);
+        }
+        return null;
+    }
+
+    private static Path validLauncherPath(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        Path candidate;
+        try {
+            candidate = Paths.get(raw.trim()).toAbsolutePath().normalize();
+        } catch (InvalidPathException ignored) {
+            return null;
+        }
+        Path fileName = candidate.getFileName();
+        if (fileName == null) return null;
+        String name = fileName.toString().toLowerCase(java.util.Locale.ROOT);
+        if (!name.endsWith(".exe") || name.equals("java.exe") || name.equals("javaw.exe")) return null;
+        return Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS) ? candidate : null;
+    }
+
+    private static String currentProcessCommand() {
+        try {
+            return ProcessHandle.current().info().command().orElse(null);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static Path resolveUpdatesRoot() {
