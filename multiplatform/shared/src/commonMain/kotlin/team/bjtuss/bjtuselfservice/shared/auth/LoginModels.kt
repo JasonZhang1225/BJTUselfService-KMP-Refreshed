@@ -84,6 +84,7 @@ enum class LoginFailure {
     SESSION_EXPIRED,
     MALFORMED_RESPONSE,
     NETWORK,
+    CERTIFICATE,
     ACADEMIC_LINK_FAILED,
 }
 
@@ -112,7 +113,7 @@ data class SilentAutoLoginFailure(
  * 这些场景不能弹“自动登录失败、返回登录页”的阻塞弹窗，只能进入离线模式继续展示缓存。
  */
 val LoginFailure.isEntryConnectivityFailure: Boolean
-    get() = this == LoginFailure.NETWORK || this == LoginFailure.MALFORMED_RESPONSE
+    get() = this == LoginFailure.CERTIFICATE || this == LoginFailure.NETWORK || this == LoginFailure.MALFORMED_RESPONSE
 
 sealed interface LoginEvent {
     data object Start : LoginEvent

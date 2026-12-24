@@ -1,9 +1,9 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-24）
+> ## 顶部摘要（2026-12-25）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `fix/mac-background-launch`，基于 `origin/main` 的 `9dcf66a8`（已合入 PR #122），版本 **2.0.5-Beta / Build 50**。macOS 更新重启修复待合入，更新专项测试 17/17 通过，双桌面编译通过。
+> - **当前分支** `fix/ios-mis-tls-error`，基于 `origin/main` 的 `8af2ce47`（已合入 PR #123），版本 **2.0.5-Beta / Build 50**。#124 iOS MIS 补链与证书错误提示待合入。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
@@ -11,7 +11,7 @@
 
 ## 进行中
 
-- **macOS 更新后重复启动**：换包脚本仅强制启动一次，失败时普通 open 兜底。临时包模拟启动已受理但进程不可见，旧脚本 10 次、新脚本 1 次。JDK 21 `:shared:desktopTest --tests '*MacosAppUpdateTest*' :desktopApp:compileKotlin :windowsApp:compileKotlinWindows` 通过。未替换安装版，未实测真实钥匙串弹窗。从旧版自动升级仍由旧脚本执行。
+- **#124 iOS MIS 登录**：本机直连仅收到叶子证书，OpenSSL 加入已有 GeoTrust 中间证书后通过，错误域名被拒绝。iOS 仅对 MIS 单证书链尝试补链，沿用系统信任与主机名校验。Mac 签名模拟器构建、签名校验、Apple 离线补链正反例通过。Windows 专项 47/47、Android Debug 和双桌面编译通过。串行 desktopTest 2532 项，桌面集成、卸载与存储清理共 6 失败、1 跳过。待 SE3 关闭 VPN 后与另一台设备对照。
 
 - **12 月 24 日 · 课程平台提交作业时误报通道受限（`homeworkfix`）**。无登录态只读访问本科平台课程入口，两组请求头均收到 302 到同源 HTTPS `/CommonLogin.aspx`。原握手将登录页当成越界地址，跳过会话恢复。仅识别该精确登录页并停止跟随，交回现有单次恢复流程，保留其他跳转限制。提交错误提示去除已分类异常的内部类名和默认消息。未获取截图设备的跳转链，未向学校上传或提交文件。
   - **PR #120 对照**。在 `.artifacts/homeworkfix/` 隔离加载合入前 `dcec954`、合入后 `8631420` 的握手和端点源码，与工作区共用脱敏模拟响应。主入口 403 且备用入口要求登录时，三者分别返回会话失效、通道受限、会话失效。主入口 503 且备用入口要求登录时，两版均误报通道受限，本地修复返回会话失效。12 月 23 日 `8be7433` 调整的上传超时重试发生在握手之后。未改上传接口或重试次数。

@@ -150,6 +150,7 @@ import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
 import team.bjtuss.bjtuselfservice.shared.auth.LoginEvent
 import team.bjtuss.bjtuselfservice.shared.auth.LoginFailure
+import team.bjtuss.bjtuselfservice.shared.auth.loginNetworkFailure
 import team.bjtuss.bjtuselfservice.shared.auth.LoginState
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolLoginProtocol
 import team.bjtuss.bjtuselfservice.shared.auth.SchoolSessionRecovery
@@ -401,8 +402,8 @@ fun LoginRoute(
         val previousChallenge = manualDialogChallenge
         val result = try {
             protocol.value.requestCaptchaChallenge(credentials.username)
-        } catch (_: Exception) {
-            ChallengeResult.Failed(LoginFailure.NETWORK)
+        } catch (error: Exception) {
+            ChallengeResult.Failed(error.loginNetworkFailure())
         }
         currentCoroutineContext().ensureActive()
         return when (result) {
@@ -493,7 +494,9 @@ fun LoginRoute(
                 } else {
                     // Coordinator returns a challenge only before credentials are submitted.
                     val pendingChallenge = automaticResult.challenge
-                    if (pendingChallenge != null) {
+                    if (automaticResult.reason == LoginFailure.CERTIFICATE) {
+                        LoginState.Failed(LoginFailure.CERTIFICATE, canRetry = true)
+                    } else if (pendingChallenge != null) {
                         manualDialogChallenge = pendingChallenge
                         LoginState.AwaitingCaptcha(pendingChallenge)
                     } else {
@@ -594,8 +597,11 @@ fun LoginRoute(
                         )
                     }
                 }
-            } catch (_: Exception) {
-                requestManualChallenge(
+            } catch (error: Exception) {
+                if (error.loginNetworkFailure() == LoginFailure.CERTIFICATE) {
+                    manualDialogMessage = loginFailureMessage(LoginFailure.CERTIFICATE)
+                    LoginState.AwaitingCaptcha(challenge)
+                } else requestManualChallenge(
                     credentials = credentials,
                     persistCredentials = rememberCredentials,
                     messageOnSuccess = "网络连接失败，已为你更换一张验证码，请重试。",
@@ -2314,6 +2320,7 @@ private fun loginFailureMessage(reason: LoginFailure): String = when (reason) {
     LoginFailure.CAPTCHA_RECOGNITION_FAILED -> "学校要求输入验证码，请看图手动输入。"
     LoginFailure.SESSION_EXPIRED -> "检测到旧会话，但缺少可恢复资料。请清除会话后重试。"
     LoginFailure.MALFORMED_RESPONSE -> "学校页面结构已变化，暂时无法继续登录。"
+    LoginFailure.CERTIFICATE -> "学校登录服务的证书验证失败，已停止连接。请检查系统日期和时间，或更换网络后重试。"
     LoginFailure.NETWORK -> "无法连接学校登录服务，请检查网络后重试。"
     LoginFailure.ACADEMIC_LINK_FAILED -> "MIS 已登录，但教务系统连接失败。"
 }

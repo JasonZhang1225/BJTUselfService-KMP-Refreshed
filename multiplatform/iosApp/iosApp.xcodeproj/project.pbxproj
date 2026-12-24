@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* iOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* iOSApp.swift */; };
+		AB1240000000000000000001 /* MisServerTrustEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1240000000000000000011 /* MisServerTrustEvaluator.swift */; };
 		A10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* ContentView.swift */; };
 		A10000000000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* Assets.xcassets */; };
 		A10000000000000000000004 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* PrivacyInfo.xcprivacy */; };
@@ -62,6 +63,7 @@
 /* Begin PBXFileReference section */
 		A10000000000000000000010 /* 交大自由行 KMP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "交大自由行 KMP.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000011 /* iOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp.swift; sourceTree = "<group>"; };
+		AB1240000000000000000011 /* MisServerTrustEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MisServerTrustEvaluator.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000014 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
@@ -124,6 +126,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000011 /* iOSApp.swift */,
+				AB1240000000000000000011 /* MisServerTrustEvaluator.swift */,
 				A10000000000000000000012 /* ContentView.swift */,
 				A11000000000000000000002 /* NativeNavigationGlassState.swift */,
 				A21000000000000000000001 /* NativeHostSupport.swift */,
@@ -299,6 +302,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000001 /* iOSApp.swift in Sources */,
+				AB1240000000000000000001 /* MisServerTrustEvaluator.swift in Sources */,
 				A10000000000000000000002 /* ContentView.swift in Sources */,
 				A11000000000000000000001 /* NativeNavigationGlassState.swift in Sources */,
 				A20000000000000000000001 /* NativeHostSupport.swift in Sources */,
