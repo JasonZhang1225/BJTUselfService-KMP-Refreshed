@@ -345,10 +345,46 @@ class MacosAppUpdateTest {
         assertTrue(script.contains("rm -f \"\$marker\""))
         assertTrue(script.contains("\"\$opener\" \"\$app\" >/dev/null 2>&1"))
         assertTrue(script.contains("\"\$opener\" -n \"\$app\""))
-        assertTrue(script.contains("running_any"))
-        assertTrue(script.contains("/usr/bin/pgrep -f \"\$app/Contents/MacOS/\""))
         assertTrue(script.contains("relaunch"))
         assertFalse(script.contains("¥"))
+    }
+
+    @Test
+    fun swapLaunchesOnlyOnceWhenAppIsNotYetVisibleToProcessChecks() {
+        verifySwapLaunch(0, listOf("forced"))
+    }
+
+    @Test
+    fun rejectedLaunchFallsBackToOrdinaryOpenOnlyOnce() {
+        verifySwapLaunch(1, listOf("forced", "ordinary"))
+    }
+
+    private fun verifySwapLaunch(exitCode: Int, expected: List<String>) {
+        if (!System.getProperty("os.name").startsWith("Mac")) return
+        val root = tempDir("mac-swap")
+        val app = fakeBundle(root)
+        val staged = fakeBundle(File(root, "stage"))
+        File(staged, "updated").writeText("new")
+        val opener = File(root, "open").apply {
+            writeText("""
+                #!/bin/sh
+                if [ "¥1" = "-n" ]; then
+                  echo forced >> calls
+                  exit $exitCode
+                fi
+                echo ordinary >> calls
+            """.trimIndent().replace('¥', '$'))
+            assertTrue(setExecutable(true))
+        }
+        val process = ProcessBuilder(
+            "/bin/sh", "-c", MACOS_SWAP_SCRIPT, "bjtuss-update",
+            "1", app.path, staged.path, "marker", "test", opener.path, "1",
+        ).directory(root).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), output)
+        assertTrue(File(app, "updated").exists())
+        assertFalse(File(root, "marker.lock").exists())
+        assertEquals(expected, File(root, "calls").readLines())
     }
 
     @Test
