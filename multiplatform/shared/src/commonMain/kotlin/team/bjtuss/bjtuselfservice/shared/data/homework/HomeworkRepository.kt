@@ -177,7 +177,6 @@ class DefaultHomeworkRepository(
                 serverMessage = error.message?.takeIf {
                     reason == HomeworkSyncFailure.SUBMIT_REJECTED
                 },
-                diagnostic = error.diagnosticChain(),
             )
         } catch (error: Exception) {
             HomeworkOperationResult.Failure(
