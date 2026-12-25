@@ -58,6 +58,19 @@ class GradeRulesTest {
     }
 
     @Test
+    fun excludesNonFiniteScoresAndInvalidCredits() {
+        val mixed = listOf(
+            grade(1, "1", "A,90", credits = "2"),
+            grade(2, "1", "B,NaN", credits = "3"),
+            grade(3, "1", "B,Infinity", credits = "1"),
+            grade(4, "1", "C,70", credits = "-1"),
+            grade(5, "1", "C,70", credits = "Infinity"),
+        )
+        assertEquals(90.0, assertIs<GradeInfoResult.Calculated>(calculateGradeInfo(mixed)).averageScore)
+        assertEquals(GradeInfoResult.NoGrades, calculateGradeInfo(mixed.drop(1)))
+    }
+
+    @Test
     fun weightedAverageUsesCreditsAndFormatsOneDecimal() {
         val result = assertIs<GradeInfoResult.Calculated>(
             calculateGradeInfo(

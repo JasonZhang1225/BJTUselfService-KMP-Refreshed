@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.domain.grade
 
+import team.bjtuss.bjtuselfservice.shared.hotfix.includeWeightedGrade
 import kotlin.math.floor
 
 /** v1.7.0 会去掉服务端课程名前 8、后 4 个字符；这里保留行为但避免短字符串崩溃。 */
@@ -115,7 +116,7 @@ fun calculateGradeInfo(grades: List<Grade>): GradeInfoResult {
     grades.forEach { grade ->
         val score = grade.courseScore.split(",").getOrNull(1)?.toDoubleOrNull()
         val credits = grade.courseCredits.toDoubleOrNull()
-        if (score != null && credits != null) {
+        if (score != null && credits != null && includeWeightedGrade(score, credits)) {
             totalScore += score * credits
             totalCredits += credits
         }

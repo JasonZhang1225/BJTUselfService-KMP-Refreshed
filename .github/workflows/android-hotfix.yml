@@ -1,0 +1,85 @@
+name: Android hotfix
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_run:
+        description: Successful KMP package run ID for the installed APK
+        required: true
+        type: string
+      release_tag:
+        description: Target release tag with a full Android APK
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - multiplatform/androidApp/src/main/java/team/bjtuss/bjtuselfservice/kmp/hotfix/HotfixRules.java
+      - multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  patch:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (vars.ANDROID_HOTFIX_BASE_RUN != '' && vars.ANDROID_HOTFIX_TAG != ''))
+    runs-on: ubuntu-latest
+    env:
+      BASE_RUN: ${{ inputs.base_run || vars.ANDROID_HOTFIX_BASE_RUN }}
+      RELEASE_TAG: ${{ inputs.release_tag || vars.ANDROID_HOTFIX_TAG }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check base workflow and allow only cumulative rule changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B multiplatform/tools/android-hotfix/check_base.py
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BASE_RUN }}
+          name: kmp-android-apk
+          path: base
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Prepare patch tool
+        working-directory: multiplatform
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          bash gradlew --no-daemon -p tools/android-hotfix cli
+          python3 -B -m unittest discover -s tools/android-hotfix
+      - name: Generate and verify the patch
+        env:
+          BJTU_ANDROID_KEYSTORE_BASE64: ${{ secrets.BJTU_ANDROID_KEYSTORE_BASE64 }}
+          BJTU_ANDROID_STORE_PASSWORD: ${{ secrets.BJTU_ANDROID_STORE_PASSWORD }}
+          BJTU_ANDROID_KEY_ALIAS: ${{ secrets.BJTU_ANDROID_KEY_ALIAS }}
+          BJTU_ANDROID_KEY_PASSWORD: ${{ secrets.BJTU_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(base/*-arm64-v8a.apk)
+          test "${#apks[@]}" -eq 1
+          umask 077
+          export BJTU_ANDROID_KEYSTORE="$RUNNER_TEMP/hotfix.keystore"
+          trap 'rm -f -- "$BJTU_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$BJTU_ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$BJTU_ANDROID_KEYSTORE"
+          unset BJTU_ANDROID_KEYSTORE_BASE64
+          python3 -B multiplatform/tools/android-hotfix/generate.py \
+            --base "${apks[0]}" --build-id "$EXPECTED_BUILD" --tag "$RELEASE_TAG" \
+            --sequence "$GITHUB_RUN_NUMBER" --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-hotfix-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error

@@ -1,8 +1,9 @@
-package team.bjtuss.bjtuselfservice.kmp
+package team.bjtuss.bjtuselfservice.kmp.update
 
-import android.app.Application
-import team.bjtuss.bjtuselfservice.kmp.update.AndroidAppUpdateDownloads
+import team.bjtuss.bjtuselfservice.kmp.BjtuApplication
 
-class BjtuApplication : Application() {
-    val appUpdates by lazy { AndroidAppUpdateDownloads(this) }
-}
+// Keep application-loader classes free of references into the replaceable app dex.
+internal val BjtuApplication.appUpdates: AndroidAppUpdateDownloads
+    get() = synchronized(this) {
+        updates as? AndroidAppUpdateDownloads ?: AndroidAppUpdateDownloads(this).also { updates = it }
+    }

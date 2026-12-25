@@ -1,0 +1,96 @@
+name: Android hotfix online test
+
+on:
+  push:
+    branches: [feat/android-hotfix]
+    paths:
+      - .github/workflows/android-hotfix-ci.yml
+      - multiplatform/androidApp/**
+      - multiplatform/shared/**
+      - multiplatform/tools/android-hotfix/**
+
+permissions:
+  contents: read
+
+jobs:
+  isolated:
+    if: github.repository == 'JasonZhang1225/BJTUselfService-KMP-Refreshed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      BJTU_PACKAGE_BUILD_ID: ${{ github.run_id }}.${{ github.run_attempt }}
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.retries=5 -Dorg.gradle.internal.repository.initial.backoff=500
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/transforms-*
+            ~/.gradle/caches/*/scripts
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('multiplatform/**/*.gradle.kts', 'multiplatform/**/gradle.properties', 'multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+            setup-java-${{ runner.os }}-x64-gradle-
+      - name: Check SDK and example against pristine source
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          git apply --check multiplatform/tools/android-hotfix/ci-example.diff
+      - name: Sign an isolated base and cumulative patch with a single disposable key
+        working-directory: multiplatform
+        run: |
+          set -euo pipefail
+          umask 077
+          export BJTU_ANDROID_KEYSTORE="$RUNNER_TEMP/test.p12"
+          trap 'rm -f -- "$BJTU_ANDROID_KEYSTORE"' EXIT
+          export BJTU_ANDROID_KEY_ALIAS=isolated
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          export BJTU_ANDROID_STORE_PASSWORD="$password" BJTU_ANDROID_KEY_PASSWORD="$password"
+          keytool -genkeypair -alias "$BJTU_ANDROID_KEY_ALIAS" -storetype PKCS12 \
+            -keystore "$BJTU_ANDROID_KEYSTORE" -storepass:env BJTU_ANDROID_STORE_PASSWORD \
+            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Android hotfix isolated CI"
+          mkdir -p delivery
+          keytool -exportcert -alias "$BJTU_ANDROID_KEY_ALIAS" -keystore "$BJTU_ANDROID_KEYSTORE" \
+            -storepass:env BJTU_ANDROID_STORE_PASSWORD -file delivery/signer.der
+          bash gradlew --no-daemon --no-configuration-cache -PandroidHotfixCi=true :androidApp:assembleRelease
+          cp androidApp/build/outputs/apk/release/*-arm64-v8a-release.apk delivery/base.apk
+          (cd .. && git apply multiplatform/tools/android-hotfix/ci-example.diff)
+          python3 -B tools/android-hotfix/check_ci.py
+          bash gradlew --no-daemon -p tools/android-hotfix cli
+          python3 -B -m unittest discover -s tools/android-hotfix -v
+          python3 -B tools/android-hotfix/generate.py --ci --base delivery/base.apk \
+            --build-id "$BJTU_PACKAGE_BUILD_ID" --tag v2.0.6-ci --sequence 1 --out delivery/feed
+          (cd delivery/feed && basename android-*.patch > offer.txt)
+          (cd delivery && sha256sum base.apk signer.der feed/*)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-android-hotfix
+          retention-days: 7
+          if-no-files-found: error
+          path: multiplatform/delivery/
+
+  shared-apple:
+    if: github.repository == 'JasonZhang1225/BJTUselfService-KMP-Refreshed'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile shared changes on Apple targets
+        working-directory: multiplatform
+        run: bash gradlew --no-daemon --continue :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64 :desktopApp:compileKotlin

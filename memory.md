@@ -1,15 +1,23 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-25）
+> ## 顶部摘要（2026-12-26）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `fix/ios-mis-tls-error`，基于 `origin/main` 的 `8af2ce47`（已合入 PR #123），版本 **2.0.5-Beta / Build 50**。#124 iOS MIS 补链与证书错误提示待合入。
+> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`（已合入 PR #125），版本 **2.0.5-Beta / Build 50**。Android 正式应用接入热更新及作业、成绩规则，隔离版与本地补丁验证通过。在线演练走独立分支和一次性签名，不发 Release。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **12 月 26 日 · Android 业务补丁与在线演练（`feat/android-hotfix`）**。共享 `AcademicRules.kt` 提供备用作业列表字段、已交附件选择器和加权成绩有效性判定。基础规则过滤非有限数和非正学分。只有示例差异引入模拟字段、选择器和百分制上限。正式源继续要求真实整包和同源附件。仅 `.hfci` 读取隔离分支，证书与基包、补丁均来自同一次 Actions 运行，不使用发布密钥。
+  - 本地 JDK 21 + 已有调试签名，`-PandroidHotfixCi=true :androidApp:assembleRelease`、`:desktopApp:compileKotlin :windowsApp:compileKotlinWindows` 与 `:shared:desktopTest` 的 Grade、Homework、Update、SecurityReleaseConfig 定向测试共 251 项通过。补丁工具 `cli` + `python -B -m unittest discover -s tools/android-hotfix -v` 7 项通过，示例差异复演签名 4,903 B。正式包与演练包分别检查 DEX，测试标识和测试分支仅存在于演练包。工作流 YAML、Bash 语法检查通过。真实云端、真机与 Apple 验证见后续记录。
+
+- **12 月 25–26 日 · Android 小补丁（`feat/android-hotfix`）**。正式应用接入 Tinker 1.9.15.5，仅 DEX，保留默认 R8 与资源压缩。arm64 API 36/37 在原更新弹窗可选快速修复，首批仅版本文字和课表小组件文字行数规则。用基包证书验签并绑定原 APK 摘要、包名、版本、标签、文件名、序号、长度与摘要。失败保留完整 APK 入口，成功下次冷启动加载。两次早期未捕获异常后隔离。工具与交付条件见 `multiplatform/tools/android-hotfix/README.md`。
+  - **CI**。`.github/workflows/android-hotfix.yml` 使用已有 KMP package 产物，手动或 main 上配置变量后自动生成，不发布。仅允许相对基包的累计规则变动及工作记录。已在本地用现有调试密钥复跑生成器、拒绝条件、YAML 与 shell 语法检查。未推送，未使用正式密钥或真实托管 Actions。
+  - **本地验证**。Android assembleDebug / assembleRelease、desktopApp 与 windowsApp 编译通过，shared:desktopTest 更新及安全配置专项含本地离屏预览共 80 项通过，生成工具 6 项通过。同提交、同签名和构建参数下 8,480,642 → 8,760,602 B（+3.30%），正式包名样例补丁 4,413 B，清单 567 B。正式变体确认无测试附件入口。iOS、API 36 和真实签名待验。
+  - **真机**。AAK-AN00 Android 17，独立 .hftest Release + 本机附件，4,423 B 补丁和 584 B 清单。破坏 1 字节被拒绝，正常补丁处理后主进程不变，冷启动登录页显示“修复 1”，重放时只显示完整更新。已停止测试包，正式包 UID、基包 SHA-256、版本与更新时间未变。未在正式安装上试验，未走线上分发、未目测小组件或在本轮触发崩溃回退。后续下载按钮文案和去重另做桌面离屏验证。证据在主工作区 `.artifacts/s5/`。
 
 - **#124 iOS MIS 登录**：本机直连仅收到叶子证书，OpenSSL 加入已有 GeoTrust 中间证书后通过，错误域名被拒绝。iOS 仅对 MIS 单证书链尝试补链，沿用系统信任与主机名校验。Mac 签名模拟器构建、签名校验、Apple 离线补链正反例通过。Windows 专项 47/47、Android Debug 和双桌面编译通过。串行 desktopTest 2532 项，桌面集成、卸载与存储清理共 6 失败、1 跳过。待 SE3 关闭 VPN 后与另一台设备对照。
 

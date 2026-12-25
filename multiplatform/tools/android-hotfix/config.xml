@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tinkerPatch>
+    <issue id="property">
+        <ignoreWarning value="false"/>
+        <useSign value="false"/>
+        <allowLoaderInAnyDex value="true"/>
+        <removeLoaderForAllDex value="true"/>
+        <isProtectedApp value="false"/>
+        <supportHotplugComponent value="false"/>
+    </issue>
+    <issue id="dex">
+        <dexMode value="raw"/>
+        <pattern value="*.dex"/>
+        <loader value="com.tencent.tinker.loader.*"/>
+        <loader value="team.bjtuss.bjtuselfservice.kmp.BjtuApplication"/>
+        <loader value="team.bjtuss.bjtuselfservice.kmp.StartupGuard"/>
+    </issue>
+    <issue id="lib"><pattern value="lib/*/*.so"/></issue>
+    <issue id="resource">
+        <pattern value="res/*"/><pattern value="assets/*"/>
+        <pattern value="resources.arsc"/><pattern value="AndroidManifest.xml"/>
+        <largeModSize value="100"/>
+    </issue>
+    <issue id="packageConfig">
+        <configField name="platform" value="android"/>
+    </issue>
+</tinkerPatch>

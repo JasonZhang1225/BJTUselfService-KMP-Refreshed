@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -14,6 +15,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.kmp.BjtuApplication
+import team.bjtuss.bjtuselfservice.kmp.hotfix.HotfixRules
+import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalVersionLabel
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadHost
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAndroidUpdateDownloadHost
 
@@ -35,6 +39,7 @@ internal fun ComponentActivity.observeAndroidUpdateInstallation() {
 @Composable
 internal fun ComponentActivity.AndroidUpdateHost(content: @Composable () -> Unit) {
     val downloads = (application as BjtuApplication).appUpdates
+    LaunchedEffect(downloads) { downloads.checkTestFeed() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val host = remember(downloads, permission) {
         AndroidUpdateDownloadHost { release ->
@@ -45,5 +50,9 @@ internal fun ComponentActivity.AndroidUpdateHost(content: @Composable () -> Unit
             }
         }
     }
-    CompositionLocalProvider(LocalAndroidUpdateDownloadHost provides host, content = content)
+    CompositionLocalProvider(
+        LocalAndroidUpdateDownloadHost provides host,
+        LocalVersionLabel provides HotfixRules.versionLabel(AppUpdateChecker.CURRENT_VERSION),
+        content = content,
+    )
 }

@@ -3,9 +3,13 @@ package team.bjtuss.bjtuselfservice.kmp
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.lifecycle.ViewModelProvider
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import kotlinx.coroutines.delay
 import team.bjtuss.bjtuselfservice.kmp.live.CourseLiveUpdates
 import team.bjtuss.bjtuselfservice.shared.App
 import team.bjtuss.bjtuselfservice.shared.AuthenticatedSession
@@ -14,6 +18,7 @@ import team.bjtuss.bjtuselfservice.kmp.update.observeAndroidUpdateInstallation
 import team.bjtuss.bjtuselfservice.shared.logging.AppLog
 
 class MainActivity : ComponentActivity() {
+    private val guard get() = (application as BjtuApplication).startupGuard
     private val nativeHostState = team.bjtuss.bjtuselfservice.shared.feature.shell.NativeHostState()
     private val refreshRate = AndroidRefreshRateController(this)
     private lateinit var runtimeOwner: AndroidAppRuntimeOwner
@@ -24,6 +29,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        guard?.enteringScreen()
         super.onCreate(savedInstanceState)
         AndroidAuthenticatedSessionRegistry.installLifecycle(application)
         // 课表快照写入后通知桌面小组件重排、实时动态重新对齐（进程内一次即可，重复调用无副作用）。
@@ -47,6 +53,15 @@ class MainActivity : ComponentActivity() {
         val fileGateway = AndroidFileGateway(this)
         observeAndroidUpdateInstallation()
         setContent {
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                withFrameNanos { }
+                delay(1_000)
+                while (!hasWindowFocus() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    delay(150)
+                }
+                guard?.rendered()
+            }
             AndroidUpdateHost {
                 App(
                     appRuntime = runtimeOwner.runtime,
@@ -66,6 +81,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        guard?.enteringScreen()
+        super.onStart()
+    }
+
+    override fun onStop() {
+        guard?.leavingScreen()
+        super.onStop()
     }
 
     override fun onResume() {

@@ -601,7 +601,7 @@ fun SettingsWorkspace(
                     ) {
                         Text("版本与项目", style = MaterialTheme.typography.titleSmall)
                         VersionInfoRow("系统版本", platform.displayName)
-                        VersionInfoRow("App 版本", AppUpdateChecker.CURRENT_VERSION)
+                        VersionInfoRow("App 版本", LocalVersionLabel.current)
                         VersionInfoRow("构建号", AppUpdateChecker.CURRENT_BUILD.toString())
                         VersionInfoRow("打包标识", team.bjtuss.bjtuselfservice.shared.update.PACKAGE_BUILD_ID)
                     }
@@ -715,7 +715,7 @@ private fun formatPublishedAt(iso: String): String =
     if (iso.length >= 10 && iso[4] == '-' && iso[7] == '-') iso.substring(0, 10) else iso
 
 sealed interface AppUpdateDownloadUi {
-    data class Available(val onStart: () -> Unit) : AppUpdateDownloadUi
+    data class Available(val onQuickFix: (() -> Unit)? = null, val onStart: () -> Unit) : AppUpdateDownloadUi
 
     data class Downloading(
         val source: UpdateSource,
@@ -724,7 +724,12 @@ sealed interface AppUpdateDownloadUi {
         val onCancel: () -> Unit,
     ) : AppUpdateDownloadUi
 
-    data class Failed(val detail: String, val onRetry: () -> Unit, val onClose: () -> Unit) : AppUpdateDownloadUi
+    data class Failed(
+        val detail: String,
+        val onRetry: () -> Unit,
+        val onClose: () -> Unit,
+        val fullInstallerFallback: Boolean = false,
+    ) : AppUpdateDownloadUi
 
     data class Complete(
         val source: UpdateSource,
@@ -746,6 +751,7 @@ fun interface AppUpdateDownloadHost {
 }
 
 val LocalAppUpdateDownloadHost = staticCompositionLocalOf<AppUpdateDownloadHost?> { null }
+val LocalVersionLabel = staticCompositionLocalOf { AppUpdateChecker.CURRENT_VERSION }
 
 // 旧名称保留为类型别名；Kotlin 类型别名不能展开嵌套类型，使用 AndroidUpdateDownloadUi.Available
 // 等嵌套构造函数的旧调用点需改用 AppUpdateDownloadUi.*，仅作类型标注的调用点无需改动。
@@ -777,6 +783,8 @@ fun AppUpdateResultDialog(
                 val platform = currentPlatform()
                 val installerUrl = AppUpdateChecker.installerDownloadUrl(shown.release, platform)
                 val failed = download as? AppUpdateDownloadUi.Failed
+                val quickFix = (download as? AppUpdateDownloadUi.Available)?.onQuickFix
+                val offerFullInstaller = quickFix != null || failed?.fullInstallerFallback == true
                 val complete = download as? AppUpdateDownloadUi.Complete
                 val startDownload = failed?.onRetry ?: (download as? AppUpdateDownloadUi.Available)?.onStart
                 val downloading = download as? AppUpdateDownloadUi.Downloading
@@ -794,7 +802,7 @@ fun AppUpdateResultDialog(
                         else -> "发现新版本"
                     },
                     confirmLabel = when {
-                        downloading != null -> null
+                        downloading != null || offerFullInstaller -> null
                         complete != null -> appUpdateCompleteConfirmLabel(complete)
                         installerUrl != null -> "下载安装包"
                         else -> "前往发布页"
@@ -809,7 +817,9 @@ fun AppUpdateResultDialog(
                         complete != null -> "关闭"
                         else -> "暂不更新"
                     },
-                    showDismissButton = downloading == null && complete == null,
+                    // The non-iOS fallback still renders dismissLabel. Avoid a second auto-generated
+                    // "关闭" action wired to the browser download callback when confirmLabel is null.
+                    showDismissButton = downloading == null && complete == null && !offerFullInstaller,
                     dismissible = downloading == null,
                     needsFullHeight = true,
                     scrollableBody = true,
@@ -861,10 +871,25 @@ fun AppUpdateResultDialog(
                             )
                         }
                         if (startDownload != null) {
-                            Button(
-                                onClick = startDownload,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                            ) { Text(if (failed == null) "开始更新" else "重试") }
+                            if (quickFix != null) {
+                                TextButton(onClick = quickFix, modifier = Modifier.fillMaxWidth()) {
+                                    Text("快速修复 · 下次启动生效")
+                                }
+                            }
+                            if (quickFix == null || installerUrl != null) {
+                                Button(
+                                    onClick = startDownload,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                                ) {
+                                    Text(
+                                        when {
+                                            offerFullInstaller -> "下载完整安装包"
+                                            failed != null -> "重试"
+                                            else -> "开始更新"
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1153,7 +1178,7 @@ internal fun VersionAndProjectContent(
     ) {
         Column {
             VersionInfoRow("系统版本", systemVersion)
-            VersionInfoRow("App 版本", AppUpdateChecker.CURRENT_VERSION)
+            VersionInfoRow("App 版本", LocalVersionLabel.current)
             VersionInfoRow("构建号", AppUpdateChecker.CURRENT_BUILD.toString())
             VersionInfoRow(
                 "打包标识",

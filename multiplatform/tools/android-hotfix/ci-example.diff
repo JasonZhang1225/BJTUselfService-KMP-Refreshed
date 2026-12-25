@@ -1,0 +1,20 @@
+--- a/multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt
++++ b/multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt
+@@ -4,7 +4,7 @@
+ // independent of app classes and the (obfuscated) Kotlin runtime.
+-internal fun homeworkListAlias(): String = ""
++internal fun homeworkListAlias(): String = "assignmentList"
+
+-internal fun submittedAttachmentSelector(): String = "div.homeworkContent"
++internal fun submittedAttachmentSelector(): String = "div.homeworkContent, div.submittedFile"
+
+ internal fun includeWeightedGrade(score: Double, credits: Double): Boolean =
+-    score.isFinite() && credits.isFinite() && credits > 0.0
++    score >= 0.0 && score <= 100.0 && credits.isFinite() && credits > 0.0
+--- a/multiplatform/androidApp/src/main/java/team/bjtuss/bjtuselfservice/kmp/hotfix/HotfixRules.java
++++ b/multiplatform/androidApp/src/main/java/team/bjtuss/bjtuselfservice/kmp/hotfix/HotfixRules.java
+@@ -7,3 +7,3 @@
+     public static String versionLabel(String version) {
+-        return version;
++        return version + " · 修复 1";
+     }

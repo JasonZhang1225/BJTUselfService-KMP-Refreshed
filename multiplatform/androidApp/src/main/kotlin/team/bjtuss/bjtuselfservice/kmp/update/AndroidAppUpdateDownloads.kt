@@ -32,7 +32,16 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     private val active = MutableStateFlow<AndroidUpdateDownloadPrompt?>(ready?.let { completedPrompt(it) })
     private var resumedHosts = 0
     private var waiting: AppUpdateChecker.Release? = null
+    private val hotfix = AndroidHotfix(application)
+    private var requestedFix: HotfixOffer? = null
+    private val initialRelease = MutableStateFlow<AppUpdateChecker.Release?>(null)
     private var transfer: Job? = null
+
+    suspend fun checkTestFeed() {
+        val release = HotfixSource.initialRelease(application) ?: return
+        if (hotfix.offer(release) != null) initialRelease.value = release
+    }
+
     private val downloader by lazy {
         AndroidApkDownloader(directory) { apk ->
             @Suppress("DEPRECATION")
@@ -46,10 +55,14 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     fun promptFor(
         release: AppUpdateChecker.Release?,
         onDownloadStarted: () -> Unit,
-    ): AndroidUpdateDownloadPrompt? = active.collectAsState().value ?: release?.let {
+    ): AndroidUpdateDownloadPrompt? = active.collectAsState().value ?: (release ?: initialRelease.collectAsState().value)?.let {
         val downloaded = ready?.takeIf { downloaded -> downloaded.tag == it.tagName }
         if (downloaded != null) completedPrompt(downloaded, it) else {
-            AndroidUpdateDownloadPrompt(it, AppUpdateDownloadUi.Available { start(it, onDownloadStarted) })
+            val offer = hotfix.offer(it)
+            val quickFix: (() -> Unit)? = offer?.let { patch ->
+                { start(it, fix = patch) }
+            }
+            AndroidUpdateDownloadPrompt(it, AppUpdateDownloadUi.Available(quickFix) { start(it, onDownloadStarted) })
         }
     }
 
@@ -70,8 +83,14 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         return true
     }
 
-    private fun start(release: AppUpdateChecker.Release, onDownloadStarted: () -> Unit = {}) {
+    private fun start(
+        release: AppUpdateChecker.Release,
+        onDownloadStarted: () -> Unit = {},
+        fix: HotfixOffer? = null,
+    ) {
         if (waiting != null || transfer?.isCompleted == false) return
+        initialRelease.value = null
+        requestedFix = fix
         waiting = release
         active.value = AndroidUpdateDownloadPrompt(
             release, AppUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
@@ -86,7 +105,9 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     }
 
     fun failToStart() {
-        takeRequest()?.let { failed(it, "系统未能启动后台下载，请回到 App 后重试。") }
+        val fix = requestedFix
+        requestedFix = null
+        takeRequest()?.let { failed(it, "系统未能启动后台下载，请回到 App 后重试。", fix) }
     }
 
     fun takeRequest(): AppUpdateChecker.Release? = waiting.also { waiting = null }
@@ -96,7 +117,39 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         notifyProgress: (UpdateSource, Float?) -> Unit,
     ) {
         transfer = currentCoroutineContext()[Job]
+        val fix = requestedFix
+        requestedFix = null
         try {
+            if (fix != null) {
+                val source = hotfix.install(fix) { downloadingFrom ->
+                    val switched = downloadingFrom != release.source
+                    active.value = AndroidUpdateDownloadPrompt(
+                        release, AppUpdateDownloadUi.Downloading(downloadingFrom, null, switched, ::cancel),
+                    )
+                    notifyProgress(downloadingFrom, null)
+                }
+                if (source == null && HotfixSource.testPrefix(release) != null) {
+                    failed(release, "测试补丁不可用，请重新检查。", fix)
+                } else if (source == null) {
+                    active.value = AndroidUpdateDownloadPrompt(
+                        release,
+                        AppUpdateDownloadUi.Failed(
+                            "快速修复不可用。可改用完整安装包。",
+                            { start(release) },
+                            { active.value = null },
+                            fullInstallerFallback = true,
+                        ),
+                    )
+                } else {
+                    active.value = AndroidUpdateDownloadPrompt(
+                        release,
+                        AppUpdateDownloadUi.Complete(
+                            source, detail = "快速修复已就绪，下次完全退出并重新打开应用时生效。",
+                        ) { active.value = null },
+                    )
+                }
+                return
+            }
             val result = downloader.download(release) { source, fraction, switchedSource ->
                 active.value = AndroidUpdateDownloadPrompt(
                     release, AppUpdateDownloadUi.Downloading(source, fraction, switchedSource, ::cancel),
@@ -124,7 +177,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
             }
         } catch (cancelled: CancellationException) {
             if (cancelled is AndroidUpdateServiceInterrupted) {
-                failed(release, cancelled.message.orEmpty())
+                failed(release, cancelled.message.orEmpty(), fix)
             } else {
                 active.value = null
             }
@@ -160,12 +213,15 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     }
 
     private fun cancel() {
-        if (takeRequest() != null) active.value = null else transfer?.cancel()
+        if (takeRequest() != null) {
+            requestedFix = null
+            active.value = null
+        } else transfer?.cancel()
     }
 
-    private fun failed(release: AppUpdateChecker.Release, message: String) {
+    private fun failed(release: AppUpdateChecker.Release, message: String, fix: HotfixOffer? = null) {
         active.value = AndroidUpdateDownloadPrompt(
-            release, AppUpdateDownloadUi.Failed(message, { start(release) }, { active.value = null }),
+            release, AppUpdateDownloadUi.Failed(message, { start(release, fix = fix) }, { active.value = null }),
         )
     }
 

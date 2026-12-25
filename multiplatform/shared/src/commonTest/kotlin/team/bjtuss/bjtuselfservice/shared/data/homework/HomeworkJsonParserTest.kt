@@ -173,6 +173,19 @@ class HomeworkJsonParserTest {
     }
 
     @Test
+    fun explicitPrimaryFieldWinsOverAlternateList() {
+        val alternate = """[{"id":1,"course_id":2,"course_name":"demo","title":"fixture"}]"""
+        val empty = parseHomeworkList("""{"courseNoteList":[],"assignmentList":$alternate}""", 0)
+        assertEquals(emptyList<Any?>(), assertIs<HomeworkJsonParseResult.Success<List<*>>>(empty).value)
+        assertIs<HomeworkJsonParseResult.Failure>(
+            parseHomeworkList("""{"courseNoteList":{},"assignmentList":$alternate}""", 0),
+        )
+        assertIs<HomeworkJsonParseResult.Failure>(
+            parseHomeworkList("""{"STATUS":"5","assignmentList":$alternate}""", 0),
+        )
+    }
+
+    @Test
     fun rejectsSuccessPayloadWithoutHomeworkList() {
         val result = assertIs<HomeworkJsonParseResult.Failure>(
             parseHomeworkList("""{"STATUS":"0","message":"暂时无法返回数据"}""", 0),

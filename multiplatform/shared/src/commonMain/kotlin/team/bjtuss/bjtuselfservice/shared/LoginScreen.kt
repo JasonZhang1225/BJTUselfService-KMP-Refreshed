@@ -207,6 +207,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateResultDialog
+import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalVersionLabel
 import team.bjtuss.bjtuselfservice.shared.feature.settings.RepositoryBrandIcons
 import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.settings.UpdateCheckState
@@ -1281,7 +1282,7 @@ private fun LoginVersionButton(tight: Boolean, onOpenVersionInfo: () -> Unit) {
         modifier = Modifier.testTag("login-version-action"),
     ) {
         Text(
-            "版本 v${AppUpdateChecker.CURRENT_VERSION}",
+            "版本 v${LocalVersionLabel.current}",
             maxLines = 1,
             style = if (tight) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
         )

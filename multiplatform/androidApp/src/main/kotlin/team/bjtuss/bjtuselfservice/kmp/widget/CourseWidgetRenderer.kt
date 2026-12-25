@@ -755,7 +755,7 @@ internal class CourseWidgetRenderer(private val context: Context) {
 
     /** 粗估一段文字要占几行。 */
     private fun estimatedLines(text: String, size: Float, width: Float): Int =
-        kotlin.math.ceil(textWidth(text, size) / width.coerceAtLeast(1f)).toInt().coerceAtLeast(1)
+        team.bjtuss.bjtuselfservice.kmp.hotfix.HotfixRules.estimatedLines(textWidth(text, size), width)
 
     /** 粗估单行宽度（dp）：按 Roboto/思源黑体的大致字宽，宁宽勿窄，保证不溢出。 */
     private fun textWidth(text: String, size: Float): Float =

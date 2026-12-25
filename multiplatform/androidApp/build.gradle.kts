@@ -7,9 +7,21 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+val hotfixTest = providers.gradleProperty("androidHotfixTest").orNull == "true"
+val hotfixCi = providers.gradleProperty("androidHotfixCi").orNull == "true"
+require(!(hotfixCi && hotfixTest))
+val hotfixSource = when {
+    hotfixCi -> "hotfixCi"
+    hotfixTest -> "hotfixTest"
+    else -> "online"
+}
+val packageBuild = providers.environmentVariable("BJTU_PACKAGE_BUILD_ID").orElse("local").get()
+require(packageBuild.matches(Regex("local|[0-9]+[.][0-9]+")))
+
 android {
     namespace = "team.bjtuss.bjtuselfservice.kmp"
     compileSdk = 36
+    sourceSets.getByName("main").kotlin.srcDir("src/$hotfixSource/kotlin")
 
     defaultConfig {
         applicationId = "team.bjtuss.bjtuselfservice.kmp"
@@ -17,6 +29,16 @@ android {
         targetSdk = 35
         versionCode = 50
         versionName = "2.0.5-Beta"
+        if (hotfixTest) applicationIdSuffix = ".hftest"
+        if (hotfixCi) applicationIdSuffix = ".hfci"
+        val hotfixId = "bjtu_${versionCode}_" + packageBuild.replace('.', '_') + when {
+            hotfixCi -> "_ci"
+            hotfixTest -> "_test"
+            else -> ""
+        }
+        manifestPlaceholders["hotfixId"] = hotfixId
+        buildConfigField("String", "HOTFIX_ID", "\"$hotfixId\"")
+        manifestPlaceholders["appLabel"] = if (hotfixTest || hotfixCi) "交大自由行 · 修复测试" else "@string/app_name"
     }
 
     buildFeatures {
@@ -122,6 +144,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.tencent.tinker:tinker-android-lib:1.9.15.5")
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
     // 桌面小组件读 shared 的时间模型；与 shared 同一版本，不是新依赖。
