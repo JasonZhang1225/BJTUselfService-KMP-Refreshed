@@ -18,9 +18,6 @@ import java.util.Date
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
-import team.bjtuss.bjtuselfservice.shared.auth.LoginFailure
-import team.bjtuss.bjtuselfservice.shared.auth.isEntryConnectivityFailure
-import team.bjtuss.bjtuselfservice.shared.auth.loginNetworkFailure
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -28,16 +25,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SchoolTlsTrustManagerTest {
-    @Test
-    fun loginDistinguishesWrappedTrustErrorsFromConnectivityFailures() {
-        val trust = SchoolNetworkException("request failed", javax.net.ssl.SSLHandshakeException("handshake").apply {
-            initCause(java.security.cert.CertificateException("untrusted"))
-        })
-        assertEquals(LoginFailure.CERTIFICATE, trust.loginNetworkFailure())
-        assertTrue(LoginFailure.CERTIFICATE.isEntryConnectivityFailure)
-        assertEquals(LoginFailure.NETWORK, SchoolNetworkException("offline").loginNetworkFailure())
-    }
-
     @Test
     fun bundledIntermediateMatchesPinnedFingerprintAndChainsToSystemRoot() {
         val intermediates = defaultSchoolSupplementaryIntermediates()

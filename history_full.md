@@ -1332,7 +1332,3 @@
 - 原因/决策：`memory.md` 长期追加已堆成历史账本；2.0.4 已发布，2.0.4 阶段单独计划应只作归档参考；按用户要求文档标记为全部完成。
 - 验证：`docs/plans/` 无残留 2.0.4 计划文件；`git diff --check` 通过；归档文件仍在同目录内互链有效；未运行构建或测试（仅文档改动）。
 - 未验证：本轮改动尚未提交，待用户审阅后提交。
-
-## 2026-12-24 macOS 更新后重复启动（PR #123）
-
-- **macOS 更新后重复启动**：换包脚本仅强制启动一次，失败时普通 open 兜底。临时包模拟启动已受理但进程不可见，旧脚本 10 次、新脚本 1 次。JDK 21 `:shared:desktopTest --tests '*MacosAppUpdateTest*' :desktopApp:compileKotlin :windowsApp:compileKotlinWindows` 通过。未替换安装版，未实测真实钥匙串弹窗。从旧版自动升级仍由旧脚本执行。
