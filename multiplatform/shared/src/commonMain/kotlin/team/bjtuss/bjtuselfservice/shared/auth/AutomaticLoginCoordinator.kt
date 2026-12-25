@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.auth
 
+import team.bjtuss.bjtuselfservice.shared.network.isServerCertificateError
 import kotlinx.coroutines.CancellationException
 
 // Only fetching the login page/challenge may retry; credentials are submitted at most once.
@@ -55,8 +56,11 @@ class AutomaticLoginCoordinator(
                 gateway.requestCaptchaChallenge(credentials.username)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                latestFailure = LoginFailure.NETWORK
+            } catch (error: Exception) {
+                latestFailure = error.loginNetworkFailure()
+                if (latestFailure == LoginFailure.CERTIFICATE) {
+                    return AutomaticLoginResult.ManualRequired(null, latestFailure, attempt)
+                }
                 return@repeat
             }
             when (challenge) {
@@ -108,11 +112,11 @@ class AutomaticLoginCoordinator(
                         gateway.authenticateMis(credentials, challenge.challenge, answer)
                     } catch (error: CancellationException) {
                         throw error
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
                         // The server may already have received the password. Never replay the POST.
                         return AutomaticLoginResult.ManualRequired(
                             challenge = null,
-                            reason = LoginFailure.NETWORK,
+                            reason = error.loginNetworkFailure(),
                             attempts = attempt,
                         )
                     }
@@ -143,3 +147,10 @@ class AutomaticLoginCoordinator(
         )
     }
 }
+
+internal fun Throwable.loginNetworkFailure(): LoginFailure =
+    if (generateSequence(this) { it.cause }.take(16).any { it.isServerCertificateError() }) {
+        LoginFailure.CERTIFICATE
+    } else {
+        LoginFailure.NETWORK
+    }

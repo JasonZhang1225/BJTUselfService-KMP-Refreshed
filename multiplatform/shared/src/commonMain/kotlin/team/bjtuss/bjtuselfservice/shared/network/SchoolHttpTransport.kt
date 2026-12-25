@@ -273,3 +273,8 @@ private fun String.redactedUrl(): String = if ('?' in this) {
 } else {
     this
 }
+
+internal expect fun Throwable.isServerCertificateError(): Boolean
+
+internal fun isAppleServerCertificateError(domain: String, code: Long): Boolean =
+    domain == "NSURLErrorDomain" && code in -1204L..-1201L

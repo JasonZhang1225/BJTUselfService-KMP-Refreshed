@@ -277,6 +277,13 @@ jobs:
             iosApp/CourseScheduleWidget/PlaybackDownloadAttributes.swift \
             iosApp/iosApp/PlaybackDownloadCoordinator.swift
 
+      - name: Typecheck MIS server trust evaluation
+        run: |
+          xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -D DEBUG \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            -target arm64-apple-ios18.0-simulator \
+            iosApp/iosApp/MisServerTrustEvaluator.swift
+
       - name: Test widget and live activity clock conversion
         run: |
           xcrun swiftc -swift-version 5 \

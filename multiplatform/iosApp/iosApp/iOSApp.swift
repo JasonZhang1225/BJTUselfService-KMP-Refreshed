@@ -21,6 +21,7 @@ struct iOSApp: App {
     @StateObject private var runtimeOwner = AppRuntimeOwner()
 
     init() {
+        MisServerTrust.shared.install(handler: misCredential)
         // 共享层写完课程小组件快照后发此通知；WidgetKit 只有 Swift 接口，由宿主代为刷新。
         // 名称与 CourseWidgetStore.ios.kt 的 COURSE_WIDGET_DID_CHANGE_NOTIFICATION 一致。
         NotificationCenter.default.addObserver(

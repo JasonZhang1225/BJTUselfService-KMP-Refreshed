@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.auth
 
 import kotlin.coroutines.startCoroutine
+import team.bjtuss.bjtuselfservice.shared.network.isAppleServerCertificateError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -57,6 +58,17 @@ class AutomaticLoginCoordinatorTest {
         val manual = assertIs<AutomaticLoginResult.ManualRequired>(result)
         assertEquals(LoginFailure.CAPTCHA_REJECTED, manual.reason)
         assertNull(manual.challenge)
+    }
+
+    @Test
+    fun appleTrustFailuresExcludeOfflineClientCertificatesAndUnrelatedDomains() {
+        for (code in -1204L..-1201L) {
+            assertEquals(true, isAppleServerCertificateError("NSURLErrorDomain", code))
+        }
+        for (code in listOf(-1009L, -1200L, -1205L, -1206L)) {
+            assertEquals(false, isAppleServerCertificateError("NSURLErrorDomain", code))
+        }
+        assertEquals(false, isAppleServerCertificateError("other", -1202L))
     }
 
     @Test
