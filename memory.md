@@ -1,15 +1,21 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-25）
+> ## 顶部摘要（2026-12-26）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `fix/ios-mis-tls-error`，基于 `origin/main` 的 `8af2ce47`（已合入 PR #123），版本 **2.0.5-Beta / Build 50**。#124 iOS MIS 补链与证书错误提示待合入。
+> - **当前分支** `feat/course-schedule-ui`，基于 `origin/main` 的 `c157ca4`（已合入 PR #123 / #125），版本 **2.0.5-Beta / Build 50**。本轮已完成课程表顶部精简两排控制栏（周次胶囊 + 第二排三枚切换按钮「本学期/选课课表」「概览/列表」「按课程/性质着色」）、概览文案更新、1–21 周选择以及课程表周视图改版（固定 7 天适度留边（8dp）、窄时间轴含起止时间、直角满格紧贴色块、不位移错峰课、格内课名+教师+短教室号、莫奈按课程/按性质双着色模式）。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **12 月 26 日 · 课程表顶部控制栏与周视图卡片改版（`feat/course-schedule-ui`，已推送待合入）**：
+  - 改动：
+    1. 顶部控制栏：`CourseScheduleScreen.kt` 精简顶部为两排：第一排周次胶囊（概览态文案为「概览（左右切换周数）」，点击打开「前往周数」1–21 周选择弹层），第二排为三枚点击切换按钮「本学期/选课课表」「概览/列表」（均高亮当前激活侧）「按课程/性质着色」（移除独立「前往日期」与整行视图切换栏，宽屏 ≥520dp 合并单行显示周次 + 「本学期/选课课表」+「按课程/性质着色」），大幅释放课表区域垂直高度；`CourseScheduleScreenModel.kt` 将 `courseScheduleWeekPages()` 与新增 `courseWeekPickerPages()` 统一以 `COURSE_PICKER_MAX_WEEK = 21` 为上限（点击向右箭头、横滑翻页与选周弹层均最多到第 21 周），底层 `COURSE_MAX_WEEK = 30` 保留以兼容夏季延续周。
+    2. 课表周视图改版：`Course.kt` 新增 `displayShortCoursePlace()` 提取短教室号（去校区前缀与 `-` 占位符）；`CourseCategoryPalette.kt` 新增 10 组浅/深色莫奈柔和按课程分色调色板与稳定无撞色映射 `buildCourseColorSlotMap()`、`CourseColorMode`（默认按课程分色，切至按性质着色时才在网格上方展开图例；实验/考试保留独立语义色）；`CourseScheduleScreen.kt` 固定显示周一至周日 7 天且周网格表格两侧保留 8dp 轻盈边距，时间轴列缩窄至 `31dp`（宽屏 `54dp`）并堆叠展示节次序号、开始时间与结束时间；取消网格内错峰课色块下移（详情与列表仍保留错峰时间），直角色块零缝隙紧贴并占满整格，格内直接展示课名、教师姓名与短教室号（宽屏卡片同步加大字号并放宽双行标题，双课纵向紧贴叠排、3 门及以上显示 `+N` 并支持 `AppleSheet` 列表选择）；`CourseListCard` 同步对齐着色模式。
+  - 验证：Windows JDK 21，`multiplatform/` 下 `:shared:desktopTest --rerun --tests '*CourseDisplayTest' --tests '*CourseWeekNavigationGroupTest' --tests '*CourseWeekCapsuleRenderTest' --tests '*CourseScheduleScreenModelTest' --tests '*StaggeredClassTimeRenderTest' --tests '*TwoWeekLabRenderTest' --tests '*WaveERenderTest.wideCourseScheduleUsesASingleCompactControlBar' :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :androidApp:assembleDebug` 全部通过；已目视验收 `.artifacts/course-capsule/rendered/` 下 360/375/393dp 浅色、深色、周末 7 列、概览态、1.5× 大字号及 1280dp 宽屏与 `staggered-class-time/week.png` 渲染图。未验证 iOS/macOS 原生编译与真机交互。
 
 - **#124 iOS MIS 登录**：本机直连仅收到叶子证书，OpenSSL 加入已有 GeoTrust 中间证书后通过，错误域名被拒绝。iOS 仅对 MIS 单证书链尝试补链，沿用系统信任与主机名校验。Mac 签名模拟器构建、签名校验、Apple 离线补链正反例通过。Windows 专项 47/47、Android Debug 和双桌面编译通过。串行 desktopTest 2532 项，桌面集成、卸载与存储清理共 6 失败、1 跳过。待 SE3 关闭 VPN 后与另一台设备对照。
 

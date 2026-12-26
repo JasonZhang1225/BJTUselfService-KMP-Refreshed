@@ -54,6 +54,7 @@ class CourseWeekCapsuleRenderTest {
         val texts: List<String>,
         val badgeCount: Int,
         val image: BufferedImage,
+        val actionButtons: List<String> = emptyList(),
     )
 
     // ------------------------------------------------ 1 · 真实宽度实测选档
@@ -176,28 +177,37 @@ class CourseWeekCapsuleRenderTest {
         assertTrue(wideCapsule.texts.contains("本周"), "宽屏非本周显示回本周徽标：${wideCapsule.texts}")
         write("workspace-wide-1280.png", wide.first)
 
-        // 393 / 375dp 手机：控制栏与「本学期 / 前往日期」同排，中央格只剩约 80–95dp → 必须降档。
-        for (width in listOf(393, 375)) {
+        // 393 / 375 / 360dp 手机：第一排为完整宽度周次胶囊，第二排为「本学期」「选课课表」「前往日期」「前往周数」。
+        for (width in listOf(393, 375, 360)) {
             val phone = renderWorkspace(width = width, height = 780, selectedWeek = 13, currentWeek = 13, expanded = false)
-            assertEquals(listOf("第 13 周", "本周"), phone.second.texts, "${width}dp 手机：省略日期、保留「本周」")
-            assertNoEllipsis(phone.second.texts)
+            val texts = phone.second.texts
+            assertTrue("第 13 周" in texts, "${width}dp 手机保留周次：$texts")
+            assertNoEllipsis(texts)
+            if (texts.any { it.contains('/') || it.contains('–') }) {
+                assertTrue(texts.any { it.contains("· 本周") }, "${width}dp 显示日期时本周标识仍完整：$texts")
+            } else {
+                assertEquals(listOf("第 13 周", "本周"), texts, "${width}dp 紧凑时省略日期但保留本周：$texts")
+            }
+            assertEquals(
+                listOf("本学期/选课课表", "概览/列表", "按课程着色"),
+                phone.second.actionButtons,
+                "${width}dp 第二排按钮顺序正确",
+            )
             write("workspace-phone-$width.png", phone.first)
             composeComparison("capsule-compare-workspace-$width.png", wide.first, phone.first)
         }
 
-        // 360dp 手机：控制栏窄于 340dp 阈值走上下两行，周次组占满整行（≈328dp），
-        // 宽度足够时按真实测量保留日期区间；重点是两种档位都完整可读、没有省略号。
-        val phone360 = renderWorkspace(width = 360, height = 780, selectedWeek = 13, currentWeek = 13, expanded = false)
-        val texts360 = phone360.second.texts
-        assertTrue("第 13 周" in texts360, "360dp 手机保留周次：$texts360")
-        assertNoEllipsis(texts360)
-        if (texts360.any { it.contains('/') || it.contains('–') }) {
-            assertTrue(texts360.any { it.contains("· 本周") }, "360dp 显示日期时本周标识仍完整：$texts360")
-        } else {
-            assertEquals(listOf("第 13 周", "本周"), texts360, "360dp 紧凑时省略日期但保留本周：$texts360")
-        }
-        write("workspace-phone-360.png", phone360.first)
-        composeComparison("capsule-compare-workspace-360.png", wide.first, phone360.first)
+        // 概览态（第 0 周）文案改为「概览（左右切换周数）」，常规宽度下无省略号。
+        val overviewPhone = renderWorkspace(width = 393, height = 780, selectedWeek = 0, currentWeek = 13, expanded = false)
+        assertTrue(
+            overviewPhone.second.texts.contains("概览（左右切换周数）"),
+            "概览态周次胶囊显示新文案：${overviewPhone.second.texts}",
+        )
+        assertNoEllipsis(overviewPhone.second.texts)
+        write("workspace-phone-393-overview.png", overviewPhone.first)
+
+        val darkPhone = renderWorkspace(width = 393, height = 780, selectedWeek = 13, currentWeek = 13, expanded = false, dark = true)
+        write("workspace-phone-393-dark.png", darkPhone.first)
     }
 
     // ------------------------------------------------------------- 工具
@@ -263,11 +273,27 @@ class CourseWeekCapsuleRenderTest {
         currentWeek: Int,
         expanded: Boolean,
         fontScale: Float = 1f,
+        dark: Boolean = false,
+        includeWeekendCourse: Boolean = false,
     ): Pair<BufferedImage, CapsuleRender> {
-        val courses = listOf(
-            course(1, "高等数学", 1, "海淀主校区,思源楼,SY101"),
-            course(2, "数据结构", 9, "海淀主校区,思源楼,SY203"),
+        val baseCourses = listOf(
+            course(1, "高等数学（A）II", 1, "海淀主校区,思源楼,SY101", code = "M101", teacher = "张明"),
+            course(2, "高等数学（A）II", 19, "海淀主校区,思源楼,SY101", code = "M101", teacher = "张明"),
+            course(3, "数据结构与算法", 10, "海淀主校区,思源西楼,SX305", code = "CS201", teacher = "李华"),
+            course(4, "大学英语读写译", 11, "海淀主校区,逸夫教学楼,YF302", code = "EN102", teacher = "王芳"),
+            course(5, "大学物理（B）", 25, "海淀主校区,思源楼,SY204", code = "PH101", teacher = "陈伟"),
+            course(6, "篮球专项体育", 26, "海淀主校区,综合体育馆,-", code = "PE108", teacher = "刘强"),
+            course(7, "线性代数", 27, "海淀主校区,第九教学楼,9201", code = "M202", teacher = "赵静"),
+            course(8, "概率论与数理统计", 29, "海淀主校区,思源东楼,SD104", code = "M301", teacher = "孙磊"),
+            course(9, "面向对象程序设计", 33, "海淀主校区,逸夫教学楼,YF506", code = "CS205", teacher = "周敏"),
+            course(10, "形势与政策", 35, "海淀主校区,思源西楼,SX201", code = "GE101", teacher = "吴涛"),
+            course(11, "信号与系统", 41, "海淀主校区,思源楼,SY308", code = "EE201", teacher = "郑洋"),
         )
+        val courses = if (includeWeekendCourse) {
+            baseCourses + course(12, "创新创业实践", 14, "海淀主校区,思源西楼,SX102", code = "PR101", teacher = "林晨")
+        } else {
+            baseCourses
+        }
         val weeks = listOf(
             OccupancyWeekDate(12, "11/30", "12/6", LocalDate(2026, 11, 30)),
             OccupancyWeekDate(13, "12/7", "12/13", LocalDate(2026, 12, 7)),
@@ -278,7 +304,7 @@ class CourseWeekCapsuleRenderTest {
             override suspend fun refresh() = CourseScheduleRefreshResult.Success(load())
         })
         val scene = ImageComposeScene(width, height, Density(1f), coroutineContext = Dispatchers.Unconfined) {
-            PlatformAppTheme(false, false, "sangiorgio") {
+            PlatformAppTheme(dark, false, "sangiorgio") {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.pageCanvas)) {
                         if (!expanded) {
@@ -313,6 +339,15 @@ class CourseWeekCapsuleRenderTest {
                 scene.render(time).close()
                 time += 16_000_000L
             }
+            val expectedActions = setOf("本学期/选课课表", "概览/列表", "按课程着色", "按性质着色")
+            val actionButtons = scene.nodes()
+                .mapNotNull { node ->
+                    val label = node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text
+                    if (label != null && label in expectedActions) label to node.boundsInRoot.left else null
+                }
+                .distinctBy { it.first }
+                .sortedBy { it.second }
+                .map { it.first }
             scene.image(time) to CapsuleRender(
                 texts = capsuleTexts(scene),
                 badgeCount = scene.nodes().count { node ->
@@ -320,6 +355,7 @@ class CourseWeekCapsuleRenderTest {
                         .orEmpty().any { it == "回到本周" }
                 },
                 image = scene.image(time),
+                actionButtons = actionButtons,
             )
         } finally {
             scene.close()
@@ -329,7 +365,7 @@ class CourseWeekCapsuleRenderTest {
     private fun capsuleTexts(scene: ImageComposeScene): List<String> {
         val capsule = scene.nodes().firstOrNull { node ->
             node.config.getOrNull(SemanticsProperties.ContentDescription)
-                .orEmpty().any { it.contains("点按选择课表类型与周次") }
+                .orEmpty().any { it.contains("点按前往教学周") }
         } ?: error("周次胶囊中央格不存在")
         return subtreeTexts(capsule)
     }
@@ -345,8 +381,15 @@ class CourseWeekCapsuleRenderTest {
         )
     }
 
-    private fun course(id: Int, name: String, index: Int, place: String) = Course(
-        id = id, courseId = "C$id", courseName = name, courseTeacher = "示例教师", courseLocationIndex = index,
+    private fun course(
+        id: Int,
+        name: String,
+        index: Int,
+        place: String,
+        code: String = "C$id",
+        teacher: String = "示例教师",
+    ) = Course(
+        id = id, courseId = code, courseName = name, courseTeacher = teacher, courseLocationIndex = index,
         courseTime = "第1-16周", coursePlace = place, isCurrentSemester = false,
     )
 

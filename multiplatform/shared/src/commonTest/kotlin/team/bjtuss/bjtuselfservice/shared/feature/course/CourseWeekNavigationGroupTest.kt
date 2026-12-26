@@ -9,6 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.presentation.course.buildCourseColorSlotMap
 
 /**
  * Wave B 课表：连接式周次导航的中央文案与边界，以及「进行中」判定。
@@ -33,7 +34,7 @@ class CourseWeekNavigationGroupTest {
 
     @Test fun labelsCoverTeachingOverviewAndNonTeachingWeeks() {
         assertEquals("第 14 周" to "12/1–12/7", courseWeekGroupLabels(state(14)))
-        assertEquals("概览" to null, courseWeekGroupLabels(state(0)))
+        assertEquals("概览（左右切换周数）" to null, courseWeekGroupLabels(state(0)))
         assertEquals("非教学周" to "10/26–11/1", courseWeekGroupLabels(state(0, LocalDate(2026, 10, 26))))
         assertEquals(
             "非教学周" to "校历未安排教学周",
@@ -41,11 +42,58 @@ class CourseWeekNavigationGroupTest {
         )
     }
 
+    @Test fun weekPickerAlwaysOffersWeeksOneThroughTwentyOne() {
+        val emptyPages = courseWeekPickerPages(CourseScheduleUiState())
+        assertEquals((1..21).toList(), emptyPages.map { it.teachingWeek })
+
+        val longCalendar = (1..27).map { week ->
+            val start = LocalDate(2026, 3, 2).let { base ->
+                kotlinx.datetime.LocalDate.fromEpochDays(base.toEpochDays() + (week - 1) * 7)
+            }
+            OccupancyWeekDate(week = week, startMonthDay = "", endMonthDay = "", startDate = start)
+        }
+        val cappedPages = courseWeekPickerPages(CourseScheduleUiState(academicWeeks = longCalendar))
+        assertEquals((1..21).toList(), cappedPages.map { it.teachingWeek })
+        assertTrue(cappedPages.all { it.startDate != null })
+
+        val gappedCalendar = listOf(
+            OccupancyWeekDate(week = 1, startMonthDay = "", endMonthDay = "", startDate = LocalDate(2026, 9, 7)),
+            OccupancyWeekDate(week = 2, startMonthDay = "", endMonthDay = "", startDate = LocalDate(2026, 9, 21)),
+        )
+        val gappedPages = courseWeekPickerPages(CourseScheduleUiState(academicWeeks = gappedCalendar))
+        assertEquals((1..21).toList(), gappedPages.mapNotNull { it.teachingWeek })
+        assertTrue(gappedPages.any { it.isNonTeachingWeek && it.startDate == LocalDate(2026, 9, 14) })
+    }
+
     @Test fun pagesAlwaysStartWithOverviewSoTheFirstPageHasNoPrevious() {
         val pages = courseScheduleWeekPages(state(14))
         assertTrue(pages.first().isOverview, "概览固定在最前，第一页没有上一周")
         assertTrue(pages.size > 1)
         assertEquals(1, pages.indexOfFirst { it.teachingWeek == 14 })
+    }
+
+    @Test fun weekNavigationStopsAtWeekTwentyOneInsteadOfThirty() {
+        val fallbackPages = courseScheduleWeekPages(CourseScheduleUiState())
+        assertEquals(21, fallbackPages.last().teachingWeek)
+
+        val longCalendar = (1..27).map { week ->
+            val start = LocalDate.fromEpochDays(LocalDate(2026, 3, 2).toEpochDays() + (week - 1) * 7)
+            OccupancyWeekDate(week = week, startMonthDay = "", endMonthDay = "", startDate = start)
+        }
+        val cappedPages = courseScheduleWeekPages(CourseScheduleUiState(academicWeeks = longCalendar))
+        assertEquals(21, cappedPages.last().teachingWeek)
+
+        val model = CourseScheduleScreenModel(object : team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleRepository {
+            override fun load() = team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSnapshot(emptyList(), 20)
+            override suspend fun refresh() = team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleRefreshResult.Success(load())
+        })
+        model.selectWeek(20)
+        assertTrue(model.canMoveWeekBy(1))
+        model.moveWeekBy(1)
+        assertEquals(21, model.state.value.selectedWeek)
+        assertFalse(model.canMoveWeekBy(1))
+        model.moveWeekBy(1)
+        assertEquals(21, model.state.value.selectedWeek)
     }
 
     @Test fun ongoingFollowsTheSchoolClockAndEventTimes() {
@@ -66,5 +114,19 @@ class CourseWeekNavigationGroupTest {
         assertFalse(courseOngoingNow(futureLab, date, false, LocalDateTime(date, LocalTime(14, 0))))
         assertTrue(courseOngoingNow(lab, date, false, LocalDateTime(date, LocalTime(14, 0))))
         assertFalse(courseOngoingNow(lab, date, false, LocalDateTime(date, LocalTime(8, 30))))
+    }
+
+    @Test fun distinctColorSlotsKeepSameCourseConsistentAndSeparateDifferentCourses() {
+        val courses = listOf(
+            Course(1, "M101", "高等数学", "", 1, "第1-16周", "SY101", false),
+            Course(2, "M101", "高等数学", "", 19, "第1-16周", "SY101", false),
+            Course(3, "CS201", "数据结构", "", 9, "第1-16周", "SY203", false),
+            Course(4, "EE301", "电路分析", "", 11, "第1-16周", "YF105", false),
+            Course(5, "LAB1", "物理实验", "", 25, "第5周", "7312B", false, scheduleEventKind = "physicslab"),
+        )
+        val slots = buildCourseColorSlotMap(courses)
+        assertEquals(3, slots.size)
+        assertEquals(slots.values.toSet().size, 3)
+        assertFalse("LAB1" in slots)
     }
 }

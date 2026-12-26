@@ -38,6 +38,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.change.recordSafely
 internal const val AUTO_SYNC_MAX_ATTEMPTS = 3
 internal const val AUTO_SYNC_RETRY_DELAY_MILLIS = 700L
 const val COURSE_MAX_WEEK = 30
+internal const val COURSE_PICKER_MAX_WEEK = 21
 internal const val COURSE_OVERVIEW_PAGE_COUNT = COURSE_MAX_WEEK + 1
 
 /** 一张课表分页：第 0 页是全部教学周，后面按校历自然时间轴排列。 */
@@ -52,12 +53,12 @@ internal data class CourseScheduleWeekPage(
 
 /**
  * 课表分页不再把“教学周编号”当作连续的日历索引。
- * 校历缺失的自然周会变成独立的非教学周页；没有校历时保留旧的 1..30 兜底。
+ * 校历缺失的自然周会变成独立的非教学周页；周次导航（左右按钮与横滑分页）上限为第 21 周。
  */
 internal fun courseScheduleWeekPages(state: CourseScheduleUiState): List<CourseScheduleWeekPage> {
-    val calendarSlots = academicWeekSlots(state.academicWeeks, COURSE_MAX_WEEK)
+    val calendarSlots = academicWeekSlots(state.academicWeeks, COURSE_PICKER_MAX_WEEK)
     val pages = if (calendarSlots.isEmpty()) {
-        (1..COURSE_MAX_WEEK).map { CourseScheduleWeekPage(teachingWeek = it) }
+        (1..COURSE_PICKER_MAX_WEEK).map { CourseScheduleWeekPage(teachingWeek = it) }
     } else {
         calendarSlots.map { slot ->
             CourseScheduleWeekPage(
@@ -73,6 +74,41 @@ internal fun courseScheduleWeekPages(state: CourseScheduleUiState): List<CourseS
         }
     }
     return listOf(CourseScheduleWeekPage(isOverview = true)) + pages
+}
+
+/**
+ * 「前往周数」弹层的周次列表：固定提供 1..21 周（而非 30 周）。
+ * 有校历时附带对应周的起止日期并保留 1..21 周范围内的非教学周；
+ * 校历缺失或不足 21 周时补齐到第 21 周，保证 1–21 周始终可选。
+ */
+internal fun courseWeekPickerPages(state: CourseScheduleUiState): List<CourseScheduleWeekPage> {
+    val calendarSlots = academicWeekSlots(state.academicWeeks, COURSE_PICKER_MAX_WEEK)
+    if (calendarSlots.isEmpty()) {
+        return (1..COURSE_PICKER_MAX_WEEK).map { CourseScheduleWeekPage(teachingWeek = it) }
+    }
+    val pages = calendarSlots.map { slot ->
+        CourseScheduleWeekPage(
+            teachingWeek = slot.teachingWeek,
+            startDate = slot.startDate,
+        )
+    }.toMutableList()
+    val coveredWeeks = pages.mapNotNull { it.teachingWeek }.toSet()
+    val maxCalendarWeek = coveredWeeks.maxOrNull() ?: 0
+    for (week in 1..COURSE_PICKER_MAX_WEEK) {
+        if (week !in coveredWeeks) {
+            if (week < maxCalendarWeek) {
+                val insertAt = pages.indexOfFirst { (it.teachingWeek ?: Int.MIN_VALUE) > week }
+                if (insertAt >= 0) {
+                    pages.add(insertAt, CourseScheduleWeekPage(teachingWeek = week))
+                } else {
+                    pages += CourseScheduleWeekPage(teachingWeek = week)
+                }
+            } else {
+                pages += CourseScheduleWeekPage(teachingWeek = week)
+            }
+        }
+    }
+    return pages
 }
 
 /** 概览 page 0 固定对应“全部教学周”，page 1..30 与教学周编号相同。 */
