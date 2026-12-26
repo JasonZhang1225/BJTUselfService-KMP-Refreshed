@@ -61,7 +61,7 @@ jobs:
           mkdir -p delivery
           keytool -exportcert -alias "$BJTU_ANDROID_KEY_ALIAS" -keystore "$BJTU_ANDROID_KEYSTORE" \
             -storepass:env BJTU_ANDROID_STORE_PASSWORD -file delivery/signer.der
-          bash gradlew --no-daemon --no-configuration-cache -PandroidHotfixCi=true :androidApp:assembleRelease
+          bash gradlew --no-daemon --no-configuration-cache -PandroidHotfixCi=true :androidApp:testDebugUnitTest :androidApp:assembleRelease
           tool=tools/android-hotfix
           python3 -B "$tool/archive_base.py" --ci --folder archive --build "$BJTU_PACKAGE_BUILD_ID" \
             --revision "$GITHUB_SHA" --apk androidApp/build/outputs/apk/release/*-arm64-v8a-release.apk \

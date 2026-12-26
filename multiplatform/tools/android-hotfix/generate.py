@@ -36,14 +36,16 @@ def inspect(apk, test, ci=False):
     fingerprints = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})", cert)
     require(len(fingerprints) == 1, "Expected one APK signer")
     info = output(tool("aapt"), "dump", "badging", apk)
-    package = PACKAGE + (".hfseries" if ci else ".hftest" if test else "")
     match = re.search(r"package: name='([^']+)' versionCode='([0-9]+)'", info)
-    require(match and match[1] == package and "native-code: 'arm64-v8a'" in info.splitlines(),
+    require(match and "native-code: 'arm64-v8a'" in info.splitlines(),
             "Wrong package or ABI")
     tree = output(tool("aapt"), "dump", "xmltree", apk, "AndroidManifest.xml")
     ids = re.findall(r'android:name[^\n]*="TINKER_ID"[^\n]*\n\s*A: android:value[^=]*="([^"]+)"', tree)
     pattern = "bjtu_" + match[2] + r"_[0-9]+_[0-9]+" + ("_series" if ci else "_test" if test else "")
     require(len(ids) == 1 and re.fullmatch(pattern, ids[0]), "Missing or unexpected TINKER_ID")
+    build = ids[0].removesuffix("_series").split("_", 2)[2]
+    package = PACKAGE + (f".r{build}.hfseries" if ci else ".hftest" if test else "")
+    require(match[1] == package, "Wrong package")
     with zipfile.ZipFile(apk) as z:
         require(len(z.namelist()) == len(set(z.namelist())), "Duplicate APK entries")
         require([k for k in z.namelist() if k.endswith(".dex")] == ["classes.dex"], "Single DEX required")

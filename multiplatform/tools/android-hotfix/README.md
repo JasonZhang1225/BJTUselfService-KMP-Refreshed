@@ -20,8 +20,8 @@
 
 ## 隔离在线演练
 
-- 推送相关改动到 feat/android-hotfix 触发 android-hotfix-ci.yml。只读工作流用同一次运行的一次性 RSA 测试密钥签名 .hfseries 基包、完整覆盖包和四次操作。基包使用 -PandroidHotfixCi=true，覆盖包额外用 -PandroidHotfixUpgrade=true。isolated-android-archive 和 isolated-android-hotfix 保留 7 天，私钥不归档。保留上轮 .hfci 包，两者互不覆盖。
-- 下载并校验运行提交、归档、签名和摘要。仅将 feed 内 4 个 offer-N.txt、3 对补丁和清单、1 个撤回文件放到 test-android-hotfix-assets 分支的基包标识目录。演练包使用 GitHub Raw 或同仓 Contents API，正式包不含该入口。
+- 推送相关改动到 feat/android-hotfix 触发 android-hotfix-ci.yml。只读工作流用同一次运行的一次性 RSA 测试密钥签名 .r<运行编号>_<尝试编号>.hfseries 基包、完整覆盖包和四次操作。基包使用 -PandroidHotfixCi=true，覆盖包额外用 -PandroidHotfixUpgrade=true。isolated-android-archive 和 isolated-android-hotfix 保留 7 天，私钥不归档。每次运行独立包名，以便保留以往使用其他证书签名的演练包。
+- 下载并校验运行提交、归档、签名和摘要。仅将 feed 内 4 个 offer-N.txt、3 对补丁和清单、1 个撤回文件放到 test-android-hotfix-assets 分支的基包标识目录。演练包优先使用同仓 Contents API，传输失败再尝试 GitHub Raw，正式包不含该入口。
 - 安装 base.apk 后逐次确认并冷启动，检查 AcademicPatchCI 的合成数据。1 号增加备用作业字段、已交附件和成绩上限，模拟平均分从 100 变为 90。2 号保留这些规则并通过新类支持单双周及地点分隔。3 号撤回恢复基包。4 号重新启用第二版，重复索引不应再提示。最后覆盖安装 full.apk，确认应用私有标记保留、旧规则失效和新基包序号归零。演练字段不代表学校协议已改变。
 
 ## 本地复核

@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import team.bjtuss.bjtuselfservice.kmp.BjtuApplication
 import team.bjtuss.bjtuselfservice.kmp.BuildConfig
 import team.bjtuss.bjtuselfservice.shared.data.homework.HomeworkJsonParseResult
 import team.bjtuss.bjtuselfservice.shared.data.homework.SubmittedHomeworkParseResult
@@ -36,6 +37,10 @@ internal object HotfixSource {
         val retained = state.getBoolean("installed", false)
         if (!retained) check(state.edit().putBoolean("installed", true).commit())
         Log.i(LOG, "base=${BuildConfig.HOTFIX_ID} retained=$retained reserved=$reserved")
+        if (prefs.getBoolean("withdrawn", false)) {
+            val cleared = (app as BjtuApplication).startupGuard?.canReplaceAfterWithdrawal(app)
+            Log.i(LOG, "withdrawn=true cleared=$cleared")
+        }
         probe()
         if (BuildConfig.VERSION_CODE > 50) return@withContext null
         try {
@@ -60,13 +65,13 @@ internal object HotfixSource {
         val name = location.removePrefix(prefix)
         require(name.matches(Regex("[A-Za-z0-9_.-]+")) && name !in setOf(".", ".."))
         val bytes = try {
-            http.read(location, limit)
-        } catch (_: java.io.IOException) {
             val path = "${BuildConfig.HOTFIX_ID}/$name"
             http.read(
                 "https://api.github.com/repos/$REPO/contents/$path?ref=$BRANCH",
                 limit, "application/vnd.github.raw+json",
             )
+        } catch (_: java.io.IOException) {
+            http.read(location, limit)
         }
         Log.i(LOG, "HTTPS $name bytes=${bytes.size}")
         return bytes

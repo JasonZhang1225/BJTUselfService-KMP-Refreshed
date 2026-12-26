@@ -3,7 +3,7 @@
 > ## 顶部摘要（2026-12-26）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`（已合入 PR #125），版本 **2.0.5-Beta / Build 50**。Android 热更新和业务规则已推送 `e4c1e84`，Actions 51813396717 成功。Android 17 隔离包已在线加载签名补丁，三项业务探针通过。本轮在独立工作树扩展课表规则、新辅助类、归档、双源分发与签名撤回，本地验证后推送同一开发分支，保留旧包。未合并或发版。
+> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`（已合入 PR #125），版本 **2.0.5-Beta / Build 50**。Android 热更新和业务规则已推送 `e4c1e84`，Actions 51813396717 成功。Android 17 隔离包已在线加载签名补丁，三项业务探针通过。本轮代码已推送 `d14a03f`、演练附件 `4a0a97e`，Actions 51904697786 成功。已验证连续两版、撤回及撤回后的整包升级，修正清理后空版本号导致重发被拒的问题，待新一轮演练。保留旧包，未合并或发版。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
@@ -12,7 +12,10 @@
 ## 进行中
 
 - **12 月 26 日 · Android 连续补丁与分发（`feat/android-hotfix`）**。原始 APK 和 mapping 单独归档，校验构建标识、摘要和来源。所有者可手动追加附件到既有 GitHub Release 并复用 Gitee 镜像。正式包支持选择最新完整序号、同标签同序号下载切源、签名撤回与后续重发。仅新增受限的纯规则辅助类，页面和资源改动仍需整包。详见 `multiplatform/tools/android-hotfix/README.md`。
-  - 使用现有本地调试密钥与 JDK 21，隔离版 `:androidApp:assembleDebug :androidApp:assembleRelease`、桌面及 Windows 编译通过。正式包名 Debug、Release 与归档通过，最终共享定向测试 349 项、镜像等脚本测试 72 项、三组规则下补丁工具各 9 项通过。本地基包归档复验、序号 1/2/4 签名补丁及 3 号撤回生成通过。新隔离包 .hfseries 与前一轮 .hfci 并存，云端及真机结果待本次推送验证。未使用正式签名或发布权限。
+  - 使用现有本地调试密钥与 JDK 21，隔离版 `:androidApp:assembleDebug :androidApp:assembleRelease`、桌面及 Windows 编译通过。正式包名 Debug、Release 与归档通过，最终共享定向测试 349 项、镜像等脚本测试 72 项、三组规则下补丁工具各 9 项通过。本地基包归档复验、序号 1/2/4 签名补丁及 3 号撤回生成通过。新隔离包 .hfseries 与前一轮 .hfci 并存。未使用正式签名或发布权限。
+  - **复核**。本地同签升级包 v51 构建通过。全量 `:shared:desktopTest` 共 2538 项，2531 通过、6 失败、1 跳过。Windows 下 DesktopAgentIntegrationTest 3 项和 MacUninstallCleanerTest 2 项与历史环境限制一致，StorageMaintenanceTest 创建符号链接权限不足，WindowsPlaybackPreviewTest 跳过 1 项。只读下载既有 v2.0.4-Expressive 两源 APK，7,857,815 字节及 SHA-256 一致，Gitee 最终跳转到 foruda.gitee.com。本地使用调试签名正式包名产物模拟追加与重复拒绝，未在生产 Release 发布或实测新补丁双源切换。
+  - **云端**。[Actions 51904697786](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/51904697786) 两任务成功，iOS arm64、模拟器及 macOS 桌面编译通过。Ubuntu 一次性 RSA 证书签名，复验基包归档及 15 份摘要、独立验签和反例通过。附件分支追加 11 份文件，主工作区证据见 `.artifacts/s7/REPORT.md`。
+  - **首轮真机**。Android 17 AAK-AN00，.hfseries 的 1 号和 2 号补丁生效，新增单双周和地点规则通过。3 号撤回恢复基包，保留序号。4 号下载后被拒，复查 1.9.15.5 的 cleanPatch 清空 newVersion 后留下空字符串。修复后仍拒绝活跃补丁与非空候选。`:androidApp:assembleDebug :androidApp:testDebugUnitTest` 通过（独立 Gradle 进程，临时精简进程 PATH）。第一套 .hfseries 撤回后覆盖 50 → 51，UID、首次安装时间与探针标志保留，序号归零。新演练按运行编号隔离包名，避免替换不同签名的历史包。
 
 - **12 月 26 日 · Android 业务补丁与在线演练（`feat/android-hotfix`）**。共享 `AcademicRules.kt` 提供备用作业列表字段、已交附件选择器和加权成绩有效性判定。基础规则过滤非有限数和非正学分。只有示例差异引入模拟字段、选择器和百分制上限。正式源继续要求真实整包和同源附件。仅 `.hfci` 读取隔离分支，证书与基包、补丁均来自同一次 Actions 运行，不使用发布密钥。
   - 本地 JDK 21 + 已有调试签名，`-PandroidHotfixCi=true :androidApp:assembleRelease`、`:desktopApp:compileKotlin :windowsApp:compileKotlinWindows` 与 `:shared:desktopTest` 的 Grade、Homework、Update、SecurityReleaseConfig 定向测试共 251 项通过。补丁工具 `cli` + `python -B -m unittest discover -s tools/android-hotfix -v` 7 项通过，示例差异复演签名 4,903 B。正式包与演练包分别检查 DEX，测试标识和测试分支仅存在于演练包。工作流 YAML、Bash 语法检查通过。最终正式包名 `:androidApp:assembleDebug :androidApp:assembleRelease` 通过，示例补丁 4,898 B。

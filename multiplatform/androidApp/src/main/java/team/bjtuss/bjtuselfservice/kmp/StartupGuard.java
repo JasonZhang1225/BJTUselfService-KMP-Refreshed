@@ -80,7 +80,13 @@ public final class StartupGuard extends TinkerLoader implements Thread.UncaughtE
     }
 
     public boolean canReplaceAfterWithdrawal(Context app) {
-        return active == null && candidate(app) == null;
+        return clearedAfterWithdrawal(active, candidate(app));
+    }
+
+    static boolean clearedAfterWithdrawal(String loaded, String pending) {
+        // Tinker 1.9.15.5 cleanPatch rewrites patch.info with an empty newVersion.
+        // Do not re-enable loading in a process still running withdrawn code.
+        return loaded == null && (pending == null || pending.isEmpty());
     }
 
     private boolean blocked(String id) {

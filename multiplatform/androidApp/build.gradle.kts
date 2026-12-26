@@ -32,7 +32,7 @@ android {
         versionCode = 50
         versionName = "2.0.5-Beta"
         if (hotfixTest) applicationIdSuffix = ".hftest"
-        if (hotfixCi) applicationIdSuffix = ".hfseries"
+        if (hotfixCi) applicationIdSuffix = ".r" + packageBuild.replace('.', '_') + ".hfseries"
         if (hotfixUpgrade) {
             versionCode = 51
             versionName = "2.0.6-ci"
@@ -45,7 +45,7 @@ android {
         manifestPlaceholders["hotfixId"] = hotfixId
         buildConfigField("String", "HOTFIX_ID", "\"$hotfixId\"")
         manifestPlaceholders["appLabel"] = when {
-            hotfixCi -> "交大自由行 · 连续更新"
+            hotfixCi -> "交大自由行 · 连续更新 " + packageBuild.substringBefore('.').takeLast(4)
             hotfixTest -> "交大自由行 · 修复测试"
             else -> "@string/app_name"
         }
@@ -154,6 +154,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(kotlin("test-junit"))
     implementation("com.tencent.tinker:tinker-android-lib:1.9.15.5")
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
