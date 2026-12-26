@@ -62,15 +62,45 @@ jobs:
           keytool -exportcert -alias "$BJTU_ANDROID_KEY_ALIAS" -keystore "$BJTU_ANDROID_KEYSTORE" \
             -storepass:env BJTU_ANDROID_STORE_PASSWORD -file delivery/signer.der
           bash gradlew --no-daemon --no-configuration-cache -PandroidHotfixCi=true :androidApp:assembleRelease
-          cp androidApp/build/outputs/apk/release/*-arm64-v8a-release.apk delivery/base.apk
+          tool=tools/android-hotfix
+          python3 -B "$tool/archive_base.py" --ci --folder archive --build "$BJTU_PACKAGE_BUILD_ID" \
+            --revision "$GITHUB_SHA" --apk androidApp/build/outputs/apk/release/*-arm64-v8a-release.apk \
+            --mapping androidApp/build/outputs/mapping/release/mapping.txt
+          cp archive/base.apk archive/base.json delivery/
+          bash gradlew --no-daemon --no-configuration-cache -PandroidHotfixCi=true -PandroidHotfixUpgrade=true :androidApp:assembleRelease
+          cp androidApp/build/outputs/apk/release/*-arm64-v8a-release.apk delivery/full.apk
+          python3 -B "$tool/archive_base.py" --ci --folder archive --build "$BJTU_PACKAGE_BUILD_ID" --revision "$GITHUB_SHA"
+          mkdir delivery/feed
+          generate() {
+            local n="$1" suffix=patch
+            local args=()
+            if [[ "$n" == 3 ]]; then
+              args+=(--revoke)
+              suffix=revoke
+            fi
+            python3 -B "$tool/generate.py" --ci --base archive/base.apk --build-id "$BJTU_PACKAGE_BUILD_ID" \
+              --tag v2.0.6-ci --sequence "$n" --out "step-$n" "${args[@]}"
+            basename "step-$n"/android-*."$suffix" > "delivery/feed/offer-$n.txt"
+            cp "step-$n"/* delivery/feed/
+          }
           (cd .. && git apply multiplatform/tools/android-hotfix/ci-example.diff)
-          python3 -B tools/android-hotfix/check_ci.py
-          bash gradlew --no-daemon -p tools/android-hotfix cli
-          python3 -B -m unittest discover -s tools/android-hotfix -v
-          python3 -B tools/android-hotfix/generate.py --ci --base delivery/base.apk \
-            --build-id "$BJTU_PACKAGE_BUILD_ID" --tag v2.0.6-ci --sequence 1 --out delivery/feed
-          (cd delivery/feed && basename android-*.patch > offer.txt)
-          (cd delivery && sha256sum base.apk signer.der feed/*)
+          python3 -B "$tool/check_ci.py"
+          bash gradlew --no-daemon -p "$tool" cli
+          python3 -B -m unittest discover -s "$tool" -v
+          generate 1
+          (cd .. && git apply multiplatform/tools/android-hotfix/ci-feature.diff)
+          python3 -B "$tool/check_ci.py"
+          bash gradlew --no-daemon -p "$tool" cli
+          generate 2
+          generate 3
+          generate 4
+          (cd delivery && sha256sum base.apk full.apk base.json signer.der feed/*)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-android-archive
+          retention-days: 7
+          if-no-files-found: error
+          path: multiplatform/archive/
       - uses: actions/upload-artifact@v4
         with:
           name: isolated-android-hotfix

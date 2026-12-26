@@ -1,28 +1,28 @@
 # Android 小补丁
 
-首个可接收补丁的版本必须先通过完整 APK 安装。只在 arm64、API 36 或 37 的非 Debug 版本上显示入口。原有的更新检查必须先找到更高版本、同一来源同一标签下的完整 APK，以及与当前基包标识匹配的唯一补丁和签名清单。用户可选择快速修复或完整安装。快速修复只改规则，保持应用版本号，下一次进程启动时加载。
+首个可接收补丁的版本必须先通过完整 APK 安装。只在 arm64、API 36 或 37 的非 Debug 版本上显示入口。原有的更新检查必须先找到更高版本、同一来源同一标签下的完整 APK，以及与当前基包标识匹配的附件。客户端只考虑该基包的最高序号，拒绝缺件、重名、跨源拼接、同序号混用补丁和撤回，以及已经处理的序号。用户可选择快速修复或完整安装。快速修复保持应用版本号，下一次进程启动时加载。
 
 ## 适用范围
 
 - 输入为 KMP package 保留的原始签名 APK，单个 classes.dex，默认 R8 和资源压缩。每个基包的标识含 versionCode、打包运行编号和尝试编号。不能用同一提交重编译的 APK 代替已分发文件。
-- 只替换两个文件编出的两个类。`androidApp/src/main/java/team/bjtuss/bjtuselfservice/kmp/hotfix/HotfixRules.java` 负责 Android 版本文字和课表小组件文字行数估算。`shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt` 提供作业列表备用字段、已交附件选择器和成绩行是否计入加权的规则。老基包没有后一个类，必须先整包升级。常规构建共用业务逻辑，只有 Android 加载补丁。
-- 保持签名稳定，函数不可内联，不要引用应用对象或混淆后的 Kotlin 运行库。生成器校验两个类、成员及引用白名单，仍需代码审核。独立工具使用项目 Kotlin 插件，单独为补丁编译单元选择 2.2 语言级别，兼容 SDK 36 D8 的元数据读取。每次修改 Kotlin 规则后先重跑 `cli`。
+- 固定入口来自两个文件。`androidApp/src/main/java/team/bjtuss/bjtuselfservice/kmp/hotfix/HotfixRules.java` 负责 Android 版本文字和课表小组件文字行数估算。`shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt` 提供作业列表备用字段、已交附件选择器、成绩加权有效性、课表地点分隔符和周次模式判定。老基包没有后一个类，必须先整包升级。常规构建共用业务逻辑，只有 Android 加载补丁。
+- 保持签名稳定，函数不可内联，不要引用应用对象或混淆后的 Kotlin 运行库。可在同一个 AcademicRules.kt 内添加最多 16 个 shared.hotfix 包下的 PatchFeature 开头的独立辅助类，从已有函数调用。辅助类只能直接继承 Object、不能实现接口或覆盖已安装类。生成器校验入口 ABI、类名及类型引用白名单，仍需代码审核。新增规则可组合已有页面和解析能力。独立工具使用项目 Kotlin 插件，单独为补丁编译单元选择 2.2 语言级别，兼容 SDK 36 D8 的元数据读取。每次修改 Kotlin 规则后先重跑 `cli`。
 - 每次都将完整规则类编成 a.dex，基于原始 APK 生成累计补丁。Tinker 生成 classes.dex 的加载器移除差分，工具复核剩余类的结构。其他页面、资源、数据库、原生库、依赖或启动代码变化走完整 APK。
-- 登录态、学校网络和共享更新版本判定沿用现有实现。补丁只读所选发布源的 HTTPS 附件。失败时可选完整下载。测试变体 `-PandroidHotfixTest=true` 另用 .hftest 包名和测试标识，只读本机文件，严禁分发。
+- 登录态、学校网络和共享更新版本判定沿用现有实现。优先使用所选发布源的 HTTPS 附件。传输失败时重新从另一源查找同一标签、基包、序号和操作的整组附件，重新验签。失败时可选完整下载。测试变体 `-PandroidHotfixTest=true` 另用 .hftest 包名和测试标识，只读本机文件，严禁分发。
 
 ## GitHub Actions
 
-1. 先将此能力随基包发布并保留成功的 KMP package 运行 ID、签名 APK 和源码提交。过期的 artifact 无法下载。后续合入的累计差异仅允许上述规则文件和两个工作记录文件。
-2. 在 main 手动运行 Android hotfix，填写 `base_run`（运行 URL 末尾数字）和 `release_tag`（目标版本，例如 v2.0.6）。需要自动生成时，将仓库变量 `ANDROID_HOTFIX_BASE_RUN`、`ANDROID_HOTFIX_TAG` 设置为相同内容，之后 main 上规则文件有变化就触发。移除变量即可停止自动生成。不同基包要分别生成。
-3. 工作流检查同仓成功运行、祖先提交、改动范围、打包编号和 APK 签名。使用现有四个 BJTU_ANDROID 签名 Secrets，要求基包签名证书与 JAR 和清单签名证书一致且支持 RSA。重签名分发的 APK 不适用。只生成 Actions artifact，不创建标签、不发布。
-4. 审核后由发布人员将 `android-<基包标识>-<序号>.patch` 和同名 `.manifest` 一起放到目标 Release，保留完整 APK。每个基包在一个 Release 只留一组。镜像需要一并上传两份文件。序号取 Android hotfix 工作流 run_number，重新运行同一 run 不会增加序号。替换已经下发的补丁须新开运行。
+1. KMP package 将实际签名 APK、R8 mapping.txt 和记录提交、构建编号、证书及文件摘要的 base.json 单独存入 android-hotfix-base-<run_attempt>，申请保留 90 天。它不进入安装包 Release，但公开仓库的 Actions 归档可被有读取权限的用户下载。保存打包运行 ID。归档过期或尝试编号变化导致找不到原包时，需发新基包。
+2. 在 main 手动运行 Android hotfix，填写 base_run（运行 URL 末尾数字）及 release_tag（有完整安装包的更高版本标签）。自动生成可配置仓库变量 ANDROID_HOTFIX_BASE_RUN、ANDROID_HOTFIX_TAG，清除变量即可停止。生成按基包分别运行，序号取该工作流 run_number。重跑同一 run 不增加序号。
+3. 工作流检查同仓 KMP package 成功运行、祖先提交和归档，再使用既有四项 BJTU_ANDROID 签名 Secrets。补丁、签名清单与基包必须使用相同 RSA 证书。累计代码差异只允许两个规则文件及 memory.md、history_full.md。勾选 revoke 可独立签发撤回指令，无须回滚代码或满足规则差异限制。
+4. 默认只产出 Actions artifact。仓库所有者手动选择 publish 才会向已有正式 GitHub Release 追加新序号的 .patch 和 .patch.manifest，或单独的 .revoke。不创建标签、不覆盖旧文件。随后调用 Gitee Release mirror，使用既有 GITEE_TOKEN，匿名下载并核对全部附件后标记就绪。镜像失败可用同一标签重试镜像。GitHub 上传中断时先核对并补齐该次产物，避免半组文件阻塞镜像。
+5. 已安装补丁不能靠删除附件撤回。签发更高序号的 .revoke，经用户确认并验签后保留序号，下次冷启动停用旧补丁并清理，恢复基包。清理后可发更高序号的累计修复。也可随时使用更高版本的同签名完整 APK。
 
 ## 隔离在线演练
 
-- 推送到 `feat/android-hotfix` 的相关源码改动触发 `android-hotfix-ci.yml`。只读仓库，在同一个临时 runner 中生成一次性 RSA 测试证书。用 `-PandroidHotfixCi=true` 构建独立包 `.hfci`，标识含 run_id、run_attempt 和 `_ci`，随后应用 `ci-example.diff` 并检查范围，用同一把密钥签名补丁和清单。私钥不归档。构建产物 `isolated-android-hotfix` 保留 7 天。
-- 下载产物，核对来源提交、APK 签名与 signer.der、产物摘要和清单。仅把 `feed/` 内的 offer.txt、补丁、清单放到本仓库独立分支 `test-android-hotfix-assets` 下与清单首字段同名的目录。此分支不放 APK、私钥或用户数据。工作流本身无权推送。不同运行的测试包签名不同，不能覆盖已有同包名测试包。
-- 安装一次隔离基包，手机从 GitHub Raw 或同仓 Contents API 获取索引。演练不创建 Release，不提供整包安装按钮。正式包只允许由真实 Release 完整安装包地址推导的附件，无法使用此测试源。两者共用 HTTPS 传输、验签、合成和启动加载。
-- 示例为合成协议变化，未宣称学校采用新字段。按“快速修复”后冷启动，过滤隔离包的 `AcademicPatchCI` 日志。原字段始终通过，备用列表 `assignmentList` 与附件 `div.submittedFile` 从不识别变为可识别，三行模拟成绩 80、100、120 的平均分从 100 变为 90。重复索引不应再提示。发布渠道不得使用测试附件。
+- 推送相关改动到 feat/android-hotfix 触发 android-hotfix-ci.yml。只读工作流用同一次运行的一次性 RSA 测试密钥签名 .hfseries 基包、完整覆盖包和四次操作。基包使用 -PandroidHotfixCi=true，覆盖包额外用 -PandroidHotfixUpgrade=true。isolated-android-archive 和 isolated-android-hotfix 保留 7 天，私钥不归档。保留上轮 .hfci 包，两者互不覆盖。
+- 下载并校验运行提交、归档、签名和摘要。仅将 feed 内 4 个 offer-N.txt、3 对补丁和清单、1 个撤回文件放到 test-android-hotfix-assets 分支的基包标识目录。演练包使用 GitHub Raw 或同仓 Contents API，正式包不含该入口。
+- 安装 base.apk 后逐次确认并冷启动，检查 AcademicPatchCI 的合成数据。1 号增加备用作业字段、已交附件和成绩上限，模拟平均分从 100 变为 90。2 号保留这些规则并通过新类支持单双周及地点分隔。3 号撤回恢复基包。4 号重新启用第二版，重复索引不应再提示。最后覆盖安装 full.apk，确认应用私有标记保留、旧规则失效和新基包序号归零。演练字段不代表学校协议已改变。
 
 ## 本地复核
 
@@ -39,6 +39,6 @@ python3 -B tools/android-hotfix/generate.py --base /path/base.apk --build-id 508
 
 ## 验签和恢复
 
-清单首行为 UTF-8 的 `id|package|versionCode|tag|filename|baseSha256|sequence|length|patchSha256`，以 LF 分隔，第二行为首行 SHA256withRSA 签名的 Base64 表示，无末尾换行。清单至多 4096 字节，补丁至多 2 MiB。客户端使用当前 APK 的唯一签名证书，验签、核对各字段与安装文件摘要，通过后写入私有目录并提交给 Tinker。Tinker 再校验补丁签名。
+清单首行为 UTF-8 的 `id|package|versionCode|tag|filename|baseSha256|sequence|length|patchSha256`，以 LF 分隔，第二行为首行 SHA256withRSA 签名的 Base64 表示，无末尾换行。撤回使用相同结构，以 .revoke 文件名、0 和 revoke 分别替代补丁文件名、长度和摘要。清单至多 4096 字节，补丁至多 2 MiB。客户端使用当前 APK 的唯一签名证书，验签、核对各字段与安装文件摘要，通过后写入私有目录并提交给 Tinker。Tinker 再校验补丁签名。
 
-提交前持久记录序号。服务超时、进程中断或提交失败时同序号不再接受，使用更高序号或完整安装。加载后若同一补丁连续两次在应用初始化或首屏就绪前发生未捕获异常，下一次主进程启动隔离该补丁并回退基包。此保护不覆盖所有 ANR、原生崩溃、首屏之后的业务错误或强制停止。撤下发布附件不会删除已安装补丁，需下发恢复规则或新基包。
+提交前持久记录序号。服务超时、进程中断或提交失败时同序号不再接受，使用更高序号或完整安装。加载后若同一补丁连续两次在应用初始化或首屏就绪前发生未捕获异常，下一次主进程启动隔离该补丁并回退基包。此保护不覆盖所有 ANR、原生崩溃、首屏之后的业务错误或强制停止。撤回或重发均须使用更高序号。

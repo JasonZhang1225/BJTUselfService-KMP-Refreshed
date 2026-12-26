@@ -36,13 +36,13 @@ def inspect(apk, test, ci=False):
     fingerprints = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})", cert)
     require(len(fingerprints) == 1, "Expected one APK signer")
     info = output(tool("aapt"), "dump", "badging", apk)
-    package = PACKAGE + (".hfci" if ci else ".hftest" if test else "")
+    package = PACKAGE + (".hfseries" if ci else ".hftest" if test else "")
     match = re.search(r"package: name='([^']+)' versionCode='([0-9]+)'", info)
     require(match and match[1] == package and "native-code: 'arm64-v8a'" in info.splitlines(),
             "Wrong package or ABI")
     tree = output(tool("aapt"), "dump", "xmltree", apk, "AndroidManifest.xml")
     ids = re.findall(r'android:name[^\n]*="TINKER_ID"[^\n]*\n\s*A: android:value[^=]*="([^"]+)"', tree)
-    pattern = "bjtu_" + match[2] + r"_[0-9]+_[0-9]+" + ("_ci" if ci else "_test" if test else "")
+    pattern = "bjtu_" + match[2] + r"_[0-9]+_[0-9]+" + ("_series" if ci else "_test" if test else "")
     require(len(ids) == 1 and re.fullmatch(pattern, ids[0]), "Missing or unexpected TINKER_ID")
     with zipfile.ZipFile(apk) as z:
         require(len(z.namelist()) == len(set(z.namelist())), "Duplicate APK entries")
@@ -91,8 +91,18 @@ def generate(args):
     digest = sha(apk)
     ident, package, code, fingerprint, base = inspect(apk, args.test, args.ci)
     if args.build_id:
-        suffix = "_ci" if args.ci else "_test" if args.test else ""
+        suffix = "_series" if args.ci else "_test" if args.test else ""
         require(ident == f"bjtu_{code}_" + args.build_id.replace(".", "_") + suffix, "Wrong base run")
+    if args.revoke:
+        name = f"android-{ident}-{args.sequence}.revoke"
+        row = "|".join([ident, package, code, args.tag, name, digest, args.sequence, "0", "revoke"])
+        with tempfile.TemporaryDirectory() as temp:
+            signed = Path(temp) / name
+            subprocess.run(["java", "-cp", CLASSPATH, "SignManifest", fingerprint, signed, row], check=True)
+            args.out.mkdir(parents=True, exist_ok=False)
+            shutil.copyfile(signed, args.out / name)
+        print(f"OK withdrawal {name} base={digest}")
+        return
     name = f"android-{ident}-{args.sequence}.patch"
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
@@ -122,6 +132,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--build-id", help="Expected KMP package run_number.run_attempt")
     parser.add_argument("--source", type=Path, default=HERE.parents[2] / RULE_FILE)
+    parser.add_argument("--revoke", action="store_true", help="Sign a withdrawal instead of executable code")
     variants = parser.add_mutually_exclusive_group()
     variants.add_argument("--ci", action="store_true", help="Require isolated online CI package and ID")
     variants.add_argument("--test", action="store_true", help="Require isolated package and test ID")

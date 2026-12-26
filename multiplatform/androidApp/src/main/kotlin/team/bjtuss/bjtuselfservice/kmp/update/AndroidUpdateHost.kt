@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.kmp.BjtuApplication
 import team.bjtuss.bjtuselfservice.kmp.hotfix.HotfixRules
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalVersionLabel
-import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+import team.bjtuss.bjtuselfservice.kmp.BuildConfig
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadHost
 import team.bjtuss.bjtuselfservice.shared.feature.settings.LocalAndroidUpdateDownloadHost
 
@@ -52,7 +52,7 @@ internal fun ComponentActivity.AndroidUpdateHost(content: @Composable () -> Unit
     }
     CompositionLocalProvider(
         LocalAndroidUpdateDownloadHost provides host,
-        LocalVersionLabel provides HotfixRules.versionLabel(AppUpdateChecker.CURRENT_VERSION),
+        LocalVersionLabel provides HotfixRules.versionLabel(BuildConfig.VERSION_NAME),
         content = content,
     )
 }

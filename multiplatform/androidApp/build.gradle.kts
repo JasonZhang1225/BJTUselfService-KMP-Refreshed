@@ -9,6 +9,8 @@ plugins {
 
 val hotfixTest = providers.gradleProperty("androidHotfixTest").orNull == "true"
 val hotfixCi = providers.gradleProperty("androidHotfixCi").orNull == "true"
+val hotfixUpgrade = providers.gradleProperty("androidHotfixUpgrade").orNull == "true"
+require(!hotfixUpgrade || hotfixCi)
 require(!(hotfixCi && hotfixTest))
 val hotfixSource = when {
     hotfixCi -> "hotfixCi"
@@ -30,15 +32,23 @@ android {
         versionCode = 50
         versionName = "2.0.5-Beta"
         if (hotfixTest) applicationIdSuffix = ".hftest"
-        if (hotfixCi) applicationIdSuffix = ".hfci"
+        if (hotfixCi) applicationIdSuffix = ".hfseries"
+        if (hotfixUpgrade) {
+            versionCode = 51
+            versionName = "2.0.6-ci"
+        }
         val hotfixId = "bjtu_${versionCode}_" + packageBuild.replace('.', '_') + when {
-            hotfixCi -> "_ci"
+            hotfixCi -> "_series"
             hotfixTest -> "_test"
             else -> ""
         }
         manifestPlaceholders["hotfixId"] = hotfixId
         buildConfigField("String", "HOTFIX_ID", "\"$hotfixId\"")
-        manifestPlaceholders["appLabel"] = if (hotfixTest || hotfixCi) "交大自由行 · 修复测试" else "@string/app_name"
+        manifestPlaceholders["appLabel"] = when {
+            hotfixCi -> "交大自由行 · 连续更新"
+            hotfixTest -> "交大自由行 · 修复测试"
+            else -> "@string/app_name"
+        }
     }
 
     buildFeatures {

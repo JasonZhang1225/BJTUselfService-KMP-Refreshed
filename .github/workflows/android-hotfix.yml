@@ -7,6 +7,14 @@ on:
         description: Successful KMP package run ID for the installed APK
         required: true
         type: string
+      revoke:
+        description: Sign a withdrawal instead of a code patch
+        type: boolean
+        default: false
+      publish:
+        description: Owner only - append to an existing published GitHub Release and mirror to Gitee
+        type: boolean
+        default: false
       release_tag:
         description: Target release tag with a full Android APK
         required: true
@@ -29,6 +37,7 @@ jobs:
        (vars.ANDROID_HOTFIX_BASE_RUN != '' && vars.ANDROID_HOTFIX_TAG != ''))
     runs-on: ubuntu-latest
     env:
+      REVOKE: ${{ inputs.revoke || false }}
       BASE_RUN: ${{ inputs.base_run || vars.ANDROID_HOTFIX_BASE_RUN }}
       RELEASE_TAG: ${{ inputs.release_tag || vars.ANDROID_HOTFIX_TAG }}
     steps:
@@ -44,7 +53,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.BASE_RUN }}
-          name: kmp-android-apk
+          name: android-hotfix-base-${{ env.BASE_ATTEMPT }}
           path: base
       - uses: actions/setup-java@v4
         with:
@@ -67,19 +76,52 @@ jobs:
           BJTU_ANDROID_KEY_PASSWORD: ${{ secrets.BJTU_ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          apks=(base/*-arm64-v8a.apk)
-          test "${#apks[@]}" -eq 1
+          python3 -B multiplatform/tools/android-hotfix/archive_base.py --folder base --build "$EXPECTED_BUILD" --revision "$BASE_SHA"
+          args=()
+          if [[ "$REVOKE" == true ]]; then args+=(--revoke); fi
           umask 077
           export BJTU_ANDROID_KEYSTORE="$RUNNER_TEMP/hotfix.keystore"
           trap 'rm -f -- "$BJTU_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$BJTU_ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$BJTU_ANDROID_KEYSTORE"
           unset BJTU_ANDROID_KEYSTORE_BASE64
           python3 -B multiplatform/tools/android-hotfix/generate.py \
-            --base "${apks[0]}" --build-id "$EXPECTED_BUILD" --tag "$RELEASE_TAG" \
+            --base base/base.apk "${args[@]}" --build-id "$EXPECTED_BUILD" --tag "$RELEASE_TAG" \
             --sequence "$GITHUB_RUN_NUMBER" --out dist
       - uses: actions/upload-artifact@v4
         with:
           name: android-hotfix-${{ github.run_number }}
           path: dist/
           if-no-files-found: error
+
+  publish:
+    needs: patch
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-hotfix-${{ github.run_number }}
+          path: dist
+      - name: Append new signed files to existing release without overwriting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python3 -B scripts/mirror-gitee-release.py --append-android dist
+
+  mirror:
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/gitee-release-mirror.yml
+    with:
+      tag: ${{ inputs.release_tag }}
+    secrets:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

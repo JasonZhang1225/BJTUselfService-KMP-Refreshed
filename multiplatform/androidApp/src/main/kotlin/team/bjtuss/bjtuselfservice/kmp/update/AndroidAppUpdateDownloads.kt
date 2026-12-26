@@ -32,7 +32,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     private val active = MutableStateFlow<AndroidUpdateDownloadPrompt?>(ready?.let { completedPrompt(it) })
     private var resumedHosts = 0
     private var waiting: AppUpdateChecker.Release? = null
-    private val hotfix = AndroidHotfix(application)
+    private val hotfix by lazy { AndroidHotfix(application) { source, tag -> downloader.findRelease(source, tag) } }
     private var requestedFix: HotfixOffer? = null
     private val initialRelease = MutableStateFlow<AppUpdateChecker.Release?>(null)
     private var transfer: Job? = null
@@ -62,7 +62,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
             val quickFix: (() -> Unit)? = offer?.let { patch ->
                 { start(it, fix = patch) }
             }
-            AndroidUpdateDownloadPrompt(it, AppUpdateDownloadUi.Available(quickFix) { start(it, onDownloadStarted) })
+            AndroidUpdateDownloadPrompt(it, AppUpdateDownloadUi.Available(quickFix, withdrawing = offer?.revoke == true) { start(it, onDownloadStarted) })
         }
     }
 
@@ -144,7 +144,9 @@ class AndroidAppUpdateDownloads(private val application: Application) {
                     active.value = AndroidUpdateDownloadPrompt(
                         release,
                         AppUpdateDownloadUi.Complete(
-                            source, detail = "快速修复已就绪，下次完全退出并重新打开应用时生效。",
+                            source,
+                            detail = if (fix.revoke) "已确认撤回，下次启动将恢复安装包内的版本。"
+                                else "快速修复已就绪，下次完全退出并重新打开应用时生效。",
                         ) { active.value = null },
                     )
                 }

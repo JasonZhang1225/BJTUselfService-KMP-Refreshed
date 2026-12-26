@@ -1,10 +1,11 @@
 import tempfile
 import re
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from check_base import validate_diff, validate_run
-from dex import parse, validate
+from dex import parse, validate, ACADEMIC
 from generate import ACADEMIC_FILE, HERE, RULE_FILE, compile_rules
 
 
@@ -44,6 +45,7 @@ class RulesTest(unittest.TestCase):
     def setUpClass(cls):
         cls.source = (HERE.parents[2] / RULE_FILE).read_text(encoding="utf8")
         cls.base, _ = parse(cls.compile(cls.source))
+        cls.base = {k: v for k, v in cls.base.items() if "PatchFeature" not in k}
 
     def test_compatible(self):
         validate(self.base, self.compile(self.replace_label_body('return "updated";')))
@@ -67,6 +69,19 @@ class RulesTest(unittest.TestCase):
         data = self.compile(self.replace_label_body('return Long.toString(System.nanoTime());'))
         with self.assertRaisesRegex(ValueError, "dependency"):
             validate(self.base, data)
+
+    def test_reject_helper_in_wrong_namespace(self):
+        source = self.source + "\nclass PatchFeatureInjected {}"
+        with self.assertRaisesRegex(ValueError, "Only HotfixRules"):
+            validate(self.base, self.compile(source))
+
+    def test_helper_must_not_shadow_installed_class(self):
+        helper = ACADEMIC.replace("AcademicRulesKt;", "PatchFeatureParity;")
+        classes = {**self.base, helper: ("Ljava/lang/Object;", (), {})}
+        with patch("dex.parse", return_value=(classes, set(classes))):
+            validate(self.base, b"")
+            with self.assertRaisesRegex(ValueError, "Only HotfixRules"):
+                validate(classes, b"")
 
     def test_extra_class(self):
         data = self.compile(self.source + "\nclass Other {}")

@@ -9,6 +9,8 @@ import team.bjtuss.bjtuselfservice.shared.data.homework.HomeworkJsonParseResult
 import team.bjtuss.bjtuselfservice.shared.data.homework.SubmittedHomeworkParseResult
 import team.bjtuss.bjtuselfservice.shared.data.homework.parseHomeworkList
 import team.bjtuss.bjtuselfservice.shared.data.homework.parseSubmittedHomeworkAttachments
+import team.bjtuss.bjtuselfservice.shared.domain.course.displayCoursePlace
+import team.bjtuss.bjtuselfservice.shared.domain.course.parseCourseWeeks
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
 import team.bjtuss.bjtuselfservice.shared.domain.grade.GradeInfoResult
 import team.bjtuss.bjtuselfservice.shared.domain.grade.calculateGradeInfo
@@ -27,15 +29,24 @@ internal object HotfixSource {
         prefix.takeIf { release.disposableTest && release.tagName == TAG }
 
     suspend fun initialRelease(app: Application): AppUpdateChecker.Release? = withContext(Dispatchers.IO) {
-        check(app.packageName.endsWith(".hfci"))
+        check(app.packageName.endsWith(".hfseries"))
+        val prefs = app.getSharedPreferences("hotfix_" + BuildConfig.HOTFIX_ID, 0)
+        val reserved = prefs.getLong("reserved", 0)
+        val state = app.getSharedPreferences("series-test", 0)
+        val retained = state.getBoolean("installed", false)
+        if (!retained) check(state.edit().putBoolean("installed", true).commit())
+        Log.i(LOG, "base=${BuildConfig.HOTFIX_ID} retained=$retained reserved=$reserved")
         probe()
+        if (BuildConfig.VERSION_CODE > 50) return@withContext null
         try {
-            val name = read(app, prefix + "offer.txt", 256).decodeToString().trim()
-            require(name.matches(Regex("android-${BuildConfig.HOTFIX_ID}-[1-9][0-9]{0,17}[.]patch")))
+            val name = read(app, prefix + "offer-${(reserved + 1).coerceAtMost(4)}.txt", 256).decodeToString().trim()
+            require(name.matches(Regex("android-${BuildConfig.HOTFIX_ID}-[1-9][0-9]{0,17}[.](patch|revoke)")))
             AppUpdateChecker.Release(
                 TAG, htmlUrl = "https://github.com/$REPO/tree/$BRANCH",
-                body = "隔离测试 · 作业列表、附件解析和加权成绩。仅使用模拟数据。",
-                assets = listOf(name, "$name.manifest").map { AppUpdateChecker.ReleaseAsset(it, prefix + it) },
+                body = if (name.endsWith(".revoke")) "隔离测试 · 撤回本基包的全部快速修复。"
+                    else "隔离测试 · 第 ${reserved + 1} 次更新。仅使用模拟数据。",
+                assets = (if (name.endsWith(".revoke")) listOf(name) else listOf(name, "$name.manifest"))
+                    .map { AppUpdateChecker.ReleaseAsset(it, prefix + it) },
                 disposableTest = true,
             )
         } catch (failure: Exception) {
@@ -45,7 +56,7 @@ internal object HotfixSource {
     }
 
     fun read(app: Application, location: String, limit: Int): ByteArray {
-        check(app.packageName.endsWith(".hfci") && location.startsWith(prefix))
+        check(app.packageName.endsWith(".hfseries") && location.startsWith(prefix))
         val name = location.removePrefix(prefix)
         require(name.matches(Regex("[A-Za-z0-9_.-]+")) && name !in setOf(".", ".."))
         val bytes = try {
@@ -74,6 +85,9 @@ internal object HotfixSource {
         fun row(score: Int) = Grade(0, "demo", "", "A,$score", "1", "", "")
         val result = calculateGradeInfo(listOf(row(80), row(100), row(120))) as? GradeInfoResult.Calculated
         val legacy = listOk("courseNoteList") && attachmentOk("homeworkContent")
+        val parity = parseCourseWeeks("第1-6周(单),第7-10周（双）") == listOf(1, 3, 5, 8, 10)
+        val place = displayCoursePlace("校区；楼；101") == "101-楼-校区"
+        Log.i(LOG, "parity=$parity place=$place")
         Log.i(LOG, "legacy=$legacy json=${listOk("assignmentList")} html=${attachmentOk("submittedFile")} average=${result?.averageScore}")
     }
 }

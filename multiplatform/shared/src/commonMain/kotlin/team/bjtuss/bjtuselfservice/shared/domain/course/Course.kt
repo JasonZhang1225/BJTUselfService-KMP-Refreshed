@@ -1,5 +1,8 @@
 package team.bjtuss.bjtuselfservice.shared.domain.course
 
+import team.bjtuss.bjtuselfservice.shared.hotfix.coursePlaceDelimiters
+import team.bjtuss.bjtuselfservice.shared.hotfix.weekPattern
+
 data class Course(
     val id: Int = 0,
     val courseId: String,
@@ -25,7 +28,7 @@ data class Course(
  * 原始 Course 始终保存服务器顺序，因此该函数只在展示/导出边界调用一次。
  */
 fun displayCoursePlace(value: String): String {
-    val parts = value.split(Regex("[,，]"))
+    val parts = value.split(*coursePlaceDelimiters().toCharArray())
         .map(String::trim)
         .filter(String::isNotBlank)
     if (parts.size < 2) return value.trim()
@@ -39,12 +42,19 @@ fun displayCoursePlace(value: String): String {
 fun parseCourseWeeks(courseTime: String): List<Int> = try {
     val normalized = courseTime.replace("第", "").replace("周", "")
     buildList {
-        normalized.split(",").forEach { segment ->
-            if ('-' in segment) {
-                val range = segment.split("-")
-                for (week in range[0].toInt()..range[1].toInt()) add(week)
-            } else {
-                add(segment.toInt())
+        normalized.split(",").forEach { raw ->
+            val suffix = raw.takeLast(3)
+            val marked = suffix.length == 3 && ((suffix.first() == '(' && suffix.last() == ')') ||
+                (suffix.first() == '（' && suffix.last() == '）'))
+            val pattern = if (marked) weekPattern(suffix[1]) else weekPattern(' ')
+            require(if (marked) pattern in 1..2 else pattern == 0)
+            val range = (if (marked) raw.dropLast(3) else raw).split("-")
+            require(range.size in 1..2)
+            val first = range.first().toInt()
+            val last = range.last().toInt()
+            require(first in 1..last && last - first <= 52)
+            for (week in first..last) {
+                if (pattern == 0 || (week % 2 == 1) == (pattern == 1)) add(week)
             }
         }
     }

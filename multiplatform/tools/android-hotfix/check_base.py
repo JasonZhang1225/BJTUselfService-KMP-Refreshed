@@ -30,7 +30,10 @@ if __name__ == "__main__":
     base = run["head_sha"]
     subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"], check=True)
     changes = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD"])
-    validate_diff(changes.decode().strip("\0").split("\0"))
+    if os.environ.get("REVOKE") != "true":
+        validate_diff(changes.decode().strip("\0").split("\0"))
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf8") as env:
+        print(f"BASE_ATTEMPT={int(run['run_attempt'])}", file=env)
+        print(f"BASE_SHA={base}", file=env)
         print(f"EXPECTED_BUILD={int(run['run_number'])}.{int(run['run_attempt'])}", file=env)
     print("Approved rule change against", base)

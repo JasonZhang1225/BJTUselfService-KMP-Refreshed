@@ -116,7 +116,8 @@ class AndroidApkDownloader internal constructor(
         Result.Failed(message)
     }
 
-    private suspend fun findRelease(source: UpdateSource, tag: String): AppUpdateChecker.Release? {
+    suspend fun findRelease(source: UpdateSource, tag: String): AppUpdateChecker.Release? {
+        if (tag == "." || tag == ".." || !tag.matches(Regex("[A-Za-z0-9._-]+"))) return null
         val url = when (source) {
             UpdateSource.GITHUB -> "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/$tag"
             UpdateSource.GITEE -> "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"

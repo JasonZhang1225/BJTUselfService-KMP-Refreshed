@@ -78,13 +78,20 @@ def parse(data):
 
 def validate(base, payload):
     classes, types = parse(payload)
-    require(set(classes) == {RULES, ACADEMIC}, "Only HotfixRules and AcademicRulesKt may be replaced")
-    for name, definition in classes.items():
-        require(base.get(name) == definition, f"{name} ABI mismatch")
+    import re
+    required = {RULES, ACADEMIC}
+    added = classes.keys() - required
+    require(required <= classes.keys() and len(added) <= 16 and all(
+        re.fullmatch(r"Lteam/bjtuss/bjtuselfservice/shared/hotfix/PatchFeature[A-Za-z0-9_]+;", name)
+        and name not in base and classes[name][:2] == ("Ljava/lang/Object;", ())
+        for name in added
+    ), "Only HotfixRules, AcademicRulesKt and new PatchFeature helpers are allowed")
+    for name in required:
+        require(base.get(name) == classes[name], f"{name} ABI mismatch")
     allowed = {RULES, ACADEMIC, "Ljava/lang/Object;", "Ljava/lang/String;", "Ljava/lang/Math;",
                "Ljava/lang/StringBuilder;", "Ljava/lang/Double;", "Lkotlin/Metadata;",
                "Lorg/jetbrains/annotations/NotNull;"}
-    require(all(not t.lstrip("[").startswith("L") or t in allowed for t in types), "Unexpected dependency")
+    require(all(not t.lstrip("[").startswith("L") or t in allowed or t in added for t in types), "Unexpected dependency")
 
 
 def verify_loader_diff(base, rebuilt):

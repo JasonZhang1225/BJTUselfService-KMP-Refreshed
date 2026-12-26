@@ -715,7 +715,11 @@ private fun formatPublishedAt(iso: String): String =
     if (iso.length >= 10 && iso[4] == '-' && iso[7] == '-') iso.substring(0, 10) else iso
 
 sealed interface AppUpdateDownloadUi {
-    data class Available(val onQuickFix: (() -> Unit)? = null, val onStart: () -> Unit) : AppUpdateDownloadUi
+    data class Available(
+        val onQuickFix: (() -> Unit)? = null,
+        val withdrawing: Boolean = false,
+        val onStart: () -> Unit,
+    ) : AppUpdateDownloadUi
 
     data class Downloading(
         val source: UpdateSource,
@@ -783,7 +787,8 @@ fun AppUpdateResultDialog(
                 val platform = currentPlatform()
                 val installerUrl = AppUpdateChecker.installerDownloadUrl(shown.release, platform)
                 val failed = download as? AppUpdateDownloadUi.Failed
-                val quickFix = (download as? AppUpdateDownloadUi.Available)?.onQuickFix
+                val available = download as? AppUpdateDownloadUi.Available
+                val quickFix = available?.onQuickFix
                 val offerFullInstaller = quickFix != null || failed?.fullInstallerFallback == true
                 val complete = download as? AppUpdateDownloadUi.Complete
                 val startDownload = failed?.onRetry ?: (download as? AppUpdateDownloadUi.Available)?.onStart
@@ -873,7 +878,7 @@ fun AppUpdateResultDialog(
                         if (startDownload != null) {
                             if (quickFix != null) {
                                 TextButton(onClick = quickFix, modifier = Modifier.fillMaxWidth()) {
-                                    Text("快速修复 · 下次启动生效")
+                                    Text(if (available?.withdrawing == true) "撤回修复 · 下次启动恢复" else "快速修复 · 下次启动生效")
                                 }
                             }
                             if (quickFix == null || installerUrl != null) {

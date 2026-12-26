@@ -144,6 +144,23 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           ls -lh "$NAME"
 
+      - name: Ensure APK verification tools are available
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            sdkmanager "build-tools;36.0.0"
+          fi
+      - name: Archive exact Android base and mapping separately from release installers
+        run: |
+          python3 -B tools/android-hotfix/archive_base.py --folder hotfix-base \
+            --apk "${{ steps.artifact.outputs.file }}" --mapping androidApp/build/outputs/mapping/release/mapping.txt \
+            --build "$BJTU_PACKAGE_BUILD_ID" --revision "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-hotfix-base-${{ github.run_attempt }}
+          path: multiplatform/hotfix-base/
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

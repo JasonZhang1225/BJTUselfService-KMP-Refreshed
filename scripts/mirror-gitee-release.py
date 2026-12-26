@@ -25,6 +25,58 @@ WINDOWS_SETUP_NAME = re.compile(r'[A-Za-z0-9._-]+-Setup\.exe')
 WINDOWS_PATCH_NAME = re.compile(r'[A-Za-z0-9._-]+-win-patch\.zip')
 
 
+ANDROID_UPDATE = re.compile(r'android-(bjtu_[0-9]+_[0-9]+_[0-9]+)-([1-9][0-9]{0,17})[.](patch|patch[.]manifest|revoke)')
+
+
+def android_groups(assets):
+    groups = {}
+    for asset in assets:
+        match = ANDROID_UPDATE.fullmatch(asset['name'])
+        if not match:
+            continue
+        base, seq, kind = match.groups()
+        group = groups.setdefault((base, int(seq)), set())
+        if kind in group or not 0 < asset['size'] <= (2_097_152 if kind == 'patch' else 4096):
+            raise MirrorError('Duplicate or oversized Android update')
+        group.add(kind)
+    if any(parts not in ({"patch", "patch.manifest"}, {"revoke"}) for parts in groups.values()):
+        raise MirrorError('Incomplete or conflicting Android update')
+    return groups
+
+
+def append_android(directory):
+    tag = os.environ['RELEASE_TAG']
+    if (not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?', tag)
+            or any(x in tag.lower() for x in ('alpha', 'beta')) or tag == TEST_SOURCE_TAG):
+        raise MirrorError('Only existing production releases may receive updates')
+    files = sorted(directory.iterdir())
+    if not files or any(not p.is_file() or p.is_symlink() or not ANDROID_UPDATE.fullmatch(p.name) for p in files):
+        raise MirrorError('Unexpected Android artifact')
+    additions = [dict(name=p.name, size=p.stat().st_size) for p in files]
+    groups = android_groups(additions)
+    if len(groups) != 1:
+        raise MirrorError('Expected a single signed sequence')
+    base, seq = next(iter(groups))
+    envelope = next(p for p in files if not p.name.endswith('.patch'))
+    fields = envelope.read_text(encoding='ascii').splitlines()[0].split('|')
+    if (len(fields) != 9 or fields[0] != base or fields[1] != 'team.bjtuss.bjtuselfservice.kmp'
+            or fields[3] != tag or fields[4] != files[0].name or fields[6] != str(seq)
+            or seq != int(os.environ['GITHUB_RUN_NUMBER'])):
+        raise MirrorError('Wrong Android release binding')
+    expected = ['0', 'revoke'] if len(files) == 1 else [
+        str(files[0].stat().st_size), hashlib.sha256(files[0].read_bytes()).hexdigest()]
+    if fields[7:] != expected:
+        raise MirrorError('Wrong Android payload')
+    release = github_release(tag, {'Accept': 'application/vnd.github+json'})
+    if release['draft'] or release['tag_name'] != tag:
+        raise MirrorError('Expected a published matching release')
+    current = release['assets']
+    if any(b == base and n >= seq for b, n in android_groups(current)):
+        raise MirrorError('Sequence already published or superseded')
+    validate_assets(current + additions, require_setup=True)
+    subprocess.run(['gh', 'release', 'upload', tag, '--repo', GITHUB_REPO, *map(str, files)], check=True)
+
+
 class MirrorError(Exception):
     pass
 
@@ -110,7 +162,8 @@ def validate_assets(assets, *, require_setup=False):
     patches = [n for n in names if WINDOWS_PATCH_NAME.fullmatch(n)]
     if len(setups) + len(legacy) != 1 or (require_setup and not setups):
         raise MirrorError('Expected exactly one Windows installer (*-Setup.exe for new releases)')
-    if len(patches) > 1 or len(names) != 4 + len(patches):
+    android_count = sum(len(group) for group in android_groups(assets).values())
+    if len(patches) > 1 or len(names) != 4 + len(patches) + android_count:
         raise MirrorError('Only one optional Windows hotpatch is allowed')
     if any(not 0 < a['size'] <= MAX_FILE for a in assets):
         raise MirrorError('An installer exceeds the conservative Gitee 100 MB limit')
@@ -251,6 +304,8 @@ if __name__ == '__main__':
         import sys
         if len(sys.argv) == 4 and sys.argv[1] == '--prepare-release':
             prepare_release(Path(sys.argv[2]), Path(sys.argv[3]))
+        elif len(sys.argv) == 3 and sys.argv[1] == '--append-android':
+            append_android(Path(sys.argv[2]))
         elif len(sys.argv) == 1:
             main(promote_test=os.environ.get('PROMOTE_GITEE_TEST', 'false') == 'true')
         else:

@@ -3,7 +3,7 @@
 > ## 顶部摘要（2026-12-26）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`（已合入 PR #125），版本 **2.0.5-Beta / Build 50**。Android 正式应用接入热更新及作业、成绩规则，隔离版与本地补丁验证通过。在线演练走独立分支和一次性签名，不发 Release。
+> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`（已合入 PR #125），版本 **2.0.5-Beta / Build 50**。Android 热更新和业务规则已推送 `e4c1e84`，Actions 51813396717 成功。Android 17 隔离包已在线加载签名补丁，三项业务探针通过。本轮在独立工作树扩展课表规则、新辅助类、归档、双源分发与签名撤回，本地验证后推送同一开发分支，保留旧包。未合并或发版。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
@@ -11,8 +11,13 @@
 
 ## 进行中
 
+- **12 月 26 日 · Android 连续补丁与分发（`feat/android-hotfix`）**。原始 APK 和 mapping 单独归档，校验构建标识、摘要和来源。所有者可手动追加附件到既有 GitHub Release 并复用 Gitee 镜像。正式包支持选择最新完整序号、同标签同序号下载切源、签名撤回与后续重发。仅新增受限的纯规则辅助类，页面和资源改动仍需整包。详见 `multiplatform/tools/android-hotfix/README.md`。
+  - 使用现有本地调试密钥与 JDK 21，隔离版 `:androidApp:assembleDebug :androidApp:assembleRelease`、桌面及 Windows 编译通过。正式包名 Debug、Release 与归档通过，最终共享定向测试 349 项、镜像等脚本测试 72 项、三组规则下补丁工具各 9 项通过。本地基包归档复验、序号 1/2/4 签名补丁及 3 号撤回生成通过。新隔离包 .hfseries 与前一轮 .hfci 并存，云端及真机结果待本次推送验证。未使用正式签名或发布权限。
+
 - **12 月 26 日 · Android 业务补丁与在线演练（`feat/android-hotfix`）**。共享 `AcademicRules.kt` 提供备用作业列表字段、已交附件选择器和加权成绩有效性判定。基础规则过滤非有限数和非正学分。只有示例差异引入模拟字段、选择器和百分制上限。正式源继续要求真实整包和同源附件。仅 `.hfci` 读取隔离分支，证书与基包、补丁均来自同一次 Actions 运行，不使用发布密钥。
-  - 本地 JDK 21 + 已有调试签名，`-PandroidHotfixCi=true :androidApp:assembleRelease`、`:desktopApp:compileKotlin :windowsApp:compileKotlinWindows` 与 `:shared:desktopTest` 的 Grade、Homework、Update、SecurityReleaseConfig 定向测试共 251 项通过。补丁工具 `cli` + `python -B -m unittest discover -s tools/android-hotfix -v` 7 项通过，示例差异复演签名 4,903 B。正式包与演练包分别检查 DEX，测试标识和测试分支仅存在于演练包。工作流 YAML、Bash 语法检查通过。真实云端、真机与 Apple 验证见后续记录。
+  - 本地 JDK 21 + 已有调试签名，`-PandroidHotfixCi=true :androidApp:assembleRelease`、`:desktopApp:compileKotlin :windowsApp:compileKotlinWindows` 与 `:shared:desktopTest` 的 Grade、Homework、Update、SecurityReleaseConfig 定向测试共 251 项通过。补丁工具 `cli` + `python -B -m unittest discover -s tools/android-hotfix -v` 7 项通过，示例差异复演签名 4,903 B。正式包与演练包分别检查 DEX，测试标识和测试分支仅存在于演练包。工作流 YAML、Bash 语法检查通过。最终正式包名 `:androidApp:assembleDebug :androidApp:assembleRelease` 通过，示例补丁 4,898 B。
+  - **云端**。[Actions 51813396717](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/51813396717) 的 isolated 与 shared-apple 均成功。macOS 编译 `:shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64 :desktopApp:compileKotlin`。Ubuntu 在同一次运行生成一次性证书、构建隔离包，应用示例源码差异并自动签名补丁和清单，工具测试 7 项通过。本机比对 5 份 SHA-256、独立验签和反例通过。仅索引、补丁、清单推到 `test-android-hotfix-assets` 的 `4af726c`，无标签和 Release。
+  - **真机**。AAK-AN00 Android 17，安装一次 `.hfci` 基包 8,760,590 B。锁屏后台联网受限，前台从 GitHub 读取索引 41 B、清单 597 B、补丁 4,946 B。就绪时 PID 892 不变，冷启动 PID 3319，新作业字段和附件结构从不识别变为识别，旧格式兼容，模拟平均分 100 → 90。13:29 再次冷启动，登录页显示“版本 v2.0.5-Beta · 修复 1”，重新读取同一索引，无重复提示或补丁下载，业务结果保持。隔离包已停，正式包 UID、APK 摘要、版本号和更新时间不变。未登录学校、未使用正式密钥、未实测 Release CDN、Gitee 镜像、API 36、Apple UI 或再次触发崩溃。证据见主工作区 `.artifacts/s6/REPORT.md`。
 
 - **12 月 25–26 日 · Android 小补丁（`feat/android-hotfix`）**。正式应用接入 Tinker 1.9.15.5，仅 DEX，保留默认 R8 与资源压缩。arm64 API 36/37 在原更新弹窗可选快速修复，首批仅版本文字和课表小组件文字行数规则。用基包证书验签并绑定原 APK 摘要、包名、版本、标签、文件名、序号、长度与摘要。失败保留完整 APK 入口，成功下次冷启动加载。两次早期未捕获异常后隔离。工具与交付条件见 `multiplatform/tools/android-hotfix/README.md`。
   - **CI**。`.github/workflows/android-hotfix.yml` 使用已有 KMP package 产物，手动或 main 上配置变量后自动生成，不发布。仅允许相对基包的累计规则变动及工作记录。已在本地用现有调试密钥复跑生成器、拒绝条件、YAML 与 shell 语法检查。未推送，未使用正式密钥或真实托管 Actions。

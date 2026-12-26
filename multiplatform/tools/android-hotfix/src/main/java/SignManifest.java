@@ -16,7 +16,22 @@ public final class SignManifest {
         var cert = store.getCertificate(alias);
         var digest = MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());
         if (!HexFormat.of().formatHex(digest).equals(args[0])) throw new SecurityException("Base signer mismatch");
-        try (var jar = new JarFile(args[1], true)) {
+        boolean revoke = args[1].endsWith(".revoke");
+        if (revoke) {
+            if (!args[2].endsWith("|0|revoke")) throw new SecurityException("Invalid withdrawal");
+        } else verifyJar(args[1], cert);
+        var signer = Signature.getInstance("SHA256withRSA");
+        signer.initSign((PrivateKey) store.getKey(alias, System.getenv("BJTU_ANDROID_KEY_PASSWORD").toCharArray()));
+        signer.update(args[2].getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        var signature = signer.sign();
+        signer.initVerify(cert);
+        signer.update(args[2].getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        if (!signer.verify(signature)) throw new SecurityException("Invalid manifest");
+        Files.writeString(Path.of(args[1] + (revoke ? "" : ".manifest")), args[2] + "\n" + Base64.getEncoder().encodeToString(signature));
+    }
+
+    private static void verifyJar(String path, java.security.cert.Certificate cert) throws Exception {
+        try (var jar = new JarFile(path, true)) {
             for (var entry : jar.stream().toList()) {
                 if (entry.isDirectory() || entry.getName().startsWith("META-INF/")) continue;
                 try (var in = jar.getInputStream(entry)) {
@@ -29,13 +44,5 @@ public final class SignManifest {
                 }
             }
         }
-        var signer = Signature.getInstance("SHA256withRSA");
-        signer.initSign((PrivateKey) store.getKey(alias, System.getenv("BJTU_ANDROID_KEY_PASSWORD").toCharArray()));
-        signer.update(args[2].getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        var signature = signer.sign();
-        signer.initVerify(cert);
-        signer.update(args[2].getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        if (!signer.verify(signature)) throw new SecurityException("Invalid manifest");
-        Files.writeString(Path.of(args[1] + ".manifest"), args[2] + "\n" + Base64.getEncoder().encodeToString(signature));
     }
 }

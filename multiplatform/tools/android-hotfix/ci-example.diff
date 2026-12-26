@@ -1,7 +1,7 @@
 --- a/multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt
 +++ b/multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt
-@@ -4,7 +4,7 @@
- // independent of app classes and the (obfuscated) Kotlin runtime.
+@@ -9,7 +9,7 @@
+
 -internal fun homeworkListAlias(): String = ""
 +internal fun homeworkListAlias(): String = "assignmentList"
 

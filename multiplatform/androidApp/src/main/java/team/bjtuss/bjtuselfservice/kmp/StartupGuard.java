@@ -29,15 +29,20 @@ public final class StartupGuard extends TinkerLoader implements Thread.UncaughtE
     private Thread.UncaughtExceptionHandler downstream;
 
     @Override public Intent tryLoad(TinkerApplication app) {
-        if (!Application.getProcessName().equals(app.getPackageName())) return super.tryLoad(app);
+        boolean main = Application.getProcessName().equals(app.getPackageName());
         String base = ShareTinkerInternals.getManifestTinkerID(app);
+        // A signed withdrawal and its replay floor are committed together. Fail closed
+        // until the original base has started and the stale candidate is gone.
+        boolean withdrawn = app.getSharedPreferences("hotfix_" + base, Context.MODE_PRIVATE)
+            .getBoolean("withdrawn", false);
+        if (!main && !withdrawn) return super.tryLoad(app);
         ledger = app.getSharedPreferences("startup_guard_" + base, Context.MODE_PRIVATE);
         ((BjtuApplication) app).startupGuard = this;
 
         // Resolve the version Tinker would select for a new main process, not the last
         // version we saw crash. A replacement queued by the patch service must survive.
         String candidate = candidate(app);
-        if (blocked(candidate)) {
+        if (withdrawn || blocked(candidate)) {
             Log.w(TAG, "ROLLBACK base=" + base + " patch=" + candidate);
             try {
                 ShareTinkerInternals.cleanPatch(app);
@@ -72,6 +77,10 @@ public final class StartupGuard extends TinkerLoader implements Thread.UncaughtE
         SharePatchInfo info = SharePatchInfo.readAndCheckPropertyWithLock(file,
                 SharePatchFileUtil.getPatchInfoLockFile(dir.getAbsolutePath()));
         return info == null ? null : info.newVersion;
+    }
+
+    public boolean canReplaceAfterWithdrawal(Context app) {
+        return active == null && candidate(app) == null;
     }
 
     private boolean blocked(String id) {

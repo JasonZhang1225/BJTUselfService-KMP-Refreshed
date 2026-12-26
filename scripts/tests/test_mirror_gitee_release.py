@@ -19,6 +19,40 @@ class MirrorTest(unittest.TestCase):
             assets.append(dict(name='BJTUselfServiceKMP-2.0.5-KMP-build51-win-patch.zip', size=42))
         return assets
 
+    def test_android_sequences_and_signed_withdrawals(self):
+        def entry(suffix):
+            return dict(name="android-bjtu_50_123_1-" + suffix, size=333)
+
+        pair = [entry("1.patch"), entry("1.patch.manifest")]
+        m.validate_assets(self.assets(True) + pair + [entry("2.revoke")])
+        for invalid in [pair[:1], pair[1:], pair * 2, pair + [entry("1.revoke")],
+                        [entry("0.revoke")], [entry("1.patch.exe")], [dict(entry("1.revoke"), size=4097)],
+                        [dict(name="android-bjtu_50_123_1_series-3.revoke", size=20)]]:
+            with self.subTest(invalid=invalid), self.assertRaises(m.MirrorError):
+                m.validate_assets(self.assets() + invalid)
+
+    def test_only_appends_new_matching_android_sequence(self):
+        base = "bjtu_50_123_1"
+        tag = "v2.0.6"
+        name = f"android-{base}-3.revoke"
+        assets = self.assets()[:3] + [dict(name='app-Setup.exe', size=1)]
+        release = dict(tag_name=tag, draft=False, assets=assets)
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, 'github_release', return_value=release), \
+                patch.dict(m.os.environ, RELEASE_TAG=tag, GITHUB_RUN_NUMBER='3'), patch.object(m.subprocess, 'run') as upload:
+            directory = Path(temp)
+            row = f"{base}|team.bjtuss.bjtuselfservice.kmp|50|{tag}|{name}|{'0'*64}|3|0|revoke"
+            (directory / name).write_text(row.replace(tag, 'v2.0.7') + '\nexample')
+            with self.assertRaises(m.MirrorError):
+                m.append_android(directory)
+            upload.assert_not_called()
+            (directory / name).write_text(row + '\nexample')
+            m.append_android(directory)
+            self.assertNotIn('--clobber', upload.call_args.args[0])
+            assets.append(dict(name=name, size=10))
+            with self.assertRaises(m.MirrorError):
+                m.append_android(directory)
+            self.assertEqual(1, upload.call_count)
+
     def test_setup_replaces_msi_and_preserves_historical_mirrors(self):
         setup = dict(name='app-Setup.exe', size=42)
         for patch_enabled in (False, True):
@@ -138,11 +172,15 @@ class MirrorTest(unittest.TestCase):
                 with patch.object(m, 'request', return_value=body), self.assertRaises(m.MirrorError):
                     m.anonymous_verify('https://gitee.com/download', path)
 
-    def run_mirror(self, existing=False, fail_download=False, oversized=False, draft=False, tag="v9.0.0-KMP", promote=False, ready=True, already_promoted=False, with_patch=False, fail_suffix='.msi', with_setup=False):
+    def run_mirror(self, existing=False, fail_download=False, oversized=False, draft=False, tag="v9.0.0-KMP", promote=False, ready=True, already_promoted=False, with_patch=False, fail_suffix='.msi', with_setup=False, android=False):
         assets = [dict(a, browser_download_url='https://github.com/' + a['name'], url=f'https://api.github.com/repos/{m.GITHUB_REPO}/releases/assets/{index}') for index, a in enumerate(self.assets(with_patch=with_patch))]
         if with_setup:
             assets = [a for a in assets if not a['name'].endswith('.msi')]
             assets.append(dict(name='app-Setup.exe', size=42, browser_download_url='https://github.com/app-Setup.exe'))
+        if android:
+            for suffix in ("1.patch", "1.patch.manifest", "2.revoke"):
+                name = "android-bjtu_50_123_1-" + suffix
+                assets.append(dict(name=name, size=42, browser_download_url="https://github.com/" + name))
         if oversized:
             assets[-1 if with_patch else 0]['size'] = m.MAX_FILE + 1
         release = dict(tag_name=tag, name='Release', body='Notes', prerelease=True, draft=draft, assets=assets)
@@ -172,6 +210,15 @@ class MirrorTest(unittest.TestCase):
             except m.MirrorError as caught:
                 error = caught
         return calls, push.call_count, error
+
+    def test_android_mirror_verifies_all_files_before_ready(self):
+        calls, _, error = self.run_mirror(with_setup=True, android=True)
+        self.assertIsNone(error)
+        self.assertEqual(7, sum(path.endswith('/attach_files') for _, path, _ in calls))
+        self.assertTrue(calls[-1][2]['body'].endswith(m.READY))
+        calls, _, error = self.run_mirror(android=True, fail_download=True, fail_suffix='.revoke')
+        self.assertIsInstance(error, m.MirrorError)
+        self.assertTrue(all(m.READY not in str(fields) for _, _, fields in calls))
 
     def test_marker_is_last_after_four_verified_uploads(self):
         calls, pushed, error = self.run_mirror()
