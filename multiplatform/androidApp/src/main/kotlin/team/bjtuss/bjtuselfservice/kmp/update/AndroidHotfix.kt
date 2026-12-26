@@ -7,6 +7,7 @@ import android.os.Build
 import com.tencent.tinker.lib.listener.DefaultPatchListener
 import com.tencent.tinker.lib.service.DefaultTinkerResultService
 import com.tencent.tinker.lib.service.PatchResult
+import com.tencent.tinker.loader.shareutil.SharePatchFileUtil
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
@@ -61,9 +62,22 @@ internal class AndroidHotfix(
 ) {
     private val ledger by lazy { app.getSharedPreferences("hotfix_" + BuildConfig.HOTFIX_ID, Context.MODE_PRIVATE) }
 
+    private val loadedId = (app as BjtuApplication).startupGuard?.loadedPatchId()?.takeIf { it.isNotBlank() }
+
+    // The loader decides which patch actually ran. Never infer it from the last download
+    // or the anti-replay counter: either may refer to a failed or still-pending update.
+    fun runningPatch(): AppUpdateChecker.AndroidPatch? {
+        val id = loadedId ?: return null
+        val tag = ledger.getString("tag.$id", null) ?: return null
+        return AppUpdateChecker.AndroidPatch(
+            BuildConfig.HOTFIX_ID, tag, ledger.getLong("reserved", 0), ledger.getString("notes.$id", null),
+        )
+    }
+
     fun offer(release: AppUpdateChecker.Release): HotfixOffer? {
         if (BuildConfig.DEBUG || Build.VERSION.SDK_INT !in 36..37 ||
-            Build.SUPPORTED_ABIS.firstOrNull() != "arm64-v8a" || !AppUpdateChecker.isNewer(release)
+            Build.SUPPORTED_ABIS.firstOrNull() != "arm64-v8a" || !AppUpdateChecker.isNewer(release, current = BuildConfig.VERSION_NAME) ||
+            AppUpdateChecker.compareVersions(release.tagName, runningPatch()?.version ?: BuildConfig.VERSION_NAME) < 0
         ) return null
         val prefix = AppUpdateChecker.installerDownloadUrl(release, currentPlatform())
             ?.let { it.substringBeforeLast('/') + "/" } ?: HotfixSource.testPrefix(release) ?: return null
@@ -100,6 +114,7 @@ internal class AndroidHotfix(
                 require(offer(fix.release) == fix)
                 if (fix.revoke) {
                     check(ledger.edit().putLong("reserved", fix.sequence).putBoolean("withdrawn", true).commit())
+                    AppUpdateChecker.installRunningAndroidPatch(runningPatch())
                     return@withContext source
                 }
                 checkNotNull(patch)
@@ -121,7 +136,17 @@ internal class AndroidHotfix(
                 try {
                     currentCoroutineContext().ensureActive()
                     // Reserve before crossing the process boundary. A lost callback must not allow replay.
-                    check(ledger.edit().putLong("reserved", fix.sequence).putBoolean("withdrawn", false).commit())
+                    // Tinker's file ID is only a lookup key. verifiedBytes already checked
+                    // the signed tag, base APK, sequence and SHA-256 of this payload.
+                    val id = checkNotNull(SharePatchFileUtil.getMD5(staged))
+                    require(id.isNotBlank() && id != loadedId)
+                    check(ledger.edit()
+                        .putLong("reserved", fix.sequence)
+                        .putBoolean("withdrawn", false)
+                        .putString("tag.$id", fix.release.tagName)
+                        .putString("notes.$id", fix.release.body?.takeIf { it.length <= 65_536 })
+                        .commit())
+                    AppUpdateChecker.installRunningAndroidPatch(runningPatch())
                     results[path] = result
                     submitted = AsyncListener(app).onPatchReceived(path) == 0
                     if (submitted && withTimeoutOrNull(90_000) { result.await() } == true) source else null

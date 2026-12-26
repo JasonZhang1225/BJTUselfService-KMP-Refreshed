@@ -587,7 +587,7 @@ fun SettingsWorkspace(
                 }) {
                     SettingsActionContent(
                         title = if (state.updateCheck is UpdateCheckState.Checking) "正在检查更新…" else "检查更新",
-                        detail = "当前 v${AppUpdateChecker.CURRENT_VERSION} · ${state.preferences.updateSource.label}",
+                        detail = "当前 v${LocalVersionLabel.current} · ${state.preferences.updateSource.label}",
                         showChevron = false,
                     )
                 })
@@ -778,7 +778,12 @@ fun AppUpdateResultDialog(
 ) {
     val uriHandler = LocalUriHandler.current
     val releaseNotesScrollState = rememberScrollState()
-    val releaseToOffer = (check as? UpdateCheckState.Done)?.takeIf { it.hasUpdate }?.release
+    val done = check as? UpdateCheckState.Done
+    // Silent checks suppress an already active tag. An explicit check still offers the APK.
+    val sameVersionApk = done != null && !done.hasUpdate &&
+        done.release.tagName == AppUpdateChecker.runningAndroidPatch?.tag &&
+        AppUpdateChecker.installerDownloadUrl(done.release, currentPlatform()) != null
+    val releaseToOffer = done?.takeIf { it.hasUpdate || sameVersionApk }?.release
     val prompt = LocalAppUpdateDownloadHost.current?.promptFor(releaseToOffer)
     val download = androidDownload ?: prompt?.ui
     when (val shown = prompt?.let { UpdateCheckState.Done(it.release, hasUpdate = true) } ?: check) {
@@ -789,7 +794,7 @@ fun AppUpdateResultDialog(
                 val failed = download as? AppUpdateDownloadUi.Failed
                 val available = download as? AppUpdateDownloadUi.Available
                 val quickFix = available?.onQuickFix
-                val offerFullInstaller = quickFix != null || failed?.fullInstallerFallback == true
+                val offerFullInstaller = quickFix != null || failed?.fullInstallerFallback == true || (sameVersionApk && available != null)
                 val complete = download as? AppUpdateDownloadUi.Complete
                 val startDownload = failed?.onRetry ?: (download as? AppUpdateDownloadUi.Available)?.onStart
                 val downloading = download as? AppUpdateDownloadUi.Downloading
@@ -804,6 +809,7 @@ fun AppUpdateResultDialog(
                     title = when {
                         downloading != null -> "正在下载更新"
                         complete != null -> "下载完成"
+                        sameVersionApk -> "已是最新版本"
                         else -> "发现新版本"
                     },
                     confirmLabel = when {
@@ -820,6 +826,7 @@ fun AppUpdateResultDialog(
                     dismissLabel = when {
                         downloading != null -> "取消下载"
                         complete != null -> "关闭"
+                        sameVersionApk -> "关闭"
                         else -> "暂不更新"
                     },
                     // The non-iOS fallback still renders dismissLabel. Avoid a second auto-generated
@@ -901,7 +908,7 @@ fun AppUpdateResultDialog(
             } else {
                 AppleAlert(
                     title = "已是最新版本",
-                    message = "当前 v${AppUpdateChecker.CURRENT_VERSION} 无需更新。${shown.release.source.label} 当前可用版本为 ${shown.release.tagName}。",
+                    message = "当前 v${LocalVersionLabel.current} 无需更新。${shown.release.source.label} 当前可用版本为 ${shown.release.tagName}。",
                     actions = listOf(AppleAlertAction("好", onClick = onDismiss)),
                     onDismissRequest = onDismiss,
                 )
@@ -966,7 +973,7 @@ private fun AutoSizeDialogTitle(text: String) {
 }
 
 @Composable
-private fun ReleaseNotesBody(markdown: String) {
+internal fun ReleaseNotesBody(markdown: String) {
     val blocks = remember(markdown) { parseReleaseNotes(markdown) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEach { block ->

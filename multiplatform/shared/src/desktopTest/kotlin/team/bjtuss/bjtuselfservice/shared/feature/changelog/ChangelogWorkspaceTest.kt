@@ -17,9 +17,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlin.test.*
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.feature.shell.*
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.BundledChangelog
 
 class ChangelogWorkspaceTest {
+    @Test fun activePatchIsSelectedEvenWhenMissingFromBundledChangelog() = SwingUtilities.invokeAndWait {
+        val previous = AppUpdateChecker.runningAndroidPatch
+        val notes = "独立测试更新说明"
+        try {
+            for (dark in listOf(false, true)) {
+                val patch = AppUpdateChecker.AndroidPatch("test", "v99.0.0Hotfix12", 12, if (dark) null else notes)
+                AppUpdateChecker.installRunningAndroidPatch(patch)
+                val scene = ImageComposeScene(360, 760, density = Density(1f, 1.6f), coroutineContext = Dispatchers.Unconfined) {
+                    PlatformAppTheme(dark, false) {
+                        Surface(Modifier.fillMaxSize()) { ChangelogWorkspace() }
+                    }
+                }
+                try {
+                    repeat(8) { scene.render((it + 1) * 16_000_000L).close() }
+                    fun collect(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::collect)
+                    val nodes = scene.semanticsOwners.flatMap { collect(it.unmergedRootSemanticsNode) }
+                    assertTrue(nodes.any { node ->
+                        node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { patch.version in it } == true
+                    })
+                    val expected = patch.notes ?: "此版本暂无更新说明。"
+                    assertTrue(nodes.any { node ->
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == expected } == true
+                    })
+                } finally { scene.close() }
+            }
+        } finally {
+            AppUpdateChecker.installRunningAndroidPatch(previous)
+        }
+    }
+
     @Test fun nativeScrollingRespectsBarsAndReportsGlassProgress() = SwingUtilities.invokeAndWait {
         val release = BundledChangelog.entries.first { it.sections.sumOf { section -> section.items.size } >= 6 }
         for ((width, dark, scale) in listOf(Triple(390, false, 1f), Triple(390, true, 1.6f), Triple(960, false, 1f))) {

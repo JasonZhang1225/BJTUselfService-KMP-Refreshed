@@ -33,6 +33,10 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     private var resumedHosts = 0
     private var waiting: AppUpdateChecker.Release? = null
     private val hotfix by lazy { AndroidHotfix(application) { source, tag -> downloader.findRelease(source, tag) } }
+    init {
+        AppUpdateChecker.installRunningAndroidPatch(hotfix.runningPatch())
+    }
+
     private var requestedFix: HotfixOffer? = null
     private val initialRelease = MutableStateFlow<AppUpdateChecker.Release?>(null)
     private var transfer: Job? = null

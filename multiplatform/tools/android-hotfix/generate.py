@@ -87,7 +87,7 @@ def build(folder, apk, base, ident, data):
 
 
 def generate(args):
-    require(re.fullmatch(r"v[0-9]+(?:[.][0-9]+){2}(?:-[A-Za-z0-9.-]+)?", args.tag), "Invalid release tag")
+    require(re.fullmatch(r"v[0-9]+(?:[.][0-9]+){2}(?:(?i:Hotfix)[0-9]+|-[A-Za-z0-9.-]+)?", args.tag), "Invalid release tag")
     require(re.fullmatch("[1-9][0-9]{0,17}", args.sequence), "Invalid sequence")
     apk = args.base.resolve(strict=True)
     digest = sha(apk)

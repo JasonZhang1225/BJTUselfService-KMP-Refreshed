@@ -1,9 +1,9 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-26）
+> ## 顶部摘要（2026-12-27）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`（已合入 PR #125），版本 **2.0.5-Beta / Build 50**。Android 热更新和业务规则已推送 `e4c1e84`，Actions 51813396717 成功。Android 17 隔离包已在线加载签名补丁，三项业务探针通过。本轮代码已推送 `d14a03f`、演练附件 `4a0a97e`，Actions 51904697786 成功。已验证连续两版、撤回及撤回后的整包升级，修正清理后空版本号导致重发被拒的问题，待新一轮演练。保留旧包，未合并或发版。
+> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`，工程版本 **2.0.5-Beta / Build 50**。整合 `e4c1e84`、`d14a03f`、`be0ee3d` 及实际加载版本显示，未合入 main 或发版。本轮本地定向测试 388 项通过，Debug APK 验签通过。Android 17 隔离包的连续补丁、撤回重发和系统安装器升级见下方分阶段记录。手机直连双源仍有网络问题，按要求停止排查。保留所有远端分支。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
@@ -11,11 +11,23 @@
 
 ## 进行中
 
+- **12 月 27 日 · Android 热更新整合（`feat/android-hotfix`）**。早期模拟器和真机实验验证了启动保护、异步合成和小补丁。当前版本保留 R8 优化，限定业务规则入口，实验页面、数据库样例和测试产物留在本地。规则范围和版本切换示例见 [Android 小补丁](multiplatform/tools/android-hotfix/README.md)。
+  - Windows、JDK 21、已有调试签名，`multiplatform/` 下运行 `.\gradlew.bat --offline --no-daemon --no-configuration-cache :androidApp:assembleDebug :androidApp:testDebugUnitTest :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :shared:desktopTest`（定向筛选更新、设置、登录、更新日志、安全配置、作业、成绩和课表规则）。Android 1 项、共享层 44 类 306 项全部通过，`apksigner verify --verbose` 通过。`-p tools/android-hotfix cli` 成功，`python -B -m unittest discover -s tools/android-hotfix` 9 项、仓库根目录 `python -B -m unittest discover -s scripts/tests` 72 项通过。
+  - 对照主工作区 `.artifacts/s11/remote-version.diff`，源码、脚本和测试与已验证差异一致。离线重跑 S9、S11 的 `python -B verify.py` 通过。本轮未重装、未复测手机网络或正式签名，Apple 原生编译仅 CI 验证。
+
+- **12 月 27 日 · Android 热更新版本显示（`feat/android-hotfix`，基于 `be0ee3d`）**。已验签标签按补丁 ID 保存，只以 Tinker 成功加载的 ID 确定当前版本。登录、设置、更新检查和更新日志共用生效版本。支持无连字符 Hotfix 数字排序、同标签更高序号的修复和撤回，手动检查可选完整 APK。此逻辑需先随新基包发布。工程版本仍为 2.0.5-Beta / 50。
+  - 真机 Android 17，测试包 `.r26111212_1.hfseries` 以 2.0.5 / 50 起步。本地模拟 Release 和签名附件，实际安装补丁、冷启动并核对页面。2.0.5 → 2.0.5Hotfix1 → 2.0.6，损坏补丁被拒绝，撤回恢复 2.0.5 后直升 2.0.6。系统包版本一直为 2.0.5。原 10 包（含正式版）摘要、UID 和安装时间未变，1212 保留并已停止。未连接线上发布源或操作正式版。
+  - Android Debug、隔离 Release、双桌面 Kotlin 编译通过。Android 1 项、共享定向 116 项、补丁工具 9 项、镜像 31 项通过。Windows 未验证 Apple 原生目标。主工作区 `.artifacts/s11/REPORT.md`、`verify.py` 和 `remote-version.diff` 留存。
+
 - **12 月 26 日 · Android 连续补丁与分发（`feat/android-hotfix`）**。原始 APK 和 mapping 单独归档，校验构建标识、摘要和来源。所有者可手动追加附件到既有 GitHub Release 并复用 Gitee 镜像。正式包支持选择最新完整序号、同标签同序号下载切源、签名撤回与后续重发。仅新增受限的纯规则辅助类，页面和资源改动仍需整包。详见 `multiplatform/tools/android-hotfix/README.md`。
   - 使用现有本地调试密钥与 JDK 21，隔离版 `:androidApp:assembleDebug :androidApp:assembleRelease`、桌面及 Windows 编译通过。正式包名 Debug、Release 与归档通过，最终共享定向测试 349 项、镜像等脚本测试 72 项、三组规则下补丁工具各 9 项通过。本地基包归档复验、序号 1/2/4 签名补丁及 3 号撤回生成通过。新隔离包 .hfseries 与前一轮 .hfci 并存。未使用正式签名或发布权限。
   - **复核**。本地同签升级包 v51 构建通过。全量 `:shared:desktopTest` 共 2538 项，2531 通过、6 失败、1 跳过。Windows 下 DesktopAgentIntegrationTest 3 项和 MacUninstallCleanerTest 2 项与历史环境限制一致，StorageMaintenanceTest 创建符号链接权限不足，WindowsPlaybackPreviewTest 跳过 1 项。只读下载既有 v2.0.4-Expressive 两源 APK，7,857,815 字节及 SHA-256 一致，Gitee 最终跳转到 foruda.gitee.com。本地使用调试签名正式包名产物模拟追加与重复拒绝，未在生产 Release 发布或实测新补丁双源切换。
   - **云端**。[Actions 51904697786](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/51904697786) 两任务成功，iOS arm64、模拟器及 macOS 桌面编译通过。Ubuntu 一次性 RSA 证书签名，复验基包归档及 15 份摘要、独立验签和反例通过。附件分支追加 11 份文件，主工作区证据见 `.artifacts/s7/REPORT.md`。
   - **首轮真机**。Android 17 AAK-AN00，.hfseries 的 1 号和 2 号补丁生效，新增单双周和地点规则通过。3 号撤回恢复基包，保留序号。4 号下载后被拒，复查 1.9.15.5 的 cleanPatch 清空 newVersion 后留下空字符串。修复后仍拒绝活跃补丁与非空候选。`:androidApp:assembleDebug :androidApp:testDebugUnitTest` 通过（独立 Gradle 进程，临时精简进程 PATH）。第一套 .hfseries 撤回后覆盖 50 → 51，UID、首次安装时间与探针标志保留，序号归零。新演练按运行编号隔离包名，避免替换不同签名的历史包。
+  - **修正版**。[Actions 51907195165](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/51907195165) Ubuntu 单元测试、一次性签名、双 APK 和 4 个序号的产物成功，macOS、iOS arm64 及模拟器编译通过。下载后比对 15 份摘要、归档、证书及签名反例通过。本机正式包名 Debug、Release、Android 单测、基包归档复验及模拟追加发布通过。证据见主工作区 `.artifacts/s8/REPORT.md`。
+  - **修正版真机**。12 月 26 日 19:03–19:04，原隔离包 `.r51907195165_1.hfseries` 执行 `python -B run.py wait 1 2 3 4 verify full stop` 成功。1、2 号依次生效。3 号在线撤回后 `withdrawn=true cleared=true`，保留序号 3，模拟均分 90 → 100。4 号补丁 5,314 字节，冷启动恢复第二版作业、成绩及课表规则，均分 90，重复读取索引无提示及下载。补丁生效时 `adb install -r` 覆盖 50 → 51，连续两次冷启动序号 0，旧规则停用，UID、首次安装时间和私有标记保留。已停测试进程，正式版和之前的测试包未变。该轮仅用 ADB 覆盖，系统安装器见下方 S9。证据见 `.artifacts/s8/REPORT.md` 和 `events.log`。
+  - **S9 真机整包与双源**。沿用 be0ee3d，独立构建副本 ix 和本地调试证书。Android 17 上 1209 号隔离基包经 USB 本机模拟源验证签名补丁请求 503 自动切源，冷启动序号 1。应用内整包传输截断在 2 MiB，备用源 503 时保留旧版，点击重试后自动切到备用源下载 8,760,598 字节。系统记录 com.android.packageinstaller 覆盖 50 → 51，摘要一致，连续两次冷启动私有标记、UID 与首次安装时间保持，补丁归零。安装权限最终恢复 default，1209 已停，正式版与此前测试包身份不变。
+  - **S9 实网边界**。v2.0.5-Beta 现有 GitHub Release 与 Gitee APK 均为 8,480,642 字节。手机直连 GitHub 读取通道关闭、Gitee 域名解析失败。独立 1210 探针经 USB 使用电脑网络出口，手机对两站分别在 20% 注入异常，双向切换、下载至 100% 及摘要验证通过。临时探针和转发已清理。JVM 两项真实下载、Android 单测 1 项、共享定向 31 项及 Android Debug/隔离 Release 通过。未发布测试附件或生产补丁。主工作区 `.artifacts/s9/REPORT.md`、`python -B verify.py` 可复核。
 
 - **12 月 26 日 · Android 业务补丁与在线演练（`feat/android-hotfix`）**。共享 `AcademicRules.kt` 提供备用作业列表字段、已交附件选择器和加权成绩有效性判定。基础规则过滤非有限数和非正学分。只有示例差异引入模拟字段、选择器和百分制上限。正式源继续要求真实整包和同源附件。仅 `.hfci` 读取隔离分支，证书与基包、补丁均来自同一次 Actions 运行，不使用发布密钥。
   - 本地 JDK 21 + 已有调试签名，`-PandroidHotfixCi=true :androidApp:assembleRelease`、`:desktopApp:compileKotlin :windowsApp:compileKotlinWindows` 与 `:shared:desktopTest` 的 Grade、Homework、Update、SecurityReleaseConfig 定向测试共 251 项通过。补丁工具 `cli` + `python -B -m unittest discover -s tools/android-hotfix -v` 7 项通过，示例差异复演签名 4,903 B。正式包与演练包分别检查 DEX，测试标识和测试分支仅存在于演练包。工作流 YAML、Bash 语法检查通过。最终正式包名 `:androidApp:assembleDebug :androidApp:assembleRelease` 通过，示例补丁 4,898 B。

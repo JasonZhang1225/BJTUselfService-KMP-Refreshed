@@ -18,6 +18,56 @@ import kotlin.test.assertTrue
 
 class AppUpdateCoordinatorTest {
     @Test
+    fun activeAndroidTagSkipsDuplicateChecksButAllowsAnotherSequenceOrWithdrawal(): Unit = runBlocking {
+        val android = PlatformInfo(PlatformFamily.Android, "Android", isWindows = false)
+        val patch = AppUpdateChecker.AndroidPatch("bjtu_50_123_1", "v2.0.5Hotfix1", 2, null)
+        val prefix = "https://github.com/${AppUpdateChecker.REPO}/releases/download/${patch.tag}/"
+        fun release(vararg operations: String) = AppUpdateChecker.Release(
+            tagName = patch.tag,
+            htmlUrl = "",
+            assets = (listOf("app.apk") + operations.map { "android-${patch.baseId}-$it" })
+                .map { AppUpdateChecker.ReleaseAsset(it, prefix + it) },
+        )
+        val current = release("2.patch", "2.patch.manifest")
+        val previous = AppUpdateChecker.runningAndroidPatch
+        try {
+            AppUpdateChecker.installRunningAndroidPatch(patch)
+            val coordinator = AppUpdateCoordinator(
+                preferencesProvider = { AppPreferences() },
+                updatePreferences = { true },
+                fetchLatest = { AppUpdateChecker.Result.Success(current) },
+                platform = android,
+            )
+            val settings = SettingsScreenModel(
+                initialPreferences = AppPreferences(),
+                persistPreferences = { true },
+                clearAccountCache = { true },
+                wipeAllLocalData = { true },
+                checkLatestRelease = { AppUpdateChecker.Result.Success(current) },
+                platform = android,
+            )
+            coordinator.checkForUpdate(silentOnMiss = true)
+            settings.checkForUpdate(silentOnMiss = true)
+            assertIs<UpdateCheckState.Idle>(coordinator.state.value)
+            assertIs<UpdateCheckState.Idle>(settings.state.value.updateCheck)
+            coordinator.checkForUpdate(silentOnMiss = false)
+            settings.checkForUpdate(silentOnMiss = false)
+            assertFalse(assertIs<UpdateCheckState.Done>(coordinator.state.value).hasUpdate)
+            assertFalse(assertIs<UpdateCheckState.Done>(settings.state.value.updateCheck).hasUpdate)
+            assertFalse(AppUpdateChecker.isNewerForPlatform(release("3.patch"), android))
+            assertFalse(AppUpdateChecker.isNewerForPlatform(release("2.revoke"), android))
+            assertTrue(AppUpdateChecker.isNewerForPlatform(release("3.revoke"), android))
+            assertTrue(AppUpdateChecker.isNewerForPlatform(release("3.patch", "3.patch.manifest"), android))
+            assertTrue(AppUpdateChecker.isNewerForPlatform(current.copy(tagName = "v2.0.6"), android))
+            assertFalse(AppUpdateChecker.isNewerForPlatform(current.copy(tagName = "v2.0.5"), android))
+            AppUpdateChecker.installRunningAndroidPatch(null)
+            assertEquals(AppUpdateChecker.isNewer(current), AppUpdateChecker.isNewerForPlatform(current, android))
+        } finally {
+            AppUpdateChecker.installRunningAndroidPatch(previous)
+        }
+    }
+
+    @Test
     fun preLoginSilentCheckSurfacesNewerReleaseAndPassesDeduplicationToSettings(): Unit = runBlocking {
         var prefs = AppPreferences()
         var preLoginCalls = 0

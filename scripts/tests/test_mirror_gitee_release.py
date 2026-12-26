@@ -32,8 +32,12 @@ class MirrorTest(unittest.TestCase):
                 m.validate_assets(self.assets() + invalid)
 
     def test_only_appends_new_matching_android_sequence(self):
+        for tag in ("v2.0.6", "v2.0.5Hotfix1"):
+            with self.subTest(tag=tag):
+                self.check_android_sequence(tag)
+
+    def check_android_sequence(self, tag):
         base = "bjtu_50_123_1"
-        tag = "v2.0.6"
         name = f"android-{base}-3.revoke"
         assets = self.assets()[:3] + [dict(name='app-Setup.exe', size=1)]
         release = dict(tag_name=tag, draft=False, assets=assets)

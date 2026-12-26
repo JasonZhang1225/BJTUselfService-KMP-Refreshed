@@ -79,6 +79,11 @@ public final class StartupGuard extends TinkerLoader implements Thread.UncaughtE
         return info == null ? null : info.newVersion;
     }
 
+    /** Set only after Tinker has successfully loaded this exact patch in the main process. */
+    public String loadedPatchId() {
+        return active;
+    }
+
     public boolean canReplaceAfterWithdrawal(Context app) {
         return clearedAfterWithdrawal(active, candidate(app));
     }

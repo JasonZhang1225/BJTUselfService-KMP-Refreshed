@@ -9,6 +9,16 @@ import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 
 class AppUpdateCheckerTest {
     @Test
+    fun hotfixTagsPreserveDisplayTextAndCompareByNumber() {
+        val patch = AppUpdateChecker.AndroidPatch("base", "v2.0.5Hotfix1", 1, null)
+        assertEquals("2.0.5Hotfix1", patch.version)
+        assertTrue(AppUpdateChecker.compareVersions(patch.tag, "2.0.5") > 0)
+        assertTrue(AppUpdateChecker.compareVersions("2.0.5Hotfix10", "v2.0.5Hotfix2") > 0)
+        assertEquals(0, AppUpdateChecker.compareVersions("v2.0.5-hotfix01", patch.version))
+        assertTrue(AppUpdateChecker.compareVersions("2.0.6", "v2.0.5Hotfix10") > 0)
+    }
+
+    @Test
     fun kmpASuffixIsNewerThanPlainKmp() {
         assertTrue(AppUpdateChecker.compareVersions("v1.7.2-KMP-A", "1.7.2-KMP") > 0)
         assertTrue(AppUpdateChecker.compareVersions("1.7.2-KMP", "v1.7.2-KMP-A") < 0)

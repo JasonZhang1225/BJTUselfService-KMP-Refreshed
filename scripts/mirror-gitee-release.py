@@ -46,7 +46,7 @@ def android_groups(assets):
 
 def append_android(directory):
     tag = os.environ['RELEASE_TAG']
-    if (not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?', tag)
+    if (not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+(?:(?i:Hotfix)[0-9]+|-[A-Za-z0-9.-]+)?', tag)
             or any(x in tag.lower() for x in ('alpha', 'beta')) or tag == TEST_SOURCE_TAG):
         raise MirrorError('Only existing production releases may receive updates')
     files = sorted(directory.iterdir())

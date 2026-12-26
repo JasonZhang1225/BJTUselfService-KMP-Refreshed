@@ -55,6 +55,26 @@ object AppUpdateChecker {
     const val MIRROR_READY = "<!-- bjtu-mirror-ready:v1 -->"
     const val MIRROR_TEST = "<!-- bjtu-mirror-test:v1 -->"
 
+    /** Immutable metadata only. A queued patch must never replace the running version. */
+    data class AndroidPatch(val baseId: String, val tag: String, val reserved: Long, val notes: String?) {
+        val version: String get() = tag.removePrefix("v")
+
+        internal fun hasNextAction(release: Release, platform: PlatformInfo): Boolean {
+            if (release.tagName != tag) return false
+            val url = installerDownloadUrl(release, platform) ?: return false
+            return release.androidHotfixAsset(baseId, url.substringBeforeLast('/') + "/", reserved) != null
+        }
+    }
+
+    @Volatile
+    var runningAndroidPatch: AndroidPatch? = null
+        private set
+
+    fun installRunningAndroidPatch(patch: AndroidPatch?) {
+        runningAndroidPatch = patch
+    }
+
+    private val HOTFIX_VERSION = Regex("""([0-9]+[.][0-9]+[.][0-9]+)-?Hotfix([0-9]+)""", RegexOption.IGNORE_CASE)
     private val SAFE_TAG = Regex("[A-Za-z0-9._-]+")
     private val SAFE_ASSET_NAME = Regex("[A-Za-z0-9._-]+")
     private val WIN_HOTPATCH_ASSET_NAME = Regex("""[A-Za-z0-9._-]+-win-patch\.zip""")
@@ -295,7 +315,12 @@ object AppUpdateChecker {
         platform: PlatformInfo,
         current: String = CURRENT_VERSION,
         currentBuild: Int = currentRunningBuild(),
-    ): Boolean = isNewer(release, current, currentBuild, platform)
+    ): Boolean {
+        val patch = runningAndroidPatch?.takeIf { platform.family == PlatformFamily.Android && current == CURRENT_VERSION }
+        if (patch == null) return isNewer(release, current, currentBuild, platform)
+        // A higher signed sequence (including a withdrawal) can arrive under the same tag.
+        return compareVersions(release.tagName, patch.version) > 0 || patch.hasNextAction(release, platform)
+    }
 
     /**
      * 语义化版本比较：忽略 `v` 前缀，逐段比较点号数字；数字段相同则按后缀
@@ -307,6 +332,12 @@ object AppUpdateChecker {
     fun compareVersions(a: String, b: String): Int {
         fun parts(v: String): Pair<List<Int>, String> {
             val noV = v.removePrefix("v")
+            HOTFIX_VERSION.matchEntire(noV)?.let { match ->
+                val number = match.groupValues[2].trimStart('0').ifEmpty { "0" }
+                // Preserve the spelling for display, but compare Hotfix10 after Hotfix2.
+                return match.groupValues[1].split('.').map { it.toIntOrNull() ?: 0 } to
+                    ("Hotfix" + number.length.toString().padStart(10, '0') + number)
+            }
             val core = noV.substringBefore('-')
             val suffix = noV.substringAfter('-', "")
             val nums = core.split('.').map { it.toIntOrNull() ?: 0 }
