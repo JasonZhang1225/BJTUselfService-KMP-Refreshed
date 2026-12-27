@@ -1,6 +1,10 @@
 package team.bjtuss.bjtuselfservice.shared.feature.presentation
 
 import team.bjtuss.bjtuselfservice.shared.auth.EntryMode
+import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleContentSource
+import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleContentSource
+import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeContentSource
+import team.bjtuss.bjtuselfservice.shared.feature.homework.HomeworkContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.loginMessage
 
@@ -42,11 +46,17 @@ internal fun buildHomeSyncItems(
     citelBusy: Boolean = false,
     citelFailed: Boolean = false,
     citelReady: Boolean = false,
+    citelFailureDetail: String? = null,
     physicsDemoEnabled: Boolean = false,
     physicsDemoBusy: Boolean = false,
     physicsDemoFailed: Boolean = false,
     physicsDemoReady: Boolean = false,
     entryMode: EntryMode = EntryMode.ONLINE,
+    calendarBusy: Boolean = false,
+    calendarReady: Boolean = false,
+    calendarFailed: Boolean = false,
+    calendarPartial: Boolean = false,
+    cachedSources: Set<String> = emptySet(),
 ): List<HomeSyncItem> = buildList {
     val entryFailed = entryMode != EntryMode.ONLINE
     add(
@@ -57,14 +67,29 @@ internal fun buildHomeSyncItems(
             ready = !isLoggingIn && !entryFailed,
             busyDetail = "正在检查登录状态",
             failureDetail = when (entryMode) {
+                EntryMode.OFFLINE_CERTIFICATE -> "学校登录服务证书校验失败，正在显示本地缓存"
+                EntryMode.OFFLINE_RESPONSE -> "学校登录页响应异常，正在显示本地缓存"
                 EntryMode.OFFLINE -> "无法连接 MIS，正在显示本地缓存"
                 EntryMode.LOGIN_REQUIRED -> "登录已失效，需要重新登录"
                 EntryMode.ONLINE -> "本轮同步失败"
             },
         ),
     )
+    // 只有依赖统一认证的来源受入口状态约束，独立账号和公开数据各自报告结果。
+    fun schoolItem(title: String, busy: Boolean, failed: Boolean, ready: Boolean,
+                   busyDetail: String, failureDetail: String = "本轮同步失败"): HomeSyncItem {
+        val blocked = isLoggingIn || entryFailed
+        val detail = when {
+            isLoggingIn -> "等待登录完成"
+            title in cachedSources -> "未同步，仅显示本地缓存"
+            entryFailed -> "未同步，等待统一身份认证"
+            else -> "等待同步"
+        }
+        return homeSyncItem(title, busy && !blocked, failed && !blocked, ready && !blocked,
+            busyDetail, failureDetail, waitingDetail = detail)
+    }
     add(
-        homeSyncItem(
+        schoolItem(
             title = "首页账户状态",
             busy = homeBusy,
             failed = homeFailed,
@@ -73,7 +98,7 @@ internal fun buildHomeSyncItems(
         ),
     )
     add(
-        homeSyncItem(
+        schoolItem(
             title = "成绩",
             busy = gradeBusy,
             failed = gradeFailed,
@@ -83,17 +108,24 @@ internal fun buildHomeSyncItems(
         ),
     )
     add(
-        homeSyncItem(
-            title = "课程表与校历周数",
+        schoolItem(
+            title = "课程表",
             busy = courseBusy,
             failed = courseFailed,
             ready = courseReady,
-            busyDetail = "正在同步课表并校准教学周",
+            busyDetail = "正在同步课表",
             failureDetail = courseFailureDetail ?: "本轮同步失败",
         ),
     )
+    add(homeSyncItem(
+        title = "校历周数", busy = calendarBusy, failed = calendarFailed,
+        ready = calendarReady, busyDetail = "正在校准教学周",
+        failureDetail = "暂时无法获取校历，课表同步结果不受影响",
+        successDetail = if (calendarPartial) "已核对本周，完整校历暂不可用" else "已完成",
+        waitingDetail = if ("校历周数" in cachedSources) "仅显示本地校历" else "等待同步",
+    ))
     add(
-        homeSyncItem(
+        schoolItem(
             title = "课程平台作业",
             busy = homeworkBusy,
             failed = homeworkFailed,
@@ -103,7 +135,7 @@ internal fun buildHomeSyncItems(
         ),
     )
     add(
-        homeSyncItem(
+        schoolItem(
             title = "考试安排",
             busy = examBusy,
             failed = examFailed,
@@ -136,7 +168,7 @@ internal fun buildHomeSyncItems(
     }
     if (citelEnabled) {
         add(homeSyncItem("CITEL 作业", citelBusy, citelFailed, citelReady,
-            busyDetail = "正在读取作业折扣与截止时间", primary = false))
+            busyDetail = "正在读取作业折扣与截止时间", failureDetail = citelFailureDetail ?: "本轮同步失败", primary = false))
     }
 }
 
@@ -148,6 +180,8 @@ internal fun homeSyncItem(
     busyDetail: String,
     failureDetail: String = "本轮同步失败",
     primary: Boolean = true,
+    waitingDetail: String = "等待同步",
+    successDetail: String = "已完成",
 ): HomeSyncItem {
     val state = when {
         failed -> HomeSyncItemState.FAILED
@@ -158,8 +192,8 @@ internal fun homeSyncItem(
     val detail = when (state) {
         HomeSyncItemState.FAILED -> failureDetail
         HomeSyncItemState.SYNCING -> busyDetail
-        HomeSyncItemState.SUCCESS -> "已完成"
-        HomeSyncItemState.WAITING -> "等待同步"
+        HomeSyncItemState.SUCCESS -> successDetail
+        HomeSyncItemState.WAITING -> waitingDetail
     }
     return HomeSyncItem(title = title, detail = detail, state = state, primary = primary)
 }
@@ -182,42 +216,52 @@ internal fun composeHomeSyncItems(input: PresentationInputs): List<HomeSyncItem>
         isLoggingIn = isLoggingIn,
         homeBusy = homeState.isRefreshing,
         homeFailed = homeState.failure != null,
-        homeReady = homeState.status != null,
+        homeReady = homeState.refreshedFromNetwork,
         gradeBusy = gradeState.isLoading || gradeState.isRefreshing,
         gradeFailed = gradeState.failure != null,
-        gradeReady = gradeState.source != null,
+        gradeReady = gradeState.source == GradeContentSource.NETWORK,
         gradeFailureDetail = gradeState.failure?.name?.let(::syncFailureReasonLabel),
         homeworkBusy = homeworkState.isLoading || homeworkState.isRefreshing,
         homeworkFailed = homeworkState.failure != null,
-        homeworkReady = homeworkState.source != null,
+        homeworkReady = homeworkState.source == HomeworkContentSource.NETWORK,
         homeworkFailureDetail = homeworkState.failure?.name?.let(::syncFailureReasonLabel),
         examBusy = examState.isLoading || examState.isRefreshing,
         examFailed = examState.failure != null,
-        examReady = examState.source != null,
+        examReady = examState.source == ExamScheduleContentSource.NETWORK,
         examFailureDetail = examState.failure?.name?.let(::syncFailureReasonLabel),
-        courseBusy = courseState.isLoading || courseState.isRefreshing || courseState.isCalendarLoading,
-        courseFailed = courseState.failure != null || courseState.calendarFailed,
-        courseReady = courseState.source != null && courseState.weekResolved,
-        courseFailureDetail = courseState.failure?.name?.let(::syncFailureReasonLabel)
-            ?: if (courseState.calendarFailed) "未获取到本学期校历，保留本地课表" else null,
+        courseBusy = courseState.isLoading || courseState.isRefreshing,
+        courseFailed = courseState.failure != null,
+        courseReady = courseState.source == CourseScheduleContentSource.NETWORK,
+        courseFailureDetail = courseState.failure?.name?.let(::syncFailureReasonLabel),
+        calendarBusy = courseState.isCalendarLoading,
+        calendarReady = courseState.weekResolved,
+        calendarFailed = courseState.calendarFailed,
+        calendarPartial = courseState.currentWeekOnly,
+        cachedSources = buildSet {
+            if (homeState.status != null) add("首页账户状态")
+            if (gradeState.source != null) add("成绩")
+            if (courseState.source != null) add("课程表")
+            if (homeworkState.source != null) add("课程平台作业")
+            if (examState.source != null) add("考试安排")
+            if (courseState.homeAcademicWeeks.isNotEmpty()) add("校历周数")
+        },
         physicsLabEnabled = physicsLabEnabled,
         physicsLabBusy = physicsLabState.refreshing,
         physicsLabFailed = physicsLabState.failed,
-        physicsLabReady = physicsLabState.synced,
+        physicsLabReady = physicsLabState.synced && !physicsLabState.fromCache,
         physicsDemoEnabled = physicsDemoState.enabled,
         physicsDemoBusy = physicsDemoState.refreshing,
         physicsDemoFailed = physicsDemoState.failed,
-        physicsDemoReady = physicsDemoState.synced,
+        physicsDemoReady = physicsDemoState.synced && !physicsDemoState.fromCache,
         citelEnabled = citelEnabled,
         citelBusy = citelState.refreshing,
         citelFailed = citelState.failed,
+        citelFailureDetail = citelState.message.takeIf { citelState.failed },
         citelReady = citelState.lastSync != null && !citelState.fromCache,
         phyVlabEnabled = phyVlabEnabled,
         phyVlabBusy = phyVlabEnabled && phyVlabState.isLoading,
         phyVlabFailed = phyVlabEnabled && (phyVlabState.failure != null || phyVlabState.accountLoginRequired),
-        phyVlabReady = phyVlabEnabled &&
-            (phyVlabState.contentSource == PhyVlabContentSource.NETWORK ||
-                phyVlabState.courses.isNotEmpty() || phyVlabState.agendaEvents.isNotEmpty()),
+        phyVlabReady = phyVlabEnabled && phyVlabState.contentSource == PhyVlabContentSource.NETWORK,
         phyVlabRequiresCaptcha = phyVlabState.captchaRequired,
         phyVlabFailureMessage = phyVlabState.loginMessage,
         entryMode = input.entryMode,

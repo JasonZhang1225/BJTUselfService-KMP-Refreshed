@@ -35,6 +35,9 @@ interface ClassroomOccupancyRepository {
 
     /** 校历周日期；失败静默返回空 Map（弹层不显示日期，仅此而已）。 */
     suspend fun fetchWeekDates(): Map<String, List<OccupancyWeekDate>>
+
+    /** 仅提供当天所属教学周，不把单周结果当成完整学期。 */
+    suspend fun fetchCurrentWeek(today: kotlinx.datetime.LocalDate): OccupancyWeekDate? = null
 }
 
 class DefaultClassroomOccupancyRepository(
@@ -66,6 +69,9 @@ class DefaultClassroomOccupancyRepository(
     } catch (_: Exception) {
         SemesterOptions(selected = null, all = emptyList())
     }
+
+    override suspend fun fetchCurrentWeek(today: kotlinx.datetime.LocalDate): OccupancyWeekDate? =
+        remote.fetchCurrentWeek(today)
 
     override suspend fun fetchWeekDates(): Map<String, List<OccupancyWeekDate>> = try {
         remote.fetchWeekDates()

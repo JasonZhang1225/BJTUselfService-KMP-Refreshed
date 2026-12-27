@@ -3,13 +3,15 @@
 > ## 顶部摘要（2026-12-27）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/android-hotfix`，基于 `origin/main` 的 `c157ca4`，工程版本 **2.0.5-Beta / Build 50**。整合 `e4c1e84`、`d14a03f`、`be0ee3d` 及实际加载版本显示，未合入 main 或发版。本轮本地定向测试 388 项通过，Debug APK 验签通过。Android 17 隔离包的连续补丁、撤回重发和系统安装器升级见下方分阶段记录。手机直连双源仍有网络问题，按要求停止排查。保留所有远端分支。
+> - **当前分支** `feat/android-hotfix`（PR #148，工程版本 **2.0.5-Beta / Build 50**），已合并 `origin/main`（`489689c4`，含 PR #127）并处理 PR #148 评审意见（`e80c6203`），待推送重跑 CI。原分支记录：`e4c1e84`、`d14a03f`、`be0ee3d`、`0fec68e` 整合与 Android 17 隔离包分阶段验证见下方。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **12 月 27 日 · PR #148 评审意见处理与合并 `origin/main`（`feat/android-hotfix`）**：提交 `e80c6203` 修复 `StartupGuard` 仅对主线程或热更规则栈帧计数崩溃、增加撤回清理失败观测与主进程基包态就地重试、拆分 `HotfixVerification.kt` 并以 `HotfixInstallResult` 显式分类错误与脱敏日志、补齐超时/迟到/启动遗留 `hotfix-*.apk` 清理、`AppUpdateChecker.isNewerForPlatform` 改用 `compareVersions` 等值判断、为 `AsyncListener` 的 `useEmergencyMode = true` 补充 `TinkerDexOptimizer` 依据与 JIT 代价注释，并新增 `HotfixVerificationTest`、`HotfixInstallTest` 及 `StartupGuardTest` / `AppUpdateCoordinatorTest` 用例。随后合并 `origin/main`（`489689c4`）并解决 `memory.md` 冲突。合并前 `scripts/tests` 72/72、`:androidApp:testDebugUnitTest` 13/13、`:shared:desktopTest` 定向 55/55、`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 全部通过；未验证 arm64 API 36/37 真机与 Apple 目标（交 PR CI）。
 
 - **12 月 27 日 · Android 热更新整合（`feat/android-hotfix`）**。早期模拟器和真机实验验证了启动保护、异步合成和小补丁。当前版本保留 R8 优化，限定业务规则入口，实验页面、数据库样例和测试产物留在本地。规则范围和版本切换示例见 [Android 小补丁](multiplatform/tools/android-hotfix/README.md)。
   - Windows、JDK 21、已有调试签名，`multiplatform/` 下运行 `.\gradlew.bat --offline --no-daemon --no-configuration-cache :androidApp:assembleDebug :androidApp:testDebugUnitTest :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :shared:desktopTest`（定向筛选更新、设置、登录、更新日志、安全配置、作业、成绩和课表规则）。Android 1 项、共享层 44 类 306 项全部通过，`apksigner verify --verbose` 通过。`-p tools/android-hotfix cli` 成功，`python -B -m unittest discover -s tools/android-hotfix` 9 项、仓库根目录 `python -B -m unittest discover -s scripts/tests` 72 项通过。
@@ -40,6 +42,21 @@
   - **真机**。AAK-AN00 Android 17，独立 .hftest Release + 本机附件，4,423 B 补丁和 584 B 清单。破坏 1 字节被拒绝，正常补丁处理后主进程不变，冷启动登录页显示“修复 1”，重放时只显示完整更新。已停止测试包，正式包 UID、基包 SHA-256、版本与更新时间未变。未在正式安装上试验，未走线上分发、未目测小组件或在本轮触发崩溃回退。后续下载按钮文案和去重另做桌面离屏验证。证据在主工作区 `.artifacts/s5/`。
 
 - **#124 iOS MIS 登录**：本机直连仅收到叶子证书，OpenSSL 加入已有 GeoTrust 中间证书后通过，错误域名被拒绝。iOS 仅对 MIS 单证书链尝试补链，沿用系统信任与主机名校验。Mac 签名模拟器构建、签名校验、Apple 离线补链正反例通过。Windows 专项 47/47、Android Debug 和双桌面编译通过。串行 desktopTest 2532 项，桌面集成、卸载与存储清理共 6 失败、1 跳过。待 SE3 关闭 VPN 后与另一台设备对照。
+
+- **12 月 27 日 · 课表跨节考试/实验/演示实验拉通合并（已随 PR #127 合入 `main`）**：保留 `scheduleEventCourses` 既有片段数据模型以兼容首页日程、小组件与现有测试；在 `CourseScheduleScreen.kt` 展示层新增 `buildDayColumnBlocks` / `assignDayBlockPlacements`，将同一考试、物理实验或演示实验在连续节次上的片段拉通为整块圆角卡片（含 `09:00–11:00` 跨 1/2 节、`14:00–16:30` 超出第 4 节 10 分钟消去底部碎条、`13:00–16:20` 跨 3/4 节、`10:10–12:40` 跨错峰间距、`19:10–21:40` 跨 6/7 节），桌面端与手机端共用同一套列坐标与 `staggerGap` 对齐；宽屏重叠按多列并排，手机端同槽两课维持上下等分、涉及跨节重叠时最多 2 列并将溢出收入「+N」弹层。
+  - 验证：Mac `multiplatform/` 下 `ScheduleEventMergeTest`（7 项）等 17 个相关测试类共 153 项零失败零跳过；`MergedScheduleEventRenderTest` 渲染 8 张浅/深色手机与宽屏（含重叠与右栏详情）脱敏截图并人工核对；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:compileDebugKotlin`、`:shared:compileKotlinIosArm64`、`:shared:compileKotlinIosSimulatorArm64` 均成功。未重打 IPA/安装包，未在真机验收该项合并改动。
+
+- **SE3 / 平板反馈，12 月 27 日**：ADB 读取平板同步面板，仅校历失败；bksy SemesterTranPage.aspx 实测 HTTP 200 正文 logintimeout，教务首页 SemesterHandler.ashx 有日期和第 15 教学周。新增仅本周回退、保留匹配缓存、禁止单周覆盖完整校历或导出；课表与校历拆开，MIS 依赖项和独立来源区分缓存、未执行与网络结果。
+  - SE3 无线连接成功。安装版普通控制台无细节，LLDB 调试会导致设备卡顿，已退出。10:39 SE3 登录失败时 App 网络日志反复出现 leaf MissingIntermediate → ATS failed system trust → -9802 / -1200，0 字节。设备 log collect 忽略 predicate，已删除原始归档。新版启动时自动将随附 GeoTrust 中间证书加入 App 私有钥匙串，未增加信任根，未向现有设备手动写入。
+  - 用户要求仅直接构建安装到 SE3、由本人试登录，成功后再打 17 Pro 包。原侧载版随后不在设备安装列表中，未执行卸载。用户登录 Xcode 后已用现有团队签名，xcodebuild Debug 真机构建、codesign 校验、devicectl 无线安装成功。首次打开曾被 iOS 拒绝，随后用户确认 SE3 登录成功。按要求未另跑补链后的独立测试。fix2 真机 Release 构建成功，SideStore ad-hoc 签名、App Group、主 App 与扩展版本、ZIP 完整性通过，附 SHA256SUMS.txt。
+
+- **12 月 27 日 · PR #127 课表收尾（已随 PR #127 合入 `main`）**：保留桌面三栏、周次胶囊及格内信息，恢复前往日期。设置 → 课程体验 → 课表着色在按课程类别（默认含图例）与按课程名之间切换，同名跨课号同色。周六、周日单独显隐（默认均显示，仅影响周网格）。两端使用 8dp 圆角与 2.5dp 间距，改进格内留白、孤字、等级后缀及教室号；合并同教师地点周次的无冲突连堂，详情保留各节时间。
+  - 验证：Mac / Windows 独立目录课程及缓存测试均为 334 项零失败。设置分组测试改用周末相邻两行校验 2dp 间距并新增两档配色和独立周末切换交互，Mac `:shared:desktopTest -x :shared:generatePackageBuildInfo` 复用构建标识，2540 项中 2539 通过、WindowsPlaybackPreviewTest 跳过 1 项。Windows 早期全量运行有文件、同步等失败及并行编译干扰，独立目录重跑 Course、CacheStoreTest 和 SettingsGroupLayoutTest 共 345 项零失败，未确认 Windows 全量。模拟器签名构建成功；iOS 设备工具安装超时，Android 独立脱敏预览包安装后打开与快照超时，截图用共享 Compose 手机尺寸及三栏渲染，无真机结论。
+  - 验收包：Windows 原生 SSH 工作目录 `.artifacts/tree/codex/p127final`，Android Release arm64 APK 通过 apksigner 验签。Windows 直接通过 JBR 执行项目 shim 生成的 jpackage 参数，SSH 下 Windows Installer 服务无法执行 ICE，使用 WiX light -sval 链接，沿用 rewrite-msi-product-code.ps1 与 Setup.cs，验证 MSI 表可读及内嵌载荷哈希。未实装。macOS packageDmg、hdiutil verify、codesign 验证成功。iOS Release 临时使用 8GB Gradle 堆、1 worker，真机未签名构建后按 SideStore 流程 ad-hoc 签名，校验宿主与扩展版本、App Group、签名及 ZIP。两台均未实装交付包。
+
+- **#124 iOS 登录及 PR #127 反馈（fix1）**：17 Pro 与 SE3 反馈 MIS 无法登录及 CITEL 失败。直连 MIS、CITEL 均仅下发同一张通配叶证书；SSO 与 AA 为三张。Swift 对两个精确主机的 443 端口优先用配套中间证书建链，沿用原策略和系统根，失败回退系统处理。Mac URLSession 实测 MIS → SSO、CITEL 登录前 GET 均为 200，错误主机及无效签发者负例通过；未验证两台手机提交凭据。同步详情区分证书、响应异常、普通网络错误，并显示 CITEL 失败原因。
+  - 课表复用覆盖今天的校历缓存定位当前周和考试、实验，不阻断联网校准。移除日列表和嵌套的回本周按钮，仅真实当前周显示「本周」。第二节错峰课整体下移 8dp，保留高度并给第三节预留间隔。
+  - fix1 验证：Mac `:shared:desktopTest -x :shared:generatePackageBuildInfo` 全量 2541 项，2540 通过、1 跳过；Windows 原生 SSH 独立目录 `p127fix1` Android Debug、Windows 宿主编译成功，启动测试原先将首个请求后的并发请求误判为重复，改为账号停止后校验各地址只请求一次及全部取消，专项复跑 521 项通过。Xcode 签名模拟器及真机 Release 构建成功，SideStore 包已核对宿主/扩展版本、签名、App Group 和压缩完整性，两机 8 个文件 SHA-256 一致。未在两台 iPhone 验证登录或侧载，未重发其他端安装包。
 
 - **12 月 24 日 · 课程平台提交作业时误报通道受限（`homeworkfix`）**。无登录态只读访问本科平台课程入口，两组请求头均收到 302 到同源 HTTPS `/CommonLogin.aspx`。原握手将登录页当成越界地址，跳过会话恢复。仅识别该精确登录页并停止跟随，交回现有单次恢复流程，保留其他跳转限制。提交错误提示去除已分类异常的内部类名和默认消息。未获取截图设备的跳转链，未向学校上传或提交文件。
   - **PR #120 对照**。在 `.artifacts/homeworkfix/` 隔离加载合入前 `dcec954`、合入后 `8631420` 的握手和端点源码，与工作区共用脱敏模拟响应。主入口 403 且备用入口要求登录时，三者分别返回会话失效、通道受限、会话失效。主入口 503 且备用入口要求登录时，两版均误报通道受限，本地修复返回会话失效。12 月 23 日 `8be7433` 调整的上传超时重试发生在握手之后。未改上传接口或重试次数。

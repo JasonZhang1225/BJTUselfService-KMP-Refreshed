@@ -26,7 +26,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWee
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.files.UnavailableFileGateway
 
-/** 合成课表渲染错峰色块、按日列表与详情，图片写到 build/reports/staggered-class-time/ 供人工查看。 */
+/** 合成课表渲染错峰色块与详情，图片写到 build/reports/staggered-class-time/ 供人工查看。 */
 class StaggeredClassTimeRenderTest {
     private fun course(id: Int, name: String, index: Int, place: String) = Course(
         id = id, courseId = "C$id", courseName = name, courseTeacher = "测试教师", courseLocationIndex = index,
@@ -104,7 +104,7 @@ class StaggeredClassTimeRenderTest {
 
     private data class Scenario(val name: String, val date: LocalDate, val dark: Boolean, val scale: Float)
 
-    @Test fun renderStaggeredWeekGridDayListAndDetail() {
+    @Test fun renderStaggeredWeekGridAndDetail() {
         val courses = listOf(
             course(1, "高等数学", 1, "海淀主校区,思源楼,SY101"),
             course(2, "数据结构", 9, "海淀主校区,思源楼,SY203"),
@@ -119,7 +119,7 @@ class StaggeredClassTimeRenderTest {
         )
         val weeks = listOf(OccupancyWeekDate(5, "", "", LocalDate(2026, 10, 12)))
         SwingUtilities.invokeAndWait {
-            for ((page, dark) in listOf("week" to false, "week-dark" to true, "day" to false, "day-mixed" to false, "detail" to false, "week-off" to false)) {
+            for ((page, dark) in listOf("week" to false, "week-dark" to true, "detail" to false, "week-off" to false)) {
                 val scene = ImageComposeScene(width = 780, height = 1688, density = Density(2f),
                     coroutineContext = Dispatchers.Unconfined) {
                     PlatformAppTheme(useDarkTheme = dark, dynamicColorEnabled = false) {
@@ -136,8 +136,7 @@ class StaggeredClassTimeRenderTest {
                                     }
                                     CourseScheduleWorkspace(
                                         CourseScheduleUiState(courses = courses, academicWeeks = weeks, selectedWeek = 5,
-                                            selectedDay = if (page == "day-mixed") 0 else 1, isLoading = false, currentWeek = 5, weekResolved = true,
-                                            compactViewMode = if (page.startsWith("day")) CourseCompactViewMode.DAY else CourseCompactViewMode.WEEK),
+                                            isLoading = false, currentWeek = 5, weekResolved = true),
                                         emptyMap(), false, model, UnavailableFileGateway, UnavailableSystemCalendarGateway,
                                         showCalendarExportSheet = false, onDismissCalendarExport = {}, onRefresh = {},
                                         modifier = Modifier.fillMaxSize(),

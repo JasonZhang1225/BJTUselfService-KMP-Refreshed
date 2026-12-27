@@ -4,6 +4,7 @@ import team.bjtuss.bjtuselfservice.shared.runtime.AccountMutationLock
 import team.bjtuss.bjtuselfservice.shared.runtime.AccountWork
 import team.bjtuss.bjtuselfservice.shared.runtime.inAccount
 import team.bjtuss.bjtuselfservice.shared.runtime.accountState
+import team.bjtuss.bjtuselfservice.shared.network.isServerCertificateError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -307,7 +308,13 @@ class CitelModel(
         } catch (e: CancellationException) {
             fail("CITEL 同步已中断，正显示上次同步结果。")
             throw e
-        } catch (e: Exception) { fail((e as? CitelFailure)?.userMessage ?: "CITEL 暂时无法连接，保留上次同步结果。")
+        } catch (e: Exception) {
+            fail(when {
+                generateSequence<Throwable>(e) { it.cause }.take(16).any { it.isServerCertificateError() } ->
+                    "CITEL 证书校验失败，保留上次同步结果。"
+                e is CitelFailure -> e.userMessage
+                else -> "CITEL 暂时无法连接，保留上次同步结果。"
+            })
         } finally {
             mutableState.value = mutableState.value.copy(refreshing = false)
             team.bjtuss.bjtuselfservice.shared.logging.AppLog.d("CitelSync", "refresh finished failed=${state.value.failed} cached=${state.value.fromCache} tasks=${state.value.tasks.size}")

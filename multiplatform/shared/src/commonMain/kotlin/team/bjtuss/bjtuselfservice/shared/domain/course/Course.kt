@@ -36,6 +36,25 @@ fun displayCoursePlace(value: String): String {
 }
 
 /**
+ * 课表周网格卡片用的短地点：剥离“海淀主校区 / 楼宇”长前缀，优先保留教室号（如 SY101、SX305、9201）。
+ * 跳过“- / — / 无”等占位段；纯 1–3 位数字教室号带上楼宇名避免歧义。
+ */
+fun displayShortCoursePlace(value: String): String {
+    val parts = value.split(Regex("[,，]"))
+        .map(String::trim)
+        .filter { it.isNotBlank() && it != "-" && it != "—" && it != "无" }
+    if (parts.isEmpty()) return ""
+    val room = parts.last()
+    Regex("""^([A-Za-z]+[0-9]+[A-Za-z]?)\s*[-—－](?![0-9])""").find(room)?.let { return it.groupValues[1] }
+    if (parts.size == 1) return room
+    return if (room.length <= 3 && room.all(Char::isDigit)) {
+        "${parts[parts.lastIndex - 1]}$room"
+    } else {
+        room
+    }
+}
+
+/**
  * 解析 Android v1.7.0 使用的周次文本，例如“第1-3周,第5周”。
  * 任意一段格式不合法时整条记录返回空集合，与原实现一致。
  */

@@ -63,6 +63,9 @@ interface ClassroomOccupancyRemoteDataSource {
      * 任何失败都返回空 Map 而非抛错。
      */
     suspend fun fetchWeekDates(): Map<String, List<OccupancyWeekDate>>
+
+    /** 仅提供当天所属教学周，不把单周结果当成完整学期。 */
+    suspend fun fetchCurrentWeek(today: kotlinx.datetime.LocalDate): OccupancyWeekDate? = null
 }
 
 /**
@@ -112,6 +115,26 @@ class SchoolClassroomOccupancyRemoteDataSource(
         val response = executeWithAaSession("${SchoolEndpoints.ROOM_VIEW_URL}?zc=1&jxlh=1&page=1&perpage=5")
         return parseOffMain { parseSemesterOptions(response.bodyText()) }
             ?: throw ClassroomOccupancyRemoteException(ClassroomOccupancyRemoteFailure.MALFORMED_RESPONSE)
+    }
+
+    override suspend fun fetchCurrentWeek(today: kotlinx.datetime.LocalDate): OccupancyWeekDate? {
+        val response = try {
+            withTimeoutOrNull(WEEK_DATES_TIMEOUT_MILLIS) {
+                if (requestDelayMillis > 0) delay(requestDelayMillis)
+                transport.executePublic(
+                    SchoolHttpRequest(
+                        method = SchoolHttpMethod.GET,
+                        url = "https://bksy.bjtu.edu.cn/Admin/SemesterHandler.ashx",
+                    ),
+                )
+            } ?: return null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return null
+        }
+        if (response.statusCode !in 200..299) return null
+        return parseOffMain { parseCurrentTeachingWeek(response.bodyText(), today) }
     }
 
     override suspend fun fetchWeekDates(): Map<String, List<OccupancyWeekDate>> {

@@ -5,14 +5,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import team.bjtuss.bjtuselfservice.shared.domain.grade.courseTypeForCourseName
+
+internal enum class CourseColorMode {
+    /** 按课程名分色：同一门课一周内固定同色，不同课程尽量互不撞色。 */
+    BY_COURSE,
+    /** 按课程类别分色：必修/限选/任选/体育/未知/实验/考试。 */
+    BY_CATEGORY,
+}
 
 internal data class CourseCategoryColors(
     val container: Color,
     val onContainer: Color,
     /** 描边用色：半透明的 onContainer，浅深色下都能看清。 */
     val border: Color = onContainer.copy(alpha = 0.55f),
+    /** 卡片左侧强调色条 / 进行中描边用色。 */
+    val accent: Color = onContainer,
 )
 
 /**
@@ -41,7 +51,81 @@ internal data class CourseCategoryTones(
     val darkContainer: Long,
     val darkContent: Long,
     val accent: Long,
+    val darkAccent: Long = accent,
 )
+
+/**
+ * 按课程名分色用的 10 组莫奈柔和协调色盘（浅/深色均满足正文 ≥ 4.5:1 对比度）。
+ * 集中维护于此，不散落在业务页面。
+ */
+internal val CourseDistinctTones: List<CourseCategoryTones> = listOf(
+    // 海风蓝
+    CourseCategoryTones(0xDCEBFA, 0x16467A, 0x19324D, 0xB8D9FC, 0x2E7AD1, 0x5FA0EB),
+    // 珊瑚桃
+    CourseCategoryTones(0xFCE2E0, 0x8A2721, 0x4A211F, 0xFABEB9, 0xDC5A52, 0xEC7A72),
+    // 薄荷青
+    CourseCategoryTones(0xD5F2EC, 0x0F645B, 0x153B37, 0x9FE3D8, 0x1B9E8F, 0x42BFB0),
+    // 薰衣草
+    CourseCategoryTones(0xE7E2FC, 0x3E2F8A, 0x29244D, 0xCEC5FA, 0x6B57D1, 0x907EE8),
+    // 琥珀杏
+    CourseCategoryTones(0xFDEBD2, 0x854A0E, 0x452D14, 0xF9CFA0, 0xD68224, 0xE89F48),
+    // 蔷薇粉
+    CourseCategoryTones(0xFADCEB, 0x8B285C, 0x471F35, 0xF5B8D9, 0xCE4D8F, 0xE272AC),
+    // 青柠绿
+    CourseCategoryTones(0xDFF3D8, 0x2B611E, 0x1F3B19, 0xB6E3A8, 0x4FA33C, 0x72C25F),
+    // 晴空靛
+    CourseCategoryTones(0xD8F0FA, 0x135975, 0x153545, 0xA9DCF2, 0x2491BD, 0x4DB3DB),
+    // 紫罗兰
+    CourseCategoryTones(0xF0DFFA, 0x632A87, 0x381E4A, 0xE1BFFA, 0x9A52C7, 0xB877E0),
+    // 暖陶橘
+    CourseCategoryTones(0xFCE4D6, 0x8C3D16, 0x472617, 0xFAC3A5, 0xDA6E38, 0xEB8D5D),
+)
+
+internal fun courseColorIdentityKey(course: Course): String =
+    displayScheduleCourseName(course.courseName.trim()).trim().ifBlank { course.courseId.trim() }
+
+/**
+ * 为整学期课程生成稳定、尽量无撞色的色板索引映射（按规范化课名排序分配，切换周次不漂色）。
+ */
+internal fun buildCourseColorSlotMap(courses: List<Course>): Map<String, Int> {
+    val keys = courses
+        .filter { it.scheduleEventKind == null }
+        .map(::courseColorIdentityKey)
+        .filter(String::isNotBlank)
+        .distinct()
+        .sorted()
+    return keys.withIndex().associate { (index, key) -> key to (index % CourseDistinctTones.size) }
+}
+
+private fun tonesToColors(tones: CourseCategoryTones, dark: Boolean): CourseCategoryColors =
+    if (dark) {
+        CourseCategoryColors(
+            container = rgb(tones.darkContainer),
+            onContainer = rgb(tones.darkContent),
+            accent = rgb(tones.darkAccent),
+        )
+    } else {
+        CourseCategoryColors(
+            container = rgb(tones.lightContainer),
+            onContainer = rgb(tones.lightContent),
+            accent = rgb(tones.accent),
+        )
+    }
+
+@Composable
+internal fun courseDistinctColors(
+    course: Course,
+    colorSlots: Map<String, Int>,
+): CourseCategoryColors {
+    when (course.scheduleEventKind) {
+        "physicslab", "phydemo" -> return courseCategoryColors(CourseColorCategory.LAB)
+        "exam" -> return courseCategoryColors(CourseColorCategory.EXAM)
+    }
+    val key = courseColorIdentityKey(course)
+    val slot = colorSlots[key] ?: (key.hashCode().and(0x7fffffff) % CourseDistinctTones.size)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return tonesToColors(CourseDistinctTones[slot], dark)
+}
 
 internal val CourseColorCategory.tones: CourseCategoryTones
     get() = when (this) {
@@ -80,8 +164,7 @@ private fun rgb(value: Long): Color = Color(0xFF000000 or value)
 internal fun courseCategoryColors(category: CourseColorCategory): CourseCategoryColors {
     val tones = category.tones
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (dark) CourseCategoryColors(rgb(tones.darkContainer), rgb(tones.darkContent))
-    else CourseCategoryColors(rgb(tones.lightContainer), rgb(tones.lightContent))
+    return tonesToColors(tones, dark)
 }
 
 /** 色条、图标、进行中描边用的强调色。 */

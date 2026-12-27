@@ -37,7 +37,7 @@ internal fun homeSyncDialogTitle(
 ): String = when {
     isLoggingIn -> "登录中"
     isSyncing -> "同步中"
-    entryMode == EntryMode.OFFLINE -> "离线模式"
+    entryMode != EntryMode.ONLINE && entryMode != EntryMode.LOGIN_REQUIRED -> "离线模式"
     entryMode == EntryMode.LOGIN_REQUIRED -> "需要重新登录"
     hasFailures -> "同步失败"
     else -> "同步状态"
@@ -46,6 +46,6 @@ internal fun homeSyncDialogTitle(
 /** 离线/待登录时顶栏同步胶囊的唯一文案；在线返回 null，继续走原有同步状态。 */
 internal fun entryModeStatusText(entryMode: EntryMode): String? = when (entryMode) {
     EntryMode.ONLINE -> null
-    EntryMode.OFFLINE -> "离线模式"
+    EntryMode.OFFLINE, EntryMode.OFFLINE_CERTIFICATE, EntryMode.OFFLINE_RESPONSE -> "离线模式"
     EntryMode.LOGIN_REQUIRED -> "需要重新登录"
 }
