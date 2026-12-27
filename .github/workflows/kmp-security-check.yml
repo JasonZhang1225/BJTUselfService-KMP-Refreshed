@@ -71,12 +71,19 @@ jobs:
                   "scripts/tests/test_windows_hotpatch_workflow.py",
                   "scripts/tests/test_mirror_gitee_release.py",
               }
+              macos_signing_script_files = {
+                  ".github/workflows/kmp-package.yml",
+                  "scripts/tests/test_macos_signing.py",
+                  "scripts/tests/test_macos_signing_workflow.py",
+              }
               for f in files:
                   if f == ".github/workflows/kmp-security-check.yml":
                       flags = dict.fromkeys(flags, True)
                       continue
                   if f in hotpatch_script_files:
                       flags["windows"] = True
+                  if f in macos_signing_script_files:
+                      flags["apple"] = True
                   if not f.startswith("multiplatform/"):
                       continue  # docs/releases、更新日志脚本只影响 changelog 任务
                   rel = f.removeprefix("multiplatform/")
@@ -307,13 +314,27 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :shared:desktopTest :shared:iosSimulatorArm64Test --continue --stacktrace
 
+      - name: Run macOS signing offline regression tests
+        working-directory: .
+        run: |
+          python3 -B -m unittest -v scripts.tests.test_macos_signing scripts.tests.test_macos_signing_workflow
+
       - name: Build macOS app image without captcha assets
         env:
           DESKTOP_PACKAGE_JAVA_HOME: ${{ env.JAVA_HOME }}
+          # 无密钥 PR CI 显式走 adhoc（仅检查包内容与由内到外签名流程；DR 绑定 CDHash，不代表稳定身份）。
+          BJTU_MACOS_SIGN_MODE: adhoc
         run: |
           plutil -lint iosApp/iosApp.xcodeproj/project.pbxproj
           # 此任务在 Xcode 26 上只检查 app 镜像内容，DMG 由独立的 SDK 27 工作流打包。
           ./gradlew :desktopApp:createDistributable -PmacosAppImageSmokeTest --stacktrace
+          python3 scripts/macos_signing.py verify \
+            --app desktopApp/build/compose/binaries/main/app/BJTUselfServiceKMP.app \
+            --entitlements desktopApp/packaging/macos/entitlements.app.plist \
+            --expected-bundle-id team.bjtuss.bjtuselfservice.kmp.macos \
+            --expected-display-name "交大自由行 KMP" \
+            --require-helpers \
+            --mode adhoc
           python3 - <<'PY'
           from pathlib import Path
           app = Path("desktopApp/build/compose/binaries/main/app/BJTUselfServiceKMP.app")

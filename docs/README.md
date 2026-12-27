@@ -27,5 +27,6 @@
   - [`agent/ai-agent-plan.md`](agent/ai-agent-plan.md)：本机 CLI + Skill 早期设计计划（仅供历史参考；验证码模型等早期假设已调整，现行行为以 `agent-query-contract.md` 为准）。
 - **构建与更新分发**
   - [`build/macos-sdk-launcher.md`](build/macos-sdk-launcher.md)：macOS 打包 App 的 SDK Launcher 原理与签名验证。
+  - [`build/macos-signing.md`](build/macos-signing.md)：macOS 稳定签名（方案 D 自签 / Apple Development）、entitlements、DR 校验与跨版本钥匙串验收说明。
   - [`build/dual-update-sources.md`](build/dual-update-sources.md)：GitHub / Gitee 双更新源策略与防回退规则。
   - [`build/gitee-mirror.md`](build/gitee-mirror.md)：GitHub Release 自动同步 Gitee 镜像配置。
