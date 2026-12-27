@@ -67,10 +67,14 @@ class MacOsSigningWorkflowTests(unittest.TestCase):
         self.assertNotIn("PlistBuddy", dmg_code)
         self.assertNotIn("InfoPlist.strings", dmg_code)
         self.assertIn("signedApp.set(finalizeMacDistributable.flatMap { it.appBundle })", text)
+        self.assertIn("signedAppReport.set(finalizeMacDistributable.flatMap { it.signingReport })", text)
         self.assertIn("val source = signedApp.get().asFile", dmg_code)
         self.assertNotIn("oldApp.renameTo(newApp)", dmg_code)
+        self.assertLess(dmg_code.index("deleteRecursively()"),
+                        dmg_code.index('commandLine("/usr/bin/ditto", source.absolutePath, newApp.absolutePath)'))
         self.assertLess(dmg_code.index('commandLine("/usr/bin/ditto", source.absolutePath, newApp.absolutePath)'),
                         dmg_code.index('command = "verify"'))
+        self.assertIn("matchReport = signedAppReport.get().asFile", dmg_code)
         self.assertEqual(text.count("applyMacOsSigningConfig(macOsSigningSettings)"), 2)
 
     def test_kmp_package_scopes_p12_secrets_to_prepare_step_and_verifies_dmg(self) -> None:
@@ -85,11 +89,16 @@ class MacOsSigningWorkflowTests(unittest.TestCase):
             self.assertIn(f"secrets.{secret}", prepare_step)
 
         self.assertIn('BJTU_MACOS_SIGN_MODE=adhoc', prepare_step)
+        self.assertIn('BJTU_MACOS_SIGN_HARDENED_RUNTIME="${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}"', prepare_step)
+        self.assertIn('BJTU_MACOS_SIGN_TIMESTAMP="${CFG_MACOS_SIGN_TIMESTAMP:-}"', prepare_step)
+        self.assertIn('write_env BJTU_MACOS_SIGN_HARDENED_RUNTIME "${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}"', prepare_step)
+        self.assertIn('write_env BJTU_MACOS_SIGN_TIMESTAMP "${CFG_MACOS_SIGN_TIMESTAMP:-}"', prepare_step)
         self.assertIn('trap \'rm -f "$P12_PATH"\' EXIT', prepare_step)
         self.assertEqual(prepare_step.count('BJTU_MACOS_SIGN_IDENTITY="${CFG_MACOS_SIGN_IDENTITY:-}"'), 2)
         self.assertIn("::warning::", prepare_step)
         self.assertIn("GITHUB_STEP_SUMMARY", prepare_step)
         self.assertIn("macos_signing.py verify-dmg", macos)
+        self.assertIn('--match-report "$APP_SIGNING_REPORT"', macos)
         self.assertIn("--verify-sdk-major 27", macos)
         self.assertIn("- name: Cleanup temporary macOS signing keychain", macos)
         cleanup = macos.split("- name: Cleanup temporary macOS signing keychain", 1)[1]

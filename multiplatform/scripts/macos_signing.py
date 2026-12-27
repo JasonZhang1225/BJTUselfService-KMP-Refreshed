@@ -34,17 +34,6 @@ DEFAULT_ENTITLEMENTS_REL = "desktopApp/packaging/macos/entitlements.app.plist"
 VALID_MODES = ("adhoc", "self-signed", "apple-development", "developer-id", "identity")
 STABLE_MODES = ("self-signed", "apple-development", "developer-id", "identity")
 VALID_TIMESTAMPS = ("none", "apple")
-HOST_ONLY_ENTITLEMENTS = (
-    "com.apple.security.cs.allow-jit",
-    "com.apple.security.cs.allow-unsigned-executable-memory",
-    "com.apple.security.cs.disable-library-validation",
-)
-FORBIDDEN_HOST_ENTITLEMENTS = (
-    "com.apple.security.app-sandbox",
-    "com.apple.security.get-task-allow",
-    "keychain-access-groups",
-    "com.apple.security.cs.allow-dyld-environment-variables",
-)
 REQUIRED_HELPERS = (
     "Contents/Resources/InputSource/libBJTUInputSourceHelper.dylib",
     "Contents/Resources/Calendar/BJTUCalendarHelper",
@@ -110,6 +99,7 @@ class SigningConfig:
     timestamp: str
     require_stable: bool
     explicit_mode: bool
+    explicit_timestamp: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -136,6 +126,7 @@ class SignatureInfo:
     flags: tuple[str, ...]
     cdhash: str | None
     timestamp: str | None
+    signed_time: str | None
     designated_requirement: str | None
     leaf_sha1: str | None
     entitlements: dict[str, Any]
@@ -154,6 +145,7 @@ class SignatureInfo:
             "flags": list(self.flags),
             "cdhash": self.cdhash,
             "timestamp": self.timestamp,
+            "signed_time": self.signed_time,
             "designated_requirement": self.designated_requirement,
             "leaf_sha1": self.leaf_sha1,
             "entitlements": self.entitlements,
@@ -311,7 +303,8 @@ def resolve_config(
     if resolved_mode == "developer-id" and not hr_enabled:
         raise SigningError("Developer ID signing requires Hardened Runtime (--options runtime).")
 
-    if raw_ts is not None:
+    explicit_timestamp = raw_ts is not None
+    if explicit_timestamp:
         resolved_ts = raw_ts.lower()
         if resolved_ts not in VALID_TIMESTAMPS:
             raise SigningError(
@@ -336,7 +329,15 @@ def resolve_config(
         timestamp=resolved_ts,
         require_stable=must_be_stable,
         explicit_mode=explicit_mode,
+        explicit_timestamp=explicit_timestamp,
     )
+
+
+def resolve_effective_timestamp(config: SigningConfig, effective_kind: str) -> str:
+    """Determine the effective timestamp mode after resolving the certificate kind."""
+    if config.explicit_timestamp:
+        return config.timestamp
+    return "apple" if effective_kind == "developer-id" else "none"
 
 
 def config_from_args_and_env(args: argparse.Namespace) -> SigningConfig:
@@ -683,6 +684,7 @@ def _parse_signature_metadata(text: str) -> dict[str, Any]:
     flags: list[str] = []
     cdhash: str | None = None
     timestamp: str | None = None
+    signed_time: str | None = None
 
     for line in text.splitlines():
         if line.startswith("Identifier="):
@@ -704,8 +706,10 @@ def _parse_signature_metadata(text: str) -> dict[str, Any]:
                         is_adhoc = True
         elif line.startswith("CDHash="):
             cdhash = line.split("=", 1)[1].strip().lower()
-        elif line.startswith("Timestamp=") or line.startswith("Signed Time="):
+        elif line.startswith("Timestamp="):
             timestamp = line.split("=", 1)[1].strip()
+        elif line.startswith("Signed Time="):
+            signed_time = line.split("=", 1)[1].strip()
 
     return {
         "identifier": identifier,
@@ -715,6 +719,7 @@ def _parse_signature_metadata(text: str) -> dict[str, Any]:
         "flags": tuple(flags),
         "cdhash": cdhash,
         "timestamp": timestamp,
+        "signed_time": signed_time,
     }
 
 
@@ -762,6 +767,7 @@ def inspect_signature(target: Path, *, include_leaf_sha1: bool = True) -> Signat
         flags=meta["flags"],
         cdhash=meta["cdhash"],
         timestamp=meta["timestamp"],
+        signed_time=meta["signed_time"],
         designated_requirement=designated,
         leaf_sha1=leaf_sha1,
         entitlements=entitlements,
@@ -856,6 +862,92 @@ def _verify_app_metadata(
     return info
 
 
+def _validate_against_match_report(
+    report_path: Path,
+    *,
+    effective_kind: str,
+    host_sig: SignatureInfo,
+    expected_bundle_id: str,
+) -> None:
+    if not report_path.is_file():
+        raise SigningError(f"Signing match report not found: {report_path}")
+    try:
+        baseline = json.loads(report_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise SigningError(f"Invalid signing match report JSON ({report_path}): {error}") from error
+    if not isinstance(baseline, dict):
+        raise SigningError(f"Expected JSON object in signing match report: {report_path}")
+
+    baseline_bundle_id = baseline.get("bundle_id")
+    if baseline_bundle_id is not None and baseline_bundle_id != expected_bundle_id:
+        raise SigningError(
+            f"Signing match report bundle_id mismatch: expected {baseline_bundle_id!r}, "
+            f"got {expected_bundle_id!r}."
+        )
+    baseline_is_adhoc = baseline.get("is_adhoc")
+    if isinstance(baseline_is_adhoc, bool) and baseline_is_adhoc != host_sig.is_adhoc:
+        raise SigningError(
+            f"Signing match report ad-hoc mode mismatch: report has is_adhoc={baseline_is_adhoc}, "
+            f"artifact has is_adhoc={host_sig.is_adhoc}."
+        )
+    baseline_mode = baseline.get("effective_mode")
+    if baseline_mode is not None and baseline_mode != effective_kind:
+        raise SigningError(
+            f"Signing match report mode mismatch: report has {baseline_mode!r}, "
+            f"artifact has {effective_kind!r}."
+        )
+    if not host_sig.is_adhoc:
+        baseline_sha1 = baseline.get("leaf_sha1")
+        if not isinstance(baseline_sha1, str) or not baseline_sha1.strip():
+            raise SigningError(
+                f"Signing match report {report_path} is missing leaf_sha1 for non-ad-hoc signing."
+            )
+        normalized_baseline_sha1 = normalize_sha1(baseline_sha1, "match-report leaf_sha1")
+        if host_sig.leaf_sha1 != normalized_baseline_sha1:
+            raise SigningError(
+                f"Signed app leaf SHA-1 does not match signing report {report_path}: "
+                f"expected {normalized_baseline_sha1}, got {host_sig.leaf_sha1}."
+            )
+        baseline_dr = normalize_requirement(baseline.get("designated_requirement"))
+        if baseline_dr is not None and host_sig.designated_requirement != baseline_dr:
+            raise SigningError(
+                f"Signed app Designated Requirement does not match signing report {report_path}:\n"
+                f"  expected: {baseline_dr}\n"
+                f"  actual:   {host_sig.designated_requirement}"
+            )
+        baseline_team = _clean_optional(baseline.get("team_identifier"))
+        if baseline_team is not None and baseline_team != "not set":
+            if host_sig.team_identifier != baseline_team:
+                raise SigningError(
+                    f"Signed app TeamIdentifier does not match signing report {report_path}: "
+                    f"expected {baseline_team!r}, got {host_sig.team_identifier!r}."
+                )
+
+
+def _parse_vtool_build_sections(vtool_out: str) -> list[tuple[str | None, str]]:
+    header_re = re.compile(r"^.*\(architecture\s+([^)]+)\):\s*$")
+    sections: list[tuple[str | None, list[str]]] = []
+    current_arch: str | None = None
+    current_lines: list[str] = []
+    saw_header = False
+
+    for line in vtool_out.splitlines():
+        match = header_re.match(line)
+        if match:
+            if saw_header or current_lines:
+                sections.append((current_arch, current_lines))
+            saw_header = True
+            current_arch = match.group(1).strip()
+            current_lines = []
+        else:
+            current_lines.append(line)
+
+    if saw_header or current_lines:
+        sections.append((current_arch, current_lines))
+
+    return [(arch, "\n".join(lines)) for arch, lines in sections if saw_header or "".join(lines).strip()]
+
+
 def verify_app(
     app: Path,
     config: SigningConfig,
@@ -864,6 +956,7 @@ def verify_app(
     expected_bundle_id: str = DEFAULT_BUNDLE_ID,
     expected_display_name: str | None = None,
     require_helpers: bool = False,
+    match_report_path: Path | None = None,
     report_path: Path | None = None,
 ) -> dict[str, Any]:
     app_resolved = app.resolve()
@@ -944,6 +1037,28 @@ def verify_app(
             )
         _validate_dr(host_sig.designated_requirement, expected_bundle_id, effective_kind)
 
+    if effective_kind == "developer-id" and not config.hardened_runtime:
+        raise SigningError("Developer ID signing requires Hardened Runtime (--options runtime).")
+    if effective_kind == "developer-id" and not host_sig.has_hardened_runtime:
+        raise SigningError(
+            "Developer ID signed app is missing required Hardened Runtime flag ('runtime')."
+        )
+
+    expected_timestamp = resolve_effective_timestamp(config, effective_kind)
+    if effective_kind in ("adhoc", "self-signed") and expected_timestamp == "apple":
+        raise SigningError(
+            f"Signing mode {effective_kind!r} cannot use Apple timestamping (--timestamp); use 'none'."
+        )
+    if expected_timestamp == "apple" and not host_sig.timestamp:
+        signed_time_note = (
+            f" (found local Signed Time={host_sig.signed_time!r}, which is not a secure Apple timestamp)"
+            if host_sig.signed_time
+            else ""
+        )
+        raise SigningError(
+            f"Signed app is missing required Apple secure timestamp (Timestamp=){signed_time_note}."
+        )
+
     if config.hardened_runtime and not host_sig.has_hardened_runtime:
         raise SigningError(
             "Signed app is missing Hardened Runtime flag ('runtime') required by signing config."
@@ -961,15 +1076,33 @@ def verify_app(
             )
         _run(["codesign", "--verify", "--strict", f"-R={config.expected_dr}", str(app_resolved)], check=True)
 
-    for key, expected_value in expected_entitlements.items():
-        if host_sig.entitlements.get(key) != expected_value:
-            raise SigningError(
-                f"Main app entitlement mismatch for {key!r}: "
-                f"expected {expected_value!r}, got {host_sig.entitlements.get(key)!r}."
+    if match_report_path is not None:
+        _validate_against_match_report(
+            match_report_path,
+            effective_kind=effective_kind,
+            host_sig=host_sig,
+            expected_bundle_id=expected_bundle_id,
+        )
+
+    if host_sig.entitlements != expected_entitlements:
+        missing_or_wrong = [
+            key
+            for key, expected_value in expected_entitlements.items()
+            if host_sig.entitlements.get(key) != expected_value
+        ]
+        extra_keys = sorted(key for key in host_sig.entitlements if key not in expected_entitlements)
+        details: list[str] = []
+        if missing_or_wrong:
+            details.append(
+                "missing/mismatched "
+                + ", ".join(
+                    f"{key!r} (expected {expected_entitlements[key]!r}, got {host_sig.entitlements.get(key)!r})"
+                    for key in missing_or_wrong
+                )
             )
-    for forbidden_key in FORBIDDEN_HOST_ENTITLEMENTS:
-        if forbidden_key not in expected_entitlements and forbidden_key in host_sig.entitlements:
-            raise SigningError(f"Main app unexpectedly carries entitlement {forbidden_key!r}.")
+        if extra_keys:
+            details.append("unexpected extra " + ", ".join(repr(key) for key in extra_keys))
+        raise SigningError("Main app entitlement mismatch: " + "; ".join(details) + ".")
 
     macho_files, nested_bundles, _ = discover_nested_code(app_resolved)
     nested_targets = macho_files + nested_bundles
@@ -997,11 +1130,21 @@ def verify_app(
                 f"Nested code Hardened Runtime mismatch at {nested.relative_to(app_resolved)}: "
                 f"expected runtime={host_sig.has_hardened_runtime}, got {nested_sig.has_hardened_runtime}."
             )
-        leaked = [key for key in HOST_ONLY_ENTITLEMENTS if key in nested_sig.entitlements]
-        if leaked:
+        if expected_timestamp == "apple" and not nested_sig.timestamp:
+            signed_time_note = (
+                f" (found local Signed Time={nested_sig.signed_time!r}, which is not a secure Apple timestamp)"
+                if nested_sig.signed_time
+                else ""
+            )
             raise SigningError(
-                f"Nested code {nested.relative_to(app_resolved)} unexpectedly inherited host entitlements: "
-                f"{', '.join(leaked)}."
+                f"Nested code {nested.relative_to(app_resolved)} is missing required Apple secure "
+                f"timestamp (Timestamp=){signed_time_note}."
+            )
+        if nested_sig.entitlements:
+            unexpected_ent = ", ".join(sorted(nested_sig.entitlements.keys()))
+            raise SigningError(
+                f"Nested code {nested.relative_to(app_resolved)} unexpectedly carries entitlements: "
+                f"{unexpected_ent}."
             )
         nested_reports.append(
             {
@@ -1011,6 +1154,8 @@ def verify_app(
                 "authority": nested_sig.authorities[0] if nested_sig.authorities else None,
                 "leaf_sha1": nested_sig.leaf_sha1,
                 "hardened_runtime": nested_sig.has_hardened_runtime,
+                "timestamp": nested_sig.timestamp,
+                "signed_time": nested_sig.signed_time,
                 "entitlement_keys": sorted(nested_sig.entitlements.keys()),
             }
         )
@@ -1026,8 +1171,9 @@ def verify_app(
         "leaf_sha1": host_sig.leaf_sha1,
         "team_identifier": host_sig.team_identifier,
         "hardened_runtime": host_sig.has_hardened_runtime,
-        "timestamp_mode": config.timestamp,
+        "timestamp_mode": expected_timestamp,
         "timestamp": host_sig.timestamp,
+        "signed_time": host_sig.signed_time,
         "cdhash": host_sig.cdhash,
         "designated_requirement": host_sig.designated_requirement,
         "entitlements": host_sig.entitlements,
@@ -1081,33 +1227,37 @@ def sign_app(
             f"Resolved macOS signing identity: mode={effective_kind} name={matched.name!r} sha1={matched.sha1}"
         )
 
+    effective_timestamp = resolve_effective_timestamp(config, effective_kind)
+    effective_config = SigningConfig(
+        mode=effective_kind,
+        identity=sign_target if effective_kind != "adhoc" else None,
+        keychain=config.keychain,
+        expected_sha1=config.expected_sha1,
+        team_id=config.team_id,
+        expected_dr=config.expected_dr,
+        hardened_runtime=config.hardened_runtime,
+        timestamp=effective_timestamp,
+        require_stable=config.require_stable,
+        explicit_mode=True,
+        explicit_timestamp=config.explicit_timestamp,
+    )
+
     macho_files, nested_bundles, _ = discover_nested_code(app_resolved)
     # Strictly inside-out; never pass --deep during signing and never stamp host
     # JVM entitlements onto nested libraries, helpers, frameworks, or runtime.
     for target in macho_files:
-        _run(_build_codesign_args(target, sign_target, config, entitlements=None), check=True)
+        _run(_build_codesign_args(target, sign_target, effective_config, entitlements=None), check=True)
     for bundle in nested_bundles:
-        _run(_build_codesign_args(bundle, sign_target, config, entitlements=None), check=True)
+        _run(_build_codesign_args(bundle, sign_target, effective_config, entitlements=None), check=True)
 
-    _run(_build_codesign_args(app_resolved, sign_target, config, entitlements=entitlements_path), check=True)
-
-    verify_config = (
-        SigningConfig(
-            mode=effective_kind,
-            identity=sign_target if effective_kind != "adhoc" else None,
-            keychain=config.keychain,
-            expected_sha1=config.expected_sha1,
-            team_id=config.team_id,
-            expected_dr=config.expected_dr,
-            hardened_runtime=config.hardened_runtime,
-            timestamp=config.timestamp,
-            require_stable=config.require_stable,
-            explicit_mode=True,
-        )
+    _run(
+        _build_codesign_args(app_resolved, sign_target, effective_config, entitlements=entitlements_path),
+        check=True,
     )
+
     return verify_app(
         app_resolved,
-        verify_config,
+        effective_config,
         entitlements_path=entitlements_path,
         expected_bundle_id=expected_bundle_id,
         expected_display_name=expected_display_name,
@@ -1126,6 +1276,7 @@ def verify_dmg(
     expected_app_name: str | None = None,
     verify_sdk_major: int | None = None,
     require_helpers: bool = True,
+    match_report_path: Path | None = None,
     report_path: Path | None = None,
 ) -> dict[str, Any]:
     dmg_resolved = dmg.resolve()
@@ -1173,24 +1324,41 @@ def verify_dmg(
                 expected_bundle_id=expected_bundle_id,
                 expected_display_name=expected_display_name,
                 require_helpers=require_helpers,
+                match_report_path=match_report_path,
                 report_path=report_path,
             )
             if verify_sdk_major is not None:
                 info = _read_info_plist(app)
                 launcher = app / "Contents" / "MacOS" / str(info["CFBundleExecutable"])
                 vtool_out = _run(["xcrun", "vtool", "-show-build", str(launcher)], check=True).stdout
-                sdk_match = re.search(r"^\s*sdk\s+(\d+)\.", vtool_out, re.MULTILINE)
-                minos_match = re.search(r"^\s*minos\s+([0-9.]+)", vtool_out, re.MULTILINE)
-                if not sdk_match or int(sdk_match.group(1)) != verify_sdk_major:
+                sections = _parse_vtool_build_sections(vtool_out)
+                if not sections:
                     raise SigningError(
-                        f"Launcher SDK major mismatch (expected {verify_sdk_major}):\n{vtool_out}"
+                        f"Launcher vtool output contained no build sections:\n{vtool_out}"
                     )
-                if not minos_match or minos_match.group(1) != "12.0":
-                    raise SigningError(
-                        f"Launcher minos mismatch (expected 12.0):\n{vtool_out}"
-                    )
-                report["launcher_sdk_major"] = int(sdk_match.group(1))
-                report["launcher_minos"] = minos_match.group(1)
+                checked_sdk_majors: list[int] = []
+                checked_minos: list[str] = []
+                checked_archs: list[str] = []
+                for arch, section in sections:
+                    label = f" (architecture {arch})" if arch else ""
+                    sdk_match = re.search(r"^\s*sdk\s+(\d+)\.", section, re.MULTILINE)
+                    minos_match = re.search(r"^\s*minos\s+([0-9.]+)", section, re.MULTILINE)
+                    if not sdk_match or int(sdk_match.group(1)) != verify_sdk_major:
+                        raise SigningError(
+                            f"Launcher SDK major mismatch{label} (expected {verify_sdk_major}):\n{vtool_out}"
+                        )
+                    if not minos_match or minos_match.group(1) != "12.0":
+                        raise SigningError(
+                            f"Launcher minos mismatch{label} (expected 12.0):\n{vtool_out}"
+                        )
+                    checked_sdk_majors.append(int(sdk_match.group(1)))
+                    checked_minos.append(minos_match.group(1))
+                    if arch:
+                        checked_archs.append(arch)
+                report["launcher_sdk_major"] = checked_sdk_majors[0]
+                report["launcher_minos"] = checked_minos[0]
+                if checked_archs:
+                    report["launcher_architectures"] = checked_archs
                 if report_path is not None:
                     report_path.write_text(
                         json.dumps(report, ensure_ascii=False, indent=2) + "\n",
@@ -1314,6 +1482,13 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--expected-bundle-id", default=DEFAULT_BUNDLE_ID)
         sub.add_argument("--expected-display-name", default=None)
         sub.add_argument("--require-helpers", action="store_true")
+        if cmd_name == "verify":
+            sub.add_argument(
+                "--match-report",
+                type=Path,
+                default=None,
+                help="Require verified identity/leaf SHA-1/DR to match a signing report JSON.",
+            )
         sub.add_argument("--report-json", type=Path, default=None)
         _add_config_flags(sub)
 
@@ -1325,6 +1500,12 @@ def build_parser() -> argparse.ArgumentParser:
     dmg_parser.add_argument("--expected-app-name", default=f"{DEFAULT_DISPLAY_NAME}.app")
     dmg_parser.add_argument("--verify-sdk-major", type=int, default=None)
     dmg_parser.add_argument("--no-require-helpers", action="store_true")
+    dmg_parser.add_argument(
+        "--match-report",
+        type=Path,
+        default=None,
+        help="Require verified identity/leaf SHA-1/DR to match a signing report JSON.",
+    )
     dmg_parser.add_argument("--report-json", type=Path, default=None)
     _add_config_flags(dmg_parser)
 
@@ -1371,6 +1552,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 expected_bundle_id=args.expected_bundle_id,
                 expected_display_name=args.expected_display_name,
                 require_helpers=args.require_helpers,
+                match_report_path=args.match_report,
                 report_path=args.report_json,
             )
             print(
@@ -1390,6 +1572,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 expected_app_name=args.expected_app_name,
                 verify_sdk_major=args.verify_sdk_major,
                 require_helpers=not args.no_require_helpers,
+                match_report_path=args.match_report,
                 report_path=args.report_json,
             )
             print(

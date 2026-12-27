@@ -4,7 +4,7 @@
 
 在 macOS 27.3.1 上，使用 jpackage 启动器、项目的 MacOsKeychainItem 与独立测试条目，关闭钥匙串交互后分别验证两个构建。Apple Development 同身份升级可以读写和清除测试条目。自签名证书组尽管 DR 一致，升级读取仍返回 -25293。自签名仅作实验，不保证钥匙串授权延续。旧版迁移和其他机器需要另行验证。
 
-本机开发构建优先在用户级 `~/.gradle/gradle.properties` 配置以下属性，勿提交个人证书或私钥。证书到期或换发后重新核对指纹和升级行为。此配置仅用于本地开发，不作为公开发行身份。
+本机开发构建优先在用户级 `~/.gradle/gradle.properties` 配置以下属性，勿提交个人证书或私钥。证书到期或换发后重新核对指纹和升级行为。此配置仅用于本地开发，不作为公开发行身份。它与下文「方案 D 长期自签」命令互斥——改用自签名验收前请先从 `~/.gradle/gradle.properties` 移除 `bjtuMacosSignTeamId`（仅把环境变量 `BJTU_MACOS_SIGN_TEAM_ID` 设为空无效，Gradle 仍会回退读取该属性）。
 
 ```properties
 bjtuMacosSignMode=apple-development
@@ -106,9 +106,12 @@ codesign --force --deep --sign - <app>
 - 在「钥匙串访问」→「证书助理」→「创建证书…」中创建长期代码签名证书（例如名称 `BJTUselfService KMP Local Signing`，身份类型选「自签名根证书」，证书类型选「代码签名」，有效期按需设长一些）；
 - 将证书与私钥导出为 `.p12`，妥善备份在仓库之外（切勿提交 Git）；
 - 如需固定指纹，可用 `security find-identity -p codesigning` 查看该证书的 40 位 SHA-1（若未设为受信任根，去掉 `-v` 即可看到 `CSSMERR_TP_NOT_TRUSTED`；方案 D 签名脚本允许该状态并输出提示，不自动修改系统信任）。
-- 可选：若要让 `kmp-package.yml` 自动使用同一证书签名，在仓库 Secrets 配置 `BJTU_MACOS_SIGN_P12_BASE64`、`BJTU_MACOS_SIGN_P12_PASSWORD`，并在 Variables 配置 `BJTU_MACOS_SIGN_MODE=self-signed`、`BJTU_MACOS_SIGN_IDENTITY=<SHA-1>`、`BJTU_MACOS_SIGN_EXPECTED_SHA1=<SHA-1>`。
+- **签名校验细节**：`verify` / `verify-dmg` 区分安全时间戳 `Timestamp=` 与本地签署时间 `Signed Time=`（`developer-id` 默认及显式 `--timestamp apple` 均要求主程序与所有嵌套目标具备 `Timestamp=`，且 `identity` 自动推断模式下对 Developer ID 同样强制开启 Hardened Runtime）；宿主 entitlements 做精确字典匹配、嵌套代码 entitlements 必须为空；`verify-dmg --verify-sdk-major` 遍历全部架构切片；`--match-report <json>` 可把签名阶段锁定的叶证书 SHA-1 与 DR 传递给 DMG 复核端。
+- 可选：若要让 `kmp-package.yml` 自动使用同一证书签名，在仓库 Secrets 配置 `BJTU_MACOS_SIGN_P12_BASE64`、`BJTU_MACOS_SIGN_P12_PASSWORD`，并在 Variables 配置 `BJTU_MACOS_SIGN_MODE=self-signed`、`BJTU_MACOS_SIGN_IDENTITY=<SHA-1>`、`BJTU_MACOS_SIGN_EXPECTED_SHA1=<SHA-1>`。**安全提示**：当前 `kmp-package.yml` 的 `macos` 作业会在 `debug-*` 标签和手动打包时读取这些仓库级配置；若将来接入正式 `Developer ID` 证书，应先将其收敛到带审批保护的独立 GitHub Environment 或发布专用工作流，不要直接放在仓库级 Secrets 中。
 
 ### 2. 本地打包与最终产物身份/DR 检查
+
+> 注意：以下为 `self-signed`（方案 D）替代方案示例。若 `~/.gradle/gradle.properties` 中已配置前文推荐的 Apple Development 属性，请先移除其中的 `bjtuMacosSignTeamId`（环境变量留空仍会回退读取 Gradle 属性，触发 `self-signed` 与 `team-id` 冲突），或改为使用 Apple Development 参数打包与验证。
 
 在 `multiplatform/` 下用同一配置构建两个版本（例如改动前后两个构建）：
 

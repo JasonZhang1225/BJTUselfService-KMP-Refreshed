@@ -21,5 +21,10 @@ Compose 桌面窗口已有系统红绿灯。旧 JDK 的 jpackage 启动器使用
 - SDK 是编译时的 API/系统行为版本，最低运行系统仍为 macOS 12.0；没有引入只在 27 上可用的新 API，Java 运行时不变。
 - macOS 26 是保留的运行目标，但目前未做 26/12 实机验收。各系统使用自身提供的按钮外观，27 特有效果不会移植到 26。
 - 不改变版本号、bundle ID、关闭窗口隐藏、Dock 重开既有窗口等行为。启动器仍采用原始 jpackage 配置和参数传递机制；不自绘按钮，不调用私有 AppKit API，也不修改 Mach-O 的 SDK 版本来代替重编译。
-- 打包后使用 `python3 scripts/macos_signing.py verify-dmg --dmg "$DMG" --verify-sdk-major 27` 只读挂载 DMG，核对主程序的 SDK、`minos 12.0`、原 bundle ID、签名身份、DR、entitlements 与嵌套助手隔离（详见 [macos-signing.md](macos-signing.md)）。
+- 打包后在 `multiplatform/` 下只读挂载 DMG 并校验签名（输出目录为 `desktopApp/build/compose/binaries/main/dmg/`）：
+  ```sh
+  DMG="desktopApp/build/compose/binaries/main/dmg/BJTUselfServiceKMP-2.0.5.dmg"
+  python3 scripts/macos_signing.py verify-dmg --dmg "$DMG" --verify-sdk-major 27
+  ```
+  以上不带身份参数的命令仅适用于默认 `adhoc` 构建；若通过 Gradle 属性或单次环境变量使用了稳定签名，请在同一条 `verify-dmg` 命令中重新传入 `--mode`、`--identity` 及适用的 `--expected-sha1` / `--team-id`（完整示例见 [macos-signing.md](macos-signing.md)）。`verify-dmg` 核对主程序所有架构切片的 SDK 与 `minos 12.0`、原 bundle ID、签名身份、DR、entitlements 与嵌套助手隔离；另需人工核对正常 `MainKt` 入口、版本/Build 与无测试默认参数。
 - 已验证 SDK 27 包启动、原生绿灯进入全屏、原生菜单关闭、用户目视新版红绿灯；最小化后恢复、完整会话的关闭/Dock 重开和旧系统运行仍需实机验收。无密钥构建默认使用 ad-hoc 签名（升级可能重弹钥匙串授权）；跨版本稳定签名方案 D、Apple Development 兼容及已知局限见 [macos-signing.md](macos-signing.md)。

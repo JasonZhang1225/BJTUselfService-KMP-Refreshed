@@ -19,6 +19,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -213,8 +214,13 @@ class FakeToolchain:
         self.state_file.write_text(json.dumps(data), encoding="utf-8")
 
     def env(self) -> dict[str, str]:
+        cleaned = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("BJTU_MACOS_SIGN_")
+        }
         return {
-            **os.environ,
+            **cleaned,
             "PATH": f"{self.bin_dir}:{os.environ.get('PATH', '')}",
             "FAKE_STATE": str(self.state_file),
             "FAKE_LOG": str(self.log_file),
@@ -320,7 +326,9 @@ class FakeToolchain:
                         else:
                             dr = f'identifier "{{ident}}" and certificate leaf = H"{{leaf_sha1.lower()}}"'
                         flags = ["runtime"] if runtime else []
-                        ts = "2026 Dec 27 15:00:00" if "--timestamp" in args else None
+                        has_secure_ts = "--timestamp" in args
+                        ts = "2026 Dec 27 15:00:00" if has_secure_ts else None
+                        signed_time = None if has_secure_ts else "Dec 27, 2026 at 15:00:00"
                     record = {{
                         "identifier": ident,
                         "is_adhoc": is_adhoc,
@@ -329,6 +337,7 @@ class FakeToolchain:
                         "flags": flags,
                         "cdhash": state["cdhash_seed"],
                         "timestamp": ts,
+                        "signed_time": signed_time if not is_adhoc else None,
                         "designated_requirement": dr,
                         "leaf_sha1": leaf_sha1,
                         "cert_key": sign_id.upper() if not is_adhoc else None,
@@ -394,8 +403,10 @@ class FakeToolchain:
                         lines.append("Signature size=4783")
                         for auth in rec["authorities"]:
                             lines.append(f"Authority={{auth}}")
-                    if rec["timestamp"]:
+                    if rec.get("timestamp"):
                         lines.append(f"Timestamp={{rec['timestamp']}}")
+                    if rec.get("signed_time"):
+                        lines.append(f"Signed Time={{rec['signed_time']}}")
                     lines.append(f"TeamIdentifier={{rec['team_identifier']}}")
                     sys.stderr.write("\\n".join(lines) + "\\n")
                     raise SystemExit(0)
@@ -493,6 +504,13 @@ class MacOsSigningConfigTests(unittest.TestCase):
         inferred = ms.resolve_config(identity=SCHEME_D_SHA1.lower())
         self.assertEqual(inferred.mode, "identity")
         self.assertEqual(inferred.identity, SCHEME_D_SHA1)
+        self.assertFalse(inferred.explicit_timestamp)
+        self.assertEqual(ms.resolve_effective_timestamp(inferred, "developer-id"), "apple")
+        self.assertEqual(ms.resolve_effective_timestamp(inferred, "self-signed"), "none")
+
+        inferred_no_ts = ms.resolve_config(identity=DEVID_SHA1, timestamp="none")
+        self.assertTrue(inferred_no_ts.explicit_timestamp)
+        self.assertEqual(ms.resolve_effective_timestamp(inferred_no_ts, "developer-id"), "none")
 
     def test_resolve_rejects_missing_conflicting_and_implicit_adhoc_configs(self) -> None:
         for mode in ("self-signed", "apple-development", "developer-id", "identity"):
@@ -610,6 +628,7 @@ class MacOsSigningConfigTests(unittest.TestCase):
         self.assertEqual((m_dev.sha1, k_dev), (APPLE_DEV_SHA1, "apple-development"))
 
 
+@unittest.skipIf(os.name == "nt", "POSIX shebang toolchain stubs require a POSIX environment")
 class MacOsSigningEndToEndStubTests(unittest.TestCase):
     def _run_cli(self, toolchain: FakeToolchain, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -838,7 +857,20 @@ class MacOsSigningEndToEndStubTests(unittest.TestCase):
                 "--identity", SCHEME_D_SHA1,
             )
             self.assertNotEqual(leaked.returncode, 0)
-            self.assertIn("inherited host entitlements", leaked.stderr)
+            self.assertIn("unexpectedly carries entitlements", leaked.stderr)
+
+            # Nested helper carrying non-host forbidden entitlement (get-task-allow) must also fail.
+            toolchain.mutate_signature(cal, entitlements={"com.apple.security.get-task-allow": True})
+            nested_gta = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", SCHEME_D_SHA1,
+            )
+            self.assertNotEqual(nested_gta.returncode, 0)
+            self.assertIn("com.apple.security.get-task-allow", nested_gta.stderr)
 
             # Restore entitlements, mismatch nested authority.
             toolchain.mutate_signature(cal, entitlements={}, authorities=["Other Signing Cert"])
@@ -904,6 +936,27 @@ class MacOsSigningEndToEndStubTests(unittest.TestCase):
             )
             self.assertNotEqual(sandboxed.returncode, 0)
             self.assertIn("app-sandbox", sandboxed.stderr)
+
+            # Extra unlisted host entitlement (e.g. debugger) must also fail exact equality.
+            toolchain.mutate_signature(
+                app,
+                entitlements={
+                    "com.apple.security.cs.allow-jit": True,
+                    "com.apple.security.cs.allow-unsigned-executable-memory": True,
+                    "com.apple.security.cs.disable-library-validation": True,
+                    "com.apple.security.cs.debugger": True,
+                },
+            )
+            extra_ent = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", SCHEME_D_SHA1,
+            )
+            self.assertNotEqual(extra_ent.returncode, 0)
+            self.assertIn("com.apple.security.cs.debugger", extra_ent.stderr)
 
             toolchain.mutate_signature(
                 app,
@@ -1011,6 +1064,10 @@ class MacOsSigningEndToEndStubTests(unittest.TestCase):
                         *[f"Authority={{a}}" for a in rec["authorities"]],
                         f"TeamIdentifier={{rec['team_identifier']}}",
                     ]
+                    if rec.get("timestamp"):
+                        lines.append(f"Timestamp={{rec['timestamp']}}")
+                    if rec.get("signed_time"):
+                        lines.append(f"Signed Time={{rec['signed_time']}}")
                     sys.stderr.write("\\n".join(lines) + "\\n")
                     """
                 ),
@@ -1030,6 +1087,263 @@ class MacOsSigningEndToEndStubTests(unittest.TestCase):
             self.assertEqual(report["launcher_sdk_major"], 27)
             self.assertEqual(report["launcher_minos"], "12.0")
             self.assertEqual(report["app_name"], f"{DISPLAY_NAME}.app")
+
+            # Universal binary vtool check must inspect every architecture slice.
+            def set_vtool_output(text: str) -> None:
+                data = json.loads(toolchain.state_file.read_text(encoding="utf-8"))
+                data["vtool_output"] = text
+                toolchain.state_file.write_text(json.dumps(data), encoding="utf-8")
+
+            set_vtool_output(
+                "/app/BJTUselfServiceKMP (architecture arm64):\n"
+                "      cmd LC_BUILD_VERSION\n    minos 12.0\n      sdk 27.1\n"
+                "/app/BJTUselfServiceKMP (architecture x86_64):\n"
+                "      cmd LC_BUILD_VERSION\n    minos 12.0\n      sdk 26.2\n"
+            )
+            bad_sdk = self._run_cli(
+                toolchain,
+                "verify-dmg",
+                "--dmg", str(fake_dmg),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", SCHEME_D_SHA1,
+                "--verify-sdk-major", "27",
+            )
+            self.assertNotEqual(bad_sdk.returncode, 0)
+            self.assertIn("x86_64", bad_sdk.stderr)
+
+            set_vtool_output(
+                "/app/BJTUselfServiceKMP (architecture arm64):\n"
+                "      cmd LC_BUILD_VERSION\n    minos 12.0\n      sdk 27.1\n"
+                "/app/BJTUselfServiceKMP (architecture x86_64):\n"
+                "      cmd LC_BUILD_VERSION\n    minos 11.0\n      sdk 27.1\n"
+            )
+            bad_minos = self._run_cli(
+                toolchain,
+                "verify-dmg",
+                "--dmg", str(fake_dmg),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", SCHEME_D_SHA1,
+                "--verify-sdk-major", "27",
+            )
+            self.assertNotEqual(bad_minos.returncode, 0)
+            self.assertIn("x86_64", bad_minos.stderr)
+
+            set_vtool_output(
+                "/app/BJTUselfServiceKMP (architecture arm64):\n"
+                "      cmd LC_BUILD_VERSION\n    minos 12.0\n      sdk 27.1\n"
+                "/app/BJTUselfServiceKMP (architecture x86_64):\n"
+                "      cmd LC_BUILD_VERSION\n    minos 12.0\n      sdk 27.1\n"
+            )
+            ok_universal = self._run_cli(
+                toolchain,
+                "verify-dmg",
+                "--dmg", str(fake_dmg),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", SCHEME_D_SHA1,
+                "--verify-sdk-major", "27",
+                "--report-json", str(tmp_path / "dmg-universal.json"),
+            )
+            self.assertEqual(ok_universal.returncode, 0, ok_universal.stderr + ok_universal.stdout)
+            uni_report = json.loads((tmp_path / "dmg-universal.json").read_text(encoding="utf-8"))
+            self.assertEqual(uni_report["launcher_architectures"], ["arm64", "x86_64"])
+
+    def test_identity_mode_developer_id_timestamp_and_hardened_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            toolchain = FakeToolchain(tmp_path)
+            toolchain.set_identities(
+                [(DEVID_SHA1, "Developer ID Application: Demo (AB12CD34EF)", "")]
+            )
+            app, _ = build_fake_app(tmp_path)
+            report = tmp_path / "devid.json"
+
+            # Identity auto-inference must default to Apple timestamping for Developer ID.
+            proc = self._run_cli(
+                toolchain,
+                "sign",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--identity", DEVID_SHA1,
+                "--report-json", str(report),
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            sign_calls = [c for c in toolchain.calls("codesign") if "--sign" in c]
+            self.assertTrue(sign_calls)
+            for call in sign_calls:
+                self.assertIn("--timestamp", call)
+                self.assertNotIn("--timestamp=none", call)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["effective_mode"], "developer-id")
+            self.assertEqual(data["timestamp_mode"], "apple")
+            self.assertTrue(data["timestamp"])
+            self.assertIsNone(data["signed_time"])
+
+            # Verify via identity mode cannot disable Hardened Runtime for Developer ID.
+            bypass_hr = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "identity",
+                "--identity", DEVID_SHA1,
+                "--hardened-runtime", "false",
+            )
+            self.assertNotEqual(bypass_hr.returncode, 0)
+            self.assertIn("Hardened Runtime", bypass_hr.stderr)
+
+            # Missing Developer ID runtime flag must fail even in identity mode.
+            toolchain.mutate_signature(app, flags=[])
+            missing_hr = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "identity",
+                "--identity", DEVID_SHA1,
+            )
+            self.assertNotEqual(missing_hr.returncode, 0)
+            self.assertIn("Hardened Runtime", missing_hr.stderr)
+
+            # Local Signed Time must NOT satisfy Apple secure Timestamp requirement.
+            toolchain.mutate_signature(
+                app,
+                flags=["runtime"],
+                timestamp=None,
+                signed_time="Dec 27, 2026 at 15:00:00",
+            )
+            missing_host_ts = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "developer-id",
+                "--identity", DEVID_SHA1,
+                "--timestamp", "apple",
+            )
+            self.assertNotEqual(missing_host_ts.returncode, 0)
+            self.assertIn("Timestamp=", missing_host_ts.stderr)
+            self.assertIn("Signed Time=", missing_host_ts.stderr)
+
+            # Explicit timestamp=none is honored for Developer ID sign and verify.
+            explicit_none = self._run_cli(
+                toolchain,
+                "sign",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--identity", DEVID_SHA1,
+                "--timestamp", "none",
+            )
+            self.assertEqual(explicit_none.returncode, 0, explicit_none.stderr + explicit_none.stdout)
+
+            # Missing nested Timestamp= fails when verifying Apple timestamp requirement.
+            resign_ts = self._run_cli(
+                toolchain,
+                "sign",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--identity", DEVID_SHA1,
+            )
+            self.assertEqual(resign_ts.returncode, 0, resign_ts.stderr + resign_ts.stdout)
+            cal = app / "Contents/Resources/Calendar/BJTUCalendarHelper"
+            toolchain.mutate_signature(
+                cal,
+                timestamp=None,
+                signed_time="Dec 27, 2026 at 15:00:00",
+            )
+            missing_nested_ts = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "developer-id",
+                "--identity", DEVID_SHA1,
+                "--timestamp", "apple",
+            )
+            self.assertNotEqual(missing_nested_ts.returncode, 0)
+            self.assertIn(cal.name, missing_nested_ts.stderr)
+            self.assertIn("Timestamp=", missing_nested_ts.stderr)
+            self.assertIn("Signed Time=", missing_nested_ts.stderr)
+
+    def test_match_report_pins_resolved_leaf_sha1_against_same_cn_swap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            toolchain = FakeToolchain(tmp_path)
+            toolchain.set_identities(
+                [(SCHEME_D_SHA1, "BJTUselfService KMP Local Signing", "")]
+            )
+            app, _ = build_fake_app(tmp_path)
+            report = tmp_path / "app-sign.json"
+
+            # Sign with CN only (no expected-sha1).
+            proc = self._run_cli(
+                toolchain,
+                "sign",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", "BJTUselfService KMP Local Signing",
+                "--report-json", str(report),
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+            # Original app matches the signing report.
+            ok_match = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", "BJTUselfService KMP Local Signing",
+                "--match-report", str(report),
+            )
+            self.assertEqual(ok_match.returncode, 0, ok_match.stderr + ok_match.stdout)
+
+            # Re-sign with a different cert sharing the exact same CN.
+            toolchain.set_identities(
+                [(SCHEME_D_SHA1_ALT, "BJTUselfService KMP Local Signing", "")]
+            )
+            resign = self._run_cli(
+                toolchain,
+                "sign",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", "BJTUselfService KMP Local Signing",
+            )
+            self.assertEqual(resign.returncode, 0, resign.stderr + resign.stdout)
+
+            swapped = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", "BJTUselfService KMP Local Signing",
+                "--match-report", str(report),
+            )
+            self.assertNotEqual(swapped.returncode, 0)
+            self.assertIn("leaf SHA-1", swapped.stderr)
+
+    def test_stub_env_isolates_caller_signing_variables(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"BJTU_MACOS_SIGN_REQUIRE_STABLE": "true", "BJTU_MACOS_SIGN_MODE": "developer-id"},
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                toolchain = FakeToolchain(tmp_path)
+                app, _ = build_fake_app(tmp_path)
+                proc = self._run_cli(
+                    toolchain,
+                    "sign",
+                    "--app", str(app),
+                    "--entitlements", str(ENTITLEMENTS),
+                    "--mode", "adhoc",
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
 
 
 if __name__ == "__main__":

@@ -59,6 +59,7 @@ object MacSigningCommand {
         signingHardenedRuntime: String?,
         signingTimestamp: String?,
         signingRequireStable: String?,
+        matchReport: File? = null,
     ): List<String> = buildList {
         add("python3")
         add(script.absolutePath)
@@ -72,6 +73,7 @@ object MacSigningCommand {
         add("--expected-display-name")
         add(expectedDisplayName)
         add("--require-helpers")
+        matchReport?.let { addAll(listOf("--match-report", it.absolutePath)) }
         add("--report-json")
         add(reportFile.absolutePath)
         signingMode?.let { addAll(listOf("--mode", it)) }
@@ -415,6 +417,9 @@ abstract class FinalizeMacDmg : DefaultTask() {
     abstract val signedApp: DirectoryProperty
 
     @get:InputFile
+    abstract val signedAppReport: RegularFileProperty
+
+    @get:InputFile
     abstract val volumeIcon: RegularFileProperty
 
     @get:Input
@@ -582,6 +587,7 @@ abstract class FinalizeMacDmg : DefaultTask() {
                         signingHardenedRuntime = signingHardenedRuntime.orNull,
                         signingTimestamp = signingTimestamp.orNull,
                         signingRequireStable = signingRequireStable.orNull,
+                        matchReport = signedAppReport.get().asFile,
                     ),
                 )
             }.assertNormalExitValue()
@@ -904,6 +910,7 @@ val finalizeMacDistributable by tasks.registering(FinalizeMacDistributable::clas
 val finalizeMacDmg by tasks.registering(FinalizeMacDmg::class) {
     dependsOn(tasks.named("packageDmg"))
     signedApp.set(finalizeMacDistributable.flatMap { it.appBundle })
+    signedAppReport.set(finalizeMacDistributable.flatMap { it.signingReport })
     dmgFile.set(
         layout.buildDirectory.file(
             "compose/binaries/main/dmg/$desktopPackageName-$desktopPackageVersion.dmg",

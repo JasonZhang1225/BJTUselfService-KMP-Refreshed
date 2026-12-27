@@ -649,12 +649,16 @@ jobs:
               echo "Signing password configured without a certificate" >&2
               exit 1
             fi
-            BJTU_MACOS_SIGN_EXPECTED_SHA1="$CFG_MACOS_SIGN_EXPECTED_SHA1" \
-            BJTU_MACOS_SIGN_TEAM_ID="$CFG_MACOS_SIGN_TEAM_ID" \
-            BJTU_MACOS_SIGN_EXPECTED_DR="$CFG_MACOS_SIGN_EXPECTED_DR" \
-            BJTU_MACOS_SIGN_REQUIRE_STABLE="$CFG_MACOS_SIGN_REQUIRE_STABLE" \
+            BJTU_MACOS_SIGN_EXPECTED_SHA1="${CFG_MACOS_SIGN_EXPECTED_SHA1:-}" \
+            BJTU_MACOS_SIGN_TEAM_ID="${CFG_MACOS_SIGN_TEAM_ID:-}" \
+            BJTU_MACOS_SIGN_EXPECTED_DR="${CFG_MACOS_SIGN_EXPECTED_DR:-}" \
+            BJTU_MACOS_SIGN_HARDENED_RUNTIME="${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}" \
+            BJTU_MACOS_SIGN_TIMESTAMP="${CFG_MACOS_SIGN_TIMESTAMP:-}" \
+            BJTU_MACOS_SIGN_REQUIRE_STABLE="${CFG_MACOS_SIGN_REQUIRE_STABLE:-}" \
               python3 scripts/macos_signing.py resolve --mode adhoc
             echo "BJTU_MACOS_SIGN_MODE=adhoc" >> "$GITHUB_ENV"
+            write_env BJTU_MACOS_SIGN_HARDENED_RUNTIME "${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}"
+            write_env BJTU_MACOS_SIGN_TIMESTAMP "${CFG_MACOS_SIGN_TIMESTAMP:-}"
             echo "::warning::macOS signing secrets/identity are not configured; building with ad-hoc signature. Designated Requirement is CDHash-bound, Keychain may re-prompt across upgrades, and the DMG is not notarized."
             {
               echo "### macOS signing limitation"
@@ -710,7 +714,9 @@ jobs:
       - name: Verify final macOS DMG signing identity and DR
         run: |
           DMG="$(find desktopApp/build/compose/binaries/main/dmg -name '*.dmg' | head -n 1)"
+          APP_SIGNING_REPORT="desktopApp/build/signing/macos-app-signing-report.json"
           test -f "$DMG"
+          test -f "$APP_SIGNING_REPORT"
           python3 scripts/macos_signing.py verify-dmg \
             --dmg "$DMG" \
             --entitlements desktopApp/packaging/macos/entitlements.app.plist \
@@ -718,6 +724,7 @@ jobs:
             --expected-display-name "交大自由行 KMP" \
             --expected-app-name "交大自由行 KMP.app" \
             --verify-sdk-major 27 \
+            --match-report "$APP_SIGNING_REPORT" \
             --report-json "$RUNNER_TEMP/macos-dmg-signing-report.json"
 
       - name: Cleanup temporary macOS signing keychain
