@@ -11,6 +11,12 @@
 
 ## 进行中
 
+- **12 月 27 日 · macOS 稳定代码签名与跨版本钥匙串授权修复（基于 `origin/main` `c157ca41`）**：
+  - 根因：`multiplatform/desktopApp/build.gradle.kts` 中 `FinalizeMacDistributable` 与 `FinalizeMacDmg` 两处均硬编码 `codesign --force --deep --sign -`，且 `FinalizeMacDmg` 在签名后再次改写 `Info.plist` / `InfoPlist.strings` 并 ad-hoc 重签，导致每次构建 DR 仅绑定 `CDHash`、跨版本升级重复触发钥匙串授权。
+  - 改动：新增 `multiplatform/desktopApp/packaging/macos/entitlements.app.plist`（仅主 App 使用 `allow-jit` / `allow-unsigned-executable-memory` / `disable-library-validation`）与 `multiplatform/scripts/macos_signing.py`（统一 `resolve`/`sign`/`verify`/`verify-dmg`/`compare-dr`，支持方案 D `self-signed` 优先及 `apple-development`/`developer-id`/`identity`/`adhoc`，精确 CN/SHA-1 匹配，身份缺失或不匹配直接失败且禁止回退，由内到外签名、绝不使用 `--deep` 签名、嵌套助手与 runtime 不继承宿主 entitlements）；更新 `desktopApp/build.gradle.kts`（同一配置贯穿 `FinalizeMacDistributable` 与 `FinalizeMacDmg`，资源与 plist 修改先于最终签名，`FinalizeMacDmg` 移除 post-sign 改写与 ad-hoc 重签改为复核）、`verify-apple-release-metadata.sh`、`kmp-package.yml`（可选临时钥匙串导入与 `always()` 清理，无密钥显式 `adhoc` 并告警，追加 `verify-dmg`）、`kmp-security-check.yml`（接入离线替身回归测试与无密钥冒烟校验）与文档 `docs/build/macos-signing.md`。Bundle ID、Keychain 服务名/ACL 与用户数据目录均保持不变。
+  - 已验证：15 项 Python 离线签名回归测试通过。JDK 21 + jpackage 25 离线运行 `./gradlew :desktopApp:createDistributable -PmacosAppImageSmokeTest`，临时签名及 32 个嵌套组件校验通过。`packageDmg --dry-run` 确认任务顺序。
+  - 未验证：未访问真实钥匙串、私钥或证书，未安装/启动 App，也未修改系统信任；待按 `docs/build/macos-signing.md` 创建/选用方案 D 证书，实跑两版 `packageDmg`、`verify-dmg`、`compare-dr` 及跨版本钥匙串升级验收。
+
 - **12 月 27 日 · 课表跨节考试/实验/演示实验拉通合并（本地未提交）**：保留 `scheduleEventCourses` 既有片段数据模型以兼容首页日程、小组件与现有测试；在 `CourseScheduleScreen.kt` 展示层新增 `buildDayColumnBlocks` / `assignDayBlockPlacements`，将同一考试、物理实验或演示实验在连续节次上的片段拉通为整块圆角卡片（含 `09:00–11:00` 跨 1/2 节、`14:00–16:30` 超出第 4 节 10 分钟消去底部碎条、`13:00–16:20` 跨 3/4 节、`10:10–12:40` 跨错峰间距、`19:10–21:40` 跨 6/7 节），桌面端与手机端共用同一套列坐标与 `staggerGap` 对齐；宽屏重叠按多列并排，手机端同槽两课维持上下等分、涉及跨节重叠时最多 2 列并将溢出收入「+N」弹层。
   - 验证：Mac `multiplatform/` 下 `ScheduleEventMergeTest`（7 项）等 17 个相关测试类共 153 项零失败零跳过；`MergedScheduleEventRenderTest` 渲染 8 张浅/深色手机与宽屏（含重叠与右栏详情）脱敏截图并人工核对；`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows`、`:androidApp:compileDebugKotlin`、`:shared:compileKotlinIosArm64`、`:shared:compileKotlinIosSimulatorArm64` 均成功。未重打 IPA/安装包，未在真机验收该项合并改动。
 

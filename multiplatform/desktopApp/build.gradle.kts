@@ -20,6 +20,70 @@ import javax.inject.Inject
 val desktopPackageName = "BJTUselfServiceKMP"
 val desktopPackageVersion = "2.0.5"
 val macDisplayName = "交大自由行 KMP"
+val macBundleId = "team.bjtuss.bjtuselfservice.kmp.macos"
+
+/**
+ * 同一份 macOS 签名配置贯穿 FinalizeMacDistributable（由内到外签名并校验）
+ * 与 FinalizeMacDmg（不改写 Info.plist、不重签，仅按同一配置复核）。
+ * 环境变量优先于 Gradle 属性，避免把凭据写进仓库 gradle.properties。
+ */
+data class MacOsSigningSettings(
+    val mode: String?,
+    val identity: String?,
+    val keychain: String?,
+    val expectedSha1: String?,
+    val teamId: String?,
+    val expectedDr: String?,
+    val hardenedRuntime: String?,
+    val timestamp: String?,
+    val requireStable: String?,
+)
+
+// Avoid retaining the Gradle script instance in either task.
+object MacSigningCommand {
+    fun buildMacOsSigningCommand(
+        script: File,
+        command: String,
+        app: File,
+        entitlements: File,
+        expectedBundleId: String,
+        expectedDisplayName: String,
+        reportFile: File,
+        signingMode: String?,
+        signingIdentity: String?,
+        signingKeychain: String?,
+        signingExpectedSha1: String?,
+        signingTeamId: String?,
+        signingExpectedDr: String?,
+        signingHardenedRuntime: String?,
+        signingTimestamp: String?,
+        signingRequireStable: String?,
+    ): List<String> = buildList {
+        add("python3")
+        add(script.absolutePath)
+        add(command)
+        add("--app")
+        add(app.absolutePath)
+        add("--entitlements")
+        add(entitlements.absolutePath)
+        add("--expected-bundle-id")
+        add(expectedBundleId)
+        add("--expected-display-name")
+        add(expectedDisplayName)
+        add("--require-helpers")
+        add("--report-json")
+        add(reportFile.absolutePath)
+        signingMode?.let { addAll(listOf("--mode", it)) }
+        signingIdentity?.let { addAll(listOf("--identity", it)) }
+        signingKeychain?.let { addAll(listOf("--keychain", it)) }
+        signingExpectedSha1?.let { addAll(listOf("--expected-sha1", it)) }
+        signingTeamId?.let { addAll(listOf("--team-id", it)) }
+        signingExpectedDr?.let { addAll(listOf("--expected-dr", it)) }
+        signingHardenedRuntime?.let { addAll(listOf("--hardened-runtime", it)) }
+        signingTimestamp?.let { addAll(listOf("--timestamp", it)) }
+        signingRequireStable?.let { addAll(listOf("--require-stable", it)) }
+    }
+}
 
 fun resolveDesktopPackageJavaHome(): String {
     val candidates = listOfNotNull(
@@ -156,6 +220,54 @@ abstract class FinalizeMacDistributable : DefaultTask() {
     @get:Input
     abstract val displayName: Property<String>
 
+    @get:InputFile
+    abstract val signingScript: RegularFileProperty
+
+    @get:InputFile
+    abstract val appEntitlements: RegularFileProperty
+
+    @get:Input
+    abstract val expectedBundleId: Property<String>
+
+    @get:OutputFile
+    abstract val signingReport: RegularFileProperty
+
+    @get:Input
+    @get:Optional
+    abstract val signingMode: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingIdentity: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingKeychain: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingExpectedSha1: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingTeamId: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingExpectedDr: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingHardenedRuntime: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingTimestamp: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingRequireStable: Property<String>
+
     @get:Inject
     abstract val execOperations: ExecOperations
 
@@ -266,20 +378,34 @@ abstract class FinalizeMacDistributable : DefaultTask() {
         )
         setOrAddPlistBool("ITSAppUsesNonExemptEncryption", false)
 
+        // 所有资源与 Info.plist 修改均已在上方完成；这里按统一配置由内到外签名并立即复核，
+        // 禁止 --deep 签名或静默回退到 ad-hoc。
         execOperations.exec {
             commandLine(
-                "codesign",
-                "--force",
-                "--deep",
-                "--sign",
-                "-",
-                bundle.absolutePath,
+                MacSigningCommand.buildMacOsSigningCommand(
+                    script = signingScript.get().asFile,
+                    command = "sign",
+                    app = bundle,
+                    entitlements = appEntitlements.get().asFile,
+                    expectedBundleId = expectedBundleId.get(),
+                    expectedDisplayName = visibleName,
+                    reportFile = signingReport.get().asFile,
+                    signingMode = signingMode.orNull,
+                    signingIdentity = signingIdentity.orNull,
+                    signingKeychain = signingKeychain.orNull,
+                    signingExpectedSha1 = signingExpectedSha1.orNull,
+                    signingTeamId = signingTeamId.orNull,
+                    signingExpectedDr = signingExpectedDr.orNull,
+                    signingHardenedRuntime = signingHardenedRuntime.orNull,
+                    signingTimestamp = signingTimestamp.orNull,
+                    signingRequireStable = signingRequireStable.orNull,
+                ),
             )
         }.assertNormalExitValue()
     }
 }
 
-@DisableCachingByDefault(because = "Rewrites the packaged DMG volume name, app filename, and icons")
+@DisableCachingByDefault(because = "Rewrites the packaged DMG volume name, app filename, and icons, and verifies app signature")
 abstract class FinalizeMacDmg : DefaultTask() {
     @get:Internal
     abstract val dmgFile: RegularFileProperty
@@ -295,6 +421,57 @@ abstract class FinalizeMacDmg : DefaultTask() {
 
     @get:Input
     abstract val displayAppFileName: Property<String>
+
+    @get:InputFile
+    abstract val signingScript: RegularFileProperty
+
+    @get:InputFile
+    abstract val appEntitlements: RegularFileProperty
+
+    @get:Input
+    abstract val expectedBundleId: Property<String>
+
+    @get:Input
+    abstract val expectedDisplayName: Property<String>
+
+    @get:OutputFile
+    abstract val signingReport: RegularFileProperty
+
+    @get:Input
+    @get:Optional
+    abstract val signingMode: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingIdentity: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingKeychain: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingExpectedSha1: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingTeamId: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingExpectedDr: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingHardenedRuntime: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingTimestamp: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val signingRequireStable: Property<String>
 
     @get:Inject
     abstract val execOperations: ExecOperations
@@ -374,45 +551,29 @@ abstract class FinalizeMacDmg : DefaultTask() {
                 commandLine("xcrun", "SetFile", "-a", "C", mountPoint.absolutePath)
             }.assertNormalExitValue()
 
-            val visibleName = volumeName.get()
-            val infoPlist = newApp.resolve("Contents/Info.plist")
+            // Info.plist、InfoPlist.strings 与最终签名均已在 FinalizeMacDistributable 完成；
+            // 重命名外层 .app 目录不会破坏 Contents/ 签名，这里严禁再次修改包内内容或执行 ad-hoc 重签，
+            // 只按同一份签名配置复核身份、DR、Hardened Runtime、entitlements 与本地化元数据。
             execOperations.exec {
                 commandLine(
-                    "/usr/libexec/PlistBuddy",
-                    "-c",
-                    "Set :CFBundleName $visibleName",
-                    infoPlist.absolutePath,
-                )
-                isIgnoreExitValue = true
-            }
-            execOperations.exec {
-                commandLine(
-                    "/usr/libexec/PlistBuddy",
-                    "-c",
-                    "Set :CFBundleDisplayName $visibleName",
-                    infoPlist.absolutePath,
-                )
-                isIgnoreExitValue = true
-            }
-            val localizedNames = """
-                |"CFBundleName" = "$visibleName";
-                |"CFBundleDisplayName" = "$visibleName";
-                |""".trimMargin()
-            val resourcesDirectory = newApp.resolve("Contents/Resources")
-            listOf("zh-Hans.lproj", "zh_CN.lproj").forEach { locale ->
-                val localeDirectory = resourcesDirectory.resolve(locale)
-                localeDirectory.mkdirs()
-                localeDirectory.resolve("InfoPlist.strings").writeText(localizedNames)
-            }
-
-            execOperations.exec {
-                commandLine(
-                    "codesign",
-                    "--force",
-                    "--deep",
-                    "--sign",
-                    "-",
-                    newApp.absolutePath,
+                    MacSigningCommand.buildMacOsSigningCommand(
+                        script = signingScript.get().asFile,
+                        command = "verify",
+                        app = newApp,
+                        entitlements = appEntitlements.get().asFile,
+                        expectedBundleId = expectedBundleId.get(),
+                        expectedDisplayName = expectedDisplayName.get(),
+                        reportFile = signingReport.get().asFile,
+                        signingMode = signingMode.orNull,
+                        signingIdentity = signingIdentity.orNull,
+                        signingKeychain = signingKeychain.orNull,
+                        signingExpectedSha1 = signingExpectedSha1.orNull,
+                        signingTeamId = signingTeamId.orNull,
+                        signingExpectedDr = signingExpectedDr.orNull,
+                        signingHardenedRuntime = signingHardenedRuntime.orNull,
+                        signingTimestamp = signingTimestamp.orNull,
+                        signingRequireStable = signingRequireStable.orNull,
+                    ),
                 )
             }.assertNormalExitValue()
 
@@ -586,7 +747,7 @@ compose.desktop {
             vendor = "BJTUselfService Contributors"
             macOS {
                 iconFile.set(project.file("src/main/resources/BJTUselfServiceKMP-v2.icns"))
-                bundleID = "team.bjtuss.bjtuselfservice.kmp.macos"
+                bundleID = macBundleId
                 // 菜单栏 / Dock / About·Hide·Quit；DMG 里的 .app 文件名由 FinalizeMacDmg 改成同一中文。
                 dockName = macDisplayName
                 appCategory = "public.app-category.education"
@@ -636,10 +797,31 @@ val compileMacInputSourceHelper by tasks.registering(CompileMacInputSourceHelper
     xcodeDeveloperDirectory?.let(developerDirectory::set)
 }
 
+fun resolveOptionalMacSigningSetting(envName: String, propertyName: String): String? {
+    val fromEnv = providers.environmentVariable(envName).orNull?.trim()?.takeIf(String::isNotEmpty)
+    val fromProperty = providers.gradleProperty(propertyName).orNull?.trim()?.takeIf(String::isNotEmpty)
+    return fromEnv ?: fromProperty
+}
+
+val macSigningScript = rootProject.file("scripts/macos_signing.py")
+val macAppEntitlements = project.file("packaging/macos/entitlements.app.plist")
+val macOsSigningSettings = MacOsSigningSettings(
+    mode = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_MODE", "bjtuMacosSignMode"),
+    identity = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_IDENTITY", "bjtuMacosSignIdentity"),
+    keychain = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_KEYCHAIN", "bjtuMacosSignKeychain"),
+    expectedSha1 = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_EXPECTED_SHA1", "bjtuMacosSignExpectedSha1"),
+    teamId = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_TEAM_ID", "bjtuMacosSignTeamId"),
+    expectedDr = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_EXPECTED_DR", "bjtuMacosSignExpectedDr"),
+    hardenedRuntime = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_HARDENED_RUNTIME", "bjtuMacosSignHardenedRuntime"),
+    timestamp = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_TIMESTAMP", "bjtuMacosSignTimestamp"),
+    requireStable = resolveOptionalMacSigningSetting("BJTU_MACOS_SIGN_REQUIRE_STABLE", "bjtuMacosSignRequireStable"),
+)
+
 // Compose Desktop's appResourcesRootDir is a JVM runtime resource directory
 // (Contents/app/resources), not Apple's required Contents/Resources location.
-// Until formal Developer ID signing is configured, finish the local app image by
-// copying the manifest to the bundle root and renewing its existing ad-hoc seal.
+// FinalizeMacDistributable applies every resource/Info.plist mutation first and
+// then runs macos_signing.py for inside-out signing; FinalizeMacDmg only verifies
+// the DMG app bundle with the exact same signing settings.
 val macosAppImageSmokeTest = providers.gradleProperty("macosAppImageSmokeTest").isPresent
 val prebuiltMacSdkLauncher = providers.gradleProperty("macosSdkLauncher")
 val macSdkLauncherDirectory = layout.buildDirectory.dir("generated/macos-sdk-launcher")
@@ -655,6 +837,39 @@ val rebuildMacSdkLauncher by tasks.registering(Exec::class) {
     )
 }
 
+fun FinalizeMacDistributable.applyMacOsSigningConfig(settings: MacOsSigningSettings) {
+    signingScript.set(macSigningScript)
+    appEntitlements.set(macAppEntitlements)
+    expectedBundleId.set(macBundleId)
+    signingReport.set(layout.buildDirectory.file("signing/macos-app-signing-report.json"))
+    settings.mode?.let(signingMode::set)
+    settings.identity?.let(signingIdentity::set)
+    settings.keychain?.let(signingKeychain::set)
+    settings.expectedSha1?.let(signingExpectedSha1::set)
+    settings.teamId?.let(signingTeamId::set)
+    settings.expectedDr?.let(signingExpectedDr::set)
+    settings.hardenedRuntime?.let(signingHardenedRuntime::set)
+    settings.timestamp?.let(signingTimestamp::set)
+    settings.requireStable?.let(signingRequireStable::set)
+}
+
+fun FinalizeMacDmg.applyMacOsSigningConfig(settings: MacOsSigningSettings) {
+    signingScript.set(macSigningScript)
+    appEntitlements.set(macAppEntitlements)
+    expectedBundleId.set(macBundleId)
+    expectedDisplayName.set(macDisplayName)
+    signingReport.set(layout.buildDirectory.file("signing/macos-dmg-signing-report.json"))
+    settings.mode?.let(signingMode::set)
+    settings.identity?.let(signingIdentity::set)
+    settings.keychain?.let(signingKeychain::set)
+    settings.expectedSha1?.let(signingExpectedSha1::set)
+    settings.teamId?.let(signingTeamId::set)
+    settings.expectedDr?.let(signingExpectedDr::set)
+    settings.hardenedRuntime?.let(signingHardenedRuntime::set)
+    settings.timestamp?.let(signingTimestamp::set)
+    settings.requireStable?.let(signingRequireStable::set)
+}
+
 val finalizeMacDistributable by tasks.registering(FinalizeMacDistributable::class) {
     dependsOn(compileMacInputSourceHelper, compileMacCalendarHelper, compileMacVideoFrameHelper)
     privacyManifest.set(macPrivacyManifest)
@@ -662,6 +877,9 @@ val finalizeMacDistributable by tasks.registering(FinalizeMacDistributable::clas
     calendarHelper.set(calendarHelperFile)
     videoFrameHelper.set(videoFrameHelperFile)
     displayName.set(macDisplayName)
+    // The bundle or DMG changes in place. An old report cannot prove the new image is signed.
+    outputs.upToDateWhen { false }
+    applyMacOsSigningConfig(macOsSigningSettings)
     when {
         prebuiltMacSdkLauncher.isPresent -> sdkLauncher.set(file(prebuiltMacSdkLauncher.get()))
         !macosAppImageSmokeTest -> {
@@ -686,6 +904,9 @@ val finalizeMacDmg by tasks.registering(FinalizeMacDmg::class) {
     volumeName.set(macDisplayName)
     sourceAppFileName.set("$desktopPackageName.app")
     displayAppFileName.set("$macDisplayName.app")
+    // The bundle or DMG changes in place. An old report cannot prove the new image is signed.
+    outputs.upToDateWhen { false }
+    applyMacOsSigningConfig(macOsSigningSettings)
 }
 
 tasks.matching { it.name == "createDistributable" }.configureEach {

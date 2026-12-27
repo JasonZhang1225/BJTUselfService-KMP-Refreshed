@@ -539,6 +539,129 @@ jobs:
             --output-dir "$RUNNER_TEMP/macos-sdk-launcher"
           test -x "$RUNNER_TEMP/macos-sdk-launcher/jpackageapplauncher"
 
+      - name: Prepare macOS signing keychain (optional)
+        # 签名私钥 Secret 仅在此准备步骤的 step-level env 读取，绝不暴露给其他步骤或写入日志。
+        # 未配置签名 Secrets/Variables 时显式走 adhoc 并写明局限，不阻断无密钥构建。
+        env:
+          CFG_MACOS_SIGN_MODE: ${{ vars.BJTU_MACOS_SIGN_MODE }}
+          CFG_MACOS_SIGN_IDENTITY: ${{ vars.BJTU_MACOS_SIGN_IDENTITY }}
+          CFG_MACOS_SIGN_EXPECTED_SHA1: ${{ vars.BJTU_MACOS_SIGN_EXPECTED_SHA1 }}
+          CFG_MACOS_SIGN_TEAM_ID: ${{ vars.BJTU_MACOS_SIGN_TEAM_ID }}
+          CFG_MACOS_SIGN_EXPECTED_DR: ${{ vars.BJTU_MACOS_SIGN_EXPECTED_DR }}
+          CFG_MACOS_SIGN_HARDENED_RUNTIME: ${{ vars.BJTU_MACOS_SIGN_HARDENED_RUNTIME }}
+          CFG_MACOS_SIGN_TIMESTAMP: ${{ vars.BJTU_MACOS_SIGN_TIMESTAMP }}
+          CFG_MACOS_SIGN_REQUIRE_STABLE: ${{ vars.BJTU_MACOS_SIGN_REQUIRE_STABLE }}
+          BJTU_MACOS_SIGN_P12_BASE64: ${{ secrets.BJTU_MACOS_SIGN_P12_BASE64 }}
+          BJTU_MACOS_SIGN_P12_PASSWORD: ${{ secrets.BJTU_MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          write_env() {
+            local key="$1" val="$2"
+            if [ -n "$val" ]; then
+              printf '%s=%s\n' "$key" "$val" >> "$GITHUB_ENV"
+            fi
+          }
+          if [ -n "${BJTU_MACOS_SIGN_P12_BASE64:-}" ]; then
+            if [ -z "${BJTU_MACOS_SIGN_P12_PASSWORD:-}" ]; then
+              echo "Missing secret BJTU_MACOS_SIGN_P12_PASSWORD for macOS signing certificate." >&2
+              exit 1
+            fi
+            if [ -z "${CFG_MACOS_SIGN_IDENTITY:-}" ]; then
+              echo "Missing variable BJTU_MACOS_SIGN_IDENTITY for imported macOS signing certificate." >&2
+              exit 1
+            fi
+            if [ "${CFG_MACOS_SIGN_MODE:-}" = "adhoc" ]; then
+              echo "Conflicting macOS signing config: BJTU_MACOS_SIGN_MODE=adhoc cannot be used with a .p12 secret." >&2
+              exit 1
+            fi
+            P12_PATH="$RUNNER_TEMP/bjtu-macos-signing.p12"
+            KC_PATH="$RUNNER_TEMP/bjtu-macos-signing.keychain-db"
+            ORIG_KC_LIST="$RUNNER_TEMP/bjtu-orig-keychains.txt"
+            trap 'rm -f "$P12_PATH"' EXIT
+            python3 - <<'PY' "$P12_PATH"
+          import base64, os, pathlib, sys
+          target = pathlib.Path(sys.argv[1])
+          target.write_bytes(base64.b64decode(os.environ["BJTU_MACOS_SIGN_P12_BASE64"]))
+          target.chmod(0o600)
+          print(f"macOS signing p12 bytes={target.stat().st_size}")
+          PY
+            KC_PASS="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+            security list-keychains -d user > "$ORIG_KC_LIST"
+            rm -f "$KC_PATH"
+            security create-keychain -p "$KC_PASS" "$KC_PATH"
+            security set-keychain-settings -lut 21600 "$KC_PATH"
+            security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+            security import "$P12_PATH" -k "$KC_PATH" -P "$BJTU_MACOS_SIGN_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH" >/dev/null
+            rm -f "$P12_PATH"
+            python3 - <<'PY' "$ORIG_KC_LIST" "$KC_PATH"
+          import pathlib, shlex, subprocess, sys
+          existing = shlex.split(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          temp_kc = sys.argv[2]
+          if temp_kc not in existing:
+              subprocess.run(["security", "list-keychains", "-d", "user", "-s", temp_kc, *existing], check=True)
+          PY
+            write_env BJTU_MACOS_SIGN_KEYCHAIN "$KC_PATH"
+            write_env BJTU_MACOS_SIGN_MODE "${CFG_MACOS_SIGN_MODE:-}"
+            write_env BJTU_MACOS_SIGN_IDENTITY "${CFG_MACOS_SIGN_IDENTITY:-}"
+            write_env BJTU_MACOS_SIGN_EXPECTED_SHA1 "${CFG_MACOS_SIGN_EXPECTED_SHA1:-}"
+            write_env BJTU_MACOS_SIGN_TEAM_ID "${CFG_MACOS_SIGN_TEAM_ID:-}"
+            write_env BJTU_MACOS_SIGN_EXPECTED_DR "${CFG_MACOS_SIGN_EXPECTED_DR:-}"
+            write_env BJTU_MACOS_SIGN_HARDENED_RUNTIME "${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}"
+            write_env BJTU_MACOS_SIGN_TIMESTAMP "${CFG_MACOS_SIGN_TIMESTAMP:-}"
+            write_env BJTU_MACOS_SIGN_REQUIRE_STABLE "${CFG_MACOS_SIGN_REQUIRE_STABLE:-}"
+            BJTU_MACOS_SIGN_KEYCHAIN="$KC_PATH" \
+            BJTU_MACOS_SIGN_MODE="${CFG_MACOS_SIGN_MODE:-}" \
+            BJTU_MACOS_SIGN_IDENTITY="${CFG_MACOS_SIGN_IDENTITY:-}" \
+            BJTU_MACOS_SIGN_EXPECTED_SHA1="${CFG_MACOS_SIGN_EXPECTED_SHA1:-}" \
+            BJTU_MACOS_SIGN_TEAM_ID="${CFG_MACOS_SIGN_TEAM_ID:-}" \
+            BJTU_MACOS_SIGN_EXPECTED_DR="${CFG_MACOS_SIGN_EXPECTED_DR:-}" \
+            BJTU_MACOS_SIGN_HARDENED_RUNTIME="${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}" \
+            BJTU_MACOS_SIGN_TIMESTAMP="${CFG_MACOS_SIGN_TIMESTAMP:-}" \
+            BJTU_MACOS_SIGN_REQUIRE_STABLE="${CFG_MACOS_SIGN_REQUIRE_STABLE:-}" \
+              python3 scripts/macos_signing.py resolve
+          elif [ -n "${CFG_MACOS_SIGN_IDENTITY:-}" ]; then
+            write_env BJTU_MACOS_SIGN_MODE "${CFG_MACOS_SIGN_MODE:-}"
+            write_env BJTU_MACOS_SIGN_IDENTITY "${CFG_MACOS_SIGN_IDENTITY:-}"
+            write_env BJTU_MACOS_SIGN_EXPECTED_SHA1 "${CFG_MACOS_SIGN_EXPECTED_SHA1:-}"
+            write_env BJTU_MACOS_SIGN_TEAM_ID "${CFG_MACOS_SIGN_TEAM_ID:-}"
+            write_env BJTU_MACOS_SIGN_EXPECTED_DR "${CFG_MACOS_SIGN_EXPECTED_DR:-}"
+            write_env BJTU_MACOS_SIGN_HARDENED_RUNTIME "${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}"
+            write_env BJTU_MACOS_SIGN_TIMESTAMP "${CFG_MACOS_SIGN_TIMESTAMP:-}"
+            write_env BJTU_MACOS_SIGN_REQUIRE_STABLE "${CFG_MACOS_SIGN_REQUIRE_STABLE:-}"
+            BJTU_MACOS_SIGN_MODE="${CFG_MACOS_SIGN_MODE:-}" \
+            BJTU_MACOS_SIGN_IDENTITY="${CFG_MACOS_SIGN_IDENTITY:-}" \
+            BJTU_MACOS_SIGN_EXPECTED_SHA1="${CFG_MACOS_SIGN_EXPECTED_SHA1:-}" \
+            BJTU_MACOS_SIGN_TEAM_ID="${CFG_MACOS_SIGN_TEAM_ID:-}" \
+            BJTU_MACOS_SIGN_EXPECTED_DR="${CFG_MACOS_SIGN_EXPECTED_DR:-}" \
+            BJTU_MACOS_SIGN_HARDENED_RUNTIME="${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}" \
+            BJTU_MACOS_SIGN_TIMESTAMP="${CFG_MACOS_SIGN_TIMESTAMP:-}" \
+            BJTU_MACOS_SIGN_REQUIRE_STABLE="${CFG_MACOS_SIGN_REQUIRE_STABLE:-}" \
+              python3 scripts/macos_signing.py resolve
+          elif [ -n "${CFG_MACOS_SIGN_MODE:-}" ] && [ "${CFG_MACOS_SIGN_MODE}" != "adhoc" ]; then
+            echo "macOS signing mode '${CFG_MACOS_SIGN_MODE}' requires BJTU_MACOS_SIGN_IDENTITY (refusing silent fallback to ad-hoc)." >&2
+            exit 1
+          elif [ "${CFG_MACOS_SIGN_REQUIRE_STABLE:-}" = "true" ]; then
+            echo "BJTU_MACOS_SIGN_REQUIRE_STABLE=true forbids ad-hoc signing when no identity is configured." >&2
+            exit 1
+          else
+            if [ -n "${BJTU_MACOS_SIGN_P12_PASSWORD:-}" ]; then
+              echo "Signing password configured without a certificate" >&2
+              exit 1
+            fi
+            BJTU_MACOS_SIGN_EXPECTED_SHA1="$CFG_MACOS_SIGN_EXPECTED_SHA1" \
+            BJTU_MACOS_SIGN_TEAM_ID="$CFG_MACOS_SIGN_TEAM_ID" \
+            BJTU_MACOS_SIGN_EXPECTED_DR="$CFG_MACOS_SIGN_EXPECTED_DR" \
+            BJTU_MACOS_SIGN_REQUIRE_STABLE="$CFG_MACOS_SIGN_REQUIRE_STABLE" \
+              python3 scripts/macos_signing.py resolve --mode adhoc
+            echo "BJTU_MACOS_SIGN_MODE=adhoc" >> "$GITHUB_ENV"
+            echo "::warning::macOS signing secrets/identity are not configured; building with ad-hoc signature. Designated Requirement is CDHash-bound, Keychain may re-prompt across upgrades, and the DMG is not notarized."
+            {
+              echo "### macOS signing limitation"
+              echo "No macOS signing certificate was configured, so this DMG uses **ad-hoc** signing (\`CDHash\`-bound DR). Upgrading between builds may re-prompt macOS Keychain authorization, and the DMG is not notarized."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Build macOS DMG
         timeout-minutes: 60
         env:
@@ -583,6 +706,36 @@ jobs:
           xcrun vtool -show-build "$LAUNCHER" | tee "$RUNNER_TEMP/launcher-build.txt"
           grep -Eq '^[[:space:]]*sdk 27\.' "$RUNNER_TEMP/launcher-build.txt"
           grep -Eq '^[[:space:]]*minos 12\.0' "$RUNNER_TEMP/launcher-build.txt"
+
+      - name: Verify final macOS DMG signing identity and DR
+        run: |
+          DMG="$(find desktopApp/build/compose/binaries/main/dmg -name '*.dmg' | head -n 1)"
+          test -f "$DMG"
+          python3 scripts/macos_signing.py verify-dmg \
+            --dmg "$DMG" \
+            --entitlements desktopApp/packaging/macos/entitlements.app.plist \
+            --expected-bundle-id team.bjtuss.bjtuselfservice.kmp.macos \
+            --expected-display-name "交大自由行 KMP" \
+            --expected-app-name "交大自由行 KMP.app" \
+            --verify-sdk-major 27 \
+            --report-json "$RUNNER_TEMP/macos-dmg-signing-report.json"
+
+      - name: Cleanup temporary macOS signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/bjtu-macos-signing.p12"
+          if [ -f "$RUNNER_TEMP/bjtu-orig-keychains.txt" ]; then
+            python3 - <<'PY' "$RUNNER_TEMP/bjtu-orig-keychains.txt"
+          import pathlib, shlex, subprocess, sys
+          existing = shlex.split(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if existing:
+              subprocess.run(["security", "list-keychains", "-d", "user", "-s", *existing], check=False)
+          PY
+            rm -f "$RUNNER_TEMP/bjtu-orig-keychains.txt"
+          fi
+          if [ -f "$RUNNER_TEMP/bjtu-macos-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/bjtu-macos-signing.keychain-db" >/dev/null 2>&1 || rm -f "$RUNNER_TEMP/bjtu-macos-signing.keychain-db"
+          fi
 
       - name: Rename DMG
         id: artifact
