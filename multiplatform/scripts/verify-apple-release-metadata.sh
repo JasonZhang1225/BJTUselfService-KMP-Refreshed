@@ -79,6 +79,11 @@ require_value "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$ma
 cmp -s "$mac_icon" "$mac_icon_source" || fail "packaged macOS icon differs from v2 source"
 file "$mac_app/Contents/MacOS/BJTUselfServiceKMP" | grep -q 'Mach-O 64-bit executable arm64' \
   || fail "macOS executable is not arm64 Mach-O"
-codesign --verify --deep --strict "$mac_app"
+python3 "$project_root/scripts/macos_signing.py" verify \
+  --app "$mac_app" \
+  --entitlements "$project_root/desktopApp/packaging/macos/entitlements.app.plist" \
+  --expected-bundle-id "team.bjtuss.bjtuselfservice.kmp.macos" \
+  --expected-display-name "交大自由行 KMP" \
+  --require-helpers
 
 echo "Apple release metadata verification passed."
