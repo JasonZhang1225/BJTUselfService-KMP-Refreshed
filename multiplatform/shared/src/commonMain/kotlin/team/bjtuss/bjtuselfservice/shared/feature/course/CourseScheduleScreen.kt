@@ -1267,7 +1267,8 @@ internal fun assignDayBlockPlacements(
         }
         val firstSlot = cluster.first().startSlot
         val sameSingleSlot = cluster.all { it.startSlot == firstSlot && it.endSlot == firstSlot }
-        if (compact && sameSingleSlot) {
+        val allFullSlot = cluster.all { it.startOffsetFraction == 0f && it.endFraction == 1f }
+        if (compact && sameSingleSlot && allFullSlot) {
             val allStaggered = cluster.all { it.staggeredShift }
             val cellTop = slotTop(firstSlot) + if (allStaggered) staggerGap else 0f
             val cellBottom = cellTop + slotHeight

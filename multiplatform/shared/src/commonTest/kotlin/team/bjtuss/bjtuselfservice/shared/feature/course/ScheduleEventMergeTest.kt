@@ -191,6 +191,22 @@ class ScheduleEventMergeTest {
         assertEquals(4, wide.size)
     }
 
+    @Test fun partialSingleSlotEventUsesSideBySideLanesOnCompact() {
+        val ordinary = Course(1, "C1", "普通课", "甲", 2 * 8 + 1, "第11周", "SX101", false)
+        val partialLab = Course(-2, "lab-2", "半节实验", "乙", 2 * 8 + 1, "第11周", "7312A", false,
+            scheduleEventKind = "physicslab", scheduleEventDate = "2026-11-23", scheduleEventTime = "13:00-14:00",
+            eventSlotOffset = 50f / 110f, eventSlotHeight = 60f / 110f)
+        val slotH = 110f
+        val slotTop: (Int) -> Float = { it * slotH }
+        val blocks = buildDayColumnBlocks(mapOf(2 * 8 + 1 to listOf(ordinary, partialLab)), day = 0, showClocks = false, staggered = false)
+        val placements = assignDayBlockPlacements(blocks, compact = true, slotTop, slotH, 0f)
+        assertEquals(2, placements.size)
+        assertTrue(placements.all { it.widthFraction == 0.5f })
+        val lab = placements.single { it.course.scheduleEventKind == "physicslab" }
+        assertClose(2f * slotH + 50f, lab.topPx)
+        assertClose(3f * slotH, lab.bottomPx)
+    }
+
     @Test fun nonContiguousEventFragmentsDoNotMergeAcrossAnEmptySlot() {
         val frag0 = Course(-9, "exam-9", "测试考试", "", 1, "第11周", "YF101", false, "exam", "2026-11-23", "08:00-09:50", 0f, 1f)
         val frag2 = frag0.copy(courseLocationIndex = 2 * 8 + 1)

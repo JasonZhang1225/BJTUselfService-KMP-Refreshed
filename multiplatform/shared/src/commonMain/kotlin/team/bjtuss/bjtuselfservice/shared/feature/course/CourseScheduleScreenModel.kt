@@ -680,15 +680,31 @@ class CourseScheduleScreenModel(
                         ))
                     }
                 }
+                val publishToday = todayProvider()
+                val retained = calendarMappings[CourseScheduleType.CURRENT]
+                val expiredAnchor = retained?.currentWeekOnly == true &&
+                    calendarWeekForDate(retained, publishToday) == null
+                if (expiredAnchor) {
+                    calendarMappings = emptyMap()
+                    calendarLoaded = false
+                }
                 if (!calendarMappings.containsKey(CourseScheduleType.CURRENT)) {
                     // 空映射含网络失败被仓库吞成空表的情况。不把课表周数猜成已确认。
                     mutableState.value = mutableState.value.copy(
                         isCalendarLoading = false,
                         calendarFailed = true,
+                        weekResolved = if (expiredAnchor) false else mutableState.value.weekResolved,
+                        currentWeekOnly = if (expiredAnchor) false else mutableState.value.currentWeekOnly,
+                        academicWeeks = if (expiredAnchor && mutableState.value.scheduleType == CourseScheduleType.CURRENT) {
+                            emptyList()
+                        } else {
+                            mutableState.value.academicWeeks
+                        },
+                        homeAcademicWeeks = if (expiredAnchor) emptyList() else mutableState.value.homeAcademicWeeks,
                     )
                     return
                 }
-                publishCalendarResolution(today)
+                publishCalendarResolution(publishToday)
                 calendarLoaded = calendarMappings[CourseScheduleType.CURRENT]?.currentWeekOnly != true
             } catch (error: kotlinx.coroutines.CancellationException) {
                 mutableState.value = mutableState.value.copy(isCalendarLoading = false)

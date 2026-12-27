@@ -1122,6 +1122,42 @@ class CourseScheduleScreenModelTest {
     }
 
     @Test
+    fun expiredCurrentWeekOnlyAnchorAcrossMidnightReportsFailureInsteadOfNonTeachingWeek() = runBlocking {
+        val monday = LocalDate(2026, 11, 23)
+        var currentToday = LocalDate(2026, 11, 29) // 周日晚
+        var anchorToReturn: OccupancyWeekDate? = OccupancyWeekDate(12, "11/23", "11/29", monday)
+        val calendar = object : ClassroomOccupancyRepository {
+            override suspend fun fetchOccupancy(week: Int, buildingId: String, semesterId: String?): ClassroomOccupancyResult = error("not used")
+            override suspend fun fetchSemesters() = SemesterOptions(
+                selected = OccupancySemester("2026-2027-1-1", "2026-2027-1"),
+                all = listOf(OccupancySemester("2026-2027-1-1", "2026-2027-1")),
+            )
+            override suspend fun fetchWeekDates(): Map<String, List<OccupancyWeekDate>> {
+                if (anchorToReturn == null) currentToday = LocalDate(2026, 11, 30) // 请求期间跨过周一零点
+                return emptyMap()
+            }
+            override suspend fun fetchCurrentWeek(today: LocalDate): OccupancyWeekDate? = anchorToReturn
+        }
+        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 12)), 12)
+        val model = CourseScheduleScreenModel(
+            repository = FakeRepository(snapshot, snapshot),
+            calendarRepository = calendar,
+            todayProvider = { currentToday },
+        )
+
+        model.initialize()
+        assertTrue(model.state.value.currentWeekOnly)
+        assertTrue(model.state.value.weekResolved)
+
+        anchorToReturn = null
+        model.refresh()
+        assertTrue(model.state.value.calendarFailed)
+        assertFalse(model.state.value.weekResolved)
+        assertFalse(model.state.value.currentWeekOnly)
+        assertTrue(model.state.value.homeAcademicWeeks.isEmpty())
+    }
+
+    @Test
     fun weekPagesKeepSelectedFallbackWeeksAndCurrentWeekAboveTwentyOne() {
         val eighteenWeeks = (1..18).map { w ->
             week(w, LocalDate.fromEpochDays(LocalDate(2026, 9, 7).toEpochDays() + (w - 1) * 7))
