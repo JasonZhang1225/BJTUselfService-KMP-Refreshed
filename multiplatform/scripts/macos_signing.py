@@ -1108,6 +1108,9 @@ def verify_app(
     nested_targets = macho_files + nested_bundles
     nested_reports: list[dict[str, Any]] = []
     for nested in nested_targets:
+        # Helpers under Contents/Resources are sealed as resources rather than nested code,
+        # so verify each discovered target independently before reading its metadata.
+        _run(["codesign", "--verify", "--strict", str(nested)], check=True)
         nested_sig = inspect_signature(nested, include_leaf_sha1=(config.mode != "adhoc"))
         if nested_sig.is_adhoc != host_sig.is_adhoc:
             raise SigningError(
@@ -1325,7 +1328,7 @@ def verify_dmg(
                 expected_display_name=expected_display_name,
                 require_helpers=require_helpers,
                 match_report_path=match_report_path,
-                report_path=report_path,
+                report_path=None,
             )
             if verify_sdk_major is not None:
                 info = _read_info_plist(app)
@@ -1359,11 +1362,12 @@ def verify_dmg(
                 report["launcher_minos"] = checked_minos[0]
                 if checked_archs:
                     report["launcher_architectures"] = checked_archs
-                if report_path is not None:
-                    report_path.write_text(
-                        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8",
-                    )
+            if report_path is not None:
+                report_path.parent.mkdir(parents=True, exist_ok=True)
+                report_path.write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
             return report
         finally:
             if attached:

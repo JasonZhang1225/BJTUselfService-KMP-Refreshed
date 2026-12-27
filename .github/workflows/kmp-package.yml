@@ -561,6 +561,7 @@ jobs:
               printf '%s=%s\n' "$key" "$val" >> "$GITHUB_ENV"
             fi
           }
+          NORM_MACOS_SIGN_MODE="$(python3 -c 'import os; print(os.environ.get("CFG_MACOS_SIGN_MODE", "").strip().lower())')"
           if [ -n "${BJTU_MACOS_SIGN_P12_BASE64:-}" ]; then
             if [ -z "${BJTU_MACOS_SIGN_P12_PASSWORD:-}" ]; then
               echo "Missing secret BJTU_MACOS_SIGN_P12_PASSWORD for macOS signing certificate." >&2
@@ -570,7 +571,7 @@ jobs:
               echo "Missing variable BJTU_MACOS_SIGN_IDENTITY for imported macOS signing certificate." >&2
               exit 1
             fi
-            if [ "${CFG_MACOS_SIGN_MODE:-}" = "adhoc" ]; then
+            if [ "$NORM_MACOS_SIGN_MODE" = "adhoc" ]; then
               echo "Conflicting macOS signing config: BJTU_MACOS_SIGN_MODE=adhoc cannot be used with a .p12 secret." >&2
               exit 1
             fi
@@ -602,7 +603,7 @@ jobs:
               subprocess.run(["security", "list-keychains", "-d", "user", "-s", temp_kc, *existing], check=True)
           PY
             write_env BJTU_MACOS_SIGN_KEYCHAIN "$KC_PATH"
-            write_env BJTU_MACOS_SIGN_MODE "${CFG_MACOS_SIGN_MODE:-}"
+            write_env BJTU_MACOS_SIGN_MODE "$NORM_MACOS_SIGN_MODE"
             write_env BJTU_MACOS_SIGN_IDENTITY "${CFG_MACOS_SIGN_IDENTITY:-}"
             write_env BJTU_MACOS_SIGN_EXPECTED_SHA1 "${CFG_MACOS_SIGN_EXPECTED_SHA1:-}"
             write_env BJTU_MACOS_SIGN_TEAM_ID "${CFG_MACOS_SIGN_TEAM_ID:-}"
@@ -611,7 +612,7 @@ jobs:
             write_env BJTU_MACOS_SIGN_TIMESTAMP "${CFG_MACOS_SIGN_TIMESTAMP:-}"
             write_env BJTU_MACOS_SIGN_REQUIRE_STABLE "${CFG_MACOS_SIGN_REQUIRE_STABLE:-}"
             BJTU_MACOS_SIGN_KEYCHAIN="$KC_PATH" \
-            BJTU_MACOS_SIGN_MODE="${CFG_MACOS_SIGN_MODE:-}" \
+            BJTU_MACOS_SIGN_MODE="$NORM_MACOS_SIGN_MODE" \
             BJTU_MACOS_SIGN_IDENTITY="${CFG_MACOS_SIGN_IDENTITY:-}" \
             BJTU_MACOS_SIGN_EXPECTED_SHA1="${CFG_MACOS_SIGN_EXPECTED_SHA1:-}" \
             BJTU_MACOS_SIGN_TEAM_ID="${CFG_MACOS_SIGN_TEAM_ID:-}" \
@@ -621,7 +622,7 @@ jobs:
             BJTU_MACOS_SIGN_REQUIRE_STABLE="${CFG_MACOS_SIGN_REQUIRE_STABLE:-}" \
               python3 scripts/macos_signing.py resolve
           elif [ -n "${CFG_MACOS_SIGN_IDENTITY:-}" ]; then
-            write_env BJTU_MACOS_SIGN_MODE "${CFG_MACOS_SIGN_MODE:-}"
+            write_env BJTU_MACOS_SIGN_MODE "$NORM_MACOS_SIGN_MODE"
             write_env BJTU_MACOS_SIGN_IDENTITY "${CFG_MACOS_SIGN_IDENTITY:-}"
             write_env BJTU_MACOS_SIGN_EXPECTED_SHA1 "${CFG_MACOS_SIGN_EXPECTED_SHA1:-}"
             write_env BJTU_MACOS_SIGN_TEAM_ID "${CFG_MACOS_SIGN_TEAM_ID:-}"
@@ -629,7 +630,7 @@ jobs:
             write_env BJTU_MACOS_SIGN_HARDENED_RUNTIME "${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}"
             write_env BJTU_MACOS_SIGN_TIMESTAMP "${CFG_MACOS_SIGN_TIMESTAMP:-}"
             write_env BJTU_MACOS_SIGN_REQUIRE_STABLE "${CFG_MACOS_SIGN_REQUIRE_STABLE:-}"
-            BJTU_MACOS_SIGN_MODE="${CFG_MACOS_SIGN_MODE:-}" \
+            BJTU_MACOS_SIGN_MODE="$NORM_MACOS_SIGN_MODE" \
             BJTU_MACOS_SIGN_IDENTITY="${CFG_MACOS_SIGN_IDENTITY:-}" \
             BJTU_MACOS_SIGN_EXPECTED_SHA1="${CFG_MACOS_SIGN_EXPECTED_SHA1:-}" \
             BJTU_MACOS_SIGN_TEAM_ID="${CFG_MACOS_SIGN_TEAM_ID:-}" \
@@ -638,7 +639,7 @@ jobs:
             BJTU_MACOS_SIGN_TIMESTAMP="${CFG_MACOS_SIGN_TIMESTAMP:-}" \
             BJTU_MACOS_SIGN_REQUIRE_STABLE="${CFG_MACOS_SIGN_REQUIRE_STABLE:-}" \
               python3 scripts/macos_signing.py resolve
-          elif [ -n "${CFG_MACOS_SIGN_MODE:-}" ] && [ "${CFG_MACOS_SIGN_MODE}" != "adhoc" ]; then
+          elif [ -n "$NORM_MACOS_SIGN_MODE" ] && [ "$NORM_MACOS_SIGN_MODE" != "adhoc" ]; then
             echo "macOS signing mode '${CFG_MACOS_SIGN_MODE}' requires BJTU_MACOS_SIGN_IDENTITY (refusing silent fallback to ad-hoc)." >&2
             exit 1
           elif [ "${CFG_MACOS_SIGN_REQUIRE_STABLE:-}" = "true" ]; then

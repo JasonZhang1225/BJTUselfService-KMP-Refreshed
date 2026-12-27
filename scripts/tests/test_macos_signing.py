@@ -357,6 +357,9 @@ class FakeToolchain:
                     if not rec:
                         sys.stderr.write(f"{{target}}: code object is not signed at all\\n")
                         raise SystemExit(1)
+                    if rec.get("verify_fail"):
+                        sys.stderr.write(f"{{target}}: nested signature invalid\\n")
+                        raise SystemExit(1)
                     for a in args:
                         if a.startswith("-R="):
                             expected = a[3:]
@@ -371,6 +374,9 @@ class FakeToolchain:
                     rec = state["signatures"].get(str(target))
                     if not rec:
                         sys.stderr.write(f"{{target}}: code object is not signed at all\\n")
+                        raise SystemExit(1)
+                    if rec.get("verify_fail"):
+                        sys.stderr.write(f"{{target}}: nested signature invalid\\n")
                         raise SystemExit(1)
                     extract_prefix = None
                     for a in args:
@@ -872,6 +878,20 @@ class MacOsSigningEndToEndStubTests(unittest.TestCase):
             self.assertNotEqual(nested_gta.returncode, 0)
             self.assertIn("com.apple.security.get-task-allow", nested_gta.stderr)
 
+            # Nested helper failing codesign --verify --strict must fail even if outer bundle passes.
+            toolchain.mutate_signature(cal, entitlements={}, verify_fail=True)
+            nested_corrupt = self._run_cli(
+                toolchain,
+                "verify",
+                "--app", str(app),
+                "--entitlements", str(ENTITLEMENTS),
+                "--mode", "self-signed",
+                "--identity", SCHEME_D_SHA1,
+            )
+            self.assertNotEqual(nested_corrupt.returncode, 0)
+            self.assertIn("nested signature invalid", nested_corrupt.stderr)
+            toolchain.mutate_signature(cal, verify_fail=False)
+
             # Restore entitlements, mismatch nested authority.
             toolchain.mutate_signature(cal, entitlements={}, authorities=["Other Signing Cert"])
             mismatched = self._run_cli(
@@ -1100,6 +1120,7 @@ class MacOsSigningEndToEndStubTests(unittest.TestCase):
                 "/app/BJTUselfServiceKMP (architecture x86_64):\n"
                 "      cmd LC_BUILD_VERSION\n    minos 12.0\n      sdk 26.2\n"
             )
+            failed_sdk_report = tmp_path / "dmg-bad-sdk.json"
             bad_sdk = self._run_cli(
                 toolchain,
                 "verify-dmg",
@@ -1108,9 +1129,11 @@ class MacOsSigningEndToEndStubTests(unittest.TestCase):
                 "--mode", "self-signed",
                 "--identity", SCHEME_D_SHA1,
                 "--verify-sdk-major", "27",
+                "--report-json", str(failed_sdk_report),
             )
             self.assertNotEqual(bad_sdk.returncode, 0)
             self.assertIn("x86_64", bad_sdk.stderr)
+            self.assertFalse(failed_sdk_report.exists(), "incomplete report must not be written on SDK failure")
 
             set_vtool_output(
                 "/app/BJTUselfServiceKMP (architecture arm64):\n"

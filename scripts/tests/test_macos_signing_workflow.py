@@ -88,6 +88,9 @@ class MacOsSigningWorkflowTests(unittest.TestCase):
             self.assertEqual(macos.count(f"secrets.{secret}"), 1)
             self.assertIn(f"secrets.{secret}", prepare_step)
 
+        self.assertIn('NORM_MACOS_SIGN_MODE="$(python3 -c \'import os; print(os.environ.get("CFG_MACOS_SIGN_MODE", "").strip().lower())\')"', prepare_step)
+        self.assertIn('[ "$NORM_MACOS_SIGN_MODE" = "adhoc" ]', prepare_step)
+        self.assertIn('[ -n "$NORM_MACOS_SIGN_MODE" ] && [ "$NORM_MACOS_SIGN_MODE" != "adhoc" ]', prepare_step)
         self.assertIn('BJTU_MACOS_SIGN_MODE=adhoc', prepare_step)
         self.assertIn('BJTU_MACOS_SIGN_HARDENED_RUNTIME="${CFG_MACOS_SIGN_HARDENED_RUNTIME:-}"', prepare_step)
         self.assertIn('BJTU_MACOS_SIGN_TIMESTAMP="${CFG_MACOS_SIGN_TIMESTAMP:-}"', prepare_step)
