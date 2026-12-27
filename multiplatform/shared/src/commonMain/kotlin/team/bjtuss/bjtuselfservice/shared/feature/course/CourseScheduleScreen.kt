@@ -83,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayTitleWithTeacher
 import androidx.compose.ui.semantics.contentDescription
@@ -242,7 +243,18 @@ fun CourseScheduleWorkspace(
     var showWeekPicker by remember { mutableStateOf(false) }
     val colorMode = if (colorByCourse) CourseColorMode.BY_COURSE else CourseColorMode.BY_CATEGORY
     var showDatePicker by remember { mutableStateOf(false) }
-    var overlappingSlotCourses by remember { mutableStateOf<List<Course>?>(null) }
+    var overlappingSlotCourseIds by remember { mutableStateOf<List<Int>?>(null) }
+    val overlappingSlotCourses = remember(overlappingSlotCourseIds, state.visibleCourses) {
+        overlappingSlotCourseIds?.let { ids ->
+            val byId = state.visibleCourses.associateBy(Course::id)
+            ids.mapNotNull(byId::get)
+        }
+    }
+    LaunchedEffect(overlappingSlotCourseIds, overlappingSlotCourses) {
+        if (overlappingSlotCourseIds != null && overlappingSlotCourses.isNullOrEmpty()) {
+            overlappingSlotCourseIds = null
+        }
+    }
     val courseColorSlots = remember(state.scheduleCourses) {
         buildCourseColorSlotMap(state.scheduleCourses)
     }
@@ -257,7 +269,7 @@ fun CourseScheduleWorkspace(
     }
     val onPickDate = { showDatePicker = true }
     val selectedSpan = state.selectedCourse?.let { selected ->
-        courseSlotSpan(state.visibleCourses.groupBy(Course::courseLocationIndex), selected.courseLocationIndex)
+        selectedOrdinaryCourseSpan(selected, state.visibleCourses)
     } ?: 1
     val weekScrollAccumulator = remember { CourseWeekScrollAccumulator() }
     val useFingerWeekPager = shouldUseFingerWeekPager(currentPlatform())
@@ -432,12 +444,12 @@ fun CourseScheduleWorkspace(
                         weekScrollAccumulator = weekScrollAccumulator,
                         onOpenWeekPicker = { showWeekPicker = true },
                         onOpen = model::showCourseDetails,
-                        onOpenSlotCourses = { overlappingSlotCourses = it },
+                        onOpenSlotCourses = { overlappingSlotCourseIds = it.map(Course::id) },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
-                    overlappingSlotCourses?.let { slotCourses ->
+                    overlappingSlotCourses?.takeIf(List<Course>::isNotEmpty)?.let { slotCourses ->
                         AppleSheet(
-                            onDismissRequest = { overlappingSlotCourses = null },
+                            onDismissRequest = { overlappingSlotCourseIds = null },
                             title = "本节课程（${slotCourses.size} 门）",
                         ) {
                             val slotScrollState = rememberScrollState()
@@ -456,7 +468,7 @@ fun CourseScheduleWorkspace(
                                         colorMode = colorMode,
                                         colorSlots = courseColorSlots,
                                         onOpen = { courseId ->
-                                            overlappingSlotCourses = null
+                                            overlappingSlotCourseIds = null
                                             model.showCourseDetails(courseId)
                                         },
                                         showStaggeredTime = true,
@@ -798,19 +810,43 @@ internal fun courseWeekGroupLabels(state: CourseScheduleUiState): Pair<String, S
     return label to subtitle
 }
 
-/** 这一格的课此刻是否正在上：按北京时间的学校时钟判断；实验/考试用自身时间。 */
+/** 这一格的课此刻是否正在上：按北京时间的学校时钟判断；合并普通课逐节判断，课间不误标；实验/考试用自身时间。 */
 internal fun courseOngoingNow(
     course: Course,
     schoolDate: LocalDate,
     staggered: Boolean,
     now: LocalDateTime,
+    slotSpan: Int = 1,
 ): Boolean {
     // 教务解析沿用旧字段名，true 表示选课课表。
     if (course.isCurrentSemester || schoolDate != now.date) return false
-    if (course.scheduleEventKind != null && course.eventDates.let { it.isNotEmpty() && schoolDate.toString() !in it }) return false
-    val range = course.scheduleEventTime ?: course.classTimeRange(staggered) ?: return false
-    val (start, end) = parseHmRange(range) ?: return false
-    return now.hour * 60 + now.minute in start until end
+    val minute = now.hour * 60 + now.minute
+    if (course.scheduleEventKind != null) {
+        if (course.eventDates.let { it.isNotEmpty() && schoolDate.toString() !in it }) return false
+        val (start, end) = course.scheduleEventTime?.let(::parseHmRange) ?: return false
+        return minute in start until end
+    }
+    val baseSlot = course.courseLocationIndex / 8
+    val day = course.courseLocationIndex % 8
+    return (0 until slotSpan.coerceAtLeast(1)).any { offset ->
+        val slotCourse = if (offset == 0) course else course.copy(courseLocationIndex = (baseSlot + offset) * 8 + day)
+        val (start, end) = slotCourse.classTimeRange(staggered)?.let(::parseHmRange) ?: return@any false
+        minute in start until end
+    }
+}
+
+internal fun selectedOrdinaryCourseSpan(selected: Course, visibleCourses: List<Course>): Int =
+    if (selected.scheduleEventKind != null) 1
+    else courseSlotSpan(
+        visibleCourses.filter { it.scheduleEventKind == null }.groupBy(Course::courseLocationIndex),
+        selected.courseLocationIndex,
+    )
+
+internal fun badgeContentColor(background: Color): Color {
+    val bgLum = background.luminance()
+    val whiteContrast = (1.05f) / (bgLum + 0.05f)
+    val blackContrast = (bgLum + 0.05f) / 0.05f
+    return if (blackContrast >= whiteContrast) Color.Black else Color.White
 }
 
 @Composable
@@ -947,6 +983,7 @@ private fun WeekGrid(
                             schoolDate = cellDate,
                             showTime = showOccurrenceClocks,
                             course = placement.course,
+                            slotSpan = placement.ordinarySlotSpan,
                             courseTypesByCode = courseTypesByCode,
                             colorMode = colorMode,
                             colorSlots = colorSlots,
@@ -1082,6 +1119,7 @@ internal data class DayBlockPlacement(
     val widthFraction: Float,
     val groupCourses: List<Course> = listOf(course),
     val isMergedEvent: Boolean = false,
+    val ordinarySlotSpan: Int = 1,
 )
 
 internal fun buildDayColumnBlocks(
@@ -1223,6 +1261,7 @@ internal fun assignDayBlockPlacements(
                 xFraction = 0f,
                 widthFraction = 1f,
                 isMergedEvent = b.isMergedEvent,
+                ordinarySlotSpan = if (b.course.scheduleEventKind == null) b.endSlot - b.startSlot + 1 else 1,
             )
             continue
         }
@@ -1293,6 +1332,7 @@ internal fun assignDayBlockPlacements(
                     widthFraction = 1f / laneCount,
                     groupCourses = group,
                     isMergedEvent = block.isMergedEvent,
+                    ordinarySlotSpan = if (block.course.scheduleEventKind == null) block.endSlot - block.startSlot + 1 else 1,
                 )
             }
         }
@@ -1359,6 +1399,7 @@ private fun CourseGridBlockCard(
     schoolDate: LocalDate,
     showTime: Boolean,
     course: Course,
+    slotSpan: Int = 1,
     courseTypesByCode: Map<String, CourseType>?,
     colorMode: CourseColorMode,
     colorSlots: Map<String, Int>,
@@ -1370,7 +1411,7 @@ private fun CourseGridBlockCard(
     val schoolClock = schoolNow()
     val colors = resolvedCourseColors(course, courseTypesByCode, colorMode, colorSlots)
     val isSelected = course.id == selectedCourseId
-    val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolClock)
+    val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolClock, slotSpan)
     val place = displayShortCoursePlace(course.coursePlace)
     val teacher = course.courseTeacher.trim()
         .takeIf { it.isNotBlank() && course.scheduleEventKind != "exam" }
@@ -1473,7 +1514,7 @@ private fun CourseGridBlockCard(
                     ),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    color = colors.accent,
+                    color = colors.onContainer,
                 )
             }
         }
@@ -1972,7 +2013,13 @@ private fun ExpandedWeekPager(
     model: CourseScheduleScreenModel,
     modifier: Modifier,
 ) {
-    val pages = remember(state.academicWeeks, state.selectedNonTeachingWeekStart) {
+    val pages = remember(
+        state.academicWeeks,
+        state.selectedNonTeachingWeekStart,
+        state.selectedWeek,
+        state.currentWeek,
+        state.currentWeekOnly,
+    ) {
         courseScheduleWeekPages(state)
     }
     val selectedPage = pages.indexOfFirst { page ->
@@ -2083,7 +2130,13 @@ private fun CompactWeekPager(
 ) {
     // Page 0 仍是“全部教学周”；其后的页面严格按校历自然周排序，
     // 中间缺失的周会显示为非教学周，而不是直接从第 3 周跳到第 4 周。
-    val pages = remember(state.academicWeeks, state.selectedNonTeachingWeekStart) {
+    val pages = remember(
+        state.academicWeeks,
+        state.selectedNonTeachingWeekStart,
+        state.selectedWeek,
+        state.currentWeek,
+        state.currentWeekOnly,
+    ) {
         courseScheduleWeekPages(state)
     }
     val selectedPage = pages.indexOfFirst { page ->
@@ -2348,6 +2401,7 @@ private fun CompactWeekGrid(
                             showTime = showOccurrenceClocks,
                             schoolDate = cellDate,
                             course = placement.course,
+                            slotSpan = placement.ordinarySlotSpan,
                             courseTypesByCode = courseTypesByCode,
                             colorMode = colorMode,
                             colorSlots = colorSlots,
@@ -2370,6 +2424,7 @@ private fun CompactCourseCard(
     showTime: Boolean,
     schoolDate: LocalDate,
     course: Course,
+    slotSpan: Int = 1,
     courseTypesByCode: Map<String, CourseType>?,
     colorMode: CourseColorMode,
     colorSlots: Map<String, Int>,
@@ -2379,7 +2434,7 @@ private fun CompactCourseCard(
 ) {
     val colors = resolvedCourseColors(course, courseTypesByCode, colorMode, colorSlots)
     val staggered = LocalStaggeredClassTimes.current
-    val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolNow())
+    val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolNow(), slotSpan)
     val name = displayScheduleCourseName(course.courseName)
     val teacher = course.courseTeacher.trim()
         .takeIf { it.isNotBlank() && course.scheduleEventKind != "exam" }
@@ -2501,7 +2556,7 @@ private fun CompactCourseCard(
                                     ),
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    color = colors.accent,
+                                    color = colors.onContainer,
                                 )
                             }
                             if (showPlace) {
@@ -2533,7 +2588,7 @@ private fun CompactCourseCard(
                             "+$extraCount",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp, lineHeight = 9.sp),
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = badgeContentColor(colors.accent),
                             maxLines = 1,
                         )
                     }

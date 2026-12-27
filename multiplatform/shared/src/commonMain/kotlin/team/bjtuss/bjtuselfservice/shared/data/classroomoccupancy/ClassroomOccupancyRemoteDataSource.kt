@@ -117,17 +117,25 @@ class SchoolClassroomOccupancyRemoteDataSource(
             ?: throw ClassroomOccupancyRemoteException(ClassroomOccupancyRemoteFailure.MALFORMED_RESPONSE)
     }
 
-    override suspend fun fetchCurrentWeek(today: kotlinx.datetime.LocalDate): OccupancyWeekDate? =
-        withTimeoutOrNull(WEEK_DATES_TIMEOUT_MILLIS) {
-            val response = transport.executePublic(
-                SchoolHttpRequest(
-                    method = SchoolHttpMethod.GET,
-                    url = "https://bksy.bjtu.edu.cn/Admin/SemesterHandler.ashx",
-                ),
-            )
-            if (response.statusCode !in 200..299) return@withTimeoutOrNull null
-            parseOffMain { parseCurrentTeachingWeek(response.bodyText(), today) }
+    override suspend fun fetchCurrentWeek(today: kotlinx.datetime.LocalDate): OccupancyWeekDate? {
+        val response = try {
+            withTimeoutOrNull(WEEK_DATES_TIMEOUT_MILLIS) {
+                if (requestDelayMillis > 0) delay(requestDelayMillis)
+                transport.executePublic(
+                    SchoolHttpRequest(
+                        method = SchoolHttpMethod.GET,
+                        url = "https://bksy.bjtu.edu.cn/Admin/SemesterHandler.ashx",
+                    ),
+                )
+            } ?: return null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return null
         }
+        if (response.statusCode !in 200..299) return null
+        return parseOffMain { parseCurrentTeachingWeek(response.bodyText(), today) }
+    }
 
     override suspend fun fetchWeekDates(): Map<String, List<OccupancyWeekDate>> {
         val response = try {

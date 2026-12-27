@@ -1,5 +1,7 @@
 package team.bjtuss.bjtuselfservice.shared.feature.course
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -10,6 +12,7 @@ import kotlin.test.assertTrue
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
 import team.bjtuss.bjtuselfservice.shared.presentation.course.buildCourseColorSlotMap
+import team.bjtuss.bjtuselfservice.shared.presentation.course.tones
 
 /**
  * Wave B 课表：连接式周次导航的中央文案与边界，以及「进行中」判定。
@@ -131,6 +134,45 @@ class CourseWeekNavigationGroupTest {
         assertEquals(1, span(second.copy(coursePlace = "SY102")))
         assertEquals(1, span(second.copy(courseTime = "第2周")))
         assertEquals(1, span(second, second.copy(id = 3)))
+    }
+
+    @Test fun mergedOrdinaryCourseOngoingChecksEachSlotWithoutMarkingBreak() {
+        val date = LocalDate(2026, 12, 1)
+        val sixthSlot = Course(
+            id = 10, courseId = "C10", courseName = "晚间连堂课", courseTeacher = "教师",
+            courseLocationIndex = 5 * 8 + 2, courseTime = "第1-16周", coursePlace = "SY101", isCurrentSemester = false,
+        )
+        assertTrue(courseOngoingNow(sixthSlot, date, staggered = false, now = LocalDateTime(date, LocalTime(19, 30)), slotSpan = 2))
+        assertFalse(courseOngoingNow(sixthSlot, date, staggered = false, now = LocalDateTime(date, LocalTime(20, 55)), slotSpan = 2))
+        assertTrue(courseOngoingNow(sixthSlot, date, staggered = false, now = LocalDateTime(date, LocalTime(21, 10)), slotSpan = 2))
+        assertFalse(courseOngoingNow(sixthSlot, date, staggered = false, now = LocalDateTime(date, LocalTime(21, 50)), slotSpan = 2))
+    }
+
+    @Test fun selectedOrdinarySpanIgnoresOverlappingEvents() {
+        val slot4 = Course(1, "CS", "程序设计", "教师", 3 * 8 + 4, "第11周", "SY101", false)
+        val slot5 = slot4.copy(id = 2, courseLocationIndex = 4 * 8 + 4)
+        val lab = slot4.copy(id = -9, courseId = "physicslab-9", scheduleEventKind = "physicslab", scheduleEventTime = "13:00-16:20")
+        assertEquals(2, selectedOrdinaryCourseSpan(slot4, listOf(slot4, slot5, lab)))
+        assertEquals(1, selectedOrdinaryCourseSpan(lab, listOf(slot4, slot5, lab)))
+    }
+
+    @Test fun badgeContentColorMaintainsWcagContrastAcrossAllTones() {
+        fun contrast(fg: Color, bg: Color): Float {
+            val l1 = fg.luminance()
+            val l2 = bg.luminance()
+            val hi = maxOf(l1, l2)
+            val lo = minOf(l1, l2)
+            return (hi + 0.05f) / (lo + 0.05f)
+        }
+        val accents = team.bjtuss.bjtuselfservice.shared.presentation.course.CourseDistinctTones
+            .flatMap { listOf(it.accent, it.darkAccent) } +
+            team.bjtuss.bjtuselfservice.shared.presentation.course.CourseColorCategory.entries
+                .flatMap { listOf(it.tones.accent, it.tones.darkAccent) }
+        for (hex in accents) {
+            val bg = Color(0xFF000000 or hex)
+            val fg = badgeContentColor(bg)
+            assertTrue(contrast(fg, bg) >= 4.5f, "contrast below 4.5 for 0x${hex.toString(16)}")
+        }
     }
 
     @Test fun distinctColorSlotsKeepSameCourseConsistentAndSeparateDifferentCourses() {

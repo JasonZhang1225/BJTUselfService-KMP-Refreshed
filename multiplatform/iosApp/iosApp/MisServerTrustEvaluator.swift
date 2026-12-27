@@ -7,20 +7,53 @@ import CryptoKit
 // No shared access group, cloud synchronization, credential reads or replacement.
 @discardableResult
 func prepareSchoolIntermediate(_ pem: String) -> OSStatus {
+    let expectedDigest = "05dc9edc0fddfa975a1432ef806ec780078b5362ad45af76db15c907630db25d"
+    let label = "BJTU GeoTrust G2 TLS CN 2022 CA1"
     let base64 = pem.split(separator: "\n").filter { !$0.hasPrefix("-----") }.joined()
     guard let der = Data(base64Encoded: base64),
-          SHA256.hash(data: der).map({ String(format: "%02x", $0) }).joined() ==
-            "05dc9edc0fddfa975a1432ef806ec780078b5362ad45af76db15c907630db25d",
+          SHA256.hash(data: der).map({ String(format: "%02x", $0) }).joined() == expectedDigest,
           let issuer = SecCertificateCreateWithData(nil, der as CFData) else { return errSecDecode }
     let attributes: [CFString: Any] = [
         kSecClass: kSecClassCertificate,
         kSecValueRef: issuer,
-        kSecAttrLabel: "BJTU GeoTrust G2 TLS CN 2022 CA1",
+        kSecAttrLabel: label,
         kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         kSecAttrSynchronizable: false,
     ]
     let status = SecItemAdd(attributes as CFDictionary, nil)
-    return status == errSecDuplicateItem ? errSecSuccess : status
+    guard status == errSecDuplicateItem else { return status }
+
+    let query: [CFString: Any] = [
+        kSecClass: kSecClassCertificate,
+        kSecAttrLabel: label,
+        kSecReturnRef: true,
+        kSecMatchLimit: kSecMatchLimitAll,
+    ]
+    var result: CFTypeRef?
+    let copyStatus = SecItemCopyMatching(query as CFDictionary, &result)
+    guard copyStatus == errSecSuccess else { return copyStatus }
+    let existing: [SecCertificate]
+    if let list = result as? [SecCertificate] {
+        existing = list
+    } else if let ref = result, CFGetTypeID(ref) == SecCertificateGetTypeID() {
+        existing = [ref as! SecCertificate]
+    } else {
+        existing = []
+    }
+    let matchesPinned = existing.contains { cert in
+        let existingDer = SecCertificateCopyData(cert) as Data
+        return SHA256.hash(data: existingDer).map { String(format: "%02x", $0) }.joined() == expectedDigest
+    }
+    if matchesPinned { return errSecSuccess }
+
+    // Only replace entries carrying our own label when the stored DER differs from the pinned CA.
+    let deleteQuery: [CFString: Any] = [
+        kSecClass: kSecClassCertificate,
+        kSecAttrLabel: label,
+    ]
+    let deleteStatus = SecItemDelete(deleteQuery as CFDictionary)
+    guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else { return deleteStatus }
+    return SecItemAdd(attributes as CFDictionary, nil)
 }
 
 

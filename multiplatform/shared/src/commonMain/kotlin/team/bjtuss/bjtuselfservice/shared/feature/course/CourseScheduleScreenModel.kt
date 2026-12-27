@@ -56,9 +56,14 @@ internal data class CourseScheduleWeekPage(
  * 校历缺失的自然周会变成独立的非教学周页；周次导航（左右按钮与横滑分页）上限为第 21 周。
  */
 internal fun courseScheduleWeekPages(state: CourseScheduleUiState): List<CourseScheduleWeekPage> {
-    val calendarSlots = academicWeekSlots(state.academicWeeks, COURSE_PICKER_MAX_WEEK)
+    val maxWeek = maxOf(
+        COURSE_PICKER_MAX_WEEK,
+        state.currentWeek.takeIf { it in 1..COURSE_MAX_WEEK } ?: 0,
+        state.selectedWeek.takeIf { it in 1..COURSE_MAX_WEEK } ?: 0,
+    )
+    val calendarSlots = academicWeekSlots(state.academicWeeks, maxWeek)
     val pages = if (calendarSlots.isEmpty() || state.currentWeekOnly) {
-        (1..COURSE_PICKER_MAX_WEEK).map { CourseScheduleWeekPage(teachingWeek = it, startDate = state.weekDate(it)?.startDate) }
+        (1..maxWeek).map { CourseScheduleWeekPage(teachingWeek = it, startDate = state.weekDate(it)?.startDate) }
     } else {
         calendarSlots.map { slot ->
             CourseScheduleWeekPage(
@@ -67,6 +72,16 @@ internal fun courseScheduleWeekPages(state: CourseScheduleUiState): List<CourseS
             )
         }
     }.toMutableList()
+    // 校历不足 21 周时弹层仍允许选到 19–21 周，续编周也可能超出 21；
+    // 确保当前周与已选教学周始终有对应分页，避免静默回退到第 0 页概览。
+    for (week in listOf(state.selectedWeek, state.currentWeek)) {
+        if (week in 1..COURSE_MAX_WEEK && pages.none { it.teachingWeek == week }) {
+            pages += CourseScheduleWeekPage(
+                teachingWeek = week,
+                startDate = state.weekDate(week)?.startDate,
+            )
+        }
+    }
     state.selectedNonTeachingWeekStart?.let { startDate ->
         if (pages.none { it.isNonTeachingWeek && it.startDate == startDate }) {
             pages += CourseScheduleWeekPage(startDate = startDate)
@@ -615,14 +630,19 @@ class CourseScheduleScreenModel(
     private suspend fun ensureCalendarLoadedInAccount() {
         val calendarRepository = calendarRepository ?: return
         calendarMutex.withLock {
-            if (calendarMappings[CourseScheduleType.CURRENT]?.currentWeekOnly == true &&
-                calendarWeekForDate(calendarMappings[CourseScheduleType.CURRENT], todayProvider()) == null
-            ) {
-                calendarMappings = emptyMap()
+            val currentMapping = calendarMappings[CourseScheduleType.CURRENT]
+            if (currentMapping?.currentWeekOnly == true) {
+                // 单周锚点只用于暂时展示；后续刷新仍须重试完整校历，
+                // 避免接口恢复后整学期日期与导出一直被锁死。
+                if (calendarWeekForDate(currentMapping, todayProvider()) == null) {
+                    calendarMappings = emptyMap()
+                }
                 calendarLoaded = false
             }
             if (calendarLoaded && mutableState.value.weekResolved) return
-            if (calendarMappings.containsKey(CourseScheduleType.CURRENT)) {
+            if (calendarMappings.containsKey(CourseScheduleType.CURRENT) &&
+                calendarMappings[CourseScheduleType.CURRENT]?.currentWeekOnly != true
+            ) {
                 publishCalendarResolution(todayProvider())
                 calendarLoaded = true
                 return
@@ -639,12 +659,14 @@ class CourseScheduleScreenModel(
                     semesters.await() to weekDates.await()
                 }
                 val today = todayProvider()
-                calendarMappings = resolveCourseScheduleCalendarMappings(
+                val resolvedMappings = resolveCourseScheduleCalendarMappings(
                     selectedSemesterLabel = semesters.selected?.label,
                     weekDates = weekDates,
                     today = today,
                 )
-                if (calendarMappings.isEmpty()) {
+                if (resolvedMappings.isNotEmpty()) {
+                    calendarMappings = resolvedMappings
+                } else {
                     // 整学期页面可能返回 200 + logintimeout。以公开页的日期核验本周，
                     // 已缓存的完整校历只有周次和周一都匹配时才能复用。
                     calendarRepository.fetchCurrentWeek(today)?.let { anchor ->
@@ -667,7 +689,7 @@ class CourseScheduleScreenModel(
                     return
                 }
                 publishCalendarResolution(today)
-                calendarLoaded = true
+                calendarLoaded = calendarMappings[CourseScheduleType.CURRENT]?.currentWeekOnly != true
             } catch (error: kotlinx.coroutines.CancellationException) {
                 mutableState.value = mutableState.value.copy(isCalendarLoading = false)
                 throw error
