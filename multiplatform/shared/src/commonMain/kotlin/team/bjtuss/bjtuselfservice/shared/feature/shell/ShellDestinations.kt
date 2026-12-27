@@ -35,7 +35,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomBuildingWor
 import team.bjtuss.bjtuselfservice.shared.feature.classroom.ClassroomWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyBuildingWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.classroomoccupancy.ClassroomOccupancyWorkspace
-import team.bjtuss.bjtuselfservice.shared.feature.course.CourseCompactViewMode
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleContentSource
 import team.bjtuss.bjtuselfservice.shared.feature.course.CourseScheduleWorkspace
 import team.bjtuss.bjtuselfservice.shared.feature.courseware.CoursewareContentSource
@@ -382,7 +381,7 @@ internal fun ShellDestination(
                 hasWaitingSource = homeSyncItems.any { it.state == HomeSyncItemState.WAITING },
                 homeworkFailed = homeworkState.failure != null,
                 examFailed = examState.failure != null,
-                courseFailed = courseState.failure != null,
+                courseFailed = courseState.failure != null || courseState.calendarFailed,
                 phyVlabFailed = (phyVlabEnabled &&
                     (phyVlabState.failure != null || phyVlabState.accountLoginRequired)) ||
                     (physicsLabEnabled && physicsLabState.failed) || (physicsDemoState.enabled && physicsDemoState.failed) || (citelState.enabled && citelState.failed),
@@ -557,7 +556,7 @@ internal fun ShellDestination(
             idleStatusText = entryStatus ?: when {
                 gradeState.failure != null -> "同步失败"
                 gradeState.source == GradeContentSource.NETWORK -> "已同步"
-                gradeState.source == GradeContentSource.CACHE -> "已同步"
+                gradeState.source == GradeContentSource.CACHE -> "本地缓存"
                 else -> "未同步"
             },
             onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
@@ -581,7 +580,7 @@ internal fun ShellDestination(
             idleStatusText = entryStatus ?: when {
                 courseState.failure != null -> "同步失败"
                 courseState.source == CourseScheduleContentSource.NETWORK -> "已同步"
-                courseState.source == CourseScheduleContentSource.CACHE -> "已同步"
+                courseState.source == CourseScheduleContentSource.CACHE -> "本地缓存"
                 else -> "未同步"
             },
             // 离线/待登录时点状态查看同步详情；详情里有「前往登录页」出口。
@@ -593,14 +592,14 @@ internal fun ShellDestination(
                 else -> "导出"
             },
             onTopBarActionClick = { showCourseCalendarExport = true },
-            // 固定周表仅缩小表格内部；按日列表通过滚动内容末尾避让胶囊。
-            // 顶栏 underlap 暂不启用：按日列表视口被固定的摘要/模式/日期三段头挡在栏下，
-            // 内容到不了栏后；硬上只会把三段头顶进状态栏。等表头随滚 redesign 再议。
-            // 且关闭滚动过渡：栏后永远是纯色，过渡只会凭空闪一下。
+            // 周次与学期控制条固定在顶栏下方，周表内部独立滚动。
             staticTopBar = true,
         ) {
             CourseScheduleWorkspace(
                 state = scheduleStateWithEvents,
+                colorByCourse = settingsState.preferences.colorByCourse,
+                showSaturday = settingsState.preferences.showScheduleSaturday,
+                showSunday = settingsState.preferences.showScheduleSunday,
                 courseTypesByCode = gradeState.courseTypesByCode,
                 expanded = expanded,
                 model = courseScheduleModel,
@@ -610,11 +609,7 @@ internal fun ShellDestination(
                 onDismissCalendarExport = { showCourseCalendarExport = false },
                 onRefresh = refresh,
                 studentName = session.profile.name,
-                modifier = Modifier.fillMaxSize().then(
-                    if (courseState.compactViewMode == CourseCompactViewMode.WEEK)
-                        Modifier.padding(bottom = LocalBottomBarClearance.current)
-                    else Modifier,
-                ),
+                modifier = Modifier.fillMaxSize().padding(bottom = LocalBottomBarClearance.current),
             )
         }
         AppSection.EXAMS -> DestinationPage(
@@ -629,7 +624,7 @@ internal fun ShellDestination(
             idleStatusText = entryStatus ?: when {
                 examState.failure != null -> "同步失败"
                 examState.source == ExamScheduleContentSource.NETWORK -> "已同步"
-                examState.source == ExamScheduleContentSource.CACHE -> "已同步"
+                examState.source == ExamScheduleContentSource.CACHE -> "本地缓存"
                 else -> "未同步"
             },
             onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
@@ -825,7 +820,7 @@ internal fun ShellDestination(
             idleStatusText = entryStatus ?: when {
                 homeworkState.failure != null -> "同步失败"
                 homeworkState.source == HomeworkContentSource.NETWORK -> "已同步"
-                homeworkState.source == HomeworkContentSource.CACHE -> "已同步"
+                homeworkState.source == HomeworkContentSource.CACHE -> "本地缓存"
                 else -> "未同步"
             },
             onStatusClick = entryStatus?.let { { homeSyncDialogVisible = true } },
@@ -864,7 +859,7 @@ internal fun ShellDestination(
             idleStatusText = when {
                 coursewareState.failure != null -> "同步失败"
                 coursewareState.source == CoursewareContentSource.NETWORK -> "已同步"
-                coursewareState.source == CoursewareContentSource.CACHE -> "已同步"
+                coursewareState.source == CoursewareContentSource.CACHE -> "本地缓存"
                 else -> "未同步"
             },
         ) {

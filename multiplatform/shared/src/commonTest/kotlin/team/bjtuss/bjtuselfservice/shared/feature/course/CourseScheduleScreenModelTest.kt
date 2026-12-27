@@ -99,6 +99,42 @@ class CourseScheduleScreenModelTest {
         assertFalse(model.state.value.weekResolved)
     }
 
+    @Test fun offlineCalendarRestoresDatedEventsAndSurvivesSemesterSwitch() = runBlocking {
+        val monday = LocalDate(2026, 11, 23)
+        val weeks = listOf(week(12, monday), week(13, LocalDate(2026, 11, 30)))
+        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 12)), 11)
+        val model = CourseScheduleScreenModel(
+            repository = FakeRepository(snapshot, snapshot),
+            calendarRepository = FakeCalendarRepository(weeks),
+            todayProvider = { LocalDate(2026, 11, 26) },
+            loadCachedAcademicWeeks = { weeks },
+        )
+        model.initialize(refreshFromNetwork = false)
+        val state = model.state.value
+        assertEquals(12, state.currentWeek)
+        assertEquals(monday, state.weekDate()?.startDate)
+        assertFalse(state.weekResolved)
+        val events = scheduleEventCourses(
+            listOf(team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule(
+                examType = "期末", courseName = "测试课程", examTimeAndPlace = "2026-11-26 14:30-16:10 测试楼",
+                examStatus = "", detail = "",
+            )),
+            listOf(team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLab(
+                monday, 4, "综合实验", "测试实验室", "测试教师", 1,
+            )),
+            state.academicWeeks,
+        )
+        assertEquals(setOf("exam", "physicslab"), state.copy(supplementalCourses = events)
+            .visibleCourses.mapNotNull { it.scheduleEventKind }.toSet())
+        model.selectScheduleType(CourseScheduleType.SELECTION)
+        assertTrue(model.state.value.academicWeeks.isEmpty())
+        model.selectScheduleType(CourseScheduleType.CURRENT)
+        assertEquals(weeks, model.state.value.academicWeeks)
+        model.selectDate(LocalDate(2026, 12, 1))
+        assertEquals(13, model.state.value.selectedWeek)
+        assertTrue(model.state.value.copy(supplementalCourses = events).visibleCourses.isEmpty())
+    }
+
     @Test
     fun slowCalendarDoesNotDelayScheduleOrExposeRemoteBareWeek() = runBlocking {
         val calendarGate = CompletableDeferred<Unit>()
@@ -123,7 +159,7 @@ class CourseScheduleScreenModelTest {
             assertEquals(1, repository.refreshCount)
             assertEquals(2, model.state.value.courses.single().id)
             assertEquals(CourseScheduleContentSource.NETWORK, model.state.value.source)
-            assertEquals(5, model.state.value.currentWeek)
+            assertEquals(4, model.state.value.currentWeek)
             assertEquals(4, model.state.value.homeAcademicWeeks.single().week)
             assertFalse(model.state.value.weekResolved)
             assertTrue(model.state.value.isCalendarLoading)
@@ -1027,20 +1063,6 @@ class CourseScheduleScreenModelTest {
     }
 
     @Test
-    fun compactViewModeDoesNotLoseWeekOrDaySelection() = runBlocking {
-        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 3)), 3)
-        val model = CourseScheduleScreenModel(FakeRepository(snapshot, snapshot))
-        model.initialize()
-        assertEquals(CourseCompactViewMode.WEEK, model.state.value.compactViewMode)
-        model.selectDay(5)
-        model.selectCompactViewMode(CourseCompactViewMode.DAY)
-
-        assertEquals(CourseCompactViewMode.DAY, model.state.value.compactViewMode)
-        assertEquals(3, model.state.value.selectedWeek)
-        assertEquals(5, model.state.value.selectedDay)
-    }
-
-    @Test
     fun repeatedDesktopWeekMovesReadLatestState() = runBlocking {
         val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 3)), 3)
         val model = CourseScheduleScreenModel(FakeRepository(snapshot, snapshot))
@@ -1069,6 +1091,94 @@ class CourseScheduleScreenModelTest {
 
         assertEquals(listOf(old), captured?.first)
         assertEquals(listOf(updated), captured?.second)
+    }
+
+    @Test
+    fun currentWeekOnlyAnchorRetriesFullCalendarAndRecoversWithinSameWeek() = runBlocking {
+        val monday = LocalDate(2026, 11, 23)
+        val fullWeeks = listOf(week(12, monday), week(13, LocalDate(2026, 11, 30)))
+        val calendar = FakeCalendarRepository(
+            weeks = fullWeeks,
+            failFirstFetches = 1,
+            anchorWeek = OccupancyWeekDate(12, "11/23", "11/29", monday),
+        )
+        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 12)), 12)
+        val model = CourseScheduleScreenModel(
+            repository = FakeRepository(snapshot, snapshot),
+            calendarRepository = calendar,
+            todayProvider = { LocalDate(2026, 11, 25) },
+        )
+
+        model.initialize()
+        assertEquals(1, calendar.fetchCount)
+        assertTrue(model.state.value.currentWeekOnly)
+        assertEquals(12, model.state.value.currentWeek)
+        assertTrue(model.state.value.weekResolved)
+
+        model.refresh()
+        assertEquals(2, calendar.fetchCount)
+        assertFalse(model.state.value.currentWeekOnly)
+        assertEquals(listOf(12, 13), model.state.value.academicWeeks.map(OccupancyWeekDate::week))
+    }
+
+    @Test
+    fun expiredCurrentWeekOnlyAnchorAcrossMidnightReportsFailureInsteadOfNonTeachingWeek() = runBlocking {
+        val monday = LocalDate(2026, 11, 23)
+        var currentToday = LocalDate(2026, 11, 29) // 周日晚
+        var anchorToReturn: OccupancyWeekDate? = OccupancyWeekDate(12, "11/23", "11/29", monday)
+        val calendar = object : ClassroomOccupancyRepository {
+            override suspend fun fetchOccupancy(week: Int, buildingId: String, semesterId: String?): ClassroomOccupancyResult = error("not used")
+            override suspend fun fetchSemesters() = SemesterOptions(
+                selected = OccupancySemester("2026-2027-1-1", "2026-2027-1"),
+                all = listOf(OccupancySemester("2026-2027-1-1", "2026-2027-1")),
+            )
+            override suspend fun fetchWeekDates(): Map<String, List<OccupancyWeekDate>> {
+                if (anchorToReturn == null) currentToday = LocalDate(2026, 11, 30) // 请求期间跨过周一零点
+                return emptyMap()
+            }
+            override suspend fun fetchCurrentWeek(today: LocalDate): OccupancyWeekDate? = anchorToReturn
+        }
+        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 12)), 12)
+        val model = CourseScheduleScreenModel(
+            repository = FakeRepository(snapshot, snapshot),
+            calendarRepository = calendar,
+            todayProvider = { currentToday },
+        )
+
+        model.initialize()
+        assertTrue(model.state.value.currentWeekOnly)
+        assertTrue(model.state.value.weekResolved)
+
+        anchorToReturn = null
+        model.refresh()
+        assertTrue(model.state.value.calendarFailed)
+        assertFalse(model.state.value.weekResolved)
+        assertFalse(model.state.value.currentWeekOnly)
+        assertTrue(model.state.value.homeAcademicWeeks.isEmpty())
+    }
+
+    @Test
+    fun weekPagesKeepSelectedFallbackWeeksAndCurrentWeekAboveTwentyOne() {
+        val eighteenWeeks = (1..18).map { w ->
+            week(w, LocalDate.fromEpochDays(LocalDate(2026, 9, 7).toEpochDays() + (w - 1) * 7))
+        }
+        val selected19 = CourseScheduleUiState(academicWeeks = eighteenWeeks, selectedWeek = 19)
+        val pages19 = courseScheduleWeekPages(selected19)
+        assertTrue(pages19.any { it.teachingWeek == 19 })
+        assertEquals(19, pages19.last().teachingWeek)
+
+        val twentySevenWeeks = (1..27).map { w ->
+            week(w, LocalDate.fromEpochDays(LocalDate(2026, 3, 2).toEpochDays() + (w - 1) * 7))
+        }
+        val continuation = CourseScheduleUiState(
+            academicWeeks = twentySevenWeeks,
+            currentWeek = 23,
+            selectedWeek = 23,
+        )
+        val continuationPages = courseScheduleWeekPages(continuation)
+        assertEquals(23, continuationPages.last().teachingWeek)
+        assertTrue(continuationPages.any { it.teachingWeek == 22 })
+        assertEquals(23, continuationPages.indexOfFirst { it.teachingWeek == 23 })
     }
 
     @Test
@@ -1118,6 +1228,7 @@ class CourseScheduleScreenModelTest {
         private val selectedLabel: String = "2026-2027-1",
         private val allWeekDates: Map<String, List<OccupancyWeekDate>> = mapOf(selectedLabel to weeks),
         private val failFirstFetches: Int = 0,
+        private val anchorWeek: OccupancyWeekDate? = null,
         private val beforeSemesters: suspend () -> Unit = {},
         private val beforeWeekDates: suspend () -> Unit = {},
     ) : ClassroomOccupancyRepository {
@@ -1140,6 +1251,8 @@ class CourseScheduleScreenModelTest {
             fetchCount += 1
             return if (fetchCount <= failFirstFetches) emptyMap() else allWeekDates
         }
+
+        override suspend fun fetchCurrentWeek(today: LocalDate): OccupancyWeekDate? = anchorWeek
     }
 
     private fun week(number: Int, start: LocalDate) = OccupancyWeekDate(

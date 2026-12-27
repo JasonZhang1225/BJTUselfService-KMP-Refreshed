@@ -198,6 +198,9 @@ class SettingsScreenModel(
     fun setPhysicsLabEnabled(enabled: Boolean) = updatePreferences { copy(physicsLabEnabled = enabled) }
     fun setAggregateAssignments(enabled: Boolean) = updatePreferences { copy(aggregateAssignments = enabled) }
     fun setCitelEnabled(enabled: Boolean) = updatePreferences { copy(citelEnabled = enabled) }
+    fun setShowScheduleSaturday(enabled: Boolean) = updatePreferences { copy(showScheduleSaturday = enabled) }
+    fun setShowScheduleSunday(enabled: Boolean) = updatePreferences { copy(showScheduleSunday = enabled) }
+    fun setColorByCourse(enabled: Boolean) = updatePreferences { copy(colorByCourse = enabled) }
     fun setStaggeredSecondSlot(enabled: Boolean) = updatePreferences { copy(staggeredSecondSlot = enabled) }
     fun setFlowerQuotesEnabled(enabled: Boolean) = updatePreferences { copy(flowerQuotesEnabled = enabled) }
     fun setFlowerAiEnabled(enabled: Boolean) = updatePreferences { copy(flowerAiEnabled = enabled) }

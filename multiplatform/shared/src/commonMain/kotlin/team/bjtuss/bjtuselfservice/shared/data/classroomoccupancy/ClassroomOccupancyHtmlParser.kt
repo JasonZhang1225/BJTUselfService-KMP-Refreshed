@@ -4,6 +4,9 @@ import com.fleeksoft.ksoup.Ksoup
 import io.ktor.http.decodeURLPart
 import kotlin.time.Instant
 import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.minus
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
@@ -267,3 +270,20 @@ private fun buildWeeks(rows: List<StrictJsonValue>, isSpring: Boolean): List<Occ
 /** 学期 label（与 aa 下拉 option text 一致），如 `2025-2026-2`。 */
 private fun labelFor(isSpring: Boolean, baseYear: Int): String =
     "$baseYear-${baseYear + 1}-${if (isSpring) 2 else 1}"
+
+
+// 教务公开首页 SemesterHandler.ashx 输出 document.write(...)。只解析文本，不执行脚本。
+private val currentWeekPattern = Regex(
+    """今天是[：:]\s*(\d{4})年(\d{1,2})月(\d{1,2})日\s+星期[一二三四五六日天]\s+第[一二]学期[（(]\d{4}-\d{4}学年[）)]\s+第(\d{1,2})教学周""",
+)
+
+internal fun parseCurrentTeachingWeek(body: String, today: LocalDate): OccupancyWeekDate? {
+    val match = currentWeekPattern.find(body) ?: return null
+    val (year, month, day, number) = match.destructured
+    if (year.toInt() != today.year || month.toInt() != today.month.ordinal + 1 || day.toInt() != today.day) return null
+    val week = number.toInt().takeIf { it in 1..30 } ?: return null
+    val monday = today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
+    val sunday = monday.plus(6, DateTimeUnit.DAY)
+    return OccupancyWeekDate(week, "${monday.month.ordinal + 1}/${monday.day}",
+        "${sunday.month.ordinal + 1}/${sunday.day}", monday)
+}

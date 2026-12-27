@@ -480,7 +480,11 @@ fun LoginRoute(
                     if (automaticResult.reason.isEntryConnectivityFailure) {
                         // 无网/超时/5xx/校外受限：不弹阻塞弹窗，保留缓存界面并进入离线模式。
                         autoLoginFailure = null
-                        applyEntryMode(EntryMode.OFFLINE)
+                        applyEntryMode(when (automaticResult.reason) {
+                            LoginFailure.CERTIFICATE -> EntryMode.OFFLINE_CERTIFICATE
+                            LoginFailure.MALFORMED_RESPONSE -> EntryMode.OFFLINE_RESPONSE
+                            else -> EntryMode.OFFLINE
+                        })
                     } else {
                         // 只有学校明确拒绝凭据/要求验证码/会话失效时才提示重新登录；
                         // 弹窗提供「先看离线数据」，不会把用户直接踢回登录页。

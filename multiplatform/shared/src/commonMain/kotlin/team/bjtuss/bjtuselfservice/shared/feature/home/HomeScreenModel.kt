@@ -19,6 +19,7 @@ data class HomeUiState(
     val status: HomeStatus? = null,
     val isRefreshing: Boolean = false,
     val failure: HomeStatusFailure? = null,
+    val refreshedFromNetwork: Boolean = false,
 )
 
 class HomeScreenModel internal constructor(
@@ -96,7 +97,7 @@ class HomeScreenModel internal constructor(
         try {
             mutableState.value = mutableState.value.copy(isRefreshing = true, failure = null)
             mutableState.value = when (val result = repository.refresh()) {
-                is HomeStatusRefreshResult.Success -> HomeUiState(status = result.status)
+                is HomeStatusRefreshResult.Success -> HomeUiState(status = result.status, refreshedFromNetwork = true)
                 is HomeStatusRefreshResult.Failure -> HomeUiState(
                     status = result.cached ?: mutableState.value.status,
                     failure = result.reason,

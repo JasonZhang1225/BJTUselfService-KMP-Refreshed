@@ -27,6 +27,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.NavigationLayout
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import team.bjtuss.bjtuselfservice.shared.feature.assignment.AppleSegmentedControl
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -464,6 +465,38 @@ fun SettingsWorkspace(
                         detail = "聚合课程平台、CITEL、物理在线和手动作业",
                         checked = state.preferences.aggregateAssignments,
                         onCheckedChange = model::setAggregateAssignments,
+                    )
+                })
+                add(SettingsRow("settings-course-color") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("课表着色", style = MaterialTheme.typography.titleSmall)
+                        AppleSegmentedControl(
+                            options = listOf("按课程类别", "按课程名"),
+                            selectedIndex = if (state.preferences.colorByCourse) 1 else 0,
+                            onSelect = { model.setColorByCourse(it == 1) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                })
+                add(SettingsRow("settings-schedule-saturday") { position ->
+                    SettingsSwitchContent(
+                        position = position,
+                        title = "显示周六",
+                        detail = "只影响周课表，导出仍保留周六课程",
+                        checked = state.preferences.showScheduleSaturday,
+                        onCheckedChange = model::setShowScheduleSaturday,
+                    )
+                })
+                add(SettingsRow("settings-schedule-sunday") { position ->
+                    SettingsSwitchContent(
+                        position = position,
+                        title = "显示周日",
+                        detail = "只影响周课表，导出仍保留周日课程",
+                        checked = state.preferences.showScheduleSunday,
+                        onCheckedChange = model::setShowScheduleSunday,
                     )
                 })
                 add(SettingsRow("settings-staggered") { position ->

@@ -80,7 +80,7 @@ fun CourseCalendarExportSheet(
     var feedback by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    val hasCalendar = courseState.academicWeeks.any { it.startDate != null }
+    val hasCalendar = !courseState.currentWeekOnly && courseState.academicWeeks.any { it.startDate != null }
     val canPrepare = courseState.scheduleCourses.isNotEmpty() && hasCalendar
     val firstCalendarDate = courseState.academicWeeks.minByOrNull { it.week }?.startDate
     // 选课课表 JSON 导出与校历完全解耦：不校验 academicWeeks / hasCalendar。

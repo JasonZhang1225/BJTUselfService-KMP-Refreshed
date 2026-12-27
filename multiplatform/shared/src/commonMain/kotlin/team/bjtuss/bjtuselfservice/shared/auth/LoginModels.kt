@@ -98,6 +98,8 @@ enum class LoginFailure {
 enum class EntryMode {
     ONLINE,
     OFFLINE,
+    OFFLINE_CERTIFICATE,
+    OFFLINE_RESPONSE,
     LOGIN_REQUIRED,
 }
 

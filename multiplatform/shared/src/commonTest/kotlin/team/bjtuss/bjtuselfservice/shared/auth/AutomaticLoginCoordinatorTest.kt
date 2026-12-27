@@ -68,6 +68,8 @@ class AutomaticLoginCoordinatorTest {
         for (code in listOf(-1009L, -1200L, -1205L, -1206L)) {
             assertEquals(false, isAppleServerCertificateError("NSURLErrorDomain", code))
         }
+        assertEquals(true, isAppleServerCertificateError("NSURLErrorDomain", -1200L, hasPeerTrust = true))
+        assertEquals(false, isAppleServerCertificateError("other", -1200L, hasPeerTrust = true))
         assertEquals(false, isAppleServerCertificateError("other", -1202L))
     }
 

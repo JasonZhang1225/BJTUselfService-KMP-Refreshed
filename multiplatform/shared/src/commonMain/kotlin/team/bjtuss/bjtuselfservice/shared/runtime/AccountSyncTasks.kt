@@ -402,8 +402,18 @@ internal class AccountSyncTasks(
     }
 
     private fun observeAfterHomeCache(vararg inputs: Flow<*>, block: suspend CoroutineScope.() -> Unit) {
-        observe(homeCacheReady, *inputs) {
-            if (homeCacheReady.value) block()
+        // 先等缓存就绪再订阅业务流，并按发射快照跳过 login=true；
+        // 否则队列里陈旧的 [true, login=true] 会在 login 刚变为 false 后读到实时 false 并重复发请求。
+        scope.launch {
+            homeCacheReady.first { it }
+            if (inputs.isEmpty()) {
+                coroutineScope { block() }
+            } else {
+                combine(inputs.asList()) { it.toList() }.distinctUntilChanged().collectLatest { values ->
+                    if (inputs.firstOrNull() === login && values.firstOrNull() == true) return@collectLatest
+                    coroutineScope { block() }
+                }
+            }
         }
     }
 

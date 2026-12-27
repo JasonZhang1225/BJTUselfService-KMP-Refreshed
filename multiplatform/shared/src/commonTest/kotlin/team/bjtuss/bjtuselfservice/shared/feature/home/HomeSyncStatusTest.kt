@@ -62,6 +62,22 @@ class HomeSyncStatusTest {
         )
     }
 
+    @Test fun certificateAndResponseFailuresAreDistinguishableFromOffline() {
+        for ((mode, reason) in listOf(EntryMode.OFFLINE_CERTIFICATE to "证书", EntryMode.OFFLINE_RESPONSE to "响应异常")) {
+            val items = buildHomeSyncItems(
+                isLoggingIn = false, homeBusy = false, homeFailed = false, homeReady = true,
+                gradeBusy = false, gradeFailed = false, gradeReady = true,
+                homeworkBusy = false, homeworkFailed = false, homeworkReady = true,
+                examBusy = false, examFailed = false, examReady = true,
+                courseBusy = false, courseFailed = false, courseReady = true,
+                phyVlabEnabled = false, phyVlabBusy = false, phyVlabFailed = false, phyVlabReady = false,
+                entryMode = mode, citelEnabled = true, citelFailed = true, citelFailureDetail = "连接超时",
+            )
+            assertTrue(items.single { it.title == "统一身份认证" }.detail.contains(reason))
+            assertEquals("连接超时", items.single { it.title == "CITEL 作业" }.detail)
+        }
+    }
+
     @Test
     fun loginRequiredEntryAsksForManualLogin() {
         val items = buildHomeSyncItems(

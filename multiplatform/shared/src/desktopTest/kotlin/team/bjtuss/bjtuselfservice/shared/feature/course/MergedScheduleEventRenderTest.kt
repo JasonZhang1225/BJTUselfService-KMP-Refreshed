@@ -1,0 +1,163 @@
+package team.bjtuss.bjtuselfservice.shared.feature.course
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
+import java.io.File
+import javax.swing.SwingUtilities
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.datetime.LocalDate
+import org.jetbrains.skia.EncodedImageFormat
+import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
+import team.bjtuss.bjtuselfservice.shared.calendar.UnavailableSystemCalendarGateway
+import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleRefreshResult
+import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleRepository
+import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSnapshot
+import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
+import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule
+import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
+import team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLab
+import team.bjtuss.bjtuselfservice.shared.files.UnavailableFileGateway
+
+/** 脱敏合成数据渲染合并后的考试与实验课表，供人工核对浅/深色手机与宽屏排版。 */
+class MergedScheduleEventRenderTest {
+    private val weeks = listOf(
+        OccupancyWeekDate(11, "11/23", "11/29", LocalDate(2026, 11, 23)),
+        OccupancyWeekDate(18, "1/11", "1/17", LocalDate(2027, 1, 11)),
+    )
+
+    private fun course(id: Int, code: String, name: String, teacher: String, slot: Int, day: Int, place: String) = Course(
+        id = id,
+        courseId = code,
+        courseName = name,
+        courseTeacher = teacher,
+        courseLocationIndex = slot * 8 + day + 1,
+        courseTime = "第11周",
+        coursePlace = place,
+        isCurrentSemester = false,
+    )
+
+    @Test fun renderMergedExamsLabsAndOverlaps() {
+        val exams = listOf(
+            ExamSchedule(examType = "期末", courseName = "大学物理（A）II", examTimeAndPlace = "2027-01-11 09:00-11:00 逸夫教学楼 YF108", examStatus = "", detail = ""),
+            ExamSchedule(examType = "期末", courseName = "计算机系统导论", examTimeAndPlace = "2027-01-11 14:00-16:30 逸夫教学楼 YF205", examStatus = "", detail = ""),
+            ExamSchedule(examType = "期末", courseName = "数据结构", examTimeAndPlace = "2027-01-14 14:00-16:30 思源西楼 SX403", examStatus = "", detail = ""),
+            ExamSchedule(examType = "期末", courseName = "离散数学I", examTimeAndPlace = "2027-01-15 14:00-16:30 思源西楼 SX204", examStatus = "", detail = ""),
+        )
+        val labs = listOf(
+            PhysicsLab(LocalDate(2026, 11, 26), 4, "声源定位的GPS模拟", "7312A", "示例教师丙", 2), // 13:00-16:20
+            PhysicsLab(LocalDate(2026, 11, 24), 6, "光电效应演示", "7305", "示例教师丁", 1), // 10:10-12:40 (crosses staggerGap)
+            PhysicsLab(LocalDate(2026, 11, 25), 3, "光纤传输特性", "7308", "示例教师戊", 1), // 19:10-21:40 (slots 5..6)
+        )
+        val ordinary = listOf(
+            course(1, "C010101", "大学物理（A）II", "教师甲", 0, 0, "海淀主校区,思源西楼,SX305"),
+            course(2, "C010102", "男子排球", "教师乙", 0, 1, "海淀主校区,综合体育馆,-"),
+            course(3, "C010103", "离散数学I", "教师己", 1, 0, "海淀主校区,逸夫教学楼,YF403"),
+            course(4, "C010104", "大学物理（A）II", "教师甲", 1, 2, "海淀主校区,逸夫教学楼,YF305"),
+            course(5, "C010105", "马克思主义基本原理", "教师庚", 3, 2, "海淀主校区,思源楼,SY407"),
+            course(6, "C010106", "数据结构", "教师辛", 4, 0, "海淀主校区,思源西楼,SX105"),
+            course(7, "C010107", "面向对象程序设计（C++）", "教师壬", 4, 1, "海淀主校区,逸夫教学楼,YF207"),
+        )
+        val overlapOrdinary = ordinary + course(8, "C010108", "计算机系统导论", "教师癸", 3, 3, "海淀主校区,逸夫教学楼,YF108")
+        val courseTypes = mapOf(
+            "C010101" to CourseType.REQUIRED,
+            "C010102" to CourseType.PHYSICAL_EDUCATION,
+            "C010103" to CourseType.REQUIRED,
+            "C010104" to CourseType.REQUIRED,
+            "C010105" to CourseType.REQUIRED,
+            "C010106" to CourseType.REQUIRED,
+            "C010107" to CourseType.LIMITED,
+            "C010108" to CourseType.ELECTIVE,
+        )
+        val events = scheduleEventCourses(exams, labs, weeks)
+        val scenarios = listOf(
+            Scenario("exams-phone-light", 18, emptyList(), dark = false, wide = false),
+            Scenario("exams-phone-dark", 18, emptyList(), dark = true, wide = false),
+            Scenario("labs-phone-light", 11, ordinary, dark = false, wide = false),
+            Scenario("labs-phone-dark", 11, ordinary, dark = true, wide = false),
+            Scenario("exams-wide-light", 18, emptyList(), dark = false, wide = true),
+            Scenario("labs-wide-dark", 11, ordinary, dark = true, wide = true, selectedCourseId = events.first { it.scheduleEventKind == "physicslab" }.id),
+            Scenario("overlap-phone-light", 11, overlapOrdinary, dark = false, wide = false),
+            Scenario("overlap-wide-dark", 11, overlapOrdinary, dark = true, wide = true),
+        )
+        SwingUtilities.invokeAndWait {
+            for (s in scenarios) {
+                val scene = ImageComposeScene(
+                    width = if (s.wide) 1280 else 786,
+                    height = if (s.wide) 800 else 1704,
+                    density = Density(if (s.wide) 1f else 2f),
+                    coroutineContext = Dispatchers.Unconfined,
+                ) {
+                    PlatformAppTheme(useDarkTheme = s.dark, dynamicColorEnabled = false) {
+                        CompositionLocalProvider(LocalStaggeredClassTimes provides true) {
+                            Surface(Modifier.fillMaxSize()) {
+                                val model = remember {
+                                    CourseScheduleScreenModel(object : CourseScheduleRepository {
+                                        override fun load() = CourseScheduleSnapshot(s.courses, s.week)
+                                        override suspend fun refresh() = CourseScheduleRefreshResult.Success(load())
+                                    })
+                                }
+                                CourseScheduleWorkspace(
+                                    state = CourseScheduleUiState(
+                                        courses = s.courses,
+                                        supplementalCourses = events,
+                                        academicWeeks = weeks,
+                                        physicsLabs = labs,
+                                        selectedWeek = s.week,
+                                        currentWeek = 11,
+                                        weekResolved = true,
+                                        isLoading = false,
+                                        selectedCourseId = s.selectedCourseId,
+                                    ),
+                                    courseTypesByCode = courseTypes,
+                                    expanded = s.wide,
+                                    model = model,
+                                    fileGateway = UnavailableFileGateway,
+                                    systemCalendarGateway = UnavailableSystemCalendarGateway,
+                                    showCalendarExportSheet = false,
+                                    onDismissCalendarExport = {},
+                                    onRefresh = {},
+                                    modifier = Modifier.fillMaxSize(),
+                                    showSaturday = false,
+                                    showSunday = false,
+                                )
+                            }
+                        }
+                    }
+                }
+                try {
+                    repeat(8) { scene.render(1_000_000_000L + it * 16_000_000L).close() }
+                    val image = scene.render(1_200_000_000L)
+                    try {
+                        val data = image.encodeToData(EncodedImageFormat.PNG)!!
+                        val file = File("build/reports/merged-schedule-events/${s.name}.png")
+                        file.parentFile.mkdirs()
+                        file.writeBytes(data.bytes)
+                        data.close()
+                        assertTrue(file.length() > 1000)
+                    } finally {
+                        image.close()
+                    }
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
+
+    private data class Scenario(
+        val name: String,
+        val week: Int,
+        val courses: List<Course>,
+        val dark: Boolean,
+        val wide: Boolean,
+        val selectedCourseId: Int? = null,
+    )
+}
