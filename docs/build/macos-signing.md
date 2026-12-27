@@ -1,5 +1,19 @@
 # macOS 稳定代码签名与跨版本钥匙串授权说明
 
+## 本机验证与推荐配置
+
+在 macOS 27.3.1 上，使用 jpackage 启动器、项目的 MacOsKeychainItem 与独立测试条目，关闭钥匙串交互后分别验证两个构建。Apple Development 同身份升级可以读写和清除测试条目。自签名证书组尽管 DR 一致，升级读取仍返回 -25293。自签名仅作实验，不保证钥匙串授权延续。旧版迁移和其他机器需要另行验证。
+
+本机开发构建优先在用户级 `~/.gradle/gradle.properties` 配置以下属性，勿提交个人证书或私钥。证书到期或换发后重新核对指纹和升级行为。此配置仅用于本地开发，不作为公开发行身份。
+
+```properties
+bjtuMacosSignMode=apple-development
+bjtuMacosSignIdentity=<本机开发证书的40位SHA-1>
+bjtuMacosSignExpectedSha1=<相同的40位SHA-1>
+bjtuMacosSignTeamId=<团队标识>
+bjtuMacosSignRequireStable=true
+```
+
 ## 问题根因
 
 此前 `multiplatform/desktopApp/build.gradle.kts` 中 `FinalizeMacDistributable` 与 `FinalizeMacDmg` 两处收尾任务都硬编码了：
@@ -19,7 +33,7 @@ codesign --force --deep --sign - <app>
 统一入口为 [`multiplatform/scripts/macos_signing.py`](../../multiplatform/scripts/macos_signing.py)（仅依赖 Python 3 标准库），由以下链路共用同一套签名配置：
 
 1. **`FinalizeMacDistributable`**：先完成所有包内改动（替换 SDK 27 启动器、复制 `PrivacyInfo.xcprivacy`、`libBJTUInputSourceHelper.dylib`、`BJTUCalendarHelper`、`BJTUVideoFrameHelper`、写入 `Info.plist` 与中文本地化 `InfoPlist.strings`），最后调用 `macos_signing.py sign` 由内到外签名并立即校验；
-2. **`FinalizeMacDmg`**：不再改写 `Contents/Info.plist` 或 `InfoPlist.strings`，也不再执行 `codesign --force --deep --sign -`；仅重命名外层 `.app` 目录（不破坏 `Contents/` 签名）、设置卷图标与布局，然后调用 `macos_signing.py verify` 使用同一配置复核签名、DR、身份与 entitlements；
+2. **`FinalizeMacDmg`**：不再改写 `Contents/Info.plist` 或 `InfoPlist.strings`，也不再执行 `codesign --force --deep --sign -`；将 jpackage 在 DMG 内另行生成的临时签名包替换为上一步已签名的完整应用镜像，以中文名存放，设置卷图标与布局，然后调用 `macos_signing.py verify` 使用同一配置复核签名、DR、身份与 entitlements；
 3. **`multiplatform/scripts/verify-apple-release-metadata.sh`** 与 **`kmp-package.yml`**：调用同一脚本校验最终 `.app` / `.dmg`（含 `verify-dmg` 只读挂载校验）。
 
 ### 由内到外签名与 entitlements

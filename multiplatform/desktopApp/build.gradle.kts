@@ -14,6 +14,7 @@ import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import javax.inject.Inject
 
 /** jpackage 的 --name / .app 文件名必须是 ASCII；用户看见的名字用这个中文。 */
@@ -410,6 +411,9 @@ abstract class FinalizeMacDmg : DefaultTask() {
     @get:Internal
     abstract val dmgFile: RegularFileProperty
 
+    @get:Internal
+    abstract val signedApp: DirectoryProperty
+
     @get:InputFile
     abstract val volumeIcon: RegularFileProperty
 
@@ -533,14 +537,19 @@ abstract class FinalizeMacDmg : DefaultTask() {
         try {
             val oldApp = mountPoint.resolve(sourceAppFileName.get())
             val newApp = mountPoint.resolve(displayAppFileName.get())
-            when {
-                oldApp.exists() -> {
-                    if (newApp.exists()) newApp.deleteRecursively()
-                    check(oldApp.renameTo(newApp)) { "failed to rename $oldApp to $newApp" }
-                }
-                newApp.exists() -> logger.lifecycle("DMG app already named ${newApp.name}")
-                else -> error("neither $oldApp nor $newApp exists in the DMG")
+            // jpackage builds another ad-hoc image for packageDmg. Preserve the
+            // already signed launcher, helpers and resources as a single unit.
+            val source = signedApp.get().asFile
+            check(source.resolve("Contents/MacOS").isDirectory) { "Missing signed app: $source" }
+            check(oldApp.isDirectory || newApp.isDirectory) { "No app inside the DMG" }
+            for (candidate in listOf(oldApp, newApp).distinct()) {
+                check(candidate.canonicalFile.parentFile == mountPoint.canonicalFile)
+                check(!Files.isSymbolicLink(candidate.toPath()))
+                if (candidate.exists()) check(candidate.deleteRecursively()) { "Cannot replace $candidate" }
             }
+            execOperations.exec {
+                commandLine("/usr/bin/ditto", source.absolutePath, newApp.absolutePath)
+            }.assertNormalExitValue()
 
             val volumeIconFile = mountPoint.resolve(".VolumeIcon.icns")
             if (volumeIconFile.exists()) {
@@ -894,6 +903,7 @@ val finalizeMacDistributable by tasks.registering(FinalizeMacDistributable::clas
 
 val finalizeMacDmg by tasks.registering(FinalizeMacDmg::class) {
     dependsOn(tasks.named("packageDmg"))
+    signedApp.set(finalizeMacDistributable.flatMap { it.appBundle })
     dmgFile.set(
         layout.buildDirectory.file(
             "compose/binaries/main/dmg/$desktopPackageName-$desktopPackageVersion.dmg",

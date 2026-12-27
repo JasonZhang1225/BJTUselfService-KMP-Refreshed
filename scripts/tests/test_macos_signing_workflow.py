@@ -66,7 +66,11 @@ class MacOsSigningWorkflowTests(unittest.TestCase):
         # FinalizeMacDmg must NOT mutate Info.plist / InfoPlist.strings after signing.
         self.assertNotIn("PlistBuddy", dmg_code)
         self.assertNotIn("InfoPlist.strings", dmg_code)
-        self.assertIn('command = "verify"', dmg_code)
+        self.assertIn("signedApp.set(finalizeMacDistributable.flatMap { it.appBundle })", text)
+        self.assertIn("val source = signedApp.get().asFile", dmg_code)
+        self.assertNotIn("oldApp.renameTo(newApp)", dmg_code)
+        self.assertLess(dmg_code.index('commandLine("/usr/bin/ditto", source.absolutePath, newApp.absolutePath)'),
+                        dmg_code.index('command = "verify"'))
         self.assertEqual(text.count("applyMacOsSigningConfig(macOsSigningSettings)"), 2)
 
     def test_kmp_package_scopes_p12_secrets_to_prepare_step_and_verifies_dmg(self) -> None:
