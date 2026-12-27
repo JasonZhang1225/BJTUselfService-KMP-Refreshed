@@ -58,6 +58,22 @@ class AppUpdateCoordinatorTest {
             assertFalse(AppUpdateChecker.isNewerForPlatform(release("2.revoke"), android))
             assertTrue(AppUpdateChecker.isNewerForPlatform(release("3.revoke"), android))
             assertTrue(AppUpdateChecker.isNewerForPlatform(release("3.patch", "3.patch.manifest"), android))
+            assertTrue(
+                AppUpdateChecker.isNewerForPlatform(
+                    release("3.patch", "3.patch.manifest"),
+                    android,
+                    current = "v${AppUpdateChecker.CURRENT_VERSION}",
+                ),
+            )
+            assertFalse(
+                AppUpdateChecker.isNewerForPlatform(
+                    current,
+                    android,
+                    current = "v${AppUpdateChecker.CURRENT_VERSION}",
+                ),
+            )
+            // A genuinely different explicit current version falls back to plain version comparison.
+            assertTrue(AppUpdateChecker.isNewerForPlatform(current.copy(tagName = "v2.0.5"), android, current = "2.0.4"))
             assertTrue(AppUpdateChecker.isNewerForPlatform(current.copy(tagName = "v2.0.6"), android))
             assertFalse(AppUpdateChecker.isNewerForPlatform(current.copy(tagName = "v2.0.5"), android))
             AppUpdateChecker.installRunningAndroidPatch(null)

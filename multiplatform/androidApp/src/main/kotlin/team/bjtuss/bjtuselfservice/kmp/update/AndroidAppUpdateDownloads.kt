@@ -11,10 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import team.bjtuss.bjtuselfservice.kmp.BuildConfig
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadUi
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadPrompt
@@ -42,6 +44,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     private var transfer: Job? = null
 
     suspend fun checkTestFeed() {
+        withContext(Dispatchers.IO) { hotfix.cleanupStaleFiles() }
         val release = HotfixSource.initialRelease(application) ?: return
         if (hotfix.offer(release) != null) initialRelease.value = release
     }
@@ -125,34 +128,40 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         requestedFix = null
         try {
             if (fix != null) {
-                val source = hotfix.install(fix) { downloadingFrom ->
+                val result = hotfix.install(fix) { downloadingFrom ->
                     val switched = downloadingFrom != release.source
                     active.value = AndroidUpdateDownloadPrompt(
                         release, AppUpdateDownloadUi.Downloading(downloadingFrom, null, switched, ::cancel),
                     )
                     notifyProgress(downloadingFrom, null)
                 }
-                if (source == null && HotfixSource.testPrefix(release) != null) {
-                    failed(release, "测试补丁不可用，请重新检查。", fix)
-                } else if (source == null) {
-                    active.value = AndroidUpdateDownloadPrompt(
-                        release,
-                        AppUpdateDownloadUi.Failed(
-                            "快速修复不可用。可改用完整安装包。",
-                            { start(release) },
-                            { active.value = null },
-                            fullInstallerFallback = true,
-                        ),
-                    )
-                } else {
-                    active.value = AndroidUpdateDownloadPrompt(
-                        release,
-                        AppUpdateDownloadUi.Complete(
-                            source,
-                            detail = if (fix.revoke) "已确认撤回，下次启动将恢复安装包内的版本。"
-                                else "快速修复已就绪，下次完全退出并重新打开应用时生效。",
-                        ) { active.value = null },
-                    )
+                when (result) {
+                    is HotfixInstallResult.Applied -> {
+                        active.value = AndroidUpdateDownloadPrompt(
+                            release,
+                            AppUpdateDownloadUi.Complete(
+                                result.source,
+                                detail = if (fix.revoke) "已确认撤回，下次启动将恢复安装包内的版本。"
+                                    else "快速修复已就绪，下次完全退出并重新打开应用时生效。",
+                            ) { active.value = null },
+                        )
+                    }
+                    is HotfixInstallResult.Failed -> {
+                        val message = hotfixFailureMessage(result, isTestSource = HotfixSource.testPrefix(release) != null)
+                        if (HotfixSource.testPrefix(release) != null) {
+                            failed(release, message, fix)
+                        } else {
+                            active.value = AndroidUpdateDownloadPrompt(
+                                release,
+                                AppUpdateDownloadUi.Failed(
+                                    message,
+                                    { start(release) },
+                                    { active.value = null },
+                                    fullInstallerFallback = true,
+                                ),
+                            )
+                        }
+                    }
                 }
                 return
             }
@@ -242,6 +251,35 @@ class AndroidAppUpdateDownloads(private val application: Application) {
             active.value = null
         },
     )
+
+    private fun hotfixFailureMessage(
+        failure: HotfixInstallResult.Failed,
+        isTestSource: Boolean,
+    ): String {
+        if (isTestSource) {
+            return when (failure.reason) {
+                HotfixFailureReason.NETWORK -> "测试补丁下载失败，请检查网络后重新检查。"
+                HotfixFailureReason.VERIFICATION -> "测试补丁校验未通过，已拒绝应用。"
+                HotfixFailureReason.QUARANTINED -> "测试补丁已被本地保护停用，请重新检查。"
+                HotfixFailureReason.CLEANUP_PENDING -> "上次撤回尚未完成清理，请重启应用后再试。"
+                HotfixFailureReason.APPLY_TIMEOUT -> "测试补丁处理超时，本次序号不再重试。"
+                HotfixFailureReason.APPLY_FAILED ->
+                    if (failure.reserved) "测试补丁未能应用，本次序号不再重试。" else "测试补丁不可用，请重新检查。"
+                HotfixFailureReason.PRECONDITION -> "测试补丁状态已变化，请重新检查。"
+            }
+        }
+        return when (failure.reason) {
+            HotfixFailureReason.NETWORK -> "快速修复下载失败。可改用完整安装包。"
+            HotfixFailureReason.VERIFICATION -> "快速修复校验未通过，已拒绝应用。可改用完整安装包。"
+            HotfixFailureReason.QUARANTINED -> "该快速修复已被本地保护停用，可改用完整安装包。"
+            HotfixFailureReason.CLEANUP_PENDING -> "上次撤回尚未完成清理，请重启应用后再试，或改用完整安装包。"
+            HotfixFailureReason.APPLY_TIMEOUT -> "快速修复处理超时，本次序号不再重试。可改用完整安装包。"
+            HotfixFailureReason.APPLY_FAILED ->
+                if (failure.reserved) "快速修复未能应用，本次序号不再重试。可改用完整安装包。"
+                else "快速修复不可用。可改用完整安装包。"
+            HotfixFailureReason.PRECONDITION -> "快速修复不可用。可改用完整安装包。"
+        }
+    }
 
     private fun readyFor(tag: String): ReadyApk? = ready?.takeIf { it.tag == tag }?.let {
         if (it.file.isFile) it else {

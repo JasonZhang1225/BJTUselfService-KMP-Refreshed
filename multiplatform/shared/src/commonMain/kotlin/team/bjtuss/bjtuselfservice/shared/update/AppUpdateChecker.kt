@@ -316,7 +316,9 @@ object AppUpdateChecker {
         current: String = CURRENT_VERSION,
         currentBuild: Int = currentRunningBuild(),
     ): Boolean {
-        val patch = runningAndroidPatch?.takeIf { platform.family == PlatformFamily.Android && current == CURRENT_VERSION }
+        val patch = runningAndroidPatch?.takeIf {
+            platform.family == PlatformFamily.Android && compareVersions(current, CURRENT_VERSION) == 0
+        }
         if (patch == null) return isNewer(release, current, currentBuild, platform)
         // A higher signed sequence (including a withdrawal) can arrive under the same tag.
         return compareVersions(release.tagName, patch.version) > 0 || patch.hasNextAction(release, platform)

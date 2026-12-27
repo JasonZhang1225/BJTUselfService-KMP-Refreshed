@@ -4,32 +4,26 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import com.tencent.tinker.lib.listener.DefaultPatchListener
 import com.tencent.tinker.lib.service.DefaultTinkerResultService
 import com.tencent.tinker.lib.service.PatchResult
+import com.tencent.tinker.lib.util.TinkerServiceInternals
 import com.tencent.tinker.loader.shareutil.SharePatchFileUtil
 import java.io.File
-import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.security.MessageDigest
-import java.security.Signature
 import java.security.cert.CertificateFactory
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import team.bjtuss.bjtuselfservice.kmp.BjtuApplication
 import team.bjtuss.bjtuselfservice.kmp.BuildConfig
 import team.bjtuss.bjtuselfservice.shared.currentPlatform
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 import team.bjtuss.bjtuselfservice.shared.update.androidHotfixAsset
+
+private const val HOTFIX_TAG = "AndroidHotfix"
 
 internal data class HotfixOffer(
     val release: AppUpdateChecker.Release,
@@ -47,11 +41,25 @@ class HotfixResultService : DefaultTinkerResultService() {
         try {
             super.onPatchResult(result)
         } finally {
-            result.rawPatchFilePath?.let { results.remove(it)?.complete(result.isSuccess) }
+            result.rawPatchFilePath?.let { rawPath ->
+                val waiter = results.remove(rawPath)
+                if (waiter != null) {
+                    waiter.complete(result.isSuccess)
+                } else {
+                    // Clean up staged hotfix APKs when the result arrives after timeout or restart.
+                    deleteLateStagedHotfixFile(applicationContext.filesDir, rawPath)
+                }
+            }
         }
     }
 }
 
+/**
+ * Pass useEmergencyMode = true so TinkerDexOptimizer triggers PM dexopt asynchronously on
+ * Android Q+ (TinkerDex2oatTrigger) instead of blocking patch application waiting for vdex
+ * generation. This keeps synthesis bounded within HOTFIX_APPLY_TIMEOUT_MILLIS on API 36/37,
+ * at the trade-off that the first cold start after patching may rely on JIT until dex2oat finishes.
+ */
 private class AsyncListener(context: Context) : DefaultPatchListener(context) {
     override fun onPatchReceived(path: String) = checkPackageAndRunPatchService(path, true)
 }
@@ -60,147 +68,134 @@ internal class AndroidHotfix(
     private val app: Application,
     private val lookup: suspend (UpdateSource, String) -> AppUpdateChecker.Release?,
 ) {
-    private val ledger by lazy { app.getSharedPreferences("hotfix_" + BuildConfig.HOTFIX_ID, Context.MODE_PRIVATE) }
+    private val ledgerPrefs by lazy {
+        app.getSharedPreferences("hotfix_" + BuildConfig.HOTFIX_ID, Context.MODE_PRIVATE)
+    }
 
     private val loadedId = (app as BjtuApplication).startupGuard?.loadedPatchId()?.takeIf { it.isNotBlank() }
+
+    private val ledger = object : HotfixLedger {
+        override val reserved: Long get() = ledgerPrefs.getLong("reserved", 0)
+        override val withdrawn: Boolean get() = ledgerPrefs.getBoolean("withdrawn", false)
+        override fun tagFor(patchId: String): String? = ledgerPrefs.getString("tag.$patchId", null)
+        override fun notesFor(patchId: String): String? = ledgerPrefs.getString("notes.$patchId", null)
+        override fun commitRevoke(sequence: Long): Boolean = ledgerPrefs.edit()
+            .putLong("reserved", sequence)
+            .putBoolean("withdrawn", true)
+            .commit()
+
+        override fun commitPatch(sequence: Long, patchId: String, tag: String, notes: String?): Boolean =
+            ledgerPrefs.edit()
+                .putLong("reserved", sequence)
+                .putBoolean("withdrawn", false)
+                .putString("tag.$patchId", tag)
+                .putString("notes.$patchId", notes)
+                .commit()
+    }
+
+    private val guard = object : HotfixGuardAccess {
+        override val loadedPatchId: String? get() = loadedId
+        override fun ensureClearedAfterWithdrawal(): Boolean =
+            (app as BjtuApplication).startupGuard?.ensureClearedAfterWithdrawal(app) == true
+
+        override fun rejects(file: File): Boolean =
+            (app as BjtuApplication).startupGuard?.rejects(file) != false
+
+        override fun lastCleanupError(): String? =
+            (app as BjtuApplication).startupGuard?.lastCleanupError()
+    }
 
     // The loader decides which patch actually ran. Never infer it from the last download
     // or the anti-replay counter: either may refer to a failed or still-pending update.
     fun runningPatch(): AppUpdateChecker.AndroidPatch? {
         val id = loadedId ?: return null
-        val tag = ledger.getString("tag.$id", null) ?: return null
+        val tag = ledger.tagFor(id) ?: return null
         return AppUpdateChecker.AndroidPatch(
-            BuildConfig.HOTFIX_ID, tag, ledger.getLong("reserved", 0), ledger.getString("notes.$id", null),
+            BuildConfig.HOTFIX_ID, tag, ledger.reserved, ledger.notesFor(id),
+        )
+    }
+
+    fun cleanupStaleFiles() {
+        cleanupStagedHotfixFiles(
+            filesDir = app.filesDir,
+            activePaths = results.keys,
+            patchServiceRunning = TinkerServiceInternals.isTinkerPatchServiceRunning(app),
         )
     }
 
     fun offer(release: AppUpdateChecker.Release): HotfixOffer? {
-        if (BuildConfig.DEBUG || Build.VERSION.SDK_INT !in 36..37 ||
-            Build.SUPPORTED_ABIS.firstOrNull() != "arm64-v8a" || !AppUpdateChecker.isNewer(release, current = BuildConfig.VERSION_NAME) ||
-            AppUpdateChecker.compareVersions(release.tagName, runningPatch()?.version ?: BuildConfig.VERSION_NAME) < 0
-        ) return null
+        val allowed = shouldOfferHotfix(
+            isDebug = BuildConfig.DEBUG,
+            sdkInt = Build.VERSION.SDK_INT,
+            primaryAbi = Build.SUPPORTED_ABIS.firstOrNull(),
+            isNewerRelease = AppUpdateChecker.isNewer(release, current = BuildConfig.VERSION_NAME),
+            versionOrderVsRunning = AppUpdateChecker.compareVersions(
+                release.tagName,
+                runningPatch()?.version ?: BuildConfig.VERSION_NAME,
+            ),
+        )
+        if (!allowed) return null
         val prefix = AppUpdateChecker.installerDownloadUrl(release, currentPlatform())
             ?.let { it.substringBeforeLast('/') + "/" } ?: HotfixSource.testPrefix(release) ?: return null
-        val asset = release.androidHotfixAsset(BuildConfig.HOTFIX_ID, prefix, ledger.getLong("reserved", 0))
+        val asset = release.androidHotfixAsset(BuildConfig.HOTFIX_ID, prefix, ledger.reserved)
             ?: return null
         return HotfixOffer(release, asset.url, asset.sequence, asset.revoke)
     }
 
-    private suspend fun fetch(fix: HotfixOffer, progress: (UpdateSource) -> Unit): Pair<UpdateSource, ByteArray?> {
-        val first = fix.release.source
-        try {
-            return first to verifiedBytes(fix)
-        } catch (failure: java.io.IOException) {
-            // Switch only on transport errors, never on an invalid signature or incompatible APK.
-            if (HotfixSource.testPrefix(fix.release) != null) throw failure
-            currentCoroutineContext().ensureActive()
-            val other = if (first == UpdateSource.GITHUB) UpdateSource.GITEE else UpdateSource.GITHUB
-            progress(other)
-            val release = requireNotNull(lookup(other, fix.release.tagName))
-            val alternate = requireNotNull(offer(release))
-            require(release.tagName == fix.release.tagName && release.source == other &&
-                alternate.sequence == fix.sequence && alternate.revoke == fix.revoke)
-            return other to verifiedBytes(alternate)
+    suspend fun install(fix: HotfixOffer, progress: (UpdateSource) -> Unit): HotfixInstallResult =
+        withContext(Dispatchers.IO) {
+            executeHotfixInstall(
+                fix = fix,
+                offer = ::offer,
+                isTestSource = { HotfixSource.testPrefix(it) != null },
+                lookup = lookup,
+                verifyAndRead = ::verifiedBytes,
+                ledger = ledger,
+                guard = guard,
+                filesDir = app.filesDir,
+                patchServiceRunning = { TinkerServiceInternals.isTinkerPatchServiceRunning(app) },
+                patchIdOf = { SharePatchFileUtil.getMD5(it) },
+                activeResults = results,
+                submitPatch = { AsyncListener(app).onPatchReceived(it) == 0 },
+                onRunningPatchChanged = { AppUpdateChecker.installRunningAndroidPatch(runningPatch()) },
+                progress = progress,
+                onFailure = { failure ->
+                    Log.w(
+                        HOTFIX_TAG,
+                        "stage=${failure.stage} reason=${failure.reason} reserved=${failure.reserved} error=${failure.errorType}",
+                    )
+                },
+            )
         }
-    }
-
-    suspend fun install(fix: HotfixOffer, progress: (UpdateSource) -> Unit): UpdateSource? {
-        progress(fix.release.source)
-        return try {
-            withContext(Dispatchers.IO) {
-                require(offer(fix.release) == fix)
-                val (source, patch) = fetch(fix, progress)
-                currentCoroutineContext().ensureActive()
-                require(offer(fix.release) == fix)
-                if (fix.revoke) {
-                    check(ledger.edit().putLong("reserved", fix.sequence).putBoolean("withdrawn", true).commit())
-                    AppUpdateChecker.installRunningAndroidPatch(runningPatch())
-                    return@withContext source
-                }
-                checkNotNull(patch)
-                if (ledger.getBoolean("withdrawn", false)) {
-                    check((app as BjtuApplication).startupGuard?.canReplaceAfterWithdrawal(app) == true)
-                }
-                val part = File(app.filesDir, "hotfix.part")
-                val staged = File(app.filesDir, "hotfix-${fix.sequence}.apk")
-                try {
-                    part.outputStream().use { it.write(patch); it.fd.sync() }
-                    require((app as BjtuApplication).startupGuard?.rejects(part) == false)
-                    Files.move(part.toPath(), staged.toPath(), ATOMIC_MOVE)
-                } finally {
-                    part.delete()
-                }
-                val path = staged.absolutePath
-                val result = CompletableDeferred<Boolean>()
-                var submitted = false
-                try {
-                    currentCoroutineContext().ensureActive()
-                    // Reserve before crossing the process boundary. A lost callback must not allow replay.
-                    // Tinker's file ID is only a lookup key. verifiedBytes already checked
-                    // the signed tag, base APK, sequence and SHA-256 of this payload.
-                    val id = checkNotNull(SharePatchFileUtil.getMD5(staged))
-                    require(id.isNotBlank() && id != loadedId)
-                    check(ledger.edit()
-                        .putLong("reserved", fix.sequence)
-                        .putBoolean("withdrawn", false)
-                        .putString("tag.$id", fix.release.tagName)
-                        .putString("notes.$id", fix.release.body?.takeIf { it.length <= 65_536 })
-                        .commit())
-                    AppUpdateChecker.installRunningAndroidPatch(runningPatch())
-                    results[path] = result
-                    submitted = AsyncListener(app).onPatchReceived(path) == 0
-                    if (submitted && withTimeoutOrNull(90_000) { result.await() } == true) source else null
-                } finally {
-                    results.remove(path)
-                    if (!submitted || result.isCompleted) staged.delete()
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-    }
 
     @Suppress("DEPRECATION")
     private fun verifiedBytes(fix: HotfixOffer): ByteArray? {
-        val envelope = HotfixSource.read(app, if (fix.revoke) fix.url else fix.url + ".manifest", 4096)
-        val rows = envelope.decodeToString(throwOnInvalidSequence = true).split('\n')
-        require(rows.size == 2)
+        val envelope = HotfixSource.read(
+            app,
+            if (fix.revoke) fix.url else fix.url + ".manifest",
+            MAX_HOTFIX_MANIFEST_BYTES,
+        )
         val info = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        val signer = info.signingInfo!!.apkContentsSigners.single().toByteArray()
+        val signer = info.signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray()
+            ?: throw HotfixVerificationException("apk_signer_unavailable")
         val cert = CertificateFactory.getInstance("X.509").generateCertificate(signer.inputStream())
-        require(Signature.getInstance("SHA256withRSA").run {
-            initVerify(cert)
-            update(rows[0].toByteArray())
-            verify(Base64.getDecoder().decode(rows[1]))
-        })
-        val fields = rows[0].split('|')
-        require(fields.size == 9 && fields[0] == BuildConfig.HOTFIX_ID && fields[1] == app.packageName &&
-            fields[2] == info.longVersionCode.toString() && fields[3] == fix.release.tagName &&
-            fields[4] == fix.url.substringAfterLast('/') && fields[6] == fix.sequence.toString())
-        require(fields[5] == sha256(File(app.applicationInfo.sourceDir).inputStream()))
-        if (fix.revoke) {
-            require(fields[7] == "0" && fields[8] == "revoke")
-            return null
-        }
-        val length = fields[7].toInt()
-        require(length in 1..2_097_152)
-        val patch = HotfixSource.read(app, fix.url, length)
-        require(patch.size == length && sha256(patch.inputStream()) == fields[8])
-        return patch
-    }
-
-    private fun sha256(stream: InputStream): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        stream.use {
-            val buffer = ByteArray(65536)
-            while (true) {
-                val count = it.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        val baseSha256 = sha256Hex(File(app.applicationInfo.sourceDir).inputStream())
+        val manifest = verifyHotfixManifest(
+            envelope = envelope,
+            cert = cert,
+            expected = ExpectedHotfixManifest(
+                baseId = BuildConfig.HOTFIX_ID,
+                packageName = app.packageName,
+                versionCode = info.longVersionCode,
+                tag = fix.release.tagName,
+                fileName = fix.url.substringAfterLast('/'),
+                baseSha256 = baseSha256,
+                sequence = fix.sequence,
+                revoke = fix.revoke,
+            ),
+        )
+        if (manifest.revoke) return null
+        val patch = HotfixSource.read(app, fix.url, manifest.length)
+        return verifyHotfixPayload(patch, manifest)
     }
 }
