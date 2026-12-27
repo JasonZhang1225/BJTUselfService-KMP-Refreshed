@@ -21,6 +21,9 @@ class CourseDisplayTest {
     }
 
     @Test fun shortCoursePlaceStripsCampusPrefixAndPlaceholders() {
+        assertEquals("SX305", displayShortCoursePlace("SX305-思源西楼-海淀西校区"))
+        assertEquals("YF403", displayShortCoursePlace("YF403-..."))
+        assertEquals("SX305-2", displayShortCoursePlace("SX305-2"))
         assertEquals("SY101", displayShortCoursePlace("海淀主校区,思源楼,SY101"))
         assertEquals("SX305", displayShortCoursePlace("海淀西校区,思源西楼,SX305"))
         assertEquals("9201", displayShortCoursePlace("海淀主校区,第九教学楼,9201"))

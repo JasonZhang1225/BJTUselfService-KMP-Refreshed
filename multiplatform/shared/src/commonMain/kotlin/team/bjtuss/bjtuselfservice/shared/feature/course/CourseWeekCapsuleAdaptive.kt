@@ -1,14 +1,10 @@
 package team.bjtuss.bjtuselfservice.shared.feature.course
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,8 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -42,7 +36,7 @@ import androidx.compose.ui.unit.sp
  */
 internal enum class WeekCapsuleMode { FULL, COMPACT, COMPACT_TIGHT }
 
-/** 一档排版参数：主/副字号（完整态副文案与徽标沿用副字号档）与水平内边距、文案间距。 */
+/** 一档排版参数：主/副字号与水平内边距、文案间距。 */
 internal data class WeekCapsuleStep(
     val mainFontSize: TextUnit,
     val secondaryFontSize: TextUnit,
@@ -85,8 +79,6 @@ internal fun weekCapsuleSteps(mainFontSize: TextUnit, secondaryFontSize: TextUni
 /** 决策保留的防抖安全边距：比「刚好塞满」更早降档，避免 1.dp 宽度抖动导致来回切换。 */
 internal val WeekCapsuleFitMargin = 2.dp
 
-/** 非本周「回本周」徽标的水平内边距（决策时计入徽标占宽）。 */
-internal val WeekCapsuleBadgeHorizontalPadding = 8.dp
 
 /**
  * 纯函数决策（便于单测）：用 [textMeasurer] 实测各档宽度，按 完整 → 紧凑 → 微调 选档。
@@ -101,7 +93,6 @@ internal fun resolveWeekCapsulePlan(
     mainText: String,
     fullSecondaryText: String?,
     compactSecondaryText: String?,
-    showBadge: Boolean,
     mainStyle: TextStyle,
     secondaryStyle: TextStyle,
     textMeasurer: TextMeasurer,
@@ -128,13 +119,6 @@ internal fun resolveWeekCapsulePlan(
     val fullWidth = measuredWidth(mainText, mainStyle.copy(fontSize = baseStep.mainFontSize)) +
         (fullSecondaryText?.takeIf { it.isNotEmpty() }
             ?.let { baseStep.gap + measuredWidth(it, baseSecondaryStyle) } ?: 0.dp) +
-        (if (showBadge) {
-            baseStep.gap +
-                measuredWidth("本周", baseSecondaryStyle.copy(fontWeight = FontWeight.SemiBold)) +
-                WeekCapsuleBadgeHorizontalPadding * 2
-        } else {
-            0.dp
-        }) +
         baseStep.horizontalPadding * 2
     if (fullWidth <= containerWidth - WeekCapsuleFitMargin) {
         return WeekCapsulePlan(WeekCapsuleMode.FULL, baseStep)
@@ -159,7 +143,6 @@ internal fun WeekNavDenseCenterContent(
     weekLabel: String,
     fullSubtitle: String?,
     onCurrentWeek: Boolean,
-    onBackToCurrentWeek: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -168,21 +151,19 @@ internal fun WeekNavDenseCenterContent(
         val density = LocalDensity.current
         val mainStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
         val secondaryStyle = MaterialTheme.typography.labelSmall
-        val showBadge = !onCurrentWeek && onBackToCurrentWeek != null
         // 完整态本周保持「M/D–M/D · 本周」；紧凑态省略日期，只留「本周」并靠间距与主文案分隔。
         val fullSecondary = listOfNotNull(
             fullSubtitle?.takeIf { it.isNotEmpty() },
             "本周".takeIf { onCurrentWeek },
         ).joinToString(" · ").takeIf { it.isNotEmpty() }
         val plan = remember(
-            maxWidth, weekLabel, fullSecondary, onCurrentWeek, showBadge, mainStyle, secondaryStyle, textMeasurer,
+            maxWidth, weekLabel, fullSecondary, onCurrentWeek, mainStyle, secondaryStyle, textMeasurer,
         ) {
             resolveWeekCapsulePlan(
                 containerWidth = maxWidth,
                 mainText = weekLabel,
                 fullSecondaryText = fullSecondary,
                 compactSecondaryText = "本周".takeIf { onCurrentWeek },
-                showBadge = showBadge,
                 mainStyle = mainStyle,
                 secondaryStyle = secondaryStyle,
                 textMeasurer = textMeasurer,
@@ -212,27 +193,6 @@ internal fun WeekNavDenseCenterContent(
                         overflow = TextOverflow.Clip,
                         textAlign = TextAlign.Center,
                     )
-                }
-                // 非本周：右侧「回本周」轻徽标（一点回本周）；紧凑态省略徽标，回本周走箭头或周次选择。
-                if (!onCurrentWeek) {
-                    onBackToCurrentWeek?.let { back ->
-                        Text(
-                            "本周",
-                            style = secondaryStyle.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onPrimaryContainer,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .background(colors.onPrimaryContainer.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                                .clickable(
-                                    role = Role.Button,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = back,
-                                )
-                                .semantics { contentDescription = "回到本周" }
-                                .padding(horizontal = WeekCapsuleBadgeHorizontalPadding, vertical = 2.dp),
-                        )
-                    }
                 }
             } else if (onCurrentWeek) {
                 Text(

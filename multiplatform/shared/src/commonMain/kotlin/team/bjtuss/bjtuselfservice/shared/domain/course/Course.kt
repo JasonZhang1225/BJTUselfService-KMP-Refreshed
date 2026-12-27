@@ -41,8 +41,9 @@ fun displayShortCoursePlace(value: String): String {
         .map(String::trim)
         .filter { it.isNotBlank() && it != "-" && it != "—" && it != "无" }
     if (parts.isEmpty()) return ""
-    if (parts.size == 1) return parts[0]
     val room = parts.last()
+    Regex("""^([A-Za-z]+[0-9]+[A-Za-z]?)\s*[-—－](?![0-9])""").find(room)?.let { return it.groupValues[1] }
+    if (parts.size == 1) return room
     return if (room.length <= 3 && room.all(Char::isDigit)) {
         "${parts[parts.lastIndex - 1]}$room"
     } else {

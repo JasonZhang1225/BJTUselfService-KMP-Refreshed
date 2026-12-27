@@ -57,8 +57,8 @@ internal data class CourseScheduleWeekPage(
  */
 internal fun courseScheduleWeekPages(state: CourseScheduleUiState): List<CourseScheduleWeekPage> {
     val calendarSlots = academicWeekSlots(state.academicWeeks, COURSE_PICKER_MAX_WEEK)
-    val pages = if (calendarSlots.isEmpty()) {
-        (1..COURSE_PICKER_MAX_WEEK).map { CourseScheduleWeekPage(teachingWeek = it) }
+    val pages = if (calendarSlots.isEmpty() || state.currentWeekOnly) {
+        (1..COURSE_PICKER_MAX_WEEK).map { CourseScheduleWeekPage(teachingWeek = it, startDate = state.weekDate(it)?.startDate) }
     } else {
         calendarSlots.map { slot ->
             CourseScheduleWeekPage(
@@ -125,6 +125,7 @@ internal fun weekForOverviewPage(page: Int): Int {
 internal data class CourseScheduleCalendarMapping(
     val semesterLabel: String,
     val weeks: List<OccupancyWeekDate>,
+    val currentWeekOnly: Boolean = false,
 )
 
 /**
@@ -200,11 +201,6 @@ enum class CourseScheduleContentSource {
     NETWORK,
 }
 
-enum class CourseCompactViewMode {
-    DAY,
-    WEEK,
-}
-
 data class CourseScheduleUiState(
     val courses: List<Course> = emptyList(),
     val supplementalCourses: List<Course> = emptyList(),
@@ -234,7 +230,6 @@ data class CourseScheduleUiState(
     val source: CourseScheduleContentSource? = null,
     val failure: CourseScheduleSyncFailure? = null,
     val followCurrentWeek: Boolean = true,
-    val compactViewMode: CourseCompactViewMode = CourseCompactViewMode.WEEK,
     val calendarSemesterLabel: String? = null,
     val academicWeeks: List<OccupancyWeekDate> = emptyList(),
     val homeAcademicWeeks: List<OccupancyWeekDate> = emptyList(),
@@ -244,6 +239,8 @@ data class CourseScheduleUiState(
      * 首页「课程表与校历周数」不能只凭课表来源显示已完成。
      */
     val calendarFailed: Boolean = false,
+    /** 只核对了本周；不能据此导出整学期或覆盖本地完整校历。 */
+    val currentWeekOnly: Boolean = false,
     /** 已读到可用课表；课表为空但成功同步过也算。刷新开始或失败时继续用上一份结论。 */
     val hasHomeScheduleSnapshot: Boolean = false,
     val todayDate: LocalDate? = null,
@@ -345,7 +342,7 @@ class CourseScheduleScreenModel(
     private suspend fun initializeInAccount(refreshFromNetwork: Boolean = true) {
         if (!cacheLoaded) {
             cacheLoaded = true
-            restoreHomeAcademicWeeks()
+            restoreCachedAcademicWeeks()
             val cached = runCatching(repository::load).getOrNull()
             if (cached != null) {
                 applySnapshot(
@@ -375,7 +372,7 @@ class CourseScheduleScreenModel(
         }
     }
 
-    private fun restoreHomeAcademicWeeks() {
+    private fun restoreCachedAcademicWeeks() {
         if (!calendarValidationEnabled || mutableState.value.weekResolved) return
         val weeks = runCatching(loadCachedAcademicWeeks).getOrDefault(emptyList())
         val dates = weeks.mapNotNull(OccupancyWeekDate::startDate)
@@ -383,7 +380,11 @@ class CourseScheduleScreenModel(
         val last = dates.maxOrNull() ?: return
         // 只在缓存学期覆盖今天时使用，避免跨学期把旧周数或假的「非教学周」显示在首页。
         if (todayProvider() in first..last.plus(6, DateTimeUnit.DAY)) {
-            mutableState.value = mutableState.value.copy(homeAcademicWeeks = weeks)
+            val current = mutableState.value
+            mutableState.value = current.copy(
+                homeAcademicWeeks = weeks,
+                academicWeeks = if (current.scheduleType == CourseScheduleType.CURRENT) weeks else current.academicWeeks,
+            )
         }
     }
 
@@ -458,18 +459,24 @@ class CourseScheduleScreenModel(
         }
     }
 
+    // 离线日期仅用于展示和定位，不能阻止下一轮联网校准。
+    private fun displayCalendar(type: CourseScheduleType): CourseScheduleCalendarMapping? =
+        calendarMappings[type] ?: mutableState.value.homeAcademicWeeks
+            .takeIf { type == CourseScheduleType.CURRENT && it.isNotEmpty() }
+            ?.let { CourseScheduleCalendarMapping("", it) }
+
     fun selectScheduleType(type: CourseScheduleType) {
         val current = mutableState.value
         if (type == current.scheduleType) return
         val targetWeek = if (type == CourseScheduleType.CURRENT) current.currentWeek else 0
-        val calendar = calendarMappings[type]
+        val calendar = displayCalendar(type)
         mutableState.value = current.copy(
             scheduleType = type,
             selectedWeek = targetWeek,
             // 进入本学期课表即恢复跟随；只有后续明确选周/选日期才冻结。
             followCurrentWeek = type == CourseScheduleType.CURRENT,
             selectedCourseId = null,
-            calendarSemesterLabel = calendar?.semesterLabel,
+            calendarSemesterLabel = calendar?.semesterLabel?.takeIf { it.isNotBlank() },
             academicWeeks = calendar?.weeks.orEmpty(),
             selectedDate = calendar?.weeks
                 ?.firstOrNull { it.week == targetWeek }
@@ -551,10 +558,6 @@ class CourseScheduleScreenModel(
         )
     }
 
-    fun selectCompactViewMode(mode: CourseCompactViewMode) {
-        mutableState.value = mutableState.value.copy(compactViewMode = mode, selectedCourseId = null)
-    }
-
     /**
      * 日期选择会在本学期与选课学期两套校历中查找；命中另一学期时原子切换课表类型、
      * 学期和周次，防止先切类型再切周造成中间帧错位，也防止后到同步覆盖用户选择。
@@ -565,7 +568,7 @@ class CourseScheduleScreenModel(
             current.scheduleType,
             CourseScheduleType.entries.first { it != current.scheduleType },
         ).mapNotNull { type ->
-            val mapping = calendarMappings[type] ?: return@mapNotNull null
+            val mapping = displayCalendar(type) ?: return@mapNotNull null
             val week = mapping.weeks.firstOrNull { item ->
                 val start = item.startDate ?: return@firstOrNull false
                 date >= start && date <= start.plus(6, DateTimeUnit.DAY)
@@ -593,7 +596,7 @@ class CourseScheduleScreenModel(
                 dateOutsideTeachingWeeks = false,
                 followCurrentWeek = false,
                 selectedCourseId = null,
-                calendarSemesterLabel = mapping.semesterLabel,
+                calendarSemesterLabel = mapping.semesterLabel.takeIf { it.isNotBlank() },
                 academicWeeks = mapping.weeks,
                 selectedNonTeachingWeekStart = null,
             )
@@ -611,8 +614,13 @@ class CourseScheduleScreenModel(
 
     private suspend fun ensureCalendarLoadedInAccount() {
         val calendarRepository = calendarRepository ?: return
-        if (calendarLoaded && mutableState.value.weekResolved) return
         calendarMutex.withLock {
+            if (calendarMappings[CourseScheduleType.CURRENT]?.currentWeekOnly == true &&
+                calendarWeekForDate(calendarMappings[CourseScheduleType.CURRENT], todayProvider()) == null
+            ) {
+                calendarMappings = emptyMap()
+                calendarLoaded = false
+            }
             if (calendarLoaded && mutableState.value.weekResolved) return
             if (calendarMappings.containsKey(CourseScheduleType.CURRENT)) {
                 publishCalendarResolution(todayProvider())
@@ -636,6 +644,20 @@ class CourseScheduleScreenModel(
                     weekDates = weekDates,
                     today = today,
                 )
+                if (calendarMappings.isEmpty()) {
+                    // 整学期页面可能返回 200 + logintimeout。以公开页的日期核验本周，
+                    // 已缓存的完整校历只有周次和周一都匹配时才能复用。
+                    calendarRepository.fetchCurrentWeek(today)?.let { anchor ->
+                        val cached = mutableState.value.homeAcademicWeeks.takeIf { weeks ->
+                            weeks.size > 1 && weeks.any { it.week == anchor.week && it.startDate == anchor.startDate }
+                        }
+                        calendarMappings = mapOf(CourseScheduleType.CURRENT to CourseScheduleCalendarMapping(
+                            semesterLabel = semesters.selected?.label.orEmpty(),
+                            weeks = cached ?: listOf(anchor),
+                            currentWeekOnly = cached == null,
+                        ))
+                    }
+                }
                 if (!calendarMappings.containsKey(CourseScheduleType.CURRENT)) {
                     // 空映射含网络失败被仓库吞成空表的情况。不把课表周数猜成已确认。
                     mutableState.value = mutableState.value.copy(
@@ -705,12 +727,13 @@ class CourseScheduleScreenModel(
                 current.selectedNonTeachingWeekStart
                     ?.let { current.selectedDate ?: it }
             }
-        calendarMappings[CourseScheduleType.CURRENT]?.weeks?.takeIf { it.isNotEmpty() }?.let { currentWeeks ->
+        calendarMappings[CourseScheduleType.CURRENT]?.takeUnless { it.currentWeekOnly }?.weeks?.takeIf { it.isNotEmpty() }?.let { currentWeeks ->
             // 缓存写入失败不影响课表本身。
             runCatching { onCurrentAcademicWeeks?.invoke(currentWeeks) }
         }
         mutableState.value = current.copy(
-            calendarSemesterLabel = selectedCalendar?.semesterLabel,
+            currentWeekOnly = calendarMappings[CourseScheduleType.CURRENT]?.currentWeekOnly == true,
+            calendarSemesterLabel = selectedCalendar?.semesterLabel?.takeIf { it.isNotBlank() },
             academicWeeks = weeks,
             homeAcademicWeeks = calendarMappings[CourseScheduleType.CURRENT]?.weeks.orEmpty(),
             currentWeek = effectiveCurrentWeek,
@@ -764,6 +787,7 @@ class CourseScheduleScreenModel(
             !calendarValidationEnabled ->
                 snapshot.currentWeek.takeIf { it in 1..COURSE_MAX_WEEK } ?: 0
             currentCalendarKnown -> calendarCurrentWeek ?: 0
+            current.homeAcademicWeeks.isNotEmpty() -> calendarWeekForDate(displayCalendar(CourseScheduleType.CURRENT), today) ?: 0
             source == CourseScheduleContentSource.CACHE ->
                 snapshot.currentWeek.takeIf { it in 1..COURSE_MAX_WEEK } ?: 0
             // 远端刷新到达时绝不能把服务器的裸周数写进 UI：那正是启动期间
@@ -783,7 +807,8 @@ class CourseScheduleScreenModel(
         val selectedWeek = if (shouldApplyCurrentWeek) effectiveCurrentWeek else current.selectedWeek
         val currentWeekStart = today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
         if (
-            calendarValidationEnabled && effectiveCurrentWeek != snapshot.currentWeek
+            calendarValidationEnabled && effectiveCurrentWeek != snapshot.currentWeek &&
+                (currentCalendarKnown || current.homeAcademicWeeks.isEmpty())
         ) {
             repository.reconcileCurrentWeek(effectiveCurrentWeek)
         }

@@ -99,6 +99,42 @@ class CourseScheduleScreenModelTest {
         assertFalse(model.state.value.weekResolved)
     }
 
+    @Test fun offlineCalendarRestoresDatedEventsAndSurvivesSemesterSwitch() = runBlocking {
+        val monday = LocalDate(2026, 11, 23)
+        val weeks = listOf(week(12, monday), week(13, LocalDate(2026, 11, 30)))
+        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 12)), 11)
+        val model = CourseScheduleScreenModel(
+            repository = FakeRepository(snapshot, snapshot),
+            calendarRepository = FakeCalendarRepository(weeks),
+            todayProvider = { LocalDate(2026, 11, 26) },
+            loadCachedAcademicWeeks = { weeks },
+        )
+        model.initialize(refreshFromNetwork = false)
+        val state = model.state.value
+        assertEquals(12, state.currentWeek)
+        assertEquals(monday, state.weekDate()?.startDate)
+        assertFalse(state.weekResolved)
+        val events = scheduleEventCourses(
+            listOf(team.bjtuss.bjtuselfservice.shared.domain.exam.ExamSchedule(
+                examType = "期末", courseName = "测试课程", examTimeAndPlace = "2026-11-26 14:30-16:10 测试楼",
+                examStatus = "", detail = "",
+            )),
+            listOf(team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLab(
+                monday, 4, "综合实验", "测试实验室", "测试教师", 1,
+            )),
+            state.academicWeeks,
+        )
+        assertEquals(setOf("exam", "physicslab"), state.copy(supplementalCourses = events)
+            .visibleCourses.mapNotNull { it.scheduleEventKind }.toSet())
+        model.selectScheduleType(CourseScheduleType.SELECTION)
+        assertTrue(model.state.value.academicWeeks.isEmpty())
+        model.selectScheduleType(CourseScheduleType.CURRENT)
+        assertEquals(weeks, model.state.value.academicWeeks)
+        model.selectDate(LocalDate(2026, 12, 1))
+        assertEquals(13, model.state.value.selectedWeek)
+        assertTrue(model.state.value.copy(supplementalCourses = events).visibleCourses.isEmpty())
+    }
+
     @Test
     fun slowCalendarDoesNotDelayScheduleOrExposeRemoteBareWeek() = runBlocking {
         val calendarGate = CompletableDeferred<Unit>()
@@ -123,7 +159,7 @@ class CourseScheduleScreenModelTest {
             assertEquals(1, repository.refreshCount)
             assertEquals(2, model.state.value.courses.single().id)
             assertEquals(CourseScheduleContentSource.NETWORK, model.state.value.source)
-            assertEquals(5, model.state.value.currentWeek)
+            assertEquals(4, model.state.value.currentWeek)
             assertEquals(4, model.state.value.homeAcademicWeeks.single().week)
             assertFalse(model.state.value.weekResolved)
             assertTrue(model.state.value.isCalendarLoading)
@@ -1024,20 +1060,6 @@ class CourseScheduleScreenModelTest {
         )
 
         assertEquals(null, state.semesterStatusSubtitle())
-    }
-
-    @Test
-    fun compactViewModeDoesNotLoseWeekOrDaySelection() = runBlocking {
-        val snapshot = CourseScheduleSnapshot(listOf(course(1, week = 3)), 3)
-        val model = CourseScheduleScreenModel(FakeRepository(snapshot, snapshot))
-        model.initialize()
-        assertEquals(CourseCompactViewMode.WEEK, model.state.value.compactViewMode)
-        model.selectDay(5)
-        model.selectCompactViewMode(CourseCompactViewMode.DAY)
-
-        assertEquals(CourseCompactViewMode.DAY, model.state.value.compactViewMode)
-        assertEquals(3, model.state.value.selectedWeek)
-        assertEquals(5, model.state.value.selectedDay)
     }
 
     @Test

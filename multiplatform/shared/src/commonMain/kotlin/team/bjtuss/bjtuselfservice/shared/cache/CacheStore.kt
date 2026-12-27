@@ -71,6 +71,9 @@ data class AppPreferences(
     val aggregateAssignments: Boolean = true,
     /** 第二节在逸夫教学楼/思源西楼按 10:30–12:20 显示（错峰上课）。 */
     val staggeredSecondSlot: Boolean = true,
+    val colorByCourse: Boolean = false,
+    val showScheduleSaturday: Boolean = true,
+    val showScheduleSunday: Boolean = true,
     /** 首页小花是否随机展示趣味台词；关闭后只显示课表/截止事实。 */
     val flowerQuotesEnabled: Boolean = true,
     /** 小花自定义 AI（BYOK）：是否启用。API Key 不在这里，只存系统安全存储。 */
@@ -639,6 +642,9 @@ class CacheStore(
         citelEnabled = setting(SettingKey.CITEL_ENABLED)?.toBooleanStrictOrNull(),
         aggregateAssignments = setting(SettingKey.AGGREGATE_ASSIGNMENTS)?.toBooleanStrictOrNull() ?: true,
         staggeredSecondSlot = booleanSetting(SettingKey.STAGGERED_SECOND_SLOT, true),
+        colorByCourse = booleanSetting(SettingKey.COLOR_BY_COURSE, false),
+        showScheduleSaturday = booleanSetting(SettingKey.SHOW_SCHEDULE_SATURDAY, true),
+        showScheduleSunday = booleanSetting(SettingKey.SHOW_SCHEDULE_SUNDAY, true),
         flowerQuotesEnabled = booleanSetting(SettingKey.FLOWER_QUOTES_ENABLED, true),
         flowerAiEnabled = booleanSetting(SettingKey.FLOWER_AI_ENABLED, false),
         flowerAiProvider = setting(SettingKey.FLOWER_AI_PROVIDER)?.takeIf(String::isNotBlank) ?: "DEEPSEEK",
@@ -686,6 +692,9 @@ class CacheStore(
             putSetting(SettingKey.CITEL_ENABLED, preferences.citelEnabled?.toString() ?: "legacy")
             putSetting(SettingKey.AGGREGATE_ASSIGNMENTS, preferences.aggregateAssignments.toString())
             putSetting(SettingKey.STAGGERED_SECOND_SLOT, preferences.staggeredSecondSlot.toString())
+            putSetting(SettingKey.COLOR_BY_COURSE, preferences.colorByCourse.toString())
+            putSetting(SettingKey.SHOW_SCHEDULE_SATURDAY, preferences.showScheduleSaturday.toString())
+            putSetting(SettingKey.SHOW_SCHEDULE_SUNDAY, preferences.showScheduleSunday.toString())
             putSetting(SettingKey.FLOWER_QUOTES_ENABLED, preferences.flowerQuotesEnabled.toString())
             putSetting(SettingKey.FLOWER_AI_ENABLED, preferences.flowerAiEnabled.toString())
             putSetting(SettingKey.FLOWER_AI_PROVIDER, preferences.flowerAiProvider)
@@ -1046,6 +1055,9 @@ private object SettingKey {
     const val CITEL_ENABLED = "citel_enabled"
     const val AGGREGATE_ASSIGNMENTS = "aggregate_assignments"
     const val STAGGERED_SECOND_SLOT = "staggered_second_slot"
+    const val COLOR_BY_COURSE = "color_by_course"
+    const val SHOW_SCHEDULE_SATURDAY = "show_schedule_saturday"
+    const val SHOW_SCHEDULE_SUNDAY = "show_schedule_sunday"
     const val FLOWER_QUOTES_ENABLED = "flower_quotes_enabled"
     const val FLOWER_AI_ENABLED = "flower_ai_enabled"
     const val FLOWER_AI_PROVIDER = "flower_ai_provider"

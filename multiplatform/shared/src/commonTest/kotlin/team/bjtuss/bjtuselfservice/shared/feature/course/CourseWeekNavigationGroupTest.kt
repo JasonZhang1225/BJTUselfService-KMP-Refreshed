@@ -116,10 +116,27 @@ class CourseWeekNavigationGroupTest {
         assertFalse(courseOngoingNow(lab, date, false, LocalDateTime(date, LocalTime(8, 30))))
     }
 
+    @Test fun weekendsCanBeHiddenIndependentlyWithoutRenumberingSunday() {
+        assertEquals((0..6).toList(), scheduleGridDays(true, true))
+        assertEquals((0..5).toList(), scheduleGridDays(true, false))
+        assertEquals(listOf(0, 1, 2, 3, 4, 6), scheduleGridDays(false, true))
+        assertEquals((0..4).toList(), scheduleGridDays(false, false))
+    }
+
+    @Test fun consecutiveSlotsRequireTheSameUncontestedClass() {
+        val first = Course(1, "CS", "程序设计", "教师", 41, "第1-16周", "SY101", false)
+        val second = first.copy(id = 2, courseLocationIndex = 49)
+        fun span(vararg entries: Course) = courseSlotSpan(mapOf(41 to listOf(first), 49 to entries.toList()), 41)
+        assertEquals(2, span(second))
+        assertEquals(1, span(second.copy(coursePlace = "SY102")))
+        assertEquals(1, span(second.copy(courseTime = "第2周")))
+        assertEquals(1, span(second, second.copy(id = 3)))
+    }
+
     @Test fun distinctColorSlotsKeepSameCourseConsistentAndSeparateDifferentCourses() {
         val courses = listOf(
             Course(1, "M101", "高等数学", "", 1, "第1-16周", "SY101", false),
-            Course(2, "M101", "高等数学", "", 19, "第1-16周", "SY101", false),
+            Course(2, "M102", "高等数学[本]", "", 19, "第1-16周", "SY101", false),
             Course(3, "CS201", "数据结构", "", 9, "第1-16周", "SY203", false),
             Course(4, "EE301", "电路分析", "", 11, "第1-16周", "YF105", false),
             Course(5, "LAB1", "物理实验", "", 25, "第5周", "7312B", false, scheduleEventKind = "physicslab"),
@@ -127,6 +144,6 @@ class CourseWeekNavigationGroupTest {
         val slots = buildCourseColorSlotMap(courses)
         assertEquals(3, slots.size)
         assertEquals(slots.values.toSet().size, 3)
-        assertFalse("LAB1" in slots)
+        assertEquals(setOf("高等数学", "数据结构", "电路分析"), slots.keys)
     }
 }

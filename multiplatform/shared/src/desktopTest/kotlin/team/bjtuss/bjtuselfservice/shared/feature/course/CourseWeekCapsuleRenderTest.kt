@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.feature.course
 
+import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,7 +87,6 @@ class CourseWeekCapsuleRenderTest {
                             fullSecondaryText = listOfNotNull(case.range, "本周".takeIf { case.current })
                                 .joinToString(" · "),
                             compactSecondaryText = "本周".takeIf { case.current },
-                            showBadge = !case.current,
                             mainStyle = main,
                             secondaryStyle = secondary,
                             textMeasurer = measurer,
@@ -129,8 +129,8 @@ class CourseWeekCapsuleRenderTest {
         write("capsule-wide-current.png", current.image)
 
         val other = renderCapsule(320, "第 20 周", "12/28–1/3", onCurrentWeek = false)
-        assertEquals(listOf("第 20 周", "12/28–1/3", "本周"), other.texts, "宽屏非本周：日期 + 回本周徽标")
-        assertEquals(1, other.badgeCount, "非本周保留一点回本周的轻徽标")
+        assertEquals(listOf("第 20 周", "12/28–1/3"), other.texts, "宽屏非本周：只显示日期")
+        assertEquals(0, other.badgeCount, "周次按钮内不能再套按钮")
         write("capsule-wide-other.png", other.image)
         composeComparison("capsule-compare-wide.png", current.image, other.image)
     }
@@ -169,15 +169,23 @@ class CourseWeekCapsuleRenderTest {
     // -------------------------------------- 3 · 整页视觉：宽屏 vs 手机
     @Test fun workspaceCapsuleRendersCleanlyOnWideAndPhoneWidths() = SwingUtilities.invokeAndWait {
         val wide = renderWorkspace(width = 1280, height = 820, selectedWeek = 12, currentWeek = 14, expanded = true)
+        write("workspace-wide-dark.png", renderWorkspace(1280, 820, 12, 14, expanded = true, dark = true).first)
+        for (dark in listOf(false, true)) {
+            val theme = if (dark) "dark" else "light"
+            write("workspace-phone-distinct-$theme.png", renderWorkspace(393, 780, 13, 13, false, dark = dark, colorByCourse = true).first)
+            write("workspace-wide-distinct-$theme.png", renderWorkspace(1280, 820, 12, 14, true, dark = dark, colorByCourse = true).first)
+        }
+        write("workspace-phone-weekdays.png", renderWorkspace(393, 780, 13, 13, false, showSaturday = false, showSunday = false).first)
+        write("workspace-phone-sunday.png", renderWorkspace(393, 780, 13, 13, false, includeWeekendCourse = true, showSaturday = false).first)
         val wideCapsule = wide.second
         assertTrue(
             wideCapsule.texts.any { it.contains("11/30–12/6") },
             "宽屏课表保持完整日期区间：${wideCapsule.texts}",
         )
-        assertTrue(wideCapsule.texts.contains("本周"), "宽屏非本周显示回本周徽标：${wideCapsule.texts}")
+        assertTrue(wideCapsule.texts.none { it.contains("本周") }, "非本周不能标为本周：${wideCapsule.texts}")
         write("workspace-wide-1280.png", wide.first)
 
-        // 393 / 375 / 360dp 手机：第一排为完整宽度周次胶囊，第二排为「本学期」「选课课表」「前往日期」「前往周数」。
+        // 393 / 375 / 360dp 手机：第一排为完整宽度周次胶囊，第二排为学期切换和「前往日期」。
         for (width in listOf(393, 375, 360)) {
             val phone = renderWorkspace(width = width, height = 780, selectedWeek = 13, currentWeek = 13, expanded = false)
             val texts = phone.second.texts
@@ -189,7 +197,7 @@ class CourseWeekCapsuleRenderTest {
                 assertEquals(listOf("第 13 周", "本周"), texts, "${width}dp 紧凑时省略日期但保留本周：$texts")
             }
             assertEquals(
-                listOf("本学期/选课课表", "概览/列表", "按课程着色"),
+                listOf("本学期/选课课表", "前往日期"),
                 phone.second.actionButtons,
                 "${width}dp 第二排按钮顺序正确",
             )
@@ -241,7 +249,6 @@ class CourseWeekCapsuleRenderTest {
                             modifier = Modifier.fillMaxWidth(),
                             dense = true,
                             onCurrentWeek = onCurrentWeek,
-                            onBackToCurrentWeek = if (onCurrentWeek) null else ({}),
                         )
                     }
                 }
@@ -275,22 +282,26 @@ class CourseWeekCapsuleRenderTest {
         fontScale: Float = 1f,
         dark: Boolean = false,
         includeWeekendCourse: Boolean = false,
+        colorByCourse: Boolean = false,
+        showSaturday: Boolean = true,
+        showSunday: Boolean = true,
     ): Pair<BufferedImage, CapsuleRender> {
         val baseCourses = listOf(
             course(1, "高等数学（A）II", 1, "海淀主校区,思源楼,SY101", code = "M101", teacher = "张明"),
             course(2, "高等数学（A）II", 19, "海淀主校区,思源楼,SY101", code = "M101", teacher = "张明"),
-            course(3, "数据结构与算法", 10, "海淀主校区,思源西楼,SX305", code = "CS201", teacher = "李华"),
+            course(3, "离散数学I", 10, "海淀主校区,思源西楼,SX305", code = "CS201", teacher = "李华"),
             course(4, "大学英语读写译", 11, "海淀主校区,逸夫教学楼,YF302", code = "EN102", teacher = "王芳"),
             course(5, "大学物理（B）", 25, "海淀主校区,思源楼,SY204", code = "PH101", teacher = "陈伟"),
             course(6, "篮球专项体育", 26, "海淀主校区,综合体育馆,-", code = "PE108", teacher = "刘强"),
             course(7, "线性代数", 27, "海淀主校区,第九教学楼,9201", code = "M202", teacher = "赵静"),
-            course(8, "概率论与数理统计", 29, "海淀主校区,思源东楼,SD104", code = "M301", teacher = "孙磊"),
+            course(8, "马克思主义基本原理", 29, "海淀主校区,思源东楼,SD104", code = "M301", teacher = "孙磊"),
             course(9, "面向对象程序设计", 33, "海淀主校区,逸夫教学楼,YF506", code = "CS205", teacher = "周敏"),
             course(10, "形势与政策", 35, "海淀主校区,思源西楼,SX201", code = "GE101", teacher = "吴涛"),
-            course(11, "信号与系统", 41, "海淀主校区,思源楼,SY308", code = "EE201", teacher = "郑洋"),
+            course(13, "信号与系统", 49, "SY308-思源楼", code = "EE201", teacher = "郑洋"),
+            course(11, "信号与系统", 41, "SY308-思源楼", code = "EE201", teacher = "郑洋"),
         )
         val courses = if (includeWeekendCourse) {
-            baseCourses + course(12, "创新创业实践", 14, "海淀主校区,思源西楼,SX102", code = "PR101", teacher = "林晨")
+            baseCourses + course(12, "创新创业实践", 15, "海淀主校区,思源西楼,SX102", code = "PR101", teacher = "林晨")
         } else {
             baseCourses
         }
@@ -306,29 +317,49 @@ class CourseWeekCapsuleRenderTest {
         val scene = ImageComposeScene(width, height, Density(1f), coroutineContext = Dispatchers.Unconfined) {
             PlatformAppTheme(dark, false, "sangiorgio") {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
-                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.pageCanvas)) {
-                        if (!expanded) {
-                            CompactAppTopBar(title = "课程表", isRefreshing = false, onRefresh = {})
-                        }
-                        CourseScheduleWorkspace(
-                            CourseScheduleUiState(
-                                courses = courses,
-                                academicWeeks = weeks,
-                                selectedWeek = selectedWeek,
-                                currentWeek = currentWeek,
-                                isLoading = false,
-                                weekResolved = true,
-                            ),
-                            emptyMap(),
-                            expanded,
-                            model,
-                            UnavailableFileGateway,
-                            UnavailableSystemCalendarGateway,
-                            showCalendarExportSheet = false,
-                            onDismissCalendarExport = {},
-                            onRefresh = {},
-                            modifier = Modifier.weight(1f),
+                    androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.pageCanvas)) {
+                        if (expanded) team.bjtuss.bjtuselfservice.shared.feature.shell.AppSidebar(
+                            team.bjtuss.bjtuselfservice.shared.auth.StudentProfile("示例同学", "", "", "计算机学院"),
+                            team.bjtuss.bjtuselfservice.shared.feature.shell.AppSection.SCHEDULE,
+                            false, onSectionSelected = {}, modifier = Modifier, resizeProgress = 1f,
                         )
+                        Column(Modifier.weight(1f)) {
+                            CompactAppTopBar(
+                                title = "课程表", isRefreshing = false, onRefresh = {},
+                                primaryActionLabel = "添加到日历", onPrimaryActionClick = {},
+                                idleStatusText = "已同步", onStatusClick = {},
+                            )
+                            CourseScheduleWorkspace(
+                                CourseScheduleUiState(
+                                    courses = courses,
+                                    academicWeeks = weeks,
+                                    selectedWeek = selectedWeek,
+                                    currentWeek = currentWeek,
+                                    selectedCourseId = if (expanded) 11 else null,
+                                    isLoading = false,
+                                    weekResolved = true,
+                                ),
+                                courses.associate { course ->
+                                    course.courseId to when (course.id) {
+                                        6 -> CourseType.PHYSICAL_EDUCATION
+                                        4, 9 -> CourseType.LIMITED
+                                        10 -> CourseType.ELECTIVE
+                                        else -> CourseType.REQUIRED
+                                    }
+                                },
+                                expanded,
+                                model,
+                                UnavailableFileGateway,
+                                UnavailableSystemCalendarGateway,
+                                colorByCourse = colorByCourse,
+                                showSaturday = showSaturday,
+                                showSunday = showSunday,
+                                showCalendarExportSheet = false,
+                                onDismissCalendarExport = {},
+                                onRefresh = {},
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -339,7 +370,7 @@ class CourseWeekCapsuleRenderTest {
                 scene.render(time).close()
                 time += 16_000_000L
             }
-            val expectedActions = setOf("本学期/选课课表", "概览/列表", "按课程着色", "按性质着色")
+            val expectedActions = setOf("本学期/选课课表", "前往日期")
             val actionButtons = scene.nodes()
                 .mapNotNull { node ->
                     val label = node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text
@@ -389,7 +420,7 @@ class CourseWeekCapsuleRenderTest {
         code: String = "C$id",
         teacher: String = "示例教师",
     ) = Course(
-        id = id, courseId = code, courseName = name, courseTeacher = teacher, courseLocationIndex = index,
+        id = id, courseId = "C100" + code.takeLast(4).padStart(4, '0'), courseName = name, courseTeacher = teacher, courseLocationIndex = index,
         courseTime = "第1-16周", coursePlace = place, isCurrentSemester = false,
     )
 

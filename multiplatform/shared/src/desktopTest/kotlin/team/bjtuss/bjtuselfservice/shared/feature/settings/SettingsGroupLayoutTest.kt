@@ -168,13 +168,11 @@ class SettingsGroupLayoutTest {
             // 碎片化的单项卡已合并：同一分组里相邻两行只有 2.dp 连接缝隙。
             val switchRows = scene.nodes()
                 .filter { it.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Switch }
-                .filter { node ->
-                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                        .none { it.contains("小花会说台词") }
-                }
-                .sortedBy { it.boundsInRoot.top }
-            assertTrue(switchRows.size >= 2, "至少两行开关")
-            val gap = switchRows[1].boundsInRoot.top - switchRows[0].boundsInRoot.bottom
+            // 着色分段控件位于作业聚合与周末开关之间，按标签选取真正相邻的两行。
+            fun switchBounds(label: String) = switchRows.single { row ->
+                row.boundsInRoot.contains(scene.textNode(label).boundsInRoot.center)
+            }.boundsInRoot
+            val gap = switchBounds("显示周日").top - switchBounds("显示周六").bottom
             assertTrue(gap in 1.5f..2.5f, "组内相邻行只有 2.dp 缝隙（实际 $gap）")
 
             // 外观首项用明亮 contentCard 纸面，不再铺 secondaryContainer。
@@ -220,6 +218,26 @@ class SettingsGroupLayoutTest {
             val flower = scene.textNode("小花会说台词")
             val aggregate = scene.textNode("作业聚合")
             assertTrue(flower.boundsInRoot.top > aggregate.boundsInRoot.top)
+        }
+    }
+
+    @Test fun courseColorAndWeekendChoicesAreIndependent() = onUiThread {
+        withSettings { scene, model, _, _ ->
+            fun select(label: String) {
+                scene.click(scene.textNode(label).boundsInRoot.center)
+                scene.frames()
+            }
+            assertEquals(false, model.state.value.preferences.colorByCourse)
+            select("按课程名")
+            select("显示周六")
+            with(model.state.value.preferences) {
+                assertTrue(colorByCourse && !showScheduleSaturday && showScheduleSunday)
+            }
+            select("显示周日")
+            select("按课程类别")
+            with(model.state.value.preferences) {
+                assertTrue(!colorByCourse && !showScheduleSaturday && !showScheduleSunday)
+            }
         }
     }
 

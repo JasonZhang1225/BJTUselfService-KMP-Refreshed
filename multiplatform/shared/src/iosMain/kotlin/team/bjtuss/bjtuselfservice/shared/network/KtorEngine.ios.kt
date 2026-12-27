@@ -11,6 +11,8 @@ import platform.Foundation.*
 
 /** The host uses Security.framework to evaluate the original server leaf and policies. */
 object MisServerTrust {
+    val intermediatePem: String get() = GEOTRUST_G2_TLS_CN_2022_CA1_PEM
+
     internal var evaluate: ((NSURLAuthenticationChallenge, String) -> NSURLCredential?)? = null
         private set
 
@@ -24,7 +26,8 @@ private object SchoolDarwinEngineFactory : HttpClientEngineFactory<DarwinClientE
         block()
         handleChallenge { _, _, challenge, complete ->
             val space = challenge.protectionSpace
-            val credential = if (space.host.equals("mis.bjtu.edu.cn", ignoreCase = true) &&
+            val credential = if ((space.host.equals("mis.bjtu.edu.cn", ignoreCase = true) ||
+                    space.host.equals("citel.bjtu.edu.cn", ignoreCase = true)) &&
                 space.authenticationMethod == NSURLAuthenticationMethodServerTrust
             ) {
                 MisServerTrust.evaluate?.invoke(challenge, GEOTRUST_G2_TLS_CN_2022_CA1_PEM)
@@ -39,5 +42,8 @@ actual fun schoolHttpEngineFactory(): HttpClientEngineFactory<*> = SchoolDarwinE
 
 internal actual fun Throwable.isServerCertificateError(): Boolean {
     val error = (this as? DarwinHttpRequestException)?.origin ?: return false
-    return isAppleServerCertificateError(error.domain.orEmpty(), error.code)
+    return isAppleServerCertificateError(
+        error.domain.orEmpty(), error.code,
+        hasPeerTrust = error.userInfo.containsKey("NSURLErrorFailingURLPeerTrustErrorKey"),
+    )
 }

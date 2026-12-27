@@ -1,4 +1,5 @@
 import SwiftUI
+import Security
 import WidgetKit
 import BJTUShared
 
@@ -21,6 +22,11 @@ struct iOSApp: App {
     @StateObject private var runtimeOwner = AppRuntimeOwner()
 
     init() {
+        // Do this before the first URLSession task, including a cold-start login.
+        let issuerStatus = prepareSchoolIntermediate(MisServerTrust.shared.intermediatePem)
+        if issuerStatus != errSecSuccess {
+            NSLog("BJTU intermediate unavailable (OSStatus %d)", issuerStatus)
+        }
         MisServerTrust.shared.install(handler: misCredential)
         // 共享层写完课程小组件快照后发此通知；WidgetKit 只有 Swift 接口，由宿主代为刷新。
         // 名称与 CourseWidgetStore.ios.kt 的 COURSE_WIDGET_DID_CHANGE_NOTIFICATION 一致。

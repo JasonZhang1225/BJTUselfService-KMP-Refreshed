@@ -23,6 +23,18 @@ import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 
 class CacheStoreTest {
+    @Test fun courseColorDefaultsToCategoryAndPersistsTheChoice() {
+        val store = inMemoryStore()
+        try {
+            assertEquals(false, store.preferences().colorByCourse)
+            assertTrue(store.preferences().showScheduleSaturday && store.preferences().showScheduleSunday)
+            store.savePreferences(store.preferences().copy(colorByCourse = true, showScheduleSaturday = false))
+            assertEquals(false, store.preferences().showScheduleSaturday)
+            assertTrue(store.preferences().showScheduleSunday)
+            assertEquals(true, store.preferences().colorByCourse)
+        } finally { store.close() }
+    }
+
     @Test fun legacyHighestVersionIsIgnoredAndRetiredWithoutChangingOtherPreferences() {
         val store = inMemoryStore()
         try {

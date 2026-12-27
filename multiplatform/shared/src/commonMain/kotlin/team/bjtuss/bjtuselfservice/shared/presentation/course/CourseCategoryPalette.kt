@@ -10,9 +10,9 @@ import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import team.bjtuss.bjtuselfservice.shared.domain.grade.courseTypeForCourseName
 
 internal enum class CourseColorMode {
-    /** 按课程分色：同一门课一周内固定同色，不同课程尽量互不撞色。 */
+    /** 按课程名分色：同一门课一周内固定同色，不同课程尽量互不撞色。 */
     BY_COURSE,
-    /** 按课程性质分色：必修/限选/任选/体育/未知/实验/考试。 */
+    /** 按课程类别分色：必修/限选/任选/体育/未知/实验/考试。 */
     BY_CATEGORY,
 }
 
@@ -55,7 +55,7 @@ internal data class CourseCategoryTones(
 )
 
 /**
- * 按课程分色用的 10 组莫奈柔和协调色盘（浅/深色均满足正文 ≥ 4.5:1 对比度）。
+ * 按课程名分色用的 10 组莫奈柔和协调色盘（浅/深色均满足正文 ≥ 4.5:1 对比度）。
  * 集中维护于此，不散落在业务页面。
  */
 internal val CourseDistinctTones: List<CourseCategoryTones> = listOf(
@@ -82,10 +82,10 @@ internal val CourseDistinctTones: List<CourseCategoryTones> = listOf(
 )
 
 internal fun courseColorIdentityKey(course: Course): String =
-    course.courseId.trim().ifBlank { displayScheduleCourseName(course.courseName).trim() }
+    displayScheduleCourseName(course.courseName.trim()).trim().ifBlank { course.courseId.trim() }
 
 /**
- * 为整学期课程生成稳定、尽量无撞色的色板索引映射（按规范化课程标识排序分配，切换周次不漂色）。
+ * 为整学期课程生成稳定、尽量无撞色的色板索引映射（按规范化课名排序分配，切换周次不漂色）。
  */
 internal fun buildCourseColorSlotMap(courses: List<Course>): Map<String, Int> {
     val keys = courses

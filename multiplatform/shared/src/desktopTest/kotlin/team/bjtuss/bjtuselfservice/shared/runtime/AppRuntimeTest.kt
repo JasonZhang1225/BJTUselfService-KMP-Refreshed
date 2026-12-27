@@ -1150,12 +1150,10 @@ class AppRuntimeTest {
             status = 0, submitCount = 0, allCount = 0, subStatus = "", scoreId = 0, homeworkType = 0,
         )))
         val requested = CompletableDeferred<Unit>()
-        var calls = 0
-        var cancelled = 0
+        val cancelled = java.util.concurrent.atomic.AtomicInteger()
         requestHandler = {
-            calls++
             requested.complete(Unit)
-            try { awaitCancellation() } finally { cancelled++ }
+            try { awaitCancellation() } finally { cancelled.incrementAndGet() }
         }
         val account = bind("fixture-a", entryLoggingIn = true)
         val session = account.presentation
@@ -1166,18 +1164,19 @@ class AppRuntimeTest {
         assertEquals("Cached exam", session.examScheduleModel.state.value.exams.single().courseName)
         assertEquals("Cached homework", session.homeworkModel.state.value.homework.single().title)
         assertTrue(session.entryLoggingIn)
-        assertEquals(0, calls)
+        assertTrue(requestedUrls.isEmpty())
         session.entryLoggingIn = false
         withTimeout(5000) { requested.await() }
-        val before = calls
         account.syncTasks.start()
-        bind("fixture-a")
+        assertSame(account, bind("fixture-a"))
         account.presentation.settingsModel.setDynamicColor(false)
-        assertEquals(before, calls)
-        assertTrue(before > 0)
         runtime.endAccount(account)
         account.graph.stopAndJoin()
-        assertEquals(calls, cancelled)
+        // 各数据源并发启动，首个请求到达时其他源可能还没执行。所有请求都挂起至账号关闭，
+        // 因而在 join 后按地址统计即可区分正常的并发请求与重复启动。
+        assertTrue(requestedUrls.any(::isMisDependentSchoolUrl))
+        assertEquals(requestedUrls.size, requestedUrls.distinct().size)
+        assertEquals(requestedUrls.size, cancelled.get())
     } }
 
     @Test
