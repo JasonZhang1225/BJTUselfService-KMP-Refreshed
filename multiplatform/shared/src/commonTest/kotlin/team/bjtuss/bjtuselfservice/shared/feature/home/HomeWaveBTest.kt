@@ -105,10 +105,10 @@ class HomeWaveBTest {
 
     @Test fun dayDescriptionAnnouncesTodaySelectionAndCounts() {
         val marks = AgendaWeekMarks(
-            courses = 2, labs = 1, exams = 0, startingHomework = 1, pendingHomework = 3, submittedHomework = 2,
+            courses = 2, labs = 1, exams = 1, startingHomework = 1, pendingHomework = 3, submittedHomework = 2,
         )
         val text = agendaDayDescription(LocalDate(2026, 10, 30), isToday = true, selected = true, marks = marks)
-        listOf("今天", "已选", "待完成 3 项", "已完成 2 项", "课程 2 节", "实验 1 项", "开始 1 项")
+        listOf("今天", "已选", "待完成 3 项", "已完成 2 项", "课程 2 节", "实验 1 项", "考试 1 项", "作业开始 1 项")
             .forEach { assertTrue(it in text, it) }
         val plain = agendaDayDescription(LocalDate(2026, 10, 30), isToday = false, selected = false, marks = marks)
         assertFalse("今天" in plain)
