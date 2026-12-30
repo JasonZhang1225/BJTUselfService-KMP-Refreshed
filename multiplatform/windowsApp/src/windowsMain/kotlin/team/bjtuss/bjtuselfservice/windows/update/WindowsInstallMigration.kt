@@ -5,7 +5,10 @@ import com.sun.jna.Pointer
 import com.sun.jna.WString
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.Kernel32
+import com.sun.jna.platform.win32.WinBase
+import com.sun.jna.platform.win32.WinDef.DWORD
 import com.sun.jna.platform.win32.WinReg
+import com.sun.jna.ptr.IntByReference
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -1266,6 +1269,35 @@ internal enum class RuntimeLeaseResult {
     UNAVAILABLE,
 }
 
+// msiexec requires INSTALLDIR="path with spaces". ProcessBuilder instead quotes the
+// entire assignment, which opens Windows Installer help even for the default app name.
+internal fun migrationMsiCommandLine(msi: File, dir: File): String {
+    val payload = msi.absolutePath
+    val target = dir.absolutePath
+    require(listOf(payload, target).none { '"' in it || '\u0000' in it })
+    return """msiexec.exe /i "$payload" INSTALLDIR="$target" /passive /norestart"""
+}
+
+internal fun installMigrationMsi(msi: File, dir: File): Boolean {
+    val exe = File(System.getenv("SystemRoot"), "System32/msiexec.exe")
+    val command = Native.toCharArray(migrationMsiCommandLine(msi, dir))
+    val kernel = Kernel32.INSTANCE
+    val process = WinBase.PROCESS_INFORMATION()
+    if (!kernel.CreateProcessW(
+            exe.absolutePath, command, null, null, false, DWORD(0), null, null,
+            WinBase.STARTUPINFO(), process,
+        )
+    ) return false
+    try {
+        if (kernel.WaitForSingleObject(process.hProcess, WinBase.INFINITE) != WinBase.WAIT_OBJECT_0) return false
+        val code = IntByReference()
+        return kernel.GetExitCodeProcess(process.hProcess, code) && code.value in setOf(0, 3010)
+    } finally {
+        kernel.CloseHandle(process.hThread)
+        kernel.CloseHandle(process.hProcess)
+    }
+}
+
 /** Hidden installer command: runs the migration synchronously and prints only a non-sensitive status code. */
 internal object WindowsInstallMigrationCli {
     const val ARGUMENT = "--bjtu-migrate-install"
@@ -1360,9 +1392,7 @@ internal object WindowsInstallMigrationCli {
         }
         val target = InstalledWindowsApp(File(dir, staged.executable.name), dir)
         val migration = WindowsInstallMigration.forSetup(target) {
-            val exe = File(System.getenv("SystemRoot"), "System32/msiexec.exe")
-            ProcessBuilder(exe.absolutePath, "/i", msi.absolutePath, "INSTALLDIR=" + dir.absolutePath,
-                "/passive", "/norestart").start().waitFor() in setOf(0, 3010) && target.executable.isFile
+            installMigrationMsi(msi, dir) && target.executable.isFile
         }
         return when (migration.run(MigrationTrigger.INSTALLER_MANUAL)) {
             MigrationOutcome.Completed, MigrationOutcome.NoMigrationNeeded -> 0
