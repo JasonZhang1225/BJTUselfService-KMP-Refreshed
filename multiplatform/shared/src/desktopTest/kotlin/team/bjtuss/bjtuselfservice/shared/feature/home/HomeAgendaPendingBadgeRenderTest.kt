@@ -8,9 +8,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -107,13 +109,17 @@ class HomeAgendaPendingBadgeRenderTest {
             Sample(375, false), Sample(375, true), Sample(336, false),
             Sample(336, true, scale = 1.5f, oled = true), Sample(720, false),
             Sample(375, false, scale = 1.5f), Sample(336, false, scale = 2f),
+            // 七列分到 74 / 75 px，Windows 上 2.27 倍字号的两位数恰好跨过换行边界。
+            Sample(336, false, scale = 2.27f),
         )
         samples.forEach { (width, dark, scale, oled) ->
             val label = if (oled) "oled" else if (dark) "dark" else "light"
             val density = 2f
+            // 保留原有 CI 场景的尺寸，额外的大字号样例为多行周标题和图例留足空间。
+            val height = if (scale > 2f) 320 else 260
             val scene = ImageComposeScene(
                 width = (width * density).toInt(),
-                height = ((260 * scale) * density).toInt(),
+                height = (height * scale * density).toInt(),
                 density = Density(density, scale),
                 coroutineContext = Dispatchers.Unconfined,
             ) {
@@ -169,8 +175,23 @@ class HomeAgendaPendingBadgeRenderTest {
                 )
                 assertTrue(
                     dayCells.all { it.boundsInRoot.height == dayCells.first().boundsInRoot.height },
-                    "$label ${scale}x 下空日期、绿勾和数量徽标应等高",
+                    "$label ${width}dp ${scale}x 下日期格应等高：${dayCells.map { it.boundsInRoot.size }}",
                 )
+                // 即使七个日期都换行或都被裁切，格子仍可能等高，须另查日期文字。
+                for (day in agenda.days) {
+                    val number = day.date.day.toString()
+                    val date = nodes.single { node ->
+                        node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == number
+                    }
+                    val results = mutableListOf<TextLayoutResult>()
+                    requireNotNull(date.config[SemanticsActions.GetTextLayoutResult].action)(results)
+                    val layout = results.single()
+                    val lineWidth = layout.getLineRight(0) - layout.getLineLeft(0)
+                    assertTrue(
+                        layout.lineCount == 1 && layout.getLineEnd(0) == number.length && lineWidth <= layout.size.width,
+                        "$label ${width}dp ${scale}x 下 $number 日应完整显示在单行，实际 ${layout.size}，${layout.lineCount} 行，文字宽 $lineWidth",
+                    )
+                }
                 val descriptions = dayCells.flatMap {
                     it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
                 }

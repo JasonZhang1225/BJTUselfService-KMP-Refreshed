@@ -118,6 +118,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1058,7 +1060,7 @@ internal fun agendaColumnCount(width: androidx.compose.ui.unit.Dp): Int =
 /** 单排 7 天的兜底门槛：低于这个宽度连字母与数字都放不下，才允许折成两排。 */
 internal val AgendaSixColumnFallbackWidth = 260.dp
 
-/** 一格日期在给定列数下的实际宽度，用来决定 70% 截止红条与绿勾的空间。 */
+/** 日期格平均宽度，排版日期数字时按最窄列取整。 */
 internal fun agendaDayCellWidth(width: androidx.compose.ui.unit.Dp, columns: Int): androidx.compose.ui.unit.Dp {
     val gap = ExpressiveSpacing.connection
     return ((width - gap * (columns - 1)) / columns.toFloat()).coerceAtLeast(0.dp)
@@ -1516,6 +1518,7 @@ private fun AgendaDayGrid(
     onSelectDate: (LocalDate) -> Unit,
 ) {
     val gap = ExpressiveSpacing.connection
+    val dateStyle = agendaDateStyle(weekAgenda, cellWidth)
     Column(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(gap),
@@ -1529,12 +1532,32 @@ private fun AgendaDayGrid(
                         day.date == today,
                         onClick = { onSelectDate(day.date) },
                         modifier = Modifier.weight(1f),
-                        cellWidth = cellWidth,
+                        dateStyle = dateStyle,
                     )
                 }
                 repeat(columns - days.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+}
+
+// Row 按权重分配余下的像素，相邻列可能相差 1 px。整周共用能放进最窄列的字号。
+@Composable
+private fun agendaDateStyle(week: HomeAgenda, cellWidth: Dp): TextStyle {
+    val style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+    val density = LocalDensity.current
+    if (density.fontScale <= 1f) return style
+    val widthPx = with(density) { cellWidth.toPx().toInt() }
+    val measurer = rememberTextMeasurer()
+    return remember(week.days.first().date, widthPx, style, measurer) {
+        var candidate = style
+        while (candidate.fontSize > 8.sp && week.days.any { day ->
+            measurer.measure(day.date.day.toString(), style = candidate, softWrap = false, maxLines = 1)
+                .size.width > widthPx
+        }) {
+            candidate = style.copy(fontSize = (candidate.fontSize.value - 0.5f).sp)
+        }
+        candidate
     }
 }
 
@@ -2135,8 +2158,7 @@ internal fun AgendaDayCell(
     isToday: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 外层已量好的格宽；7 个日期格不再各建一个 BoxWithConstraints 子组合。 */
-    cellWidth: Dp? = null,
+    dateStyle: TextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
 ) {
     val colors = MaterialTheme.colorScheme
     val completion = LocalHomeAgendaCompletion.current
@@ -2182,7 +2204,7 @@ internal fun AgendaDayCell(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(if (isToday) "今" else weekdayShortName(day.date), style = MaterialTheme.typography.labelSmall, color = ink)
-            Text(day.date.day.toString(), style = MaterialTheme.typography.titleSmall, color = ink, fontWeight = FontWeight.Bold)
+            Text(day.date.day.toString(), style = dateStyle, color = ink, maxLines = 1, softWrap = false)
             AgendaDayMarks(
                 pendingCount = marks.pendingHomework,
                 completed = marks.submittedHomework > 0,
