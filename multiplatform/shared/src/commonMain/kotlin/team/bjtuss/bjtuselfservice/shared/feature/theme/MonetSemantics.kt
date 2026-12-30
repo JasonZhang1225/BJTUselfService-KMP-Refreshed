@@ -53,7 +53,7 @@ internal enum class SemanticRole(private val hue: Double, private val chroma: Do
     STARTING(82.0, 64.0),
     COURSE(250.0, 60.0),
     LAB(300.0, 50.0),
-    EXAM(60.0, 70.0),
+    EXAM(345.0, 70.0),
     CITEL(190.0, 45.0);
 
     fun toneOn(background: Color): SemanticTone {
