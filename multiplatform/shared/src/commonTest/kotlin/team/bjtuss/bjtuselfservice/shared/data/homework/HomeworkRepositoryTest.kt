@@ -112,6 +112,21 @@ class HomeworkRepositoryTest {
     }
 
     @Test
+    fun malformedReceiptExposesOnlyTheProvidedShape() = runBlocking {
+        val diagnostic = "上传回执 HTTP 200, Content-Type=text/plain, bytes=7, keys=non-json"
+        val repository = DefaultHomeworkRepository(
+            "student-a",
+            FakeLocal(HomeworkSnapshot(emptyList())),
+            FakeRemote(submitError = HomeworkRemoteException(HomeworkRemoteFailure.MALFORMED_RESPONSE, "private", diagnostic)),
+        )
+        val failure = assertIs<HomeworkOperationResult.Failure>(
+            repository.submitHomework(homework(1, 1, "作业"), "", listOf(FileContent("a.txt", "text/plain", byteArrayOf(1)))),
+        )
+        assertEquals(null, failure.serverMessage)
+        assertEquals(diagnostic, failure.diagnostic)
+    }
+
+    @Test
     fun submitHandshakeFailureDoesNotExposeInternalException() = runBlocking {
         for (reason in listOf(HomeworkRemoteFailure.SESSION_EXPIRED, HomeworkRemoteFailure.SECURE_CHANNEL_UNAVAILABLE)) {
             val repository = DefaultHomeworkRepository(

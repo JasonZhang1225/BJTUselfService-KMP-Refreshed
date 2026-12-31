@@ -754,15 +754,22 @@ class CacheStore(
      * configuration and unclassified metadata remain available for the next refresh.
      * File tasks, credentials and system displays belong to their own cleanup steps.
      */
-    fun clearAccountCache(accountScope: String) = mutate { clearAccountCacheInAccount(accountScope = accountScope) }
+    fun clearAccountCache(accountScope: String) = mutate {
+        clearAccountCacheInAccount(accountScope, ::isRefetchableAccountMetadata)
+    }
 
-    private fun clearAccountCacheInAccount(accountScope: String) {
+    /** 退出登录时保留手动作业、成绩自选及本机编辑记录。凭据和远程绑定由清理服务单独处理。 */
+    internal fun clearSignedOutAccount(accountScope: String) = mutate {
+        clearAccountCacheInAccount(accountScope) { !retainOnSignOut(it) }
+    }
+
+    private fun clearAccountCacheInAccount(accountScope: String, shouldClear: (String) -> Boolean) {
         val scope = protectedAccountScope(accountScope)
         queries.transaction {
             // Keys are encrypted on desktop. Classify their decoded names, but use
             // the stored keys for deletion; SQL prefix matching would miss them.
             val cacheKeys = queries.selectMetadataKeysByAccount(scope).executeAsList()
-                .filter { isRefetchableAccountMetadata(protector.unprotect(it)) }
+                .filter { shouldClear(protector.unprotect(it)) }
             queries.deleteGradesByAccount(scope)
             queries.deleteCoursesByAccount(scope)
             queries.deleteExamsByAccount(scope)
@@ -772,7 +779,7 @@ class CacheStore(
         }
     }
 
-    /** Explicit logout contract: no independent-service metadata is retained. */
+    /** 永久清除此账号的全部数据，包括无法从学校恢复的记录。 */
     fun clearAccountData(accountScope: String) = mutate {
         val scope = protectedAccountScope(accountScope)
         queries.transaction {

@@ -106,7 +106,7 @@ internal class FlowerQuoteRepository(
     private val today: () -> LocalDate = {
         Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
     },
-    /** 本地 BYOK 的个人图书馆预约语境；默认不生成，只在本机读取并随请求提示词使用。 */
+    /** 本地 BYOK 的个人图书馆预约语境；默认不生成，只在模型请求结束后用于选择本机模板。 */
     private val libraryContextProvider: (LocalDate, Long) -> FlowerLibraryPromptContext? = { _, _ -> null },
 ) {
     private var apiKey: String? = null
@@ -308,7 +308,6 @@ internal class FlowerQuoteRepository(
 
         val dateLocal = today()
         val date = dateLocal.toString()
-        val libraryContext = runCatching { libraryContextProvider(dateLocal, nowMillis()) }.getOrNull()
         return mutex.withLock {
             // 后台任务与手动生成竞争时，今天已有词库就不重复调用 API，避免烧额度。
             if (!manual) {
@@ -334,11 +333,6 @@ internal class FlowerQuoteRepository(
                     if (userPreference.isNotEmpty()) {
                         append("\n用户补充偏好：")
                         append(userPreference)
-                    }
-                    if (libraryContext != null) {
-                        append("\n\n")
-                        append(libraryContext.promptText)
-                        append("\n若上述语境包含图书馆预约，可在 JSON 中额外输出 libraryBuckets（LIBRARY_MORNING / LIBRARY_CHECKIN），只保存在本机，不上传共享词库。")
                     }
                 }
                 val requestBody = buildJsonObject {
@@ -372,11 +366,20 @@ internal class FlowerQuoteRepository(
                 val payload = parseFlowerQuotePayload(content)
                     ?: return@withLock FlowerGenerationResult.Failure("AI 返回的不是有效 JSON，请检查模型是否支持中文 JSON 输出。")
                 val buckets = flowerQuoteBuckets(payload)
-                val libraryBuckets = flowerQuoteLibraryBuckets(payload)
-                if (buckets.values.all { it.isEmpty() } && libraryBuckets.isEmpty()) {
+                if (buckets.values.all { it.isEmpty() }) {
                     return@withLock FlowerGenerationResult.Failure("AI 返回的短句全部未通过校验，请换一个模型或补充提示词。")
                 }
                 val updatedAt = nowMillis()
+                // 预约提醒只取本机模板，模型无须知道用户是否预约，也不能替用户编造签到时间。
+                val context = runCatching { libraryContextProvider(dateLocal, updatedAt) }.getOrNull()
+                val libraryBuckets = buildMap {
+                    if (context != null && FLOWER_LIBRARY_BUCKET_MORNING in context.activeBuckets) {
+                        put(FLOWER_LIBRARY_BUCKET_MORNING, listOf("明早有馆约，今晚早点睡"))
+                    }
+                    if (context != null && FLOWER_LIBRARY_BUCKET_CHECKIN in context.activeBuckets) {
+                        put(FLOWER_LIBRARY_BUCKET_CHECKIN, listOf("记得在{checkInAt}前签到"))
+                    }
+                }
                 val activeBucketNames = buckets.keys.map { it.name } + libraryBuckets.keys
                 val stored = FlowerQuotePayload(
                     version = 3,

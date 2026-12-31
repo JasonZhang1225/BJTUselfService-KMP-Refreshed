@@ -134,7 +134,21 @@ class HomeworkJsonParserTest {
         val unsupported = assertIs<HomeworkJsonParseResult.Failure>(
             parseHomeworkUploadReceipt("上传文件类型不支持，请更换文件！"),
         )
-        assertEquals("root", unsupported.field)
+        assertEquals("上传文件类型不支持，请更换文件！", unsupported.field)
+    }
+
+    @Test
+    fun plainUploadRejectionRequiresACompleteKnownMessage() {
+        val rejected = assertIs<HomeworkJsonParseResult.Failure>(
+            parseHomeworkUploadReceipt("\uFEFF  上传文件类型不支持，请更换文件！\r\n"),
+        )
+        assertEquals("上传文件类型不支持，请更换文件！", rejected.field)
+        for (body in listOf(
+            "<html>上传文件类型不支持，请更换文件！</html>", "请重新登录", "Bad Gateway", "OK",
+            "上传文件类型不支持，请更换文件！\nprivate", "文件类型不支持 /private/name.cpp",
+        )) {
+            assertEquals("root", assertIs<HomeworkJsonParseResult.Failure>(parseHomeworkUploadReceipt(body)).field)
+        }
     }
 
     @Test

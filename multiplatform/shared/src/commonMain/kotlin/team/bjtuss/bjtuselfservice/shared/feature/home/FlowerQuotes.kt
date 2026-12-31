@@ -101,7 +101,7 @@ internal val FLOWER_AI_SYSTEM_PROMPT: String = """
 
 输出格式必须严格为：
 {"version":3,"date":"YYYY-MM-DD","updatedAt":0,"buckets":{"URGENT_DDL":["..."],"LATE_NIGHT":["..."],"FRIDAY_FINISHED":["..."],"FINISHED_HEAVY_DAY":["..."],"FINISHED_TODAY":["..."],"FREE_WEEKDAY":["..."],"FREE_WEEKEND":["..."],"IN_CLASS":["..."],"UPCOMING_SOON":["..."],"UPCOMING_LATER":["..."]}}
-若用户消息明确提供“图书馆座位预约语境（仅本机生成）”，可在同一 JSON 内额外输出 "libraryBuckets":{"LIBRARY_MORNING":["..."],"LIBRARY_CHECKIN":["..."]}；没有提供该语境时必须省略 libraryBuckets，也不得编造任何个人预约信息。
+不要生成个人预约信息或签到提醒。
 
 要求：
 1. 十个场景键必须全部出现，顺序不限；每个场景生成 8–10 条中文短句。
@@ -114,7 +114,6 @@ internal val FLOWER_AI_SYSTEM_PROMPT: String = """
 8. UPCOMING_SOON 表示距离开课不超过 60 分钟，写准备出门、带齐东西、往教室走、别迟到等带有临近感的短句。
 9. UPCOMING_LATER 表示距离上课还有超过 60 分钟（今天稍后还有课但时间宽裕），写今天稍后有课、现在时间还宽裕、先缓一缓、吃口饭、做点别的事等从容短句；严禁出现“快出门”“马上上课”“要迟到了”“冲去教室”等催促词，也不要写赶路、迟到、冲刺一类表达。
 10. 每句必须是独立、可直接展示的完整短句；不要重复同一句。
-11. 个人图书馆预约桶仅在用户消息提供图书馆预约语境时生成：LIBRARY_MORNING 表示今晚已无课且明早有预约（提醒今晚早睡、明早去馆）；LIBRARY_CHECKIN 表示临近签到窗口（必须写清语境给出的具体签到截止 HH:mm，如确需占位只允许 {checkInAt}）。两条都只保存在本机词库缓存，不上传公开或共享词库。
 """.trim()
 
 private val flowerQuoteJson = Json {

@@ -51,6 +51,7 @@ private const val MAX_NOTE_CHARS = 2_000
 /** IPC 响应一行有长度上限；作业说明超长时截断并标记。 */
 private const val MAX_CONTENT_CHARS = 40_000
 private const val COURSE_PLATFORM_PREFIX = "course_platform:"
+private val scorePlaceholders = setOf("未公布成绩", "暂未公布", "未公布", "未评分", "待评分", "待公布", "暂无", "-", "--")
 private val forbiddenNameCharacters = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
 
 /** 同一进程里“同步、判断已交、提交”整段串行：否则两个请求都可能读到未提交，后者覆盖前者。 */
@@ -238,7 +239,17 @@ class AgentHomeworkExecutor(
         val files = readUploads(request.uploads)
         val result = withRecovery { repository.submitHomework(homework, request.note, files) }
         if (result is HomeworkOperationResult.Failure) {
-            stop(result.reason.code(), result.serverMessage?.let { "学校拒绝了这次提交：$it" } ?: result.reason.describe("提交"))
+            val message = when (result.reason) {
+                HomeworkSyncFailure.SUBMIT_REJECTED -> result.serverMessage?.let { "学校拒绝了这次提交：$it" }
+                    ?: result.reason.describe("提交")
+                HomeworkSyncFailure.MALFORMED_RESPONSE, HomeworkSyncFailure.NETWORK, HomeworkSyncFailure.TIMEOUT -> {
+                    val detail = result.diagnostic?.takeIf { result.reason == HomeworkSyncFailure.MALFORMED_RESPONSE }
+                    val cause = detail?.let { "无法识别学校的回执（$it）。" } ?: result.reason.describe("提交")
+                    "$cause 提交结果未确认，请先运行 bjtu homework show ${summary.id} 核对，避免重复提交。"
+                }
+                else -> result.reason.describe("提交")
+            }
+            stop(result.reason.code(), message)
         }
         val synced = runCatching { refreshHomework() }.getOrDefault(false)
         val after = find(request.homeworkId) ?: homework
@@ -268,7 +279,8 @@ class AgentHomeworkExecutor(
     private fun warnings(summary: AgentHomeworkResult, alreadySubmitted: Boolean): List<String> = buildList {
         if (summary.overdue) add("这项作业已过截止时间（${summary.due}），学校可能拒收或按迟交处理。")
         if (alreadySubmitted) add("这项作业已经提交过，再次提交会覆盖原提交，需要加 --replace。")
-        if (summary.score != null) add("这项作业已有评分：${summary.score}。")
+        // JSON 的 score 仍保留学校原文，只有实际分数或等级才触发覆盖提醒（包括 0 分）。
+        summary.score?.trim()?.takeUnless { it in scorePlaceholders }?.let { add("这项作业已有评分：$it。") }
     }
 
     private suspend fun loadDetail(homework: Homework): HomeworkDetail {

@@ -151,12 +151,12 @@ class FlowerQuotesV3Test {
         val prompt = buildFlowerAiSystemPrompt(date)
         HomeIdleBucket.entries.forEach { assertTrue("\"${it.name}\"" in prompt, "缺少分桶 ${it.name}") }
         assertTrue("\"version\":3" in prompt)
-        assertTrue("libraryBuckets" in prompt)
-        assertTrue("LIBRARY_MORNING" in prompt && "LIBRARY_CHECKIN" in prompt)
-        assertTrue("{checkInAt}" in prompt)
+        assertFalse("libraryBuckets" in prompt)
+        assertFalse("LIBRARY_MORNING" in prompt || "LIBRARY_CHECKIN" in prompt)
+        assertFalse("{checkInAt}" in prompt)
         assertTrue("18" in prompt)
         assertFalse("YYYY-MM-DD" in prompt)
         assertTrue(date in prompt)
-        assertTrue("不上传公开或共享词库" in prompt)
+        assertTrue("不要生成个人预约信息" in prompt)
     }
 }

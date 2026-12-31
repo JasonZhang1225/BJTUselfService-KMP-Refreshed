@@ -16,6 +16,13 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import kotlinx.coroutines.Dispatchers
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.auth.Credentials
+import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabManualLogin
+import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSessionResult
+import team.bjtuss.bjtuselfservice.shared.feature.settings.GuideDialog
+import team.bjtuss.bjtuselfservice.shared.feature.settings.GuideForm
+import team.bjtuss.bjtuselfservice.shared.feature.settings.GuideSite
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDismissNativeSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalNativeSheetPresenter
@@ -29,6 +36,85 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PhyVlabCaptchaSheetDismissTest {
+    @Test
+    fun guideChallengeCanRetryAndReturnToTheFormAfterRejection() = onUiThread {
+        val host = CoordinatedTestHost()
+        val form = GuideForm().apply { username = "fixture"; password = "fixture" }
+        var challenge by mutableStateOf(false)
+        var prepared = 0
+        var closed = 0
+        var completed = false
+        // 用可控的登录结果替代学校请求。桌面上显式走 GuideDialog 的 AppleSheet 分支，
+        // 让单槽 presenter 同时接管引导与验证码；真实验证码 WebView 不参与此测试。
+        val scene = ImageComposeScene(width = 390, height = 844, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                CompositionLocalProvider(LocalNativeSheetPresenter provides host) {
+                    if (challenge) {
+                        PhyVlabCaptchaSheet(
+                            account = Credentials(form.username, form.password),
+                            prepare = {
+                                if (++prepared == 1) error("fixture unavailable")
+                                PhyVlabManualLogin(captchaId = null, close = { closed++ }) { _, _ ->
+                                    PhyVlabSessionResult.CredentialsRejected
+                                }
+                            },
+                            runInAccount = { it() },
+                            submit = { it() },
+                            onSuccess = { error("rejected credentials must not be saved") },
+                            onRejected = { form.error = PHYVLAB_ACCOUNT_REJECTED_MESSAGE },
+                            onCompleted = { completed = true },
+                            onDismiss = { challenge = false },
+                        )
+                    } else {
+                        GuideDialog(GuideSite.ONLINE, form, {}, {}, {}, platform = PlatformFamily.Android)
+                    }
+                }
+            }
+        }
+        var frame = 0L
+        fun render(body: ImageComposeScene? = null) = repeat(6) {
+            scene.render(++frame * 16_000_000L).close()
+            body?.render(frame * 16_000_000L)?.close()
+        }
+        try {
+            render()
+            val guide = assertNotNull(host.activeHandle)
+            challenge = true
+            render()
+            assertEquals(guide, host.dismissingHandle)
+            assertEquals("物理在线验证码", host.queuedHandle?.title)
+            host.finishDismissTransition()
+            val captcha = assertNotNull(host.activeHandle)
+            val body = ImageComposeScene(width = 390, height = 844, coroutineContext = Dispatchers.Unconfined) {
+                captcha.content.invoke()
+            }
+            try {
+                render(body)
+                assertEquals(1, prepared)
+                assertNotNull(captcha.dismissAction)
+                assertNotNull(captcha.retryAction).invoke()
+                render(body)
+                assertEquals(2, prepared)
+                assertEquals(1, closed)
+                assertEquals(PHYVLAB_ACCOUNT_REJECTED_MESSAGE, form.error)
+                assertNull(captcha.retryAction, "账号被拒后不可自动重发密码")
+                assertNotNull(captcha.dismissAction).invoke()
+            } finally {
+                body.close()
+            }
+            render()
+            assertEquals(captcha, host.dismissingHandle)
+            host.finishDismissTransition()
+            assertNotNull(host.activeHandle)
+            assertNull(host.queuedHandle)
+            assertFalse(challenge)
+            assertFalse(completed)
+            assertTrue(form.canSubmit)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun switchingFromSyncSheetToCaptchaSheetQueuesBehindActiveDismiss() = onUiThread {
         val host = CoordinatedTestHost()
@@ -260,6 +346,8 @@ class PhyVlabCaptchaSheetDismissTest {
 
         inner class Handle : NativeSheetPresenter {
             var title: String? = null
+            var retryAction: (() -> Unit)? = null
+            var dismissAction: (() -> Unit)? = null
             var content: @Composable () -> Unit = {}
             var presentCalls = 0
             var dismissCalls = 0
@@ -281,6 +369,8 @@ class PhyVlabCaptchaSheetDismissTest {
             ) {
                 this.content = content
                 this.title = title
+                retryAction = if (confirmLabel == "重试" && confirmEnabled) onConfirm else null
+                dismissAction = if (showDismissButton && dismissEnabled) onDismissRequest else null
             }
 
             override fun present(needsFullHeight: Boolean) {

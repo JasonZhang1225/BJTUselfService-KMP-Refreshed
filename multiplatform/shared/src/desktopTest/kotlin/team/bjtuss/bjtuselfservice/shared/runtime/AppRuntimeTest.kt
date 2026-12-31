@@ -617,7 +617,7 @@ class AppRuntimeTest {
         assertTrue(report.succeeded)
         assertFalse(account.graph.accountWork.isActive)
         assertNull(cache.metadata("fixture-a", "physicslab.enabled"))
-        assertNull(cache.metadata("fixture-a", "assignment.aggregate.filters"))
+        assertEquals("local-filter", cache.metadata("fixture-a", "assignment.aggregate.filters"))
         assertEquals("other-account", cache.metadata("fixture-b", "physicslab.enabled"))
         assertEquals(preferences, cache.preferences())
         assertNull(remote.loadConfig().accountScope)

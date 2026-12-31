@@ -10,6 +10,7 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 
 private const val MARKER_FILE = ".installed-by-bjtuselfservice"
 private const val SCRIPT_MARKER = "managed-by: bjtuselfservice"
+private const val WINDOWS_UTF8_MARKER = "rem $SCRIPT_MARKER utf8"
 
 actual fun platformAgentIntegration(): AgentIntegration? = DesktopAgentIntegration.forCurrentProcess()
 
@@ -46,7 +47,7 @@ class DesktopAgentIntegration(
         return AgentIntegrationStatus(
             installable = appExecutable != null,
             installed = installed,
-            stale = installed && (scriptApp != appExecutable || marker?.get("version") != appVersion),
+            stale = installed && (scriptApp.legacy || scriptApp.path != appExecutable || marker["version"] != appVersion),
             installedVersion = marker?.get("version"),
             skillPath = skillFile.absolutePath,
             cliPath = cliFile.absolutePath,
@@ -99,10 +100,25 @@ class DesktopAgentIntegration(
     private fun writeScript(app: String) {
         cliFile.parentFile.mkdirs()
         if (isWindows) {
-            val script = "@echo off\r\nrem $SCRIPT_MARKER app=$app\r\n\"$app\" agent %*\r\n"
-            val encoder = scriptCharset.newEncoder()
-            require(encoder.canEncode(script)) { "App 路径含有当前系统代码页无法表示的字符" }
-            cliFile.writeBytes(script.toByteArray(scriptCharset))
+            // cmd 按调用者当前代码页逐行读取脚本。仅在读入路径时切到 UTF-8，执行前恢复，
+            // 避免影响父终端和子进程。路径中的 % 和 ! 不能被当成环境变量展开。
+            require(app.none { it == '"' || it == '\r' || it == '\n' }) { "App 路径不合法" }
+            val escaped = app.replace("%", "%%")
+            val chcp = "\"%SystemRoot%\\System32\\chcp.com\""
+            val script = listOf(
+                "@echo off",
+                WINDOWS_UTF8_MARKER,
+                "setlocal DisableDelayedExpansion",
+                "set \"BJTU_CP=\"",
+                "for /f \"tokens=2 delims=:\" %%C in ('$chcp') do set \"BJTU_CP=%%C\"",
+                "if not defined BJTU_CP exit /b 1",
+                "$chcp 65001 >nul || exit /b 1",
+                "set \"BJTU_APP=$escaped\"",
+                "$chcp %BJTU_CP% >nul || exit /b 1",
+                "\"%BJTU_APP%\" agent %*",
+                "exit /b %errorlevel%",
+            ).joinToString("\r\n", postfix = "\r\n")
+            cliFile.writeText(script, Charsets.UTF_8)
         } else {
             cliFile.writeText("#!/bin/sh\n# $SCRIPT_MARKER app=$app\nexec \"$app\" agent \"\$@\"\n")
             runCatching {
@@ -111,12 +127,24 @@ class DesktopAgentIntegration(
         }
     }
 
-    /** 读启动脚本里记录的 App 路径；不是本 App 写的脚本返回 null。 */
-    private fun readScriptTarget(): String? {
+    private data class ScriptTarget(val path: String, val legacy: Boolean)
+
+    /** 兼容旧系统代码页脚本的更新与卸载，不覆盖无标记的同名文件。 */
+    private fun readScriptTarget(): ScriptTarget? {
         if (!cliFile.isFile) return null
-        val text = runCatching { String(cliFile.readBytes(), scriptCharset) }.getOrNull() ?: return null
-        val line = text.lineSequence().firstOrNull { SCRIPT_MARKER in it } ?: return null
-        return line.substringAfter("app=", "").trim().ifEmpty { null }
+        val bytes = runCatching { cliFile.readBytes() }.getOrNull() ?: return null
+        if (isWindows) {
+            val lines = bytes.decodeToString().lineSequence()
+            if (lines.any { it == WINDOWS_UTF8_MARKER }) {
+                val prefix = "set \"BJTU_APP="
+                val line = lines.firstOrNull { it.startsWith(prefix) && it.endsWith('"') } ?: return null
+                val path = line.removePrefix(prefix).dropLast(1).replace("%%", "%")
+                return path.takeIf(String::isNotBlank)?.let { ScriptTarget(it, legacy = false) }
+            }
+        }
+        val prefix = if (isWindows) "rem $SCRIPT_MARKER app=" else "# $SCRIPT_MARKER app="
+        val line = String(bytes, scriptCharset).lineSequence().firstOrNull { it.startsWith(prefix) } ?: return null
+        return line.removePrefix(prefix).takeIf(String::isNotBlank)?.let { ScriptTarget(it, legacy = isWindows) }
     }
 
     private fun writeMarker(dir: File) {
