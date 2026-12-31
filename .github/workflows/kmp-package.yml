@@ -26,7 +26,7 @@ on:
 
 concurrency:
   group: kmp-package-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !inputs.publish_release }}
 
 permissions:
   contents: read
@@ -46,7 +46,31 @@ env:
   BJTU_PACKAGE_BUILD_ID: ${{ github.run_number }}.${{ github.run_attempt }}
 
 jobs:
+  preflight:
+    name: Check package version before signing
+    if: ${{ !inputs.mirror_tag }}
+    runs-on: ubuntu-24.04
+    outputs:
+      environment: ${{ steps.policy.outputs.environment }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: policy
+        env:
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            python3 scripts/check-package-version.py --release-ref "$GITHUB_REF"
+            echo "environment=release" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/check-package-version.py
+            echo "environment=build" >> "$GITHUB_OUTPUT"
+          fi
+
   android:
+    needs: preflight
+    environment: ${{ needs.preflight.outputs.environment }}
     name: Android arm64 release APK
     if: ${{ !inputs.mirror_tag }}
     runs-on: ubuntu-latest
@@ -55,13 +79,15 @@ jobs:
         working-directory: multiplatform
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
       - name: Restore Gradle dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # setup-java 的内建 gradle 缓存键含全部构建脚本哈希，改版本号就会整盘失效；
           # 改为显式缓存 + restore-keys 前缀兜底，减少冷启动依赖拉取抖动。
@@ -75,25 +101,37 @@ jobs:
             setup-java-${{ runner.os }}-x64-gradle-
 
       - name: Restore Gradle distribution
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # 只随 Gradle 版本变化：setup-java 的缓存键含全部 Gradle 脚本，改一个就连发行包一起失效。
           path: ~/.gradle/wrapper/dists
           key: gradle-dist-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           # v4 默认还会请求已从新版 SDK 移除的 legacy `tools` 包。
           packages: platform-tools
 
+      - name: Create isolated signing key for test packages
+        if: ${{ needs.preflight.outputs.environment != 'release' }}
+        run: |
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/test-build.keystore" \
+            -storepass ci-test-build -keypass ci-test-build -alias ci-test \
+            -dname "CN=CI Test Build" -keyalg RSA -keysize 2048 -validity 30
+          echo "BJTU_ANDROID_KEYSTORE=$RUNNER_TEMP/test-build.keystore" >> "$GITHUB_ENV"
+          echo "BJTU_ANDROID_STORE_PASSWORD=ci-test-build" >> "$GITHUB_ENV"
+          echo "BJTU_ANDROID_KEY_ALIAS=ci-test" >> "$GITHUB_ENV"
+          echo "BJTU_ANDROID_KEY_PASSWORD=ci-test-build" >> "$GITHUB_ENV"
+
       - name: Restore Android upload keystore
+        if: ${{ needs.preflight.outputs.environment == 'release' }}
         env:
           BJTU_ANDROID_KEYSTORE_BASE64: ${{ secrets.BJTU_ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -104,15 +142,22 @@ jobs:
           python3 - <<'PY'
           import base64, os, pathlib
           raw = os.environ["BJTU_ANDROID_KEYSTORE_BASE64"]
-          path = pathlib.Path.home() / ".android" / "bjtu-kmp-upload.keystore"
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "bjtu-kmp-upload.keystore"
           path.parent.mkdir(parents=True, exist_ok=True)
           path.write_bytes(base64.b64decode(raw))
           path.chmod(0o600)
           print(f"keystore_bytes={path.stat().st_size}")
           PY
-          echo "BJTU_ANDROID_KEYSTORE=$HOME/.android/bjtu-kmp-upload.keystore" >> "$GITHUB_ENV"
+          echo "BJTU_ANDROID_KEYSTORE=$RUNNER_TEMP/bjtu-kmp-upload.keystore" >> "$GITHUB_ENV"
+
+      - name: Build test APK with isolated key
+        if: ${{ needs.preflight.outputs.environment != 'release' }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :androidApp:assembleRelease --stacktrace
 
       - name: Build arm64 release APK
+        if: ${{ needs.preflight.outputs.environment == 'release' }}
         env:
           BJTU_ANDROID_STORE_PASSWORD: ${{ secrets.BJTU_ANDROID_STORE_PASSWORD }}
           BJTU_ANDROID_KEY_ALIAS: ${{ secrets.BJTU_ANDROID_KEY_ALIAS }}
@@ -120,6 +165,10 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew :androidApp:assembleRelease --stacktrace
+
+      - name: Remove signing files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/bjtu-kmp-upload.keystore" "$RUNNER_TEMP/test-build.keystore"
 
       - name: Rename APK
         id: artifact
@@ -135,6 +184,9 @@ jobs:
           test -n "$VERSION"
           test -f "$APK"
           NAME="BJTUSelfService-KMP-${VERSION}-build${BJTU_PACKAGE_BUILD_ID}-arm64-v8a.apk"
+          if [ "$BJTU_ANDROID_KEYSTORE" = "$RUNNER_TEMP/test-build.keystore" ]; then
+            NAME="test-only-$NAME"
+          fi
           cp "$APK" "$NAME"
           # Keep the signed APK contents intact; refresh only the output file mtime.
           touch "$NAME"
@@ -145,13 +197,15 @@ jobs:
           ls -lh "$NAME"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kmp-android-apk
           path: multiplatform/artifact-upload/${{ steps.artifact.outputs.file }}
           if-no-files-found: error
 
   windows:
+    needs: preflight
+    environment: ${{ needs.preflight.outputs.environment }}
     name: Windows Setup
     if: ${{ !inputs.mirror_tag }}
     runs-on: windows-latest
@@ -164,7 +218,9 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set Windows timezone to Beijing
         run: |
@@ -176,7 +232,7 @@ jobs:
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
       - name: Restore Gradle dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # setup-java 的内建 gradle 缓存键含全部构建脚本哈希，改版本号就会整盘失效；
           # 改为显式缓存 + restore-keys 前缀兜底，减少冷启动依赖拉取抖动。
@@ -190,38 +246,40 @@ jobs:
             setup-java-${{ runner.os }}-x64-gradle-
 
       - name: Restore Gradle distribution
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # 只随 Gradle 版本变化：setup-java 的缓存键含全部 Gradle 脚本，改一个就连发行包一起失效。
           path: ~/.gradle/wrapper/dists
           key: gradle-dist-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache JetBrains Runtime for Windows packaging
-        uses: actions/cache@v4
+      - name: Cache JetBrains Runtime archive for Windows packaging
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/jbrsdk-21.0.11-windows-x64-b1163.125
-          key: jbrsdk-21.0.11-windows-x64-b1163.125
+          path: ${{ runner.temp }}/jbrsdk-21.0.11-windows-x64-b1163.125.zip
+          key: jbrsdk-21.0.11-windows-x64-b1163.125-sha512-9d244c480cc3b5b77c06753ad8f32e2f40ded94ee02fc3ff6c2bee06fac3d5f1cc42cb1f7b7fa8f8a6e0b14a7dafa2451cd2781d6d5f1c2f598c511f53e2ffe9
 
       - name: Set up JetBrains Runtime 21
         shell: pwsh
         run: |
-          # JBR 的 WindowDecorations API 才能接管 Windows 自定义标题栏；temurin 不含该 API。
-          # 缓存解压后的 SDK，避免每次打包都重下 283 MB。
+          # 只缓存原始 ZIP。每次都先比对 JetBrains 发布的 SHA-512，再在全新目录解压。
           $name = "jbrsdk-21.0.11-windows-x64-b1163.125"
-          $jbrHome = Join-Path $env:RUNNER_TEMP $name
-          if (-not (Test-Path (Join-Path $jbrHome "bin\jpackage.exe"))) {
-            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
-            if (-not (Test-Path $zip)) {
-              Invoke-WebRequest -Uri "https://cache-redirector.jetbrains.com/intellij-jbr/$name.zip" -OutFile $zip
-            }
-            Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          $expected = "9d244c480cc3b5b77c06753ad8f32e2f40ded94ee02fc3ff6c2bee06fac3d5f1cc42cb1f7b7fa8f8a6e0b14a7dafa2451cd2781d6d5f1c2f598c511f53e2ffe9"
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) {
+            Invoke-WebRequest -Uri "https://cache-redirector.jetbrains.com/intellij-jbr/$name.zip" -OutFile $zip
           }
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA512).Hash -ne $expected) {
+            throw "JBR checksum mismatch"
+          }
+          $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          $jbrHome = Join-Path $root $name
           $jpackage = Join-Path $jbrHome "bin\jpackage.exe"
           if (-not (Test-Path $jpackage)) { throw "JBR jpackage missing: $jpackage" }
           & $jpackage --version
@@ -385,7 +443,7 @@ jobs:
           "setup=$setup" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Upload Windows setup
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kmp-windows-setup
           path: multiplatform/artifact-upload/${{ steps.artifact.outputs.setup }}
@@ -412,13 +470,15 @@ jobs:
 
       - name: Upload Windows hotpatch
         if: ${{ steps.hotpatch.outputs.present == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kmp-windows-hotpatch
           path: multiplatform/artifact-upload/${{ steps.hotpatch.outputs.file }}
           if-no-files-found: error
 
   macos:
+    needs: preflight
+    environment: ${{ needs.preflight.outputs.environment }}
     name: macOS DMG
     if: ${{ !inputs.mirror_tag }}
     # 原生启动器需要 macOS 27 SDK 重编译（见 docs/build/macos-sdk-launcher.md），
@@ -432,13 +492,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
       - name: Restore Gradle distribution
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # 只随 Gradle 版本变化：setup-java 的缓存键含全部 Gradle 脚本，改一个就连发行包一起失效。
           path: ~/.gradle/wrapper/dists
@@ -447,7 +509,7 @@ jobs:
       # setup-java 的内建 gradle 缓存键含全部构建脚本哈希，一改脚本就整盘冷启动；
       # 这里改用显式缓存 + restore-keys 前缀兜底，脚本变了也能吃到上一份缓存。
       - name: Restore Gradle dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -458,7 +520,7 @@ jobs:
             gradle-deps-${{ runner.os }}-
 
       - name: Restore Gradle build cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.gradle/caches/build-cache-1
           key: gradle-build-cache-${{ runner.os }}-${{ github.run_number }}.${{ github.run_attempt }}
@@ -466,7 +528,7 @@ jobs:
             gradle-build-cache-${{ runner.os }}-
 
       - name: Restore Kotlin/Native dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.konan/dependencies
           key: konan-deps-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
@@ -475,14 +537,14 @@ jobs:
 
       - name: Set up JDK 21
         id: jdk21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up JDK 25 for the launcher
         id: jdk25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "25"
@@ -543,16 +605,16 @@ jobs:
         # 签名私钥 Secret 仅在此准备步骤的 step-level env 读取，绝不暴露给其他步骤或写入日志。
         # 未配置签名 Secrets/Variables 时显式走 adhoc 并写明局限，不阻断无密钥构建。
         env:
-          CFG_MACOS_SIGN_MODE: ${{ vars.BJTU_MACOS_SIGN_MODE }}
-          CFG_MACOS_SIGN_IDENTITY: ${{ vars.BJTU_MACOS_SIGN_IDENTITY }}
-          CFG_MACOS_SIGN_EXPECTED_SHA1: ${{ vars.BJTU_MACOS_SIGN_EXPECTED_SHA1 }}
-          CFG_MACOS_SIGN_TEAM_ID: ${{ vars.BJTU_MACOS_SIGN_TEAM_ID }}
-          CFG_MACOS_SIGN_EXPECTED_DR: ${{ vars.BJTU_MACOS_SIGN_EXPECTED_DR }}
-          CFG_MACOS_SIGN_HARDENED_RUNTIME: ${{ vars.BJTU_MACOS_SIGN_HARDENED_RUNTIME }}
-          CFG_MACOS_SIGN_TIMESTAMP: ${{ vars.BJTU_MACOS_SIGN_TIMESTAMP }}
-          CFG_MACOS_SIGN_REQUIRE_STABLE: ${{ vars.BJTU_MACOS_SIGN_REQUIRE_STABLE }}
-          BJTU_MACOS_SIGN_P12_BASE64: ${{ secrets.BJTU_MACOS_SIGN_P12_BASE64 }}
-          BJTU_MACOS_SIGN_P12_PASSWORD: ${{ secrets.BJTU_MACOS_SIGN_P12_PASSWORD }}
+          CFG_MACOS_SIGN_MODE: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_MODE || '' }}
+          CFG_MACOS_SIGN_IDENTITY: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_IDENTITY || '' }}
+          CFG_MACOS_SIGN_EXPECTED_SHA1: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_EXPECTED_SHA1 || '' }}
+          CFG_MACOS_SIGN_TEAM_ID: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_TEAM_ID || '' }}
+          CFG_MACOS_SIGN_EXPECTED_DR: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_EXPECTED_DR || '' }}
+          CFG_MACOS_SIGN_HARDENED_RUNTIME: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_HARDENED_RUNTIME || '' }}
+          CFG_MACOS_SIGN_TIMESTAMP: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_TIMESTAMP || '' }}
+          CFG_MACOS_SIGN_REQUIRE_STABLE: ${{ needs.preflight.outputs.environment == 'release' && vars.BJTU_MACOS_SIGN_REQUIRE_STABLE || '' }}
+          BJTU_MACOS_SIGN_P12_BASE64: ${{ needs.preflight.outputs.environment == 'release' && secrets.BJTU_MACOS_SIGN_P12_BASE64 || '' }}
+          BJTU_MACOS_SIGN_P12_PASSWORD: ${{ needs.preflight.outputs.environment == 'release' && secrets.BJTU_MACOS_SIGN_P12_PASSWORD || '' }}
         run: |
           set -euo pipefail
           write_env() {
@@ -762,13 +824,14 @@ jobs:
           ls -lh "$NAME"
 
       - name: Upload DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kmp-macos-dmg
           path: multiplatform/artifact-upload/${{ steps.artifact.outputs.file }}
           if-no-files-found: error
 
   ios:
+    needs: preflight
     name: iOS sideload IPA
     permissions:
       contents: read
@@ -794,13 +857,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
       - name: Restore Gradle distribution
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # 只随 Gradle 版本变化：setup-java 的缓存键含全部 Gradle 脚本，改一个就连发行包一起失效。
           path: ~/.gradle/wrapper/dists
@@ -808,7 +873,7 @@ jobs:
 
       # 同 macOS 任务：显式缓存 + 前缀兜底，避免构建脚本一变就冷启动。
       - name: Restore Gradle dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -820,7 +885,7 @@ jobs:
 
       - name: Restore Gradle build cache
         id: ios-build-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.gradle/caches/build-cache-1
           key: gradle-build-cache-ios-arm64-${{ github.sha }}
@@ -828,7 +893,7 @@ jobs:
             gradle-build-cache-ios-arm64-
 
       - name: Restore Kotlin/Native dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.konan/dependencies
           key: konan-deps-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/libs.versions.toml', 'multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
@@ -836,7 +901,7 @@ jobs:
             konan-deps-${{ runner.os }}-
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
@@ -930,7 +995,7 @@ jobs:
 
       - name: Save iOS Gradle build cache
         if: steps.ios-build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.gradle/caches/build-cache-1
           key: ${{ steps.ios-build-cache.outputs.cache-primary-key }}
@@ -992,13 +1057,14 @@ jobs:
           ls -lh "$NAME"
 
       - name: Upload IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kmp-ios-ipa
           path: multiplatform/artifact-upload/${{ steps.artifact.outputs.file }}
           if-no-files-found: error
 
   release:
+    environment: release
     name: GitHub Release
     permissions:
       contents: write
@@ -1013,10 +1079,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout release notes
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: kmp-*
           merge-multiple: true
@@ -1043,7 +1111,7 @@ jobs:
           python3 scripts/mirror-gitee-release.py --prepare-release dist "$output"
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
           # EmergencyFix 标签是紧急修复版：发为 pre-release，应用内更新检查仍能看到（取 releases 列表第一条）。
@@ -1092,5 +1160,3 @@ jobs:
       tag: ${{ inputs.mirror_tag || github.ref_name }}
       best_effort: ${{ !inputs.mirror_tag }}
       promote_test: ${{ inputs.promote_test || false }}
-    secrets:
-      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

@@ -1,6 +1,12 @@
 # Gitee Release 镜像与验收
 
-GitHub 是发行事实来源。`kmp-package.yml` 的 `release` 任务成功后，通过 `needs: release` 调用独立的 `.github/workflows/gitee-release-mirror.yml`，同步当前标签、Release 标题/说明、pre-release 属性和 APK / IPA / DMG / MSI。自动调用传 `best_effort: true`，镜像任务允许失败，不改变 GitHub Release 或原打包成功状态；镜像失败单独写 warning 与 Job Summary。独立运行镜像工作流只同步已有版本。
+GitHub 是发行事实来源。`kmp-package.yml` 的 `release` 任务成功后，通过 `needs: release` 调用独立的 `.github/workflows/gitee-release-mirror.yml`，同步当前标签、Release 标题/说明、pre-release 属性和 APK / IPA / DMG / Windows Setup.exe。自动调用传 `best_effort: true`，镜像任务允许失败，不改变 GitHub Release 或原打包成功状态；镜像失败单独写 warning 与 Job Summary。独立运行镜像工作流只同步已有版本。
+
+## 首次启用工作流
+
+在仓库设置中创建 `release` Environment，配置必需的审批人，限制允许部署的分支和标签（镜像重试使用受保护的 `main`，正式发布使用受保护的 `v*` 标签）。将 Android 上传签名、Windows 热更签名、macOS 签名和 Gitee 镜像凭据转移到该环境的 Secrets，移除同名仓库级凭据。普通 `build` 环境无需发布凭据。工作流本身无法代替仓库管理员设置审批规则。
+
+测试构建使用临时 Android 密钥，产物带 `test-only-` 前缀，不能覆盖正式安装或其他临时密钥签名的版本。请在独立测试设备或模拟器验证，保留原有数据。正式签名前会核对标签、四端版本、构建号及发布说明。
 
 ## 触发方式
 
@@ -15,7 +21,7 @@ GitHub 是发行事实来源。`kmp-package.yml` 的 `release` 任务成功后�
 ## 凭据配置
 
 1. 所有者在 [Gitee 私人令牌](https://gitee.com/profile/personal_access_tokens) 创建令牌，选择 **projects（仓库权限）**，账号需有 `zjg1225/BJTUselfService-KMP-Refreshed` 写入权限。API 没有单独的 Release 写权限 scope；建议使用仅能访问该镜像库的专用账号，限制令牌影响范围。
-2. 在 [GitHub Actions Secrets](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/settings/secrets/actions) 新建仓库 secret **GITEE_TOKEN**。不要填写进 YAML、聊天、普通仓库变量或提交。如果使用专用账号，在 Actions Variables 设置 `GITEE_USERNAME` 为该账号登录名（默认 `zjg1225`）；令牌仍必须放 Secrets。GitHub 读取已发布 Release 使用任务自带 `github.token`，不需要新增 GitHub PAT。
+2. 在 GitHub 仓库的 Settings → Environments → release → Environment secrets 新建 **GITEE_TOKEN**。不要填写进 YAML、聊天、普通仓库变量或提交。如果使用专用账号，在 Actions Variables 设置 `GITEE_USERNAME` 为该账号登录名（默认 `zjg1225`）；令牌仍必须放 Secrets。GitHub 读取已发布 Release 使用任务自带 `github.token`，不需要新增 GitHub PAT。
 3. 令牌只通过环境变量传给镜像脚本。标签以 `GIT_ASKPASS` 输入密码，只推当前标签，不强推、不覆盖 Gitee main。已有冲突标签会停止同步。
 
 没有配置 Token 时镜像任务明确报错；GitHub 发布继续成功。可在 Actions → **KMP package** → **Run workflow** 选择 main，将 mirror_tag 填为已有 GitHub Release 标签，只调用独立镜像工作流，跳过四端打包和 GitHub 发版；mirror_tag 留空才正常打包。手动运行失败会正常标红。若 GitHub 已显示 **Gitee Release mirror** 独立入口，也可直接填 tag 重试；本次该新入口返回404，因此保留已验证的 KMP package 重试入口。按文件名续传并重新验证全部附件；同名但内容不同的旧附件会报错，交由所有者处理，不自动覆盖或删除。

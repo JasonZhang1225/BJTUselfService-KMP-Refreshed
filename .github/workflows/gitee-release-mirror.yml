@@ -19,9 +19,6 @@ on:
         required: false
         default: false
         type: boolean
-    secrets:
-      GITEE_TOKEN:
-        required: true
   # Retry a published version without rebuilding any installers or publishing again.
   workflow_dispatch:
     inputs:
@@ -44,7 +41,10 @@ concurrency:
 
 jobs:
   mirror:
-    if: ${{ inputs.tag != 'v1.0.0-gitee-test' }}
+    environment: release
+    if: >-
+      ${{ inputs.tag != 'v1.0.0-gitee-test' &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     name: Mirror published release to Gitee
     runs-on: ubuntu-latest
     # Automatic packaging remains successful; a standalone manual retry reports failures.
@@ -52,7 +52,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout mirror implementation and tags
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -74,8 +74,11 @@ jobs:
           echo 'Gitee mirror failed; the GitHub Release remains available. Fix the error and retry **Gitee Release mirror** for the same tag.' >> "$GITHUB_STEP_SUMMARY"
 
   test-draft-mirror:
+    environment: release
     name: Mirror authorized hidden test release to Gitee
-    if: ${{ inputs.tag == 'v1.0.0-gitee-test' }}
+    if: >-
+      ${{ inputs.tag == 'v1.0.0-gitee-test' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.0-gitee-test') }}
     runs-on: ubuntu-latest
     # GitHub only exposes drafts to identities with push access. Ordinary mirrors remain read-only.
     permissions:
@@ -83,7 +86,7 @@ jobs:
     continue-on-error: ${{ inputs.best_effort == true }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false

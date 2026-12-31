@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.DefaultLibrarySeatRepository
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatLoginProtocol
@@ -22,8 +23,8 @@ class LibrarySeatLiveTest {
 
     @Test
     fun liveReadOnlySeatQueryLoadsTodayAndTomorrowStates() {
-        if (System.getenv("BJTU_LIVE_SEAT_TEST") != "1") return
-        val credentials = loadCredentials() ?: return
+        assumeTrue("设置 BJTU_LIVE_SEAT_TEST=1 后运行", System.getenv("BJTU_LIVE_SEAT_TEST") == "1")
+        val credentials = assertNotNull(loadCredentials(), "已启用座位联调，请配置 BJTU_MIS_SECRET 或 MisSecret.env")
         val transport = createSchoolHttpTransport()
         val protocol = LibrarySeatLoginProtocol(transport) { credentials }
         val repository = DefaultLibrarySeatRepository(
@@ -66,7 +67,6 @@ class LibrarySeatLiveTest {
         val candidates = listOfNotNull(
             System.getenv("BJTU_MIS_SECRET"),
             "../../MisSecret.env",
-            "C:\\Users\\zjg\\BJTUselfService-KMP-Refreshed\\MisSecret.env",
         ).map(::File)
         val file = candidates.firstOrNull { it.isFile } ?: return null
         val text = file.readText()

@@ -123,6 +123,7 @@ kotlin {
 
 dependencies {
     implementation(project(":shared"))
+    testImplementation("junit:junit:4.13.2")
     implementation(libs.androidx.activity.compose)
     // 桌面小组件读 shared 的时间模型；与 shared 同一版本，不是新依赖。
     implementation(libs.kotlinx.datetime)

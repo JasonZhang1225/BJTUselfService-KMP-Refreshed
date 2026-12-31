@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginCoordinator
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginResult
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
@@ -25,10 +26,7 @@ import team.bjtuss.bjtuselfservice.shared.network.createSchoolHttpTransport
 class LiveCourseScheduleProbeTest {
     @Test
     fun probeScheduleEndpointsAfterLogin() = runBlocking {
-        if (System.getenv("BJTU_LIVE_PROBE") != "1") {
-            println("SKIP LiveCourseScheduleProbeTest (set BJTU_LIVE_PROBE=1 to run)")
-            return@runBlocking
-        }
+        assumeTrue("设置 BJTU_LIVE_PROBE=1 后运行", System.getenv("BJTU_LIVE_PROBE") == "1")
 
         val credentials = loadMisSecretCredentials()
         val transport = createSchoolHttpTransport()
@@ -39,10 +37,8 @@ class LiveCourseScheduleProbeTest {
         when (login) {
             is AutomaticLoginResult.SessionActive -> println("LOGIN: session already active")
             is AutomaticLoginResult.Authenticated -> println("LOGIN: ok attempts=${login.attempts}")
-            is AutomaticLoginResult.ManualRequired -> {
-                println("LOGIN: manual required reason=${login.reason} attempts=${login.attempts}")
-                return@runBlocking
-            }
+            is AutomaticLoginResult.ManualRequired ->
+                error("LOGIN: manual required reason=${login.reason} attempts=${login.attempts}")
         }
 
         val linked = protocol.linkAcademicSystem()
@@ -146,8 +142,8 @@ class LiveCourseScheduleProbeTest {
     }
 
     @Test
-    fun probeHomeworkSyncAfterLogin() = runBlocking {
-        if (System.getenv("BJTU_LIVE_HOMEWORK_PROBE") != "1") return@runBlocking
+    fun probeHomeworkSyncAfterLogin() = runBlocking<Unit> {
+        assumeTrue("设置 BJTU_LIVE_HOMEWORK_PROBE=1 后运行", System.getenv("BJTU_LIVE_HOMEWORK_PROBE") == "1")
         val delegate = createSchoolHttpTransport()
         val protocol = SchoolLoginProtocol(delegate)
         val login = AutomaticLoginCoordinator(protocol, UnavailableCaptchaRecognizer)
