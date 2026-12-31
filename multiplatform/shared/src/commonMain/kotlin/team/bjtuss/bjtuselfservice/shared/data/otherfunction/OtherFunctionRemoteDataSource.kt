@@ -49,6 +49,7 @@ class SchoolOtherFunctionRemoteDataSource(
             SchoolHttpRequest(
                 method = SchoolHttpMethod.GET,
                 url = url,
+                largeTransfer = true,
                 headers = mapOf("Accept" to "application/pdf;q=0.9,*/*;q=0.5"),
             ),
         )

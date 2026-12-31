@@ -73,6 +73,8 @@ class GradeHtmlParserTest {
     fun scoreFormattingMatchesVersion170() {
         assertEquals("A,100", formatGradeScore("100"))
         assertEquals("D,60", formatGradeScore("60"))
+        assertEquals("-,-", formatGradeScore("-5"))
+        assertEquals("F,0", formatGradeScore("0"))
         assertEquals("F,59", formatGradeScore("59"))
         assertEquals("A-,87", formatGradeScore("A-"))
         assertEquals("-,-", formatGradeScore("通过"))

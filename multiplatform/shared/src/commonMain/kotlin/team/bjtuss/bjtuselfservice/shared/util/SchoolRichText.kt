@@ -48,6 +48,22 @@ private val blockTags = setOf(
 
 private val ignoredTags = setOf("head", "link", "meta", "noscript", "script", "style", "template", "title")
 
+// 以显式栈代替递归。enter 返回 false 表示整个子树已处理或应忽略。
+private fun walkSchoolHtml(root: Node, enter: (Node) -> Boolean, leave: (Element) -> Unit) {
+    val stack = ArrayDeque<Pair<Node, Boolean>>()
+    stack.addLast(root to false)
+    while (stack.isNotEmpty()) {
+        val (node, closing) = stack.removeLast()
+        if (closing) {
+            leave(node as Element)
+        } else if (enter(node)) {
+            if (node is Element) stack.addLast(node to true)
+            val children = node.childNodes()
+            for (index in children.indices.reversed()) stack.addLast(children[index] to false)
+        }
+    }
+}
+
 private fun htmlFragmentToBlocks(html: String): List<SchoolRichTextBlock> {
     val root = Ksoup.parse(html).body()
     val blocks = mutableListOf<SchoolRichTextBlock>()
@@ -64,36 +80,24 @@ private fun htmlFragmentToBlocks(html: String): List<SchoolRichTextBlock> {
         if (pendingText.isNotEmpty() && pendingText.last() != '\n') pendingText.append('\n')
     }
 
-    fun visit(node: Node) {
-        if (node is TextNode) {
-            pendingText.append(node.text())
-            return
+    walkSchoolHtml(root, enter = { node ->
+        val tag = (node as? Element)?.tagName()?.lowercase()
+        when {
+            node is TextNode -> { pendingText.append(node.text()); false }
+            tag in ignoredTags -> false
+            tag == "table" -> {
+                flushText()
+                parseRichTextTable(node)?.let { blocks += SchoolRichTextBlock.Table(it) }
+                    ?: pendingText.append(node.text())
+                appendBreak()
+                false
+            }
+            tag == "br" -> { appendBreak(); false }
+            else -> true
         }
-        if (node !is Element) {
-            node.childNodes().forEach(::visit)
-            return
-        }
-
-        val element = node
-        val tag = element.tagName().lowercase()
-        if (tag in ignoredTags) return
-        if (tag == "table") {
-            flushText()
-            parseRichTextTable(element)?.let { blocks += SchoolRichTextBlock.Table(it) }
-                ?: pendingText.append(element.text())
-            appendBreak()
-            return
-        }
-        if (tag == "br") {
-            appendBreak()
-            return
-        }
-
-        element.childNodes().forEach(::visit)
-        if (tag in blockTags) appendBreak()
-    }
-
-    visit(root)
+    }, leave = { element ->
+        if (element.tagName().lowercase() in blockTags) appendBreak()
+    })
     flushText()
     return blocks
 }
@@ -147,51 +151,80 @@ private fun breakNumberedItems(text: String): String {
 /** Only retain text and presentation tags; never retain remote URLs, attributes or active content. */
 fun schoolRichTextSafeFragment(source: String): String {
     fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    fun render(node: Node): String {
-        if (node is TextNode) return escape(node.getWholeText())
-        if (node !is Element) return node.childNodes().joinToString("") { render(it) }
-        val tag = node.tagName().lowercase()
-        if (tag in ignoredTags || tag in setOf("iframe", "object", "embed")) return ""
-        val body = node.childNodes().joinToString("") { render(it) }
-        return when {
-            tag == "br" -> "<br>"
-            tag in blockTags || tag in setOf("b", "strong", "i", "em", "u", "s", "del", "table", "tr", "td", "th") -> "<$tag>$body</$tag>"
-            else -> body
-        }
+    val allowed = blockTags + setOf("b", "strong", "i", "em", "u", "s", "del", "table", "tr", "td", "th")
+    return buildString {
+        walkSchoolHtml(Ksoup.parse(source).body(), enter = { node ->
+            val tag = (node as? Element)?.tagName()?.lowercase()
+            when {
+                node is TextNode -> { append(escape(node.getWholeText())); false }
+                tag in hiddenHtmlTags -> false
+                tag == "br" -> { append("<br>"); false }
+                else -> {
+                    if (tag in allowed) append("<$tag>")
+                    true
+                }
+            }
+        }, leave = { element ->
+            val tag = element.tagName().lowercase()
+            if (tag in allowed) append("</$tag>")
+        })
     }
-    return Ksoup.parse(source).body().childNodes().joinToString("") { render(it) }
 }
+
+private val hiddenHtmlTags = ignoredTags + setOf("iframe", "object", "embed")
+private val htmlWhitespace = Regex("[\\t\\r\\n ]+")
+private val inlineStyles = mapOf(
+    "b" to androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+    "i" to androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+    "u" to androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline),
+    "s" to androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough),
+)
+
+private fun htmlStyle(tag: String?) = inlineStyles[when (tag) {
+    "strong", "th" -> "b"
+    "em" -> "i"
+    "del" -> "s"
+    else -> tag
+}]
 
 /** Render a limited, non-interactive subset of school HTML as accessible Compose text. */
 fun schoolRichTextToAnnotated(source: String?): androidx.compose.ui.text.AnnotatedString {
     if (source.isNullOrBlank()) return androidx.compose.ui.text.AnnotatedString("")
     if (!source.contains('<') || !source.contains('>')) return androidx.compose.ui.text.AnnotatedString(schoolRichTextToPlainMultiline(source))
     val builder = androidx.compose.ui.text.AnnotatedString.Builder()
-    fun lineBreak() { if (builder.length > 0 && !builder.toAnnotatedString().text.endsWith("\n")) builder.append("\n") }
-    fun visit(node: Node) {
-        if (node is TextNode) {
-            builder.append(node.getWholeText().replace(Regex("[\\t\\r\\n ]+"), " ").replace('\u00a0', ' '))
-            return
-        }
-        if (node !is Element) { node.childNodes().forEach(::visit); return }
-        val tag = node.tagName().lowercase()
-        if (tag in ignoredTags || tag in setOf("iframe", "object", "embed")) return
-        if (tag == "br") { lineBreak(); return }
-        if (tag in blockTags || tag == "tr") lineBreak()
-        val style = when (tag) {
-            "b", "strong", "th" -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            "i", "em" -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
-            "u" -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-            "s", "del" -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
-            else -> null
-        }
-        if (style != null) builder.pushStyle(style)
-        node.childNodes().forEach(::visit)
-        if (style != null) builder.pop()
-        if (tag == "td" || tag == "th") builder.append("  ")
-        if (tag in blockTags || tag == "tr") lineBreak()
+    var atLineStart = true
+    fun lineBreak() {
+        if (!atLineStart) builder.append("\n")
+        atLineStart = true
     }
-    Ksoup.parse(source).body().childNodes().forEach(::visit)
+    walkSchoolHtml(Ksoup.parse(source).body(), enter = { node ->
+        val tag = (node as? Element)?.tagName()?.lowercase()
+        when {
+            node is TextNode -> {
+                val text = node.getWholeText().replace(htmlWhitespace, " ").replace('\u00a0', ' ')
+                if (text.isNotEmpty()) {
+                    builder.append(text)
+                    atLineStart = false
+                }
+                false
+            }
+            tag in hiddenHtmlTags -> false
+            tag == "br" -> { lineBreak(); false }
+            else -> {
+                if (tag in blockTags || tag == "tr") lineBreak()
+                htmlStyle(tag)?.let { builder.pushStyle(it) }
+                true
+            }
+        }
+    }, leave = { element ->
+        val tag = element.tagName().lowercase()
+        if (htmlStyle(tag) != null) builder.pop()
+        if (tag == "td" || tag == "th") {
+            builder.append("  ")
+            atLineStart = false
+        }
+        if (tag in blockTags || tag == "tr") lineBreak()
+    })
     val result = builder.toAnnotatedString()
     val start = result.text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
     val end = result.text.indexOfLast { !it.isWhitespace() } + 1

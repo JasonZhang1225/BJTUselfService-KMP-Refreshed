@@ -183,6 +183,7 @@ class CoursewareRemoteDataSourceTest {
         val remote = SchoolCoursewareRemoteDataSource(transport, requestDelayMillis = 0)
 
         val file = remote.downloadTeachingCalendar(course())
+        assertTrue(transport.requests.last().largeTransfer)
 
         assertEquals("程序设计_教学日历.pdf", file.fileName)
         assertEquals("application/pdf", file.contentType)

@@ -21,6 +21,8 @@ private val refetchableAccountMetadataKeys = setOf(
     "profile_identity",
     "profile_department",
     "course_current_week",
+    "course.selection_schedule.v1",
+    PLAYBACK_SYNC_METADATA_KEY,
     "academic_weeks_v1",
     "home_status_v1",
     "courseware_tree_v1",
@@ -36,8 +38,22 @@ private val refetchableAccountMetadataKeys = setOf(
 )
 
 private val refetchableAccountMetadataPrefixes = listOf(
-    team.bjtuss.bjtuselfservice.shared.feature.courseware.PLAYBACK_RESUME_METADATA_PREFIX,
+    PLAYBACK_RESUME_METADATA_PREFIX,
     "synced_at_v1.",
     "refresh_synced_at_v1.",
     "citel.problem.",
+)
+
+internal const val PLAYBACK_RESUME_METADATA_PREFIX = "playback.resume."
+internal const val PLAYBACK_SYNC_METADATA_KEY = "playback.progress.v1"
+
+// 退出后只保留明确归属当前账号的本机编辑记录。未知键可能含服务身份或会话，默认清除。
+internal fun retainOnSignOut(key: String): Boolean = key in localRecordKeys
+
+private val localRecordKeys = setOf(
+    "assignment.manualCompletion.v1", "assignment.completionSync.v1", "assignment.aggregate.filters",
+    "manual_sync_site_v1", "manual_sync_upload_v1", "home_change_feed_v1",
+    "citel.filters", "phyvlab.filters", "physicslab.twoWeekOverrides",
+    "homework_filter_courses", "homework_filter_hide_expired", "homework_filter_hide_submitted",
+    "homework_filter_sort", "homework_filter_until_date", "homework_filter_until_epoch",
 )

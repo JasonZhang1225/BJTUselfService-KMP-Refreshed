@@ -7,6 +7,15 @@ import kotlin.test.assertTrue
 
 class SchoolRichTextTest {
     @Test
+    fun nestedAndMultilineMessagesKeepTheirTextWithoutRecursiveRendering() {
+        val nested = "<div>".repeat(2_000) + "保留正文" + "</div>".repeat(2_000)
+        assertEquals("保留正文", schoolRichTextToPlainMultiline(nested))
+        assertEquals("保留正文", schoolRichTextToAnnotated(schoolRichTextSafeFragment(nested)).text)
+        val html = "<p>正文<br><br></p>".repeat(2_000)
+        assertEquals(List(2_000) { "正文" }, schoolRichTextToAnnotated(html).text.lines())
+    }
+
+    @Test
     fun rendersFormattingAndRemovesActiveContent() {
         val html = "<p>要求<br><strong>重点</strong> 与 <em>斜体</em></p><script>bad()</script>"
         val safe = schoolRichTextSafeFragment(html)

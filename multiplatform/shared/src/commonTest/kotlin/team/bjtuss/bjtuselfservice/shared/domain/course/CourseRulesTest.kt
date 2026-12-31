@@ -32,6 +32,15 @@ class CourseRulesTest {
         assertEquals(listOf(1), coursesForWeek(listOf(valid, malformed), 2).map { it.id })
     }
 
+    @Test
+    fun boundsRangesBeforeExpandingAndPreservesSeparateWeeks() {
+        assertEquals(listOf(1, 3, 5, 10, 11, 30), parseCourseWeeks("第1～5单周， 第10-11周,第30周"))
+        assertEquals(listOf(2, 4, 6), parseCourseWeeks("第2-6双周"))
+        for (bad in listOf("第1-2147483647周", "第1-2-3周", "1,7-3", "0", "1-99,1-99,1-99")) {
+            assertEquals(emptyList(), parseCourseWeeks(bad))
+        }
+    }
+
     private fun course(id: Int, weeks: String) = Course(
         id = id,
         courseId = "course-$id",

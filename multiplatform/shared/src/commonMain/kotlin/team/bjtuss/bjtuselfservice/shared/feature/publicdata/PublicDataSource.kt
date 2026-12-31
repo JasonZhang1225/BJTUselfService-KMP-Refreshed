@@ -2,9 +2,9 @@ package team.bjtuss.bjtuselfservice.shared.feature.publicdata
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.get
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
+import team.bjtuss.bjtuselfservice.shared.network.boundedBody
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
@@ -118,28 +118,30 @@ internal class HttpPublicDataSourceFetcher(
             }
             try {
                 val result = withTimeout(timeoutMillis) {
-                    val response = client.get(url) {
+                    client.prepareGet(url) {
                         header(HttpHeaders.Accept, PUBLIC_DATA_ACCEPT)
                         if (etag != null) header(HttpHeaders.IfNoneMatch, etag)
-                    }
-                    val status = response.status
-                    val responseEtag = response.headers[HttpHeaders.ETag]?.takeIf(String::isNotBlank)
-                    when {
-                        status == HttpStatusCode.NotModified -> PublicDataSourceFetchResult.NotModified(responseEtag ?: etag)
-                        status.isSuccess() -> {
-                            val body = response.bodyAsText()
-                            val trimmed = body.trim()
-                            when {
-                                body.length > PUBLIC_DATA_MAX_BODY_CHARS ->
-                                    PublicDataSourceFetchResult.Failure("返回内容过大")
-                                // 域名过期停靠页/网关 HTML 响应常返回 200；拒绝非 JSON 以便自动降级到下一个备用地址。
-                                !trimmed.startsWith("{") || !trimmed.endsWith("}") ->
-                                    PublicDataSourceFetchResult.Failure("返回内容不是 JSON")
-                                else ->
-                                    PublicDataSourceFetchResult.Updated(body = body, etag = responseEtag)
+                    }.execute { response ->
+                        val status = response.status
+                        val responseEtag = response.headers[HttpHeaders.ETag]?.takeIf(String::isNotBlank)
+                        when {
+                            status == HttpStatusCode.NotModified -> PublicDataSourceFetchResult.NotModified(responseEtag ?: etag)
+                            status.isSuccess() -> {
+                                val body = response.boundedBody(4 * PUBLIC_DATA_MAX_BODY_CHARS)?.decodeToString()
+                                    ?: return@execute PublicDataSourceFetchResult.Failure("返回内容过大")
+                                val trimmed = body.trim()
+                                when {
+                                    body.length > PUBLIC_DATA_MAX_BODY_CHARS ->
+                                        PublicDataSourceFetchResult.Failure("返回内容过大")
+                                    // 域名过期停靠页/网关 HTML 响应常返回 200；拒绝非 JSON 以便自动降级到下一个备用地址。
+                                    !trimmed.startsWith("{") || !trimmed.endsWith("}") ->
+                                        PublicDataSourceFetchResult.Failure("返回内容不是 JSON")
+                                    else ->
+                                        PublicDataSourceFetchResult.Updated(body = body, etag = responseEtag)
+                                }
                             }
+                            else -> PublicDataSourceFetchResult.Failure("HTTP ${status.value}")
                         }
-                        else -> PublicDataSourceFetchResult.Failure("HTTP ${status.value}")
                     }
                 }
                 if (result is PublicDataSourceFetchResult.Failure) {

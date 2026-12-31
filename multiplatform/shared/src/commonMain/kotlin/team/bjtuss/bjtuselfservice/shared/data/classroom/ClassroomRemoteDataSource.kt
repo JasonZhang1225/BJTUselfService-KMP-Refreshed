@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.data.classroom
 
+import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
 import team.bjtuss.bjtuselfservice.shared.domain.classroom.ClassroomBuildingInfo
@@ -76,7 +77,7 @@ class SchoolClassroomRemoteDataSource(
         // 不自动跟随。3xx 或最终 URL 离开精确 origin 都视为安全边界违反，
         // 避免中间人把明文 yaya 请求 302 到任意主机之后再检查 finalUrl。
         if (!response.finalUrl.isAllowedClassroomUrl()) network()
-        return when (val parsed = parseClassroomCapacityJson(buildingName, response.bodyText())) {
+        return when (val parsed = parseOffMain { parseClassroomCapacityJson(buildingName, response.bodyText()) }) {
             is ClassroomJsonParseResult.Failure -> parse()
             is ClassroomJsonParseResult.Success -> parsed.info
         }

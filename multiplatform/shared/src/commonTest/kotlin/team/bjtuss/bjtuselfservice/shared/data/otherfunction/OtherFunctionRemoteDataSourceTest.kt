@@ -29,6 +29,7 @@ class OtherFunctionRemoteDataSourceTest {
         assertEquals("中文成绩单.pdf", file.fileName)
         assertEquals("application/pdf", file.contentType)
         assertContentEquals(pdfBytes(), file.bytes)
+        assertEquals(true, transport.requests.single().largeTransfer)
         assertEquals(
             "https://aa.bjtu.edu.cn/score/scorecard/stu/5201314/download_pdf/?type=card_cn_sign&has_advance_query=",
             transport.requests.single().url,
