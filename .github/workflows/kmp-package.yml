@@ -25,7 +25,8 @@ on:
         type: boolean
 
 concurrency:
-  group: kmp-package-${{ github.ref }}
+  # 同一标签的测试打包、镜像重试不能取消正在执行的正式发布。
+  group: kmp-package-${{ inputs.mirror_tag && 'mirror' || inputs.publish_release && 'release' || 'build' }}-${{ github.ref }}
   cancel-in-progress: ${{ !inputs.publish_release }}
 
 permissions:

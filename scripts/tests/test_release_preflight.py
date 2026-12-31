@@ -3,6 +3,8 @@ import importlib.util
 from pathlib import Path
 import plistlib
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -64,6 +66,27 @@ class ReleasePreflightTest(unittest.TestCase):
         path.write_text('versionName = "3.0.0"\nversionCode = 53', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "versionCode"):
             self.preflight.check()
+
+    def test_changelog_round_trip_uses_utf8_without_python_utf8_mode(self):
+        notes = self.fixture()
+        notes.write_text("## 新增\n\n- 学期 📅\n\n## 优化\n\n- 课表\n\n## 修复\n\n- 作业\n", encoding="utf-8")
+        script = self.preflight.ROOT / "scripts/sync-bundled-changelog.py"
+        script.parent.mkdir()
+        script.write_bytes((ROOT / "scripts" / script.name).read_bytes())
+        command = [sys.executable, "-X", "utf8=0"]
+        if sys.version_info >= (3, 10):
+            command += ["-X", "warn_default_encoding", "-W", "error::EncodingWarning"]
+        subprocess.run([*command, str(script)], check=True)
+        output = next(self.preflight.APP.rglob("BundledChangelog.kt"))
+        self.assertIn("学期 📅", output.read_text(encoding="utf-8"))
+        subprocess.run([*command, str(script), "--check"], check=True)
+
+    def test_releases_do_not_share_cancellation_group_with_test_packages(self):
+        source = (ROOT / ".github/workflows/kmp-package.yml").read_text(encoding="utf-8")
+        group = re.search(r"^  group: (.*)$", source, re.MULTILINE).group(1)
+        self.assertIn("inputs.mirror_tag && 'mirror'", group)
+        self.assertIn("inputs.publish_release && 'release' || 'build'", group)
+        self.assertIn("github.ref", group)
 
     def test_workflows_pin_external_actions(self):
         for workflow in ("kmp-package", "kmp-security-check", "gitee-release-mirror"):

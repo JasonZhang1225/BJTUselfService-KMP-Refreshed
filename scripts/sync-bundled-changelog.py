@@ -16,7 +16,7 @@ def kotlin_string(value):
 def generate():
     releases = []
     for path in (ROOT / 'docs/releases').glob('*.md'):
-        text = path.read_text()
+        text = path.read_text(encoding='utf-8')
         sections = []
         for title in ('新增', '优化', '修复'):
             matches = re.findall(rf'^## {title}\n\n(.*?)(?=^## |\Z)', text, re.M | re.S)
@@ -69,8 +69,9 @@ if __name__ == '__main__':
     args = parser.parse_args()
     content = generate()
     if args.check:
-        if not OUTPUT.exists() or OUTPUT.read_text() != content:
+        if not OUTPUT.exists() or OUTPUT.read_text(encoding='utf-8') != content:
             raise SystemExit('Bundled changelog is stale; run python3 scripts/sync-bundled-changelog.py')
         print('All release sections and bundled changelog are in sync.')
     else:
-        OUTPUT.write_text(content)
+        with OUTPUT.open('w', encoding='utf-8', newline='\n') as target:
+            target.write(content)
