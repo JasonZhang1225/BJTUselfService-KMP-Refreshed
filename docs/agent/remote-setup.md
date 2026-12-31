@@ -15,7 +15,7 @@ MCP 工具、Skill 与本机 CLI 共用的查询参数和返回结构见同目�
 `BJTU_REMOTE_OWNER_TOKEN`、`BJTU_REMOTE_PLATFORM_ACCESS`。凭据不能放入插件包或命令参数。
 stdio 桥拒绝非 HTTPS 外部地址、URL 凭据、重定向和超过 16 KiB 的请求。
 
-Windows 打包：在 `multiplatform/` 用 JDK 21 运行 `gradlew.bat :windowsApp:createDistributable`。
+Windows 打包：在 `multiplatform/` 用 JBR SDK 25 运行 `gradlew.bat :windowsApp:createDistributable`。
 源码不直接替换已安装版。在仓库根目录以 PowerShell 7 执行：
 
 ```powershell

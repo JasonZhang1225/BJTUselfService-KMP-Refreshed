@@ -11,6 +11,8 @@ on:
       - "multiplatform/**"
       - "docs/releases/**"
       - "scripts/**"
+      - ".github/actions/setup-jbr/**"
+      - ".node-version"
       - ".github/workflows/kmp-package.yml"
       - ".github/workflows/kmp-security-check.yml"
   workflow_dispatch:
@@ -77,7 +79,7 @@ jobs:
                   "scripts/tests/test_macos_signing_workflow.py",
               }
               for f in files:
-                  if f == ".github/workflows/kmp-security-check.yml":
+                  if f in (".github/workflows/kmp-security-check.yml", ".node-version") or f.startswith(".github/actions/setup-jbr/"):
                       flags = dict.fromkeys(flags, True)
                       continue
                   if f in hotpatch_script_files:
@@ -126,10 +128,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node 22
+      - name: Set up project Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: .node-version
 
       - name: Run template tests (real migration SQL on node:sqlite, fictional fixtures)
         run: npm test
@@ -171,11 +173,11 @@ jobs:
           path: ~/.gradle/wrapper/dists
           key: gradle-dist-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: ./.github/actions/setup-jbr
+
+      - uses: android-actions/setup-android@v4
         with:
-          distribution: temurin
-          java-version: "21"
+          packages: platform-tools platforms;android-37.2 build-tools;37.0.0
 
       - name: Create isolated compile-only signing fixture
         run: |
@@ -227,7 +229,7 @@ jobs:
     name: iOS compile and macOS security tests
     needs: changes
     if: ${{ needs.changes.outputs.apple == 'true' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     defaults:
       run:
@@ -246,16 +248,11 @@ jobs:
           path: ~/.gradle/wrapper/dists
           key: gradle-dist-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
+      - uses: ./.github/actions/setup-jbr
 
-      - name: Select Xcode 26
+      - name: Select Xcode 27.2
         run: |
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
           xcodebuild -version
 
       - name: Verify iOS minimum version
@@ -326,7 +323,7 @@ jobs:
           BJTU_MACOS_SIGN_MODE: adhoc
         run: |
           plutil -lint iosApp/iosApp.xcodeproj/project.pbxproj
-          # 此任务在 Xcode 26 上只检查 app 镜像内容，DMG 由独立的 SDK 27 工作流打包。
+          # 此任务在 Xcode 27 上只检查 app 镜像内容，DMG 由独立的 SDK 27 工作流打包。
           ./gradlew :desktopApp:createDistributable -PmacosAppImageSmokeTest --stacktrace
           python3 scripts/macos_signing.py verify \
             --app desktopApp/build/compose/binaries/main/app/BJTUselfServiceKMP.app \
@@ -386,36 +383,7 @@ jobs:
           # 只随 Gradle 版本变化：setup-java 的缓存键含全部 Gradle 脚本，改一个就连发行包一起失效。
           path: ~/.gradle/wrapper/dists
           key: gradle-dist-${{ runner.os }}-${{ hashFiles('multiplatform/gradle/wrapper/gradle-wrapper.properties') }}
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
-
-      - name: Cache JetBrains Runtime for Windows packaging
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/jbrsdk-21.0.11-windows-x64-b1163.125
-          key: jbrsdk-21.0.11-windows-x64-b1163.125
-
-      - name: Set up JetBrains Runtime 21
-        shell: pwsh
-        run: |
-          # JBR 的 WindowDecorations API 才能接管 Windows 自定义标题栏；temurin 不含该 API。
-          # 缓存解压后的 SDK，避免每次打包都重下 283 MB。
-          $name = "jbrsdk-21.0.11-windows-x64-b1163.125"
-          $jbrHome = Join-Path $env:RUNNER_TEMP $name
-          if (-not (Test-Path (Join-Path $jbrHome "bin\jpackage.exe"))) {
-            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
-            if (-not (Test-Path $zip)) {
-              Invoke-WebRequest -Uri "https://cache-redirector.jetbrains.com/intellij-jbr/$name.zip" -OutFile $zip
-            }
-            Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
-          }
-          $jpackage = Join-Path $jbrHome "bin\jpackage.exe"
-          if (-not (Test-Path $jpackage)) { throw "JBR jpackage missing: $jpackage" }
-          & $jpackage --version
-          "JBR_HOME=$jbrHome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: ./.github/actions/setup-jbr
 
       - name: Run Windows hotpatch and update security regression tests
         # 真实执行 Windows 热更与共享更新安全回归；--rerun 避免命中上次构建缓存，
@@ -479,7 +447,7 @@ jobs:
 
       - name: Build Windows app image and report size
         env:
-          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JBR_HOME }}
+          WINDOWS_PACKAGE_JAVA_HOME: ${{ env.JAVA_HOME }}
           # ASCII 目录名，下面的 Agent CLI 冒烟按固定路径找 exe。
           WINDOWS_PACKAGE_NAME: BJTUselfServiceKMP
         run: |

@@ -27,7 +27,7 @@ npm --prefix remote-site-template run build
 
 ### Windows 最短复现
 
-在 `multiplatform` 下用 JDK 21、Node.js 24、已配置 Android SDK 的 PowerShell 运行。测试会自动启动随机回环端口的独立 Node 子进程，使用临时目录、独立 DPAPI 节点、随机密钥和虚构作业，结束时清理。无需先启动服务或提供任何账号。
+在 `multiplatform` 下用 JBR SDK 25、Node.js 26.15.1、已配置 Android SDK 的 PowerShell 运行。测试会自动启动随机回环端口的独立 Node 子进程，使用临时目录、独立 DPAPI 节点、随机密钥和虚构作业，结束时清理。无需先启动服务或提供任何账号。
 
 ```powershell
 .\gradlew.bat :shared:desktopTest --tests '*EncryptedPersonalSyncTest' :windowsApp:windowsTest --tests '*WindowsPersonalSyncPrototypeTest' --rerun-tasks

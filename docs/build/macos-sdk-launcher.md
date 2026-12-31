@@ -10,11 +10,11 @@ Compose 桌面窗口已有系统红绿灯。旧 JDK 的 jpackage 启动器使用
 ./gradlew :desktopApp:packageDmg
 ```
 
-打包会用当前 Xcode 的 SDK 自动重编译启动器。可用 `DEVELOPER_DIR` 选择 Xcode，并用 `DESKTOP_PACKAGE_JAVA_HOME` 指定用于打包的完整 JDK 25。若已经用 `scripts/build-macos-sdk-launcher.py` 生成启动器，可通过 `-PmacosSdkLauncher=<绝对路径>` 复用。SDK 低于 27 会直接报错；默认优先使用标准路径下的 Temurin 25，Gradle 本身仍可使用 Android Studio JBR。
+打包会用当前 Xcode 的 SDK 自动重编译启动器。可用 `DEVELOPER_DIR` 选择 Xcode，并用 `DESKTOP_PACKAGE_JAVA_HOME` 指定用于打包的完整 JDK 25。若已经用 `scripts/build-macos-sdk-launcher.py` 生成启动器，可通过 `-PmacosSdkLauncher=<绝对路径>` 复用。SDK 低于 27 会直接报错；默认由 JAVA_HOME 提供 README 所列的 JBR SDK 25，未设置时取 Gradle JVM。
 
 `macos-launcher-sources.json` 将 OpenJDK `jdk-25+36` 固定到提交 `6c48f4ed707bf0b15f9b6098de30db8aae6fa40f`，逐个验证源文件和许可证文件的 SHA-256。首次重建从 OpenJDK 官方 GitHub 下载；再次运行使用通过校验的本地缓存，校验失败直接停止。源文件与许可证保留在输出目录的 `openjdk-src/`，`build-info.json` 记录 SDK、最低系统版本、上游提交和启动器校验和；对外分发时保留对应的源码及上游许可证信息。
 
-本地自动重编的输出在 `desktopApp/build/generated/macos-sdk-launcher/`。主启动器在重新签名前替换。`kmp-package.yml` 在 `xcode-27` 镜像上用 JDK 25 预编译启动器，通过 `-PmacosSdkLauncher` 传给 Gradle，再用 `xcrun vtool -show-build` 校验主程序 SDK 和 `minos 12.0`。安全检查工作流在 Xcode 26 上执行 `:desktopApp:createDistributable -PmacosAppImageSmokeTest`，生成用于检查包内容的 App 镜像。该模式禁止生成 DMG。
+本地自动重编的输出在 `desktopApp/build/generated/macos-sdk-launcher/`。主启动器在重新签名前替换。`kmp-package.yml` 在 `xcode-27` 镜像上用 JDK 25 预编译启动器，通过 `-PmacosSdkLauncher` 传给 Gradle，再用 `xcrun vtool -show-build` 校验主程序 SDK 和 `minos 12.0`。安全检查工作流在 Xcode 27.2 上执行 `:desktopApp:createDistributable -PmacosAppImageSmokeTest`，生成用于检查包内容的 App 镜像。该模式禁止生成 DMG。
 
 ## 兼容与验收
 
