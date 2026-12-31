@@ -21,6 +21,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.grade.CourseType
 import team.bjtuss.bjtuselfservice.shared.domain.grade.Grade
 import team.bjtuss.bjtuselfservice.shared.domain.grade.GradeSelectionRecord
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
+import team.bjtuss.bjtuselfservice.shared.domain.homework.ManualAssignment
 
 class AccountCacheCleanupTest {
     @Test
@@ -128,6 +129,27 @@ class AccountCacheCleanupTest {
         }
     }
 
+    @Test
+    fun signOutPreservesEditsButRemovesSessionMetadataAndExplicitDeletionStillWorks() =
+        withCache(JvmAesCacheValueProtector(ByteArray(32) { (it + 1).toByte() })) { cache, _ ->
+            val account = "fixture-a"
+            seedAccount(cache, account)
+            seedAccount(cache, "fixture-b")
+            val item = ManualAssignment("manual_01", 1, "课程", "作业", "备注", 500, 100, 100, "revision1", false)
+            cache.saveManualAssignment(account, item, null)
+            repeat(2) { cache.clearSignedOutAccount(account) }
+            assertEquals(listOf(item), cache.manualAssignments(account))
+            assertEquals(listOf(selection(account)), cache.gradeSelections(account))
+            assertEquals("$account:assignment.manualCompletion.v1", cache.metadata(account, "assignment.manualCompletion.v1"))
+            assertNull(cache.metadata(account, "physicslab.username"))
+            assertNull(cache.metadata(account, "fixture.unclassified.metadata"))
+            cacheKeys.forEach { assertNull(cache.metadata(account, it), it) }
+            assertEquals(listOf(grade("fixture-b").courseName), cache.grades("fixture-b").map { it.courseName })
+            cache.clearAccountData(account)
+            assertTrue(cache.manualAssignments(account).isEmpty())
+            assertTrue(cache.gradeSelections(account).isEmpty())
+        }
+
     private fun seedAccount(cache: CacheStore, account: String) {
         cache.replaceGrades(account, listOf(grade(account)))
         cache.replaceCourses(account, listOf(Course(
@@ -189,6 +211,7 @@ class AccountCacheCleanupTest {
     }
 
     private val cacheKeys = listOf(
+        "course.selection_schedule.v1", "playback.progress.v1", "playback.resume.lesson",
         "profile_name", "profile_identity", "profile_department", "course_current_week", "academic_weeks_v1",
         "home_status_v1", "courseware_tree_v1", "phyvlab_snapshot_v1", "physicslab.results", "phydemo.results",
         "phydemo.lastSync", "citel.tasks", "citel.lastSync", "citel.problem.123", "synced_at_v1.grades",

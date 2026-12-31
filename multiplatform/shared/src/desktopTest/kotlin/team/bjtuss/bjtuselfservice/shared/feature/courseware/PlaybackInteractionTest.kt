@@ -87,6 +87,35 @@ class PlaybackInteractionTest {
         }
     }
 
+    @Test fun periodicWritesAreThrottledAndFinalPositionAlwaysWins() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        CacheDatabaseSql.Schema.create(driver).value
+        val cache = CacheStore(driver)
+        try {
+            var now = 1_000L
+            val store = PlaybackPositionStore(cache, "fixture-playback", nowMillis = { now })
+            val lesson = "playback:1:1"
+            store.save(lesson, 1_000)
+            repeat(4) {
+                now += 2_000
+                store.save(lesson, now.toInt())
+            }
+            assertEquals(1_000, PlaybackPositionStore(cache, "fixture-playback").load(lesson))
+            assertEquals(9_000, store.syncEntries().single().positionMs)
+            now += 2_000
+            store.save(lesson, 11_000)
+            assertEquals(11_000, store.load(lesson))
+            store.save(lesson, 12_000, force = true)
+            assertEquals(12_000, store.load(lesson))
+            cache.clearAccountCache("fixture-playback")
+            store.invalidateAfterClear()
+            assertTrue(store.syncEntries().isEmpty())
+            assertEquals(0, store.load(lesson))
+        } finally {
+            cache.close()
+        }
+    }
+
     @Test fun finalPositionSurvivesRestartAndNewest500SurviveRegardlessOfLessonId() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         CacheDatabaseSql.Schema.create(driver).value

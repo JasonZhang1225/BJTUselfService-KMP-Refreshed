@@ -28,7 +28,7 @@ import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 
 private val WINDOWS_UPDATE_PLATFORM = PlatformInfo(PlatformFamily.MacOS, "Windows", isWindows = true)
 private val UPDATE_TAG_PATTERN = Regex("[A-Za-z0-9._-]+")
-private val SETUP_DIGEST_PATTERN = Regex("sha256:[0-9a-fA-F]{64}")
+internal val SETUP_DIGEST_PATTERN = Regex("sha256:[0-9a-fA-F]{64}")
 private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
 internal fun hasZipMagic(header: ByteArray): Boolean =
@@ -82,7 +82,7 @@ private data class ReadyInstaller(
     fun matches(release: AppUpdateChecker.Release): Boolean {
         // Old state files only identified the installed base. A tag alone cannot
         // distinguish two builds, including a retry with no live release metadata.
-        if (targetBuild == null && targetDigest == null) return false
+        if (targetDigest == null || release.source != UpdateSource.GITHUB) return false
         if (tag != release.tagName || targetBuild != release.winHotpatchBuild || targetDigest != release.setupDigest()) return false
         val expectedSize = release.setupAsset()?.size?.takeIf { it > 0 }
         return file.isFile && (expectedSize == null || file.length() == expectedSize)
@@ -288,7 +288,7 @@ internal class WindowsAppUpdateDownloads internal constructor(
                     is DesktopInstallerDownloader.Result.Complete -> {
                         val resolved = target ?: release
                         val build = resolved.winHotpatchBuild
-                        val digest = resolved.setupDigest()
+                        val digest = result.verifiedDigest
                         updater.recordReadyInstaller(resolved.tagName, result.source, build, digest)
                         val installer = ReadyInstaller(resolved.tagName, result.source, result.installer, build, digest)
                         ready.value = installer
@@ -411,27 +411,37 @@ internal class WindowsAppUpdateDownloads internal constructor(
             failed(release, "更新安装包已不存在，请重新下载。")
             return
         }
-        if (!updater.isValidInstaller(downloaded.file)) {
-            ready.value = null
-            updater.forgetReadyInstaller(downloaded.tag)
-            failed(release, "更新安装包校验失败，请重新下载后再安装。")
-            return
-        }
-        when (val result = updater.startInstall(downloaded.tag, downloaded.file)) {
-            is WindowsSetupUpdater.InstallResult.Started -> {
-                installStarted = true
-                onBeforeExit()
+        installStarted = true
+        scope.launch {
+            val result = withContext(ioDispatcher) {
+                updater.startInstall(downloaded.tag, downloaded.file, downloaded.targetDigest)
             }
-            is WindowsSetupUpdater.InstallResult.Failed -> failed(release, result.message)
+            when (result) {
+                is WindowsSetupUpdater.InstallResult.Started -> withContext(uiDispatcher) { onBeforeExit() }
+                is WindowsSetupUpdater.InstallResult.Failed -> {
+                    installStarted = false
+                    if (result.retryInstall) {
+                        failed(release, result.message) { install(downloaded, release) }
+                    } else {
+                        ready.value = null
+                        updater.forgetReadyInstaller(downloaded.tag)
+                        failed(release, result.message)
+                    }
+                }
+            }
         }
     }
 
-    private fun failed(release: AppUpdateChecker.Release, message: String) {
+    private fun failed(
+        release: AppUpdateChecker.Release,
+        message: String,
+        retry: () -> Unit = { start(release) },
+    ) {
         active.value = AppUpdateDownloadPrompt(
             release,
             AppUpdateDownloadUi.Failed(
                 detail = message,
-                onRetry = { start(release) },
+                onRetry = retry,
                 onClose = { active.value = null },
             ),
         )

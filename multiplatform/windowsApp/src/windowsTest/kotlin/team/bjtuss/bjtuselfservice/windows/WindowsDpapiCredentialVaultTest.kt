@@ -12,6 +12,28 @@ import kotlin.test.assertTrue
 class WindowsDpapiCredentialVaultTest {
 
     @Test
+    fun temporaryByteArraysAreWipedOnSuccessAndFailure() {
+        val bytes = byteArrayOf(1, 2, 3)
+        assertEquals(6, bytes.useSecretBytes { it.sum() })
+        assertTrue(bytes.all { it == 0.toByte() })
+        bytes.fill(1)
+        assertFailsWith<IllegalStateException> { bytes.useSecretBytes { error("invalid payload") } }
+        assertTrue(bytes.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun dpapiRoundTripsWithoutChangingCallerOwnedBuffers() {
+        val data = "synthetic data".encodeToByteArray()
+        val entropy = "test-only".encodeToByteArray()
+        val encrypted = Dpapi.cryptProtect(data, entropy)
+        Dpapi.cryptUnprotect(encrypted, entropy).useSecretBytes {
+            assertTrue(it.contentEquals(data))
+        }
+        assertEquals("synthetic data", data.decodeToString())
+        assertEquals("test-only", entropy.decodeToString())
+    }
+
+    @Test
     fun `dpapi save load round trip`() = runBlocking<Unit> {
         val vault = WindowsDpapiCredentialVault(
             service = "test.service.${System.nanoTime()}",
@@ -42,25 +64,29 @@ class WindowsDpapiCredentialVaultTest {
             service = service,
             account = "tamper",
         )
-        vault.save(Credentials("21370002", "pw"))
-        // DPAPI 完整性校验：篡改 base64 后解密必须失败（抛异常而非返回错误数据）
-        assertFailsWith<CredentialVaultException> {
-            val node = java.util.prefs.Preferences.userRoot()
-                .node("/team/bjtuss/bjtuselfservice/kmp/credentials")
-                .node("$service/tamper")
-            val payload = node.get("credential_payload", "")
-            if (payload.isNotEmpty()) {
-                // 把第一个非 'A' 字符替换为 'A'，确保密文确实被改动
-                val index = payload.indexOfFirst { it != 'A' }
-                val tampered = if (index >= 0) {
-                    payload.substring(0, index) + "A" + payload.substring(index + 1)
-                } else {
-                    "B" + payload.substring(1)
+        try {
+            vault.save(Credentials("21370002", "pw"))
+            // DPAPI 完整性校验：篡改 base64 后解密必须失败（抛异常而非返回错误数据）
+            assertFailsWith<CredentialVaultException> {
+                val node = java.util.prefs.Preferences.userRoot()
+                    .node("/team/bjtuss/bjtuselfservice/kmp/credentials")
+                    .node("$service/tamper")
+                val payload = node.get("credential_payload", "")
+                if (payload.isNotEmpty()) {
+                    // 把第一个非 'A' 字符替换为 'A'，确保密文确实被改动
+                    val index = payload.indexOfFirst { it != 'A' }
+                    val tampered = if (index >= 0) {
+                        payload.substring(0, index) + "A" + payload.substring(index + 1)
+                    } else {
+                        "B" + payload.substring(1)
+                    }
+                    node.put("credential_payload", tampered)
+                    node.flush()
                 }
-                node.put("credential_payload", tampered)
-                node.flush()
+                vault.load()
             }
-            vault.load()
+        } finally {
+            vault.clear()
         }
     }
 

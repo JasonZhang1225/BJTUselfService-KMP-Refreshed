@@ -598,6 +598,61 @@ class WindowsInstallMigrationTest {
     }
 
     @Test
+    fun partialBackupCanBeArchivedOnRetryWithoutStartingAnUninstall() {
+        for (phase in listOf(MigrationPhase.DETECTED, MigrationPhase.BACKING_UP, MigrationPhase.INTERRUPTED)) {
+            withFixture { fixture ->
+                val journal = MigrationJournal(
+                    phase = phase,
+                    oldProductCode = fixture.oldProductCode,
+                    oldInstallLocation = fixture.oldDirectory.absolutePath,
+                    oldExecutable = fixture.oldExecutable.absolutePath,
+                    newInstallDirectory = fixture.installedDirectory.absolutePath,
+                    newVersion = "test-version+51",
+                    updatedAtMillis = 1L,
+                    detail = if (phase == MigrationPhase.INTERRUPTED) "backup_cleanup_failed" else "",
+                )
+                assertTrue(fixture.journalStore.write(journal))
+                assertTrue(fixture.backupDirectory.mkdirs())
+                val partial = File(fixture.backupDirectory, "data.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+                val blocker = File(fixture.backupDirectory, "journal.tmp")
+                assertTrue(blocker.mkdir())
+                var attempts = 0
+                val migration = migration(fixture) {
+                    attempts++
+                    MsiUninstallOutcome.Cancelled
+                }
+                assertEquals(MigrationOutcome.Failed("pending_backup"), migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+                assertEquals(phase, fixture.journalStore.read()?.phase)
+                assertContentEquals(byteArrayOf(1, 2, 3), partial.readBytes())
+                assertTrue(blocker.delete())
+                assertEquals(MigrationOutcome.SkippedAfterPreviousAttempt, migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+                assertEquals(0, attempts)
+                assertFalse(fixture.backupDirectory.exists())
+                val archive = fixture.stateDirectory.listFiles().orEmpty().single { it.name.startsWith("backup-conflict-") }
+                assertContentEquals(byteArrayOf(1, 2, 3), File(archive, "data.bin").readBytes())
+                assertEquals(MigrationPhase.INTERRUPTED, fixture.journalStore.read()?.phase)
+                assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+            }
+        }
+    }
+
+    @Test
+    fun partialBackupAfterUninstallRemainsPendingOnRetry() {
+        withFixture { fixture ->
+            assertTrue(fixture.journalStore.write(MigrationJournal(phase = MigrationPhase.UNINSTALLING)))
+            assertTrue(fixture.backupDirectory.mkdirs())
+            val partial = File(fixture.backupDirectory, "data.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val migration = migration(fixture) { error("must not restart an interrupted uninstall") }
+            repeat(2) {
+                assertEquals(MigrationOutcome.Failed("pending_backup"), migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+                assertContentEquals(byteArrayOf(1, 2, 3), partial.readBytes())
+                assertEquals(MigrationPhase.INTERRUPTED, fixture.journalStore.read()?.phase)
+                assertEquals("recovery_failed", fixture.journalStore.read()?.detail)
+            }
+        }
+    }
+
+    @Test
     fun legacyDetectedJournalWithPartialBackupDirectoryIsCleanedInsteadOfBlockingForever() {
         withFixture { fixture ->
             val legacyJournal = MigrationJournal(
@@ -624,6 +679,8 @@ class WindowsInstallMigrationTest {
             assertIs<MigrationOutcome.Completed>(outcome)
             assertEquals(1, attempts)
             assertFalse(fixture.backupDirectory.exists())
+            val archive = fixture.stateDirectory.listFiles().orEmpty().single { it.name.startsWith("backup-conflict-") }
+            assertContentEquals(byteArrayOf(1, 2, 3), File(archive, "data.bin").readBytes())
             assertEquals(MigrationPhase.COMPLETED, fixture.journalStore.read()?.phase)
             assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
         }
@@ -790,6 +847,64 @@ class WindowsInstallMigrationTest {
             assertTrue(fixture.dataFile.isFile, "deleted cache DB must be restored even when dataDirectory remained")
             assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
             assertEquals("setting=newer-value", settingsFile.readText(), "existing newer file must not be overwritten")
+        }
+    }
+
+    @Test
+    fun conflictingPendingFilesRetainARecoverableEncryptedSnapshot() {
+        for (changed in listOf("cut", "other-data")) {
+            withFixture { fixture ->
+                val pending = File(fixture.dataDirectory, "personal-sync/pending.bin")
+                pending.parentFile.mkdirs()
+                pending.writeText("saved-data")
+                var attempts = 0
+                val migration = migration(fixture) {
+                    attempts++
+                    simulateOldUninstall(fixture)
+                    pending.parentFile.mkdirs()
+                    pending.writeText(changed)
+                    MsiUninstallOutcome.Removed
+                }
+                assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+                assertEquals(changed, pending.readText())
+                assertFalse(fixture.backupDirectory.exists())
+                val detail = assertNotNull(fixture.journalStore.read()).detail
+                assertTrue(detail.startsWith("migrated:backup-conflict-"))
+                val archive = File(fixture.stateDirectory, detail.substringAfter(':'))
+                assertRestrictedToCurrentUser(archive)
+                assertRestrictedToCurrentUser(File(archive, "data.bin"))
+                assertRestrictedToCurrentUser(File(archive, "prefs.bin"))
+                val archivedJournal = assertNotNull(MigrationJournalStore(archive).read())
+                assertEquals(MigrationPhase.INTERRUPTED, archivedJournal.phase)
+
+                // 在隔离目录中用原迁移恢复路径读取归档，确认旧数据与偏好都还在。
+                assertTrue(pending.delete())
+                removePreferences(fixture)
+                assertTrue(archive.copyRecursively(fixture.backupDirectory))
+                assertTrue(fixture.journalStore.write(archivedJournal))
+                assertIs<MigrationOutcome.Completed>(migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+                assertEquals(1, attempts)
+                assertEquals("saved-data", pending.readText())
+                assertTrue(fixture.preferencesStore.exists())
+                assertFalse(pending.parentFile.listFiles().orEmpty().any { it.name.startsWith(".bjtu-restore-") })
+            }
+        }
+    }
+
+    @Test
+    fun conflictArchiveFailureDoesNotDiscardTheBackup() {
+        withFixture { fixture ->
+            val migration = migration(fixture) {
+                fixture.registry.removeProduct(MsiInstallScope.PER_MACHINE, fixture.oldProductCode)
+                File(fixture.dataDirectory, "settings-test.txt").writeText("cut")
+                // 归档元数据无法落盘，必须保留原始加密备份。
+                assertTrue(File(fixture.backupDirectory, "journal.tmp").mkdir())
+                MsiUninstallOutcome.Removed
+            }
+            assertIs<MigrationOutcome.Failed>(migration.run(MigrationTrigger.INSTALLER_MANUAL))
+            assertTrue(File(fixture.backupDirectory, "data.bin").isFile)
+            assertTrue(File(fixture.backupDirectory, "prefs.bin").isFile)
+            assertTrue(fixture.journalStore.read()?.phase != MigrationPhase.COMPLETED)
         }
     }
 

@@ -1,5 +1,5 @@
 import { ProtocolError, SNAPSHOT_SCHEMA_VERSION } from "./protocol.js";
-import { AgentQueryError, COMMANDS, agentQueryError, parseAgentQuery, runAgentQuery,
+import { AgentQueryError, COMMANDS, DEFAULT_CALENDAR_KINDS, DUE_NOTE, agentQueryError, parseAgentQuery, runAgentQuery,
   withAssignmentOverrides, withManualAssignments } from "./agent-query.js";
 
 export const SCOPE_SOURCES = Object.freeze({
@@ -20,7 +20,75 @@ export function permittedSources(scopes) {
 }
 
 export function commandAllowed(command, scopes) {
-  return (COMMAND_SCOPES[command] ?? []).some(scope => scopes.includes(scope));
+  return Object.hasOwn(COMMAND_SCOPES, command) && COMMAND_SCOPES[command].some(scope => scopes.includes(scope));
+}
+
+const KIND_SCOPE = Object.freeze({
+  class: "schedule", lab: "schedule", exam: "exams", library: "library",
+  assignment_due: "assignments", assignment_open: "assignments", assignment_discount: "assignments",
+});
+
+/** 显式选择的类别逐一验权；未指定时只查询当前授权与默认日程的交集。 */
+export function liveQueryAllowed(args, scopes) {
+  if (!commandAllowed(args?.command, scopes)) return false;
+  return args.command !== "calendar" || args.kinds == null ||
+    (Array.isArray(args.kinds) && args.kinds.length > 0 && args.kinds.every(k => scopes.includes(KIND_SCOPE[k])));
+}
+
+export function liveCalendarKinds(args, scopes) {
+  const kinds = (args.kinds ?? DEFAULT_CALENDAR_KINDS).filter(k => scopes.includes(KIND_SCOPE[k]));
+  return kinds.length || !scopes.includes("library") ? kinds : ["library"];
+}
+
+const rows = value => Array.isArray(value) ? value : [];
+const select = (obj, keys) => Object.fromEntries(Object.entries(obj ?? {}).filter(([k]) => keys.includes(k)));
+
+/** 兼容旧客户端和已入库的旧结果。写入、读取（含幂等重放）都使用当前授权裁剪。 */
+export function scopedTaskData(operation, args, data, scopes) {
+  if (operation !== "query" && operation !== "refresh_all") return data;
+  const allowed = permittedSources(scopes);
+  const sourceRows = list => rows(list).filter(row => allowed.includes(row?.source));
+  if (operation === "refresh_all") {
+    const result = select(data, ["snapshotSequence", "snapshotUploaded"]);
+    if (data.refresh) {
+      const sources = sourceRows(data.refresh.sources);
+      result.refresh = { ...select(data.refresh, ["origin", "startedAt", "finishedAt"]), sources,
+        needsUserAction: sources.some(row => row.status === "needs_user_action") };
+    }
+    return result;
+  }
+  const result = select(data, ["schemaVersion", "command", "origin", "generatedAt", "today", "timeZone", "error"]);
+  if (scopes.includes("schedule") && data.currentWeek != null) result.currentWeek = data.currentWeek;
+  if (data.freshness) {
+    const info = data.freshness;
+    result.freshness = { staleAfterHours: info.staleAfterHours, sources: sourceRows(info.sources) };
+    for (const key of ["stale", "unknown", "failed"]) {
+      result.freshness[key] = rows(info[key]).filter(wire => allowed.includes(wire));
+    }
+  }
+  if (args.command === "status") {
+    if (data.summary) result.summary = select(data.summary, scopes);
+    return { ...result, query: {}, notes: [] };
+  }
+  if (args.command !== "calendar") {
+    return { ...result, ...select(data, ["query", "summary", "items", "notes"]) };
+  }
+  // 没有校历等错误只含错误信息。失败任务也可能只在外层带 error，不能伪造空日程。
+  if (data.error != null || !Array.isArray(data.days)) return result;
+  const kinds = liveCalendarKinds(args, scopes);
+  const days = rows(data.days).map(day => ({
+    ...select(day, scopes.includes("schedule") ? ["date", "weekday", "week"] : ["date", "weekday"]),
+    items: rows(day?.items).filter(item => kinds.includes(item?.kind)),
+  }));
+  const events = days.flatMap(day => day.items);
+  const count = kind => events.filter(item => item.kind === kind).length;
+  const deadlines = count("assignment_due");
+  result.days = days;
+  result.query = { ...select(data.query, ["from", "to", "rangeLabel", "course"]), kinds };
+  result.summary = { days: days.length, classes: count("class"), labs: count("lab"), exams: count("exam"), deadlines,
+    deadlinesPending: events.filter(item => item.kind === "assignment_due" && item.status === "pending").length };
+  result.notes = rows(data.notes).filter(note => note === DUE_NOTE ? deadlines > 0 : scopes.includes("schedule"));
+  return result;
 }
 
 /** 校验查询参数；错误统一转成协议错误（400）。 */

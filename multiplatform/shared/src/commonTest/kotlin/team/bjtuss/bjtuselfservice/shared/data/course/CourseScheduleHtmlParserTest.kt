@@ -9,6 +9,15 @@ import kotlin.test.assertTrue
 
 class CourseScheduleHtmlParserTest {
     @Test
+    fun keepsAllWeekSegmentsBeforeTeacherAndWeekday() {
+        assertEquals("第1-8周,第10-16周", courseWeekText("第1-8周, 第10-16周 周三 王老师"))
+        assertEquals("第1-3,5周", courseWeekText("第1-3,5周 王老师"))
+        assertEquals("第1-8单周，10-16双周", courseWeekText("第 1 - 8 单 周 ， 10 - 16 双 周"))
+        assertNull(courseWeekText("第1-2147483647周"))
+        assertNull(courseWeekText("1 , ".repeat(70) + "无周次"))
+    }
+
+    @Test
     fun parsesCurrentAndSelectionSchedulesWithTeacherFallback() {
         val teachers = assertIs<TeacherTableParseResult.Success>(
             parseTeacherTable(teacherTable("程序设计 02", "李老师")),

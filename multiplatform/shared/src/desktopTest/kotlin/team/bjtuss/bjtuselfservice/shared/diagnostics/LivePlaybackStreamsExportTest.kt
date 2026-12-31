@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.diagnostics
 import java.io.File
 import kotlin.test.Test
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -24,8 +25,8 @@ import team.bjtuss.bjtuselfservice.shared.network.createSchoolHttpTransport
  */
 class LivePlaybackStreamsExportTest {
     @Test
-    fun exportTeacherAndScreenStreamsForHarness() = runBlocking {
-        if (System.getenv("BJTU_LIVE_PLAYBACK_STREAMS") != "1") return@runBlocking
+    fun exportTeacherAndScreenStreamsForHarness() = runBlocking<Unit> {
+        assumeTrue("设置 BJTU_LIVE_PLAYBACK_STREAMS=1 后运行", System.getenv("BJTU_LIVE_PLAYBACK_STREAMS") == "1")
         val out = File(
             System.getenv("BJTU_PLAYBACK_STREAMS_OUT")
                 ?: "../../.artifacts/macos-playback-p1/ui-harness-live/streams.json",

@@ -43,6 +43,21 @@ class WindowsPlaybackCompositorTest {
     }
 
     @Test
+    fun sameLengthReplacementIsRepairedAndUnrelatedFilesSurvive() {
+        val directory = Files.createTempDirectory("bjtu-helper-repair").toFile()
+        try {
+            val bytes = byteArrayOf(1, 2, 3)
+            val target = assertNotNull(writeHelperFile(directory, bytes))
+            val note = File(directory, "BJTUPlaybackCompositor-notes.txt").apply { writeText("keep") }
+            target.writeBytes(byteArrayOf(3, 2, 1))
+            assertContentEquals(bytes, assertNotNull(writeHelperFile(directory, bytes)).readBytes())
+            assertEquals("keep", note.readText())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun systemPropertyOverridesTheHelperLocation() {
         val directory = Files.createTempDirectory("bjtu-helper-prop").toFile()
         try {

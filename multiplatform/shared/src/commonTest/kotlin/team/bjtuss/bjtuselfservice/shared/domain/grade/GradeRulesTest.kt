@@ -253,6 +253,16 @@ class GradeRulesTest {
         )
     }
 
+    @Test
+    fun invalidScoresAndCreditsNeverChangeWeightedAverage() {
+        val invalid = listOf("NaN", "Infinity", "-Infinity", "-5").flatMap {
+            listOf(grade(1, "春", "F,$it"), grade(2, "春", "A,90", credits = it))
+        }
+        assertEquals(GradeInfoResult.NoGrades, calculateGradeInfo(invalid))
+        val valid = listOf(grade(3, "春", "F,0"), grade(4, "春", "A,90"))
+        assertEquals(calculateGradeInfo(valid), calculateGradeInfo(valid + invalid))
+    }
+
     private fun grade(
         id: Int,
         semester: String,

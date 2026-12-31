@@ -69,7 +69,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.FlowerQuoteRepository
-import team.bjtuss.bjtuselfservice.shared.feature.home.loadFlowerLibraryContext
 import team.bjtuss.bjtuselfservice.shared.feature.publicdata.FixturePublicDataSourceFetcher
 import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
 import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository
@@ -240,7 +239,7 @@ class AppDataGraph internal constructor(
         playbackRecovery = playbackRecovery,
         playbackTaskManager = { playbackTaskManager },
         clearCurrentAccountCache = {
-            assignmentCompletionStore.clearWith { cacheStore.clearAccountCache(accountScope) }
+            clearRefetchableCache()
         },
     )
     val settingsModel = SettingsScreenModel(
@@ -314,6 +313,13 @@ class AppDataGraph internal constructor(
         reauthenticate = sessionRecovery::attempt,
         accountWork = accountWork,
     )
+    internal fun clearRefetchableCache(): Boolean = assignmentCompletionStore.clearWith {
+        cacheStore.mutate {
+            cacheStore.clearAccountCache(accountScope)
+            playbackModel.positions?.invalidateAfterClear()
+        }
+    }
+
     val phyVlabRepository = DefaultPhyVlabRepository(SchoolPhyVlabRemoteDataSource(this.transport))
     // 物理在线不再走学校统一认证：MoodleSession 缺失时用独立账号登录，账号由设置页保存。
     // 协议与账号模型互相引用（协议读账号、账号保存前用协议校验），用单元素持有者打破初始化环。
@@ -369,7 +375,6 @@ class AppDataGraph internal constructor(
         client = flowerQuoteClient ?: team.bjtuss.bjtuselfservice.shared.feature.home.sharedFlowerQuoteHttpClient,
         remoteUrls = flowerQuoteRemoteUrls ?: team.bjtuss.bjtuselfservice.shared.feature.home.FLOWER_QUOTES_REMOTE_URLS,
         nowMillis = flowerQuoteNowMillis ?: { kotlin.time.Clock.System.now().toEpochMilliseconds() },
-        libraryContextProvider = { _, nowMillis -> loadFlowerLibraryContext(appCacheStore, accountScope, nowMillis) },
     )
     /** 公开数据源（公告 + 节假日 + 可选活动主题）：离线/待登录也可刷新，不依赖学校会话。 */
     internal val publicDataSource = publicDataSourceRepository ?: PublicDataSourceRepository(

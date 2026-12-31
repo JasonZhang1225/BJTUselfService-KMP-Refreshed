@@ -163,8 +163,14 @@ class SchoolPhyVlabRemoteDataSource(
         var response: SchoolHttpResponse? = null
         for (hop in 0..5) {
             if (!isAllowedAttachmentUrl(url)) network()
-            val currentResponse = transport.executeWithoutRedirects(SchoolHttpRequest(method = SchoolHttpMethod.GET, url = url,
-                headers = mapOf("Referer" to "${SchoolEndpoints.PHYVLAB_ORIGIN}/")))
+            val currentResponse = transport.executeWithoutRedirects(
+                SchoolHttpRequest(
+                    method = SchoolHttpMethod.GET,
+                    url = url,
+                    headers = mapOf("Referer" to "${SchoolEndpoints.PHYVLAB_ORIGIN}/"),
+                    largeTransfer = true,
+                ),
+            )
             response = currentResponse
             if (currentResponse.statusCode !in setOf(301, 302, 303, 307, 308)) break
             if (hop == 5) network()

@@ -17,10 +17,9 @@ import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.client.request.headers
-import io.ktor.client.request.request
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.util.date.GMTDate
@@ -191,7 +190,7 @@ class KtorSchoolHttpTransport(
         request: SchoolHttpRequest,
     ): SchoolHttpResponse {
         try {
-            val response = httpClient.request(request.url) {
+            return httpClient.prepareRequest(request.url) {
                 method = when (request.method) {
                     SchoolHttpMethod.GET -> HttpMethod.Get
                     SchoolHttpMethod.POST -> HttpMethod.Post
@@ -262,13 +261,16 @@ class KtorSchoolHttpTransport(
                         ),
                     )
                 }
+            }.execute { response ->
+                // 正常页面与 JSON 的上限独立于附件。大课件仍可走 stream 分块保存。
+                val limit = (if (request.largeTransfer) 200 else 16) * 1024 * 1024
+                SchoolHttpResponse(
+                    statusCode = response.status.value,
+                    finalUrl = response.call.request.url.toString(),
+                    headers = response.headers.entries().associate { it.key to it.value },
+                    body = response.boundedBody(limit) ?: throw SchoolNetworkException("Response too large"),
+                )
             }
-            return SchoolHttpResponse(
-                statusCode = response.status.value,
-                finalUrl = response.call.request.url.toString(),
-                headers = response.headers.entries().associate { it.key to it.value },
-                body = response.bodyAsBytes(),
-            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {

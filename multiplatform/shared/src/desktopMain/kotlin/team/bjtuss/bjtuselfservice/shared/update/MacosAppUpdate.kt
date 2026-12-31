@@ -11,8 +11,6 @@ import kotlin.concurrent.thread
 /** 与评测脚本 `ps -p "$pid" -o comm=` 匹配的退出等待上限（300 × 0.1 秒 = 30 秒）。 */
 internal const val MACOS_SWAP_WAIT_TICKS = 300
 
-internal const val MACOS_QUARANTINE_ATTRIBUTE = "com.apple.quarantine"
-
 /** 安装失败标记文件名；放在更新缓存目录内，下次启动时由 `takeMacosInstallFailure` 取走。 */
 const val MACOS_INSTALL_FAILURE_MARKER = "install-failed"
 
@@ -197,7 +195,7 @@ class MacosAppUpdate(
 
     /**
      * 把 DMG 静默挂载到 [stagingDirectory]/mount，确认其中恰好有一个 `.app`，用 `ditto` 复制到暂存位置，
-     * 然后一定卸载并清理挂载目录、删除 DMG，再核对 `CFBundleIdentifier` 并清理隔离属性。
+     * 然后一定卸载并清理挂载目录、删除 DMG，再核对 `CFBundleIdentifier` 和应用签名，保留系统隔离属性。
      * 返回暂存的 `.app` 路径（沿用当前包名，允许 DMG 内包名不同）。
      */
     fun stage(dmg: File, stagingDirectory: File): File {
@@ -257,7 +255,7 @@ class MacosAppUpdate(
         if (actual != expected) {
             throw MacosUpdateException("the update is $actual, not $expected")
         }
-        clearQuarantine(staged)
+        verifySignature(staged)
         return staged
     }
 
@@ -296,6 +294,7 @@ class MacosAppUpdate(
         }
         try {
             checkWritable()
+            verifySignature(staged)
             marker.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
             // 清理上一次超时留下的旧标记，避免成功更新后下次启动误报失败。
             if (marker.exists()) marker.delete()
@@ -333,22 +332,9 @@ class MacosAppUpdate(
         ),
     ).stdout.trim()
 
-    private fun clearQuarantine(app: File) {
-        val removal = processRunner.run(
-            "xattr",
-            listOf("-dr", MACOS_QUARANTINE_ATTRIBUTE, app.absolutePath),
-        )
-        if (removal.exitCode == 0) return
-        // 本来就没有隔离属性的正常包，xattr -d 可能返回非零；只有确认仍有该属性时才视为失败。
-        val listing = runCatching { processRunner.run("xattr", listOf("-lr", app.absolutePath)) }.getOrNull()
-        val stillQuarantined = listing != null && listing.exitCode == 0 &&
-            listing.stdout.lineSequence().any { it.contains("$MACOS_QUARANTINE_ATTRIBUTE:") }
-        if (stillQuarantined) {
-            val detail = removal.stderr.trim().ifEmpty { removal.stdout.trim() }
-            throw MacosUpdateException(
-                "xattr failed to clear $MACOS_QUARANTINE_ATTRIBUTE exited with ${removal.exitCode}: $detail",
-            )
-        }
+    // 已发布的部分版本仍采用 ad-hoc 签名。这里检查包完整性，不把它视为发布者身份。
+    private fun verifySignature(app: File) {
+        runChecked("/usr/bin/codesign", listOf("--verify", "--strict", app.absolutePath))
     }
 
     private fun runChecked(executable: String, arguments: List<String>): MacosProcessResult {

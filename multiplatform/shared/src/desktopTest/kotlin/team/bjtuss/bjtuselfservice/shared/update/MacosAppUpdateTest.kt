@@ -121,7 +121,7 @@ class MacosAppUpdateTest {
                     val id = if (staged) stagedBundleId else "team.bjtuss.bjtuselfservice.kmp.macos"
                     MacosProcessResult(0, "$id\n", "")
                 }
-                executable == "xattr" -> MacosProcessResult(0, "", "")
+                executable == "/usr/bin/codesign" -> MacosProcessResult(0, "", "")
                 else -> error("unexpected command: $executable $arguments")
             }
         }
@@ -151,7 +151,7 @@ class MacosAppUpdateTest {
             if (executable == "hdiutil") "hdiutil ${arguments.first()}" else executable
         }
         assertEquals(
-            listOf("hdiutil attach", "ditto", "hdiutil detach", "plutil", "plutil", "xattr"),
+            listOf("hdiutil attach", "ditto", "hdiutil detach", "plutil", "plutil", "/usr/bin/codesign"),
             steps,
         )
 
@@ -196,7 +196,7 @@ class MacosAppUpdateTest {
             commands[4].second,
         )
         assertEquals(
-            listOf("-dr", "com.apple.quarantine", staged.absolutePath),
+            listOf("--verify", "--strict", staged.absolutePath),
             commands[5].second,
         )
     }
@@ -251,35 +251,32 @@ class MacosAppUpdateTest {
     }
 
     @Test
-    fun stageToleratesXattrFailureWhenNoQuarantineAttributeExists() {
-        val root = tempDir("mac-stage-xattr")
-        val bundle = fakeBundle(root)
-        val staging = File(root, "updates").apply { mkdirs() }
-        val dmg = File(staging, "update.dmg").apply { writeText("dmg") }
-        val runner = MacosProcessRunner { executable, arguments ->
-            when {
-                executable == "hdiutil" && arguments.firstOrNull() == "attach" -> {
-                    val mount = File(arguments[arguments.indexOf("-mountpoint") + 1])
-                    File(mount, "Toy.app").mkdirs()
-                    MacosProcessResult(0, "", "")
-                }
-                executable == "ditto" -> {
-                    File(arguments[1]).mkdirs()
-                    MacosProcessResult(0, "", "")
-                }
-                executable == "hdiutil" -> {
-                    File(arguments[1]).listFiles()?.forEach { it.deleteRecursively() }
-                    MacosProcessResult(0, "", "")
-                }
-                executable == "plutil" -> MacosProcessResult(0, "team.bjtuss.bjtuselfservice.kmp.macos\n", "")
-                executable == "xattr" && arguments.firstOrNull() == "-dr" ->
-                    MacosProcessResult(1, "", "xattr: No such xattr: com.apple.quarantine")
-                executable == "xattr" -> MacosProcessResult(0, "", "")
-                else -> error("unexpected command: $executable $arguments")
-            }
+    fun invalidSignatureBlocksStagingAndReplacementAndLeavesQuarantineIntact() {
+        val fixture = stagingFixture()
+        var valid = false
+        var launched = false
+        val updater = MacosAppUpdate(
+            fixture.bundle,
+            processRunner = MacosProcessRunner { command, args ->
+                if (command == "/usr/bin/codesign" && !valid) MacosProcessResult(1, "", "invalid signature")
+                else fixture.runner.run(command, args)
+            },
+            detachedStarter = MacosDetachedStarter { _, _ -> launched = true },
+        )
+        val directory = fixture.dmg.parentFile
+        assertFailsWith<MacosUpdateException> { updater.stage(fixture.dmg, directory) }
+        assertFalse(fixture.dmg.exists())
+        assertFalse(File(directory, "mount").exists())
+        valid = true
+        fixture.dmg.writeText("new dmg")
+        val staged = updater.stage(fixture.dmg, directory)
+        valid = false
+        val error = assertFailsWith<MacosUpdateException> {
+            updater.install(staged, "v9.9.9", File(directory, "marker"))
         }
-        val updater = MacosAppUpdate(bundle, processRunner = runner)
-        assertEquals(File(staging, bundle.name), updater.stage(dmg, staging))
+        assertTrue(error.message.orEmpty().contains("invalid signature"))
+        assertFalse(launched)
+        assertFalse(fixture.commands.any { (command, _) -> command.endsWith("xattr") })
     }
 
     @Test

@@ -707,6 +707,8 @@ fun SettingsWorkspace(
                 add(SettingsRow("settings-logout", onClick = onLogout) {
                     SettingsActionContent(
                         title = "退出并清除登录信息",
+                        detail = "本机保留手动作业、自选成绩和作业忽略状态。" +
+                            if (platform.family == PlatformFamily.MacOS) "如需彻底删除，请选“清除全部本地数据”。" else "",
                         destructive = true,
                         showChevron = false,
                     )
@@ -808,8 +810,8 @@ fun AppUpdateResultDialog(
         is UpdateCheckState.Done -> {
             if (shown.hasUpdate) {
                 val platform = currentPlatform()
-                val installerUrl = AppUpdateChecker.installerDownloadUrl(shown.release, platform)
                 val failed = download as? AppUpdateDownloadUi.Failed
+                val installerUrl = if (failed == null) AppUpdateChecker.installerDownloadUrl(shown.release, platform) else null
                 val complete = download as? AppUpdateDownloadUi.Complete
                 val startDownload = failed?.onRetry ?: (download as? AppUpdateDownloadUi.Available)?.onStart
                 val downloading = download as? AppUpdateDownloadUi.Downloading
@@ -835,7 +837,10 @@ fun AppUpdateResultDialog(
                     onConfirm = complete?.onInstall ?: {
                         failed?.onClose?.invoke()
                         onDismiss()
-                        uriHandler.openUri(installerUrl ?: shown.release.htmlUrl)
+                        uriHandler.openUri(
+                            if (failed != null) AppUpdateChecker.githubReleasePage(shown.release.tagName)
+                            else installerUrl ?: shown.release.htmlUrl,
+                        )
                     },
                     dismissLabel = when {
                         downloading != null -> "取消下载"

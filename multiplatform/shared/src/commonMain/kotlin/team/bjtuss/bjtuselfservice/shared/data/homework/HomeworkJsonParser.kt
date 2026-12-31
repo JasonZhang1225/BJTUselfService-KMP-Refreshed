@@ -179,8 +179,13 @@ fun parseHomeworkDetail(
  * - 老师端点 `rpUpload.shtml` 会返回 `{"STATUS":"2","MSG":"学生角色无权限上传"}`。
  * 因此这里必须逐个字段校验，不能只看 HTTP 200。
  */
-fun parseHomeworkUploadReceipt(body: String): HomeworkJsonParseResult<HomeworkUploadReceipt> =
-    parseObject(body) { root ->
+fun parseHomeworkUploadReceipt(body: String): HomeworkJsonParseResult<HomeworkUploadReceipt> {
+    // 部分旧端点直接返回一句中文。只透传已知的文件校验提示，不能把任意网页、路径或响应正文当作错误文案。
+    val text = body.trim().removePrefix("\uFEFF").trim()
+    if (text.length <= 80 && plainUploadRejection.matches(text)) {
+        return HomeworkJsonParseResult.Failure(text)
+    }
+    return parseObject(text) { root ->
         val status = root.string("STATUS")
         val name = root.string("fileNameNoExt").orEmpty()
         val extension = root.string("fileExtName").orEmpty()
@@ -199,6 +204,12 @@ fun parseHomeworkUploadReceipt(body: String): HomeworkJsonParseResult<HomeworkUp
             )
         }
     }
+}
+
+private val plainUploadRejection = Regex(
+    """(?:上传(?:的)?)?(?:文件|附件)(?:(?:类型|格式|后缀名?)(?:不支持|不合法|不允许|不正确|不符合要求)|过大)""" +
+        """(?:[，,。！! ]+请(?:更换文件|重新上传|重新选择文件))?[。！!.]?""",
+)
 
 /**
  * 提交端点 `sendStuHomeWorks` 的回执：成功为 `{"flag":"success"}`。

@@ -67,21 +67,25 @@ internal fun StrictJsonValue?.asObject(): Map<String, StrictJsonValue>? =
 
 private class StrictJsonParser(private val source: String) {
     private var index = 0
+    private var remainingValues = 250_000
 
     fun parse(): StrictJsonValue {
+        // 限制原文、节点数和嵌套层次，超限沿用调用方既有的解析失败路径。
+        require(source.length <= 8 * 1024 * 1024)
         skipWhitespace()
-        val value = parseValue()
+        val value = parseValue(depth = 0)
         skipWhitespace()
         require(index == source.length)
         return value
     }
 
-    private fun parseValue(): StrictJsonValue {
+    private fun parseValue(depth: Int): StrictJsonValue {
+        require(remainingValues-- > 0)
         skipWhitespace()
         require(index < source.length)
         return when (source[index]) {
-            '{' -> parseObject()
-            '[' -> parseArray()
+            '{' -> parseObject(depth + 1)
+            '[' -> parseArray(depth + 1)
             '"' -> StrictJsonValue.StringValue(parseString())
             't' -> parseLiteral("true", StrictJsonValue.BooleanValue(true))
             'f' -> parseLiteral("false", StrictJsonValue.BooleanValue(false))
@@ -91,7 +95,8 @@ private class StrictJsonParser(private val source: String) {
         }
     }
 
-    private fun parseObject(): StrictJsonValue.ObjectValue {
+    private fun parseObject(depth: Int): StrictJsonValue.ObjectValue {
+        require(depth <= 64)
         expect('{')
         skipWhitespace()
         if (consume('}')) return StrictJsonValue.ObjectValue(emptyMap())
@@ -102,7 +107,7 @@ private class StrictJsonParser(private val source: String) {
             val key = parseString()
             skipWhitespace()
             expect(':')
-            fields[key] = parseValue()
+            fields[key] = parseValue(depth)
             skipWhitespace()
             if (consume('}')) break
             expect(',')
@@ -110,13 +115,14 @@ private class StrictJsonParser(private val source: String) {
         return StrictJsonValue.ObjectValue(fields)
     }
 
-    private fun parseArray(): StrictJsonValue.ArrayValue {
+    private fun parseArray(depth: Int): StrictJsonValue.ArrayValue {
+        require(depth <= 64)
         expect('[')
         skipWhitespace()
         if (consume(']')) return StrictJsonValue.ArrayValue(emptyList())
         val items = mutableListOf<StrictJsonValue>()
         while (true) {
-            items += parseValue()
+            items += parseValue(depth)
             skipWhitespace()
             if (consume(']')) break
             expect(',')

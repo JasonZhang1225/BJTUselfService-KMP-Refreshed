@@ -115,10 +115,13 @@ fun calculateGradeInfo(grades: List<Grade>): GradeInfoResult {
     grades.forEach { grade ->
         val score = grade.courseScore.split(",").getOrNull(1)?.toDoubleOrNull()
         val credits = grade.courseCredits.toDoubleOrNull()
-        if (score != null && credits != null) {
-            totalScore += score * credits
-            totalCredits += credits
-        }
+        if (score == null || !score.isFinite() || score < 0.0) return@forEach
+        if (credits == null || !credits.isFinite() || credits <= 0.0) return@forEach
+        val nextScore = totalScore + score * credits
+        val nextCredits = totalCredits + credits
+        if (!nextScore.isFinite() || !nextCredits.isFinite()) return@forEach
+        totalScore = nextScore
+        totalCredits = nextCredits
     }
 
     if (totalCredits == 0.0) return GradeInfoResult.NoGrades

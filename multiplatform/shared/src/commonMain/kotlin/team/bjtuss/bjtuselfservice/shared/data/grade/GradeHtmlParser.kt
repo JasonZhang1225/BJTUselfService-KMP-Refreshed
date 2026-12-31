@@ -77,7 +77,7 @@ private val representativeScoreByLetter = mapOf(
 /** 保留 Android v1.7.0 的“等级,代表分数”存储形式。 */
 fun formatGradeScore(rawScore: String): String {
     val score = rawScore.toIntOrNull()
-    if (score != null) return "${letterForScore(score)},$score"
+    if (score != null && score >= 0) return "${letterForScore(score)},$score"
     val representative = representativeScoreByLetter[rawScore] ?: return "-,-"
     return "$rawScore,$representative"
 }

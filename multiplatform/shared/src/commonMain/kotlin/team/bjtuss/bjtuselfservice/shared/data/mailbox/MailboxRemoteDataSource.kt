@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.data.mailbox
 
+import team.bjtuss.bjtuselfservice.shared.network.parseOffMain
 import io.ktor.http.Url
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
@@ -84,7 +85,7 @@ class SchoolMailboxRemoteDataSource(
                 rawBodyContentType = "text/x-json; tz=\"Asia/Shanghai\"",
             ),
         )
-        return when (val parsed = parseMailboxMessageList(response.bodyText())) {
+        return when (val parsed = parseOffMain { parseMailboxMessageList(response.bodyText()) }) {
             is MailboxJsonParseResult.Success -> parsed.value
             is MailboxJsonParseResult.Failure -> {
                 if (parsed.field == "code") sessionExpired()
@@ -110,7 +111,7 @@ class SchoolMailboxRemoteDataSource(
                 ),
             ),
         )
-        return when (val parsed = parseMailboxMessage(response.bodyText(), messageId)) {
+        return when (val parsed = parseOffMain { parseMailboxMessage(response.bodyText(), messageId) }) {
             is MailboxJsonParseResult.Success -> parsed.value
             is MailboxJsonParseResult.Failure -> {
                 if (parsed.field == "code") sessionExpired()
@@ -134,7 +135,7 @@ class SchoolMailboxRemoteDataSource(
                 formFields = fields,
             ),
         )
-        return when (val parsed = parseMailboxComposeDraft(response.bodyText(), replyToMessageId)) {
+        return when (val parsed = parseOffMain { parseMailboxComposeDraft(response.bodyText(), replyToMessageId) }) {
             is MailboxJsonParseResult.Success -> parsed.value
             is MailboxJsonParseResult.Failure -> {
                 if (parsed.field == "code") sessionExpired()
@@ -178,7 +179,7 @@ class SchoolMailboxRemoteDataSource(
                 rawBodyContentType = "text/x-json; tz=\"Asia/Shanghai\"",
             ),
         )
-        when (val parsed = parseMailboxCommandSuccess(response.bodyText())) {
+        when (val parsed = parseOffMain { parseMailboxCommandSuccess(response.bodyText()) }) {
             is MailboxJsonParseResult.Success -> Unit
             is MailboxJsonParseResult.Failure -> {
                 if (parsed.field == "code") sessionExpired()
@@ -200,7 +201,7 @@ class SchoolMailboxRemoteDataSource(
                 rawBodyContentType = "text/x-json; tz=\"Asia/Shanghai\"",
             ),
         )
-        when (val parsed = parseMailboxCommandSuccess(response.bodyText())) {
+        when (val parsed = parseOffMain { parseMailboxCommandSuccess(response.bodyText()) }) {
             is MailboxJsonParseResult.Success -> Unit
             is MailboxJsonParseResult.Failure -> {
                 if (parsed.field == "code") sessionExpired()
@@ -220,6 +221,7 @@ class SchoolMailboxRemoteDataSource(
                     "&sid=${sid.encodeURLParameter()}" +
                     "&mid=${messageId.encodeURLParameter()}" +
                     "&part=${attachmentId.encodeURLParameter()}",
+                largeTransfer = true,
                 headers = mapOf("Referer" to COREMAIL_INDEX_URL),
             ),
         )

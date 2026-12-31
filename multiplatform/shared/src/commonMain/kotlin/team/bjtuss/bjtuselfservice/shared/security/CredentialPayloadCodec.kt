@@ -11,14 +11,18 @@ fun encodeCredentialPayload(credentials: Credentials): ByteArray {
     require(credentials.isValid) { "Credentials must not be blank" }
     val username = credentials.username.encodeToByteArray()
     val password = credentials.password.encodeToByteArray()
-    require(username.size <= MAX_USERNAME_BYTES) { "Username is too long" }
-    require(password.size <= MAX_PASSWORD_BYTES) { "Password is too long" }
-
-    return ByteArray(HEADER_SIZE + username.size + password.size).also { payload ->
-        payload[0] = FORMAT_VERSION
-        writeInt(payload, 1, username.size)
-        username.copyInto(payload, HEADER_SIZE)
-        password.copyInto(payload, HEADER_SIZE + username.size)
+    return try {
+        require(username.size <= MAX_USERNAME_BYTES) { "Username is too long" }
+        require(password.size <= MAX_PASSWORD_BYTES) { "Password is too long" }
+        ByteArray(HEADER_SIZE + username.size + password.size).also { payload ->
+            payload[0] = FORMAT_VERSION
+            writeInt(payload, 1, username.size)
+            username.copyInto(payload, HEADER_SIZE)
+            password.copyInto(payload, HEADER_SIZE + username.size)
+        }
+    } finally {
+        username.fill(0)
+        password.fill(0)
     }
 }
 
@@ -31,10 +35,13 @@ fun decodeCredentialPayload(payload: ByteArray): Credentials? {
 
     return try {
         Credentials(
-            username = payload.copyOfRange(HEADER_SIZE, HEADER_SIZE + usernameSize).decodeToString(
+            username = payload.decodeToString(
+                startIndex = HEADER_SIZE,
+                endIndex = HEADER_SIZE + usernameSize,
                 throwOnInvalidSequence = true,
             ),
-            password = payload.copyOfRange(HEADER_SIZE + usernameSize, payload.size).decodeToString(
+            password = payload.decodeToString(
+                startIndex = HEADER_SIZE + usernameSize,
                 throwOnInvalidSequence = true,
             ),
         ).takeIf { it.isValid }

@@ -287,7 +287,8 @@ class WorkflowSecretScopeTests(unittest.TestCase):
         steps = parse_steps(job_lines(text, "windows"))
         gradle = next(step for step in steps if ":windowsApp:windowsTest" in step["run"])
         self.assertIn("--rerun", gradle["run"])
-        self.assertIn('--tests "*.windows.update.*"', gradle["run"])
+        windows_task = gradle["run"].split(":windowsApp:windowsTest", 1)[1].split(":shared:desktopTest", 1)[0]
+        self.assertNotIn("--tests", windows_task, "Windows must run the whole suite, including DPAPI and remote secrets")
         self.assertIn(":shared:desktopTest", gradle["run"])
         self.assertIn('--tests "*.shared.update.*"', gradle["run"])
         self.assertIn('--tests "*AppUpdateDownloadUiTest*"', gradle["run"])

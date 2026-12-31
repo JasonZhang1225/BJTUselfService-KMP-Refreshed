@@ -9,6 +9,15 @@ import team.bjtuss.bjtuselfservice.shared.PlatformInfo
 
 class AppUpdateCheckerTest {
     @Test
+    fun failedInstallationOnlyLinksToOfficialReleasePage() {
+        val base = "https://github.com/${AppUpdateChecker.REPO}/releases"
+        assertEquals("$base/tag/v2.0.5-Beta", AppUpdateChecker.githubReleasePage("v2.0.5-Beta"))
+        for (invalid in listOf("..", ".", "", "../download/x", "a?b")) {
+            assertEquals(base, AppUpdateChecker.githubReleasePage(invalid))
+        }
+    }
+
+    @Test
     fun kmpASuffixIsNewerThanPlainKmp() {
         assertTrue(AppUpdateChecker.compareVersions("v1.7.2-KMP-A", "1.7.2-KMP") > 0)
         assertTrue(AppUpdateChecker.compareVersions("1.7.2-KMP", "v1.7.2-KMP-A") < 0)

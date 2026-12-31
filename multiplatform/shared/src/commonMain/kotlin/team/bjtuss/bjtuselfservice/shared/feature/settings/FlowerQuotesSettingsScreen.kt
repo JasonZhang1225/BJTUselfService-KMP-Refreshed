@@ -428,7 +428,8 @@ internal fun FlowerQuotesSettingsScreen(
                         )
                     }
                     Text(
-                        "API Key 只保存在本机系统安全存储（与账号密码同级），不会写入日志，也不会随同步上传。",
+                        "API Key 仅保存在本机系统安全存储，不写入日志，也不参与同步。启用后，首页可自动向所选服务商发送日期和自定义提示词。" +
+                            "小花不会自动读取预约或座位信息。请勿在提示词中填写个人信息。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

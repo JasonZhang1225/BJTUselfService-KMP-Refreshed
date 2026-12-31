@@ -3,7 +3,6 @@ package team.bjtuss.bjtuselfservice.kmp
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
@@ -180,8 +179,7 @@ class AndroidFileGateway(
      * 写入 cacheDir/previews/ 后用 FileProvider 只读授权交给系统“打开方式”。
      * 每次预览前清掉上一批；缓存目录也会被系统按需回收。
      *
-     * createChooser 默认只把 FLAG_GRANT 给选择器自己，目标应用读不到 content URI。
-     * 必须把同一 URI 放进 ClipData，并显式 grant 给能处理该 MIME 的应用。
+     * 目标 Intent 与选择器都带上同一 URI 的 ClipData 和临时只读标记。
      */
     override suspend fun previewFile(file: FileContent): FilePreviewResult {
         val uri = try {
@@ -206,9 +204,7 @@ class AndroidFileGateway(
             .setDataAndType(uri, mimeType)
             .addFlags(grantFlags)
         view.clipData = ClipData.newRawUri(safeExportFileName(file.fileName), uri)
-        activity.packageManager.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY).forEach { resolve ->
-            activity.grantUriPermission(resolve.activityInfo.packageName, uri, grantFlags)
-        }
+        // 系统只将临时只读授权交给用户最终选中的应用。
         val chooser = Intent.createChooser(view, "打开方式").apply {
             clipData = view.clipData
             addFlags(grantFlags)
@@ -318,23 +314,27 @@ class AndroidFileGateway(
         scope.cancel()
     }
 
-    private fun readSelectedFiles(uris: List<Uri>): FilePickResult = try {
-        FilePickResult.Selected(
-            uris.map { uri ->
-                val name = displayName(uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "upload.bin"
-                val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw FileNotFoundException()
-                FileContent(
-                    fileName = safeExportFileName(name),
-                    contentType = activity.contentResolver.getType(uri) ?: "application/octet-stream",
-                    bytes = bytes,
-                )
-            },
-        )
-    } catch (_: SecurityException) {
-        FilePickResult.Failed(FileGatewayFailure.PERMISSION_DENIED)
-    } catch (_: Exception) {
-        FilePickResult.Failed(FileGatewayFailure.IO)
+    private fun readSelectedFiles(uris: List<Uri>): FilePickResult {
+        return try {
+            var remaining = MAX_SELECTION_BYTES
+            FilePickResult.Selected(
+                uris.map { uri ->
+                    val name = displayName(uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "upload.bin"
+                    val stream = activity.contentResolver.openInputStream(uri) ?: throw FileNotFoundException()
+                    val bytes = stream.use { it.readSelectedBytes(remaining) } ?: return FilePickResult.TooLarge
+                    remaining -= bytes.size
+                    FileContent(
+                        fileName = safeExportFileName(name),
+                        contentType = activity.contentResolver.getType(uri) ?: "application/octet-stream",
+                        bytes = bytes,
+                    )
+                },
+            )
+        } catch (_: SecurityException) {
+            FilePickResult.Failed(FileGatewayFailure.PERMISSION_DENIED)
+        } catch (_: Exception) {
+            FilePickResult.Failed(FileGatewayFailure.IO)
+        }
     }
 
     private fun writeSelectedFile(

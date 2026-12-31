@@ -6,6 +6,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -23,9 +24,10 @@ import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.cache.db.CacheDatabaseSql
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatBooking
 import team.bjtuss.bjtuselfservice.shared.data.libraryseat.LibrarySeatReservationStatus
+import team.bjtuss.bjtuselfservice.shared.data.libraryseat.saveLibrarySeatBookings
 import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 
-/** 本地 BYOK 接入 V3 图书馆预约语境；只写本机缓存，不上传共享词库。 */
+/** 预约状态不进入模型请求，也不写进设备上共享的自定义词库。 */
 class FlowerQuoteRepositoryV3Test {
     private val bj = TimeZone.of("Asia/Shanghai")
     private fun ms(text: String): Long = LocalDateTime.parse(text).toInstant(bj).toEpochMilliseconds()
@@ -38,16 +40,16 @@ class FlowerQuoteRepositoryV3Test {
     }
 
     @Test
-    fun byokRequestCarriesLocalLibraryContextAndStoresV3LibraryBuckets() = runBlocking {
+    fun byokNeverSendsLibraryContextAndIgnoresProviderReservationClaims() = runBlocking {
         var requestBody = ""
-        val aiBody = """{"choices":[{"message":{"content":"{\"version\":3,\"date\":\"2026-12-18\",\"updatedAt\":500,\"buckets\":{\"FREE_WEEKEND\":[\"测试周末很轻松\"]},\"libraryBuckets\":{\"LIBRARY_MORNING\":[\"明早有馆约，今晚早点睡\"],\"LIBRARY_CHECKIN\":[\"签到{checkInAt}截止别忘了\"]}}"}}]}"""
+        val aiBody = """{"choices":[{"message":{"content":"{\"version\":3,\"date\":\"2026-12-18\",\"updatedAt\":500,\"buckets\":{\"FREE_WEEKEND\":[\"测试周末很轻松\"]},\"libraryBuckets\":{\"LIBRARY_MORNING\":[\"模型伪造的提醒\"],\"LIBRARY_CHECKIN\":[\"签到{checkInAt}截止别忘了\"]}}"}}]}"""
         val engine = MockEngine { request ->
             requestBody = (request.body as io.ktor.http.content.TextContent).text
             respond(aiBody, HttpStatusCode.OK)
         }
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { CacheDatabaseSql.Schema.create(it) }
         val store = CacheStore(driver)
-        val context = buildFlowerLibraryContext(
+        saveLibrarySeatBookings(store, "student-a",
             bookings = listOf(
                 LibrarySeatBooking(
                     id = 9001,
@@ -59,10 +61,7 @@ class FlowerQuoteRepositoryV3Test {
                     status = LibrarySeatReservationStatus.WAIT_CHECK_IN,
                 ),
             ),
-            nowMillis = ms("2026-12-18T22:30"),
-            zone = bj,
-            tonightNoClass = true,
-        )!!
+        )
         val repository = FlowerQuoteRepository(
             cache = store,
             apiKeyVault = MemoryVault(),
@@ -70,7 +69,6 @@ class FlowerQuoteRepositoryV3Test {
             remoteUrls = emptyList(),
             nowMillis = { ms("2026-12-18T22:30") },
             today = { LocalDate(2026, 12, 18) },
-            libraryContextProvider = { _, _ -> context },
         )
         try {
             assertTrue(repository.saveApiKey("sk-local-test", "https://api.deepseek.com/v1"))
@@ -81,21 +79,26 @@ class FlowerQuoteRepositoryV3Test {
                 flowerAiBaseUrl = "https://api.deepseek.com/v1",
                 flowerAiModel = "deepseek-chat",
             )
-            assertIs<FlowerGenerationResult.Success>(repository.generate(prefs, manual = true))
-            assertTrue("图书馆座位预约语境（仅本机生成，不上传共享词库）" in requestBody)
-            assertTrue("今晚已无课" in requestBody)
-            assertTrue("2026-12-19 08:00" in requestBody)
-            assertTrue("第一自习室（5层） 042" in requestBody)
-            assertTrue("libraryBuckets" in requestBody)
+            assertIs<FlowerGenerationResult.Failure>(repository.generate(prefs.copy(flowerAiEnabled = false), manual = false))
+            assertEquals("", requestBody)
+            for (manual in listOf(false, true)) {
+                requestBody = ""
+                assertIs<FlowerGenerationResult.Success>(repository.generate(prefs, manual))
+                assertTrue("deepseek-chat" in requestBody)
+                for (text in listOf("图书馆座位预约语境", "今晚已无课", "2026-12-19", "08:00", "第一自习室", "042", "libraryBuckets")) {
+                    assertFalse(text in requestBody, text)
+                }
+            }
 
             val storedText = store.setting("flower.quotes.custom.payload").orEmpty()
             val stored = Json.parseToJsonElement(storedText).jsonObject
             assertEquals("3", stored.getValue("version").jsonPrimitive.content)
-            val library = stored.getValue("libraryBuckets").jsonObject
-            assertEquals("[\"明早有馆约，今晚早点睡\"]", library.getValue("LIBRARY_MORNING").toString())
             val payload = parseFlowerQuotePayload(storedText)
             assertEquals(3, payload?.version)
-            assertEquals(listOf("签到{checkInAt}截止别忘了"), flowerQuoteLibraryBuckets(payload!!)["LIBRARY_CHECKIN"])
+            assertTrue(flowerQuoteLibraryBuckets(payload!!).isEmpty())
+            for (privateValue in listOf("LIBRARY_MORNING", "LIBRARY_CHECKIN", "第一自习室", "模型伪造的提醒")) {
+                assertFalse(privateValue in storedText, privateValue)
+            }
             assertEquals(listOf("测试周末很轻松"), repository.state.value.custom[HomeIdleBucket.FREE_WEEKEND])
         } finally {
             driver.close()

@@ -41,10 +41,22 @@ class DesktopAgentIntegrationTest {
         assertIs<AgentInstallResult.Done>(integration().install())
         val script = File(home, ".local/bin/bjtu")
         assertTrue(script.canExecute())
-        val process = ProcessBuilder(script.absolutePath, "calendar", "--course", "数据 结构").redirectErrorStream(true).start()
-        val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
-        assertEquals(0, process.waitFor())
-        assertEquals("agent|calendar|--course|数据 结构|", output)
+        // Windows 的 CreateProcess 不处理 shebang。有 Git for Windows 时用其 sh 复测参数转发。
+        val command = when {
+            File.separatorChar != '\\' -> listOf(script.absolutePath)
+            else -> listOfNotNull(System.getenv("ProgramFiles"), System.getenv("LOCALAPPDATA")?.plus("/Programs"))
+                .map { File(it, "Git/bin/sh.exe") }.firstOrNull { it.isFile }
+                ?.let { listOf(it.absolutePath, script.absolutePath) }
+        }
+        if (command != null) {
+            val process = ProcessBuilder(command + listOf("calendar", "--course", "数据 结构"))
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+            assertEquals(0, process.waitFor(), output)
+            assertEquals("agent|calendar|--course|数据 结构|", output)
+        } else {
+            assertTrue(script.readText().startsWith("#!/bin/sh\n"))
+        }
 
         val skill = File(home, ".agents/skills/bjtuss/SKILL.md").readText()
         assertTrue(skill.startsWith("---\nname: bjtuss\n"))
@@ -121,23 +133,41 @@ class DesktopAgentIntegrationTest {
     }
 
     @Test
-    fun windowsScriptUsesNativeCodePage() {
+    fun windowsScriptUsesUtf8AndRecognizesOldNativeCodePageScripts() {
         val gbk = Charset.forName("GBK")
         val app = "C:\\Program Files\\交大自由行 KMP\\交大自由行 KMP.exe"
         val windows = DesktopAgentIntegration(home, app, isWindows = true, localAppData = File(home, "Local"),
             appVersion = "9.9.9", scriptCharset = gbk)
         assertIs<AgentInstallResult.Done>(windows.install(linkClaude = false))
         val script = File(home, "Local/BJTUselfServiceKMP/bin/bjtu.cmd")
-        val text = String(script.readBytes(), gbk)
+        val text = script.readText()
         assertTrue(text.startsWith("@echo off\r\n"))
-        assertTrue("\"$app\" agent %*\r\n" in text)
-        assertTrue(windows.status().installed)
+        assertTrue("chcp.com\" 65001" in text.substringBefore(app))
+        assertTrue("set \"BJTU_APP=$app\"\r\n" in text)
+        assertTrue("chcp.com\" %BJTU_CP%" in text.substringAfter(app).substringBefore("agent %*"))
+        assertTrue("\"%BJTU_APP%\" agent %*\r\n" in text)
+        assertFalse(windows.status().stale)
         val skill = File(home, ".agents/skills/bjtuss/SKILL.md").readText()
         assertTrue("& \"${script.absolutePath}\" <命令>" in skill)
 
-        val ascii = DesktopAgentIntegration(Files.createTempDirectory("agent-home2").toFile(), app, isWindows = true,
-            appVersion = "9.9.9", scriptCharset = Charsets.US_ASCII)
-        assertIs<AgentInstallResult.Failed>(ascii.install(linkClaude = false))
+        script.writeText("@echo off\r\nrem managed-by: bjtuselfservice app=$app\r\n\"$app\" agent %*\r\n", gbk)
+        assertTrue(windows.status().installed && windows.status().stale)
+        assertIs<AgentInstallResult.Done>(windows.install(linkClaude = false))
+        assertEquals(text, script.readText())
+        assertIs<AgentInstallResult.Done>(windows.uninstall())
+        assertFalse(script.exists())
+    }
+
+    @Test
+    fun windowsScriptEscapesExpansionEvenOutsideNativeCharset() {
+        val app = "C:\\Apps\\100%test%!\\交大自由行 KMP.exe"
+        val windows = DesktopAgentIntegration(home, app, isWindows = true, scriptCharset = Charsets.US_ASCII)
+        assertIs<AgentInstallResult.Done>(windows.install(linkClaude = false))
+        val status = windows.status()
+        assertTrue(status.installed && !status.stale)
+        val script = File(status.cliPath).readText()
+        assertTrue("DisableDelayedExpansion" in script)
+        assertTrue("100%%test%%!\\交大自由行 KMP.exe" in script)
     }
 
     @Test

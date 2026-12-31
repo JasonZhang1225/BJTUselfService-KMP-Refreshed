@@ -14,7 +14,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 | **owner-private Site 的机器访问（平台门槛）** | 维护者独立实例已用 Windows Ktor 实测；新实例仍须验证 `OAI-Sites-Authorization` 与应用设备授权两层边界 |
 | 拥有者身份 | Sites 身份头匹配机密 `OWNER_USER_ID`；确认 owner-private 后可显式开启首次可信身份固定；`OWNER_TOKEN` Bearer 用于受控机器调用。服务访问令牌不能固定拥有者身份 |
 | 运行时适配 | Workers ESM 入口，D1 绑定 `DB`；`npm run build` 生成 `dist/`；维护者实例已部署并完成真实 D1 协议往返 |
-| MCP 工具、Skill | 18 个工具：6 个查询 + 单条查询 + 4 个手动作业读写 + 7 个即时任务/附件工具；与电脑端 `bjtu` 命令行同参数同结构（见 `agent-query-contract.md`）；云端优先查询 Skill、本地 stdio 开发插件；聊天宿主工具接入须单独验收 |
+| MCP 工具、Skill | 19 个工具：7 个查询（含图书馆） + 单条查询 + 4 个手动作业读写 + 7 个即时任务/附件工具；与电脑端 `bjtu` 命令行同参数同结构（见 `agent-query-contract.md`）；云端优先查询 Skill、本地 stdio 开发插件；聊天宿主工具接入须单独验收 |
 
 **电脑端远程上传默认关闭**。每个新实例通过平台门槛验证后，由用户自行配对并授权来源；初次联调用虚构数据，不得为了绕过门槛把 Site 或数据 API 改成匿名公开。
 
@@ -26,7 +26,7 @@ Windows 上的交大自由行主动连接它，上报快照、领取即时任务
 一个 Site 可同时绑定电脑（desktop）和手机/平板（mobile）。电脑定时上传快照并轮询执行即时任务；手机只在 App 里每次刷新后上传快照，不领取任务。
 查询时按**具体数据来源**（课程平台 / 物理在线 / CITEL、courses / physicsLab / physicsDemo 等）分别取同步时间最新的设备并合并，而不是让某台设备用整包范围覆盖另一台；App 里已关闭的作业来源不参与合并。`remote.dataFrom` 仍标出该范围中最新来源所在设备，`snapshot.sourceOrigins` 给出逐来源设备。MCP 即时任务要求有近期轮询的电脑，否则返回 `device_not_polling`；没有绑定电脑时返回 `no_device`。手动上传快照不产生轮询记录。
 手动作业增删改、学校作业忽略切换与回放位置通过轻量用户态同步，不上传学校快照；App 在改动后约 2–3 秒防抖上传，进入作业/回放页或回到前台时带有 30–45 秒冷却地拉取。回放位置只在暂停、离开播放器或播放中每 60 秒同步一次。
-从旧版增量升级时，先检查 `template_meta.schema_migration`（原 2.0.5 基线当前最新为 `0007`，本分支新增 `0008`），由 Sites 按序应用缺失的 Drizzle 迁移，不要再手动执行 `migrations/`；0007 新增轻量用户态表（作业忽略/完成、回放续播），已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
+从旧版增量升级时，先检查 `template_meta.schema_migration`（当前最新为 `0008`，旧版可能停留在 `0007`），由 Sites 按序应用缺失的 Drizzle 迁移，不要再手动执行 `migrations/`；0007 新增轻量用户态表（作业忽略/完成、回放续播），已有绑定、快照、任务及设备令牌可继续使用（详见 [SETUP.md](SETUP.md)）。
 
 ## 身份分层
 
@@ -189,7 +189,7 @@ node scripts/package-template.mjs <绝对输出路径.tar.gz>
 
 完整、可复用搭建步骤见模板内 [SETUP.md](SETUP.md)，升级文件清单见 [UPGRADE.md](UPGRADE.md)，可复制的短提示词见 [PROMPT.md](PROMPT.md)，查询约定见 [agent-query-contract.md](agent-query-contract.md)。搭建助手先核实原站（原地升级 / 全新安装），再完成私人部署、拥有者初始化配置、设备连接机密和 canonical 插件 Skill；最后统一交付 Site 与插件入口。用户随后登录 Site 自行生成配对信息，不在搭建对话中取码。
 
-> App 内“复制提示词”仍随 App 版本发布；本模板已把提示词收敛到 `PROMPT.md` 并压缩 `SETUP.md`。`2.0.5-Beta` 是当前发布版本，不能单独用于判断模板是否升级；应检查 `GET /api/v1/health` 返回的 `templateVersion` 是否为 `2.0.4`，并核对迁移 0008。本版本提供 18 个 MCP 工具，不要因旧提示词中的工具数而重建 Site。
+> App 内“复制提示词”仍随 App 版本发布；本模板已把提示词收敛到 `PROMPT.md` 并压缩 `SETUP.md`。`2.0.5-Beta` 是当前发布版本，不能单独用于判断模板是否升级；应检查 `GET /api/v1/health` 返回的 `templateVersion` 是否为 `2.0.4`，并核对迁移 0008。本版本提供 19 个 MCP 工具，不要因旧提示词中的工具数而重建 Site。
 
 自 1.8.6-Beta2 起（含 1.8.6-KMP、2.0.0-KMP 和 2.0.1-KMP），“生成配对信息”会通过拥有者专属 API 返回绑定本站、十分钟有效的配对信息。新版 App 从中取得一次性码和本站服务访问授权，存入系统安全存储。普通八位码保留为旧接口兼容；全新设备请使用完整配对信息，不需要助手访问本机安全存储。
 

@@ -10,7 +10,7 @@ import {
   TIME_ZONE,
   defaultReasoningEffortFor,
   defaultThinkingEnabledFor,
-  inferProviderFromBaseUrl,
+  providerForEndpoint,
   isAllowedLlmOrigin,
   readConfig,
 } from "./config.ts";
@@ -229,7 +229,7 @@ async function handleState(env: Env): Promise<Response> {
   const keyStatuses = await listProviderKeyStatuses(
     env,
     config,
-    effectiveProvider === "custom" ? effectiveBaseUrl : "",
+    { provider: effectiveProvider, baseUrl: effectiveBaseUrl },
   );
   const activeKeyStatus = keyStatuses.statuses[effectiveProvider];
   const today = beijingDate();
@@ -678,7 +678,7 @@ async function handleGetPrompt(env: Env): Promise<Response> {
   const keyStatuses = await listProviderKeyStatuses(
     env,
     config,
-    prompt.config.provider === "custom" ? effectiveBaseUrl : "",
+    { provider: prompt.config.provider, baseUrl: effectiveBaseUrl },
   );
 
   return jsonResponse({
@@ -739,24 +739,25 @@ async function handlePutPrompt(
     body.baseUrl === undefined
       ? current.config.baseUrl
       : validateProviderBaseUrl(body.baseUrl);
+  const config = readConfig(env);
   const provider =
     body.provider !== undefined
       ? validateProviderId(body.provider)
       : body.baseUrl !== undefined && baseUrl !== ""
-        ? inferProviderFromBaseUrl(baseUrl)
+        ? providerForEndpoint(config, baseUrl)
         : current.config.provider;
   const effectiveBaseUrl =
     baseUrl ||
     (provider === "deepseek" || provider === "gemini"
       ? PROVIDER_PRESETS[provider].baseUrl
-      : "");
-  if (effectiveBaseUrl !== "") {
-    const config = readConfig(env);
-    if (!isAllowedLlmOrigin(effectiveBaseUrl, config.allowedLlmOrigins)) {
-      throw new ValidationError(
-        "baseUrl 不在允许的服务商白名单内（请通过 ALLOWED_LLM_ORIGINS 显式授权）",
-      );
-    }
+      : config.llmBaseUrl);
+  if (!isAllowedLlmOrigin(effectiveBaseUrl, config.allowedLlmOrigins)) {
+    throw new ValidationError(
+      "baseUrl 不在允许的服务商白名单内（请通过 ALLOWED_LLM_ORIGINS 显式授权）",
+    );
+  }
+  if (providerForEndpoint(config, effectiveBaseUrl) !== provider) {
+    throw new ValidationError("服务商与 baseUrl 不匹配，请同时选择正确的服务商和地址");
   }
   const model =
     body.model === undefined
@@ -832,9 +833,12 @@ async function handlePutProviderKey(
   if (typeof body.apiKey !== "string") {
     throw new ValidationError("apiKey 必须是字符串");
   }
-  await writeStoredProviderKey(env, provider, body.apiKey);
   const config = readConfig(env);
-  const keyStatuses = await listProviderKeyStatuses(env, config);
+  const baseUrl = await writeStoredProviderKey(
+    env, provider, body.apiKey,
+    body.baseUrl === undefined ? undefined : validateProviderBaseUrl(body.baseUrl),
+  );
+  const keyStatuses = await listProviderKeyStatuses(env, config, { provider, baseUrl });
   return jsonResponse({
     ok: true,
     provider,
@@ -850,9 +854,12 @@ async function handleDeleteProviderKey(
     maxBytes: MAX_ADMIN_JSON_BYTES,
   });
   const provider = validateProviderId(body.provider);
-  await deleteStoredProviderKey(env, provider);
+  await deleteStoredProviderKey(
+    env, provider,
+    body.baseUrl === undefined ? undefined : validateProviderBaseUrl(body.baseUrl),
+  );
   const config = readConfig(env);
-  const keyStatuses = await listProviderKeyStatuses(env, config);
+  const keyStatuses = await listProviderKeyStatuses(env, config, (await readPromptConfig(env)).config);
   return jsonResponse({
     ok: true,
     provider,

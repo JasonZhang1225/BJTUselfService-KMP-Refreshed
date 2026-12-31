@@ -3,9 +3,9 @@ package team.bjtuss.bjtuselfservice.shared.agent.remote
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
-import io.ktor.client.request.request
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
+import team.bjtuss.bjtuselfservice.shared.network.boundedBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.content.ByteArrayContent
@@ -218,7 +218,7 @@ class KtorRemoteSiteClient(
         val token = if (device) deviceToken() ?: return RemoteCall.Failure(RemoteFailureKind.UNAUTHORIZED, "no_token", "尚未配对") else null
         val access = pairingAccess ?: platformAccess()
         return try {
-            val response = client.request("$base$path") {
+            val (status, text, retryAfter) = client.prepareRequest("$base$path") {
                 this.method = method
                 header("X-BJTU-Protocol", REMOTE_PROTOCOL_VERSION.toString())
                 if (token != null) header("Authorization", "Bearer $token")
@@ -232,9 +232,14 @@ class KtorRemoteSiteClient(
                 else if (method != HttpMethod.Get && (method != HttpMethod.Delete || path == MANUAL_ASSIGNMENTS_PATH)) {
                     setBody(TextContent(text, ContentType.Application.Json))
                 }
+            }.execute { response ->
+                Triple(
+                    response.status.value,
+                    response.boundedBody(8 * 1024 * 1024)?.decodeToString(),
+                    response.headers["Retry-After"]?.trim()?.toLongOrNull(),
+                )
             }
-            val status = response.status.value
-            val text = response.bodyAsText()
+            if (text == null) return RemoteCall.Failure(RemoteFailureKind.SERVER_ERROR, "response_too_large", "Site 返回内容过大")
             if (status in 200..299) {
                 if (path == USER_STATE_PATH) {
                     val bodyObject = runCatching { remoteJson.parseToJsonElement(text) }.getOrNull() as? JsonObject
@@ -276,7 +281,7 @@ class KtorRemoteSiteClient(
                 in 400..499 -> RemoteFailureKind.CLIENT_ERROR
                 else -> RemoteFailureKind.SERVER_ERROR
             }
-            RemoteCall.Failure(kind, error?.code, error?.message?.take(200), response.headers["Retry-After"]?.trim()?.toLongOrNull())
+            RemoteCall.Failure(kind, error?.code, error?.message?.take(200), retryAfter)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {

@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.diagnostics
 import java.io.File
 import kotlin.test.Test
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginCoordinator
 import team.bjtuss.bjtuselfservice.shared.auth.AutomaticLoginResult
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
@@ -25,8 +26,8 @@ import team.bjtuss.bjtuselfservice.shared.network.createSchoolHttpTransport
  */
 class LiveSmartPlaybackProbeTest {
     @Test
-    fun probeRestrictedCoursewareAndPlayback() = runBlocking {
-        if (System.getenv("BJTU_LIVE_PLAYBACK_PROBE") != "1") return@runBlocking
+    fun probeRestrictedCoursewareAndPlayback() = runBlocking<Unit> {
+        assumeTrue("设置 BJTU_LIVE_PLAYBACK_PROBE=1 后运行", System.getenv("BJTU_LIVE_PLAYBACK_PROBE") == "1")
         val transport = createSchoolHttpTransport()
         val login = AutomaticLoginCoordinator(SchoolLoginProtocol(transport), UnavailableCaptchaRecognizer)
             .login(loadCredentials())

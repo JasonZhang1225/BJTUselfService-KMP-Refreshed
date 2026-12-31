@@ -51,6 +51,21 @@ class PhyVlabRemoteDataSourceTest {
     }
 
     @Test
+    fun attachmentKeepsFileLimitThroughRedirects() = runBlocking {
+        val origin = "https://phyvlab.bjtu.edu.cn"
+        val attachment = PhyVlabAttachment("report.pdf", "$origin/pluginfile.php/17/report.pdf")
+        val next = "/pluginfile.php/18/report.pdf"
+        val transport = QueueTransport(
+            SchoolHttpResponse(302, attachment.url, headers = mapOf("Location" to listOf(next))),
+            SchoolHttpResponse(200, "$origin$next", body = byteArrayOf(42)),
+        )
+        val result = SchoolPhyVlabRemoteDataSource(transport).downloadAttachment(attachment)
+        assertEquals(42, result.bytes.single().toInt())
+        assertEquals(listOf(attachment.url, "$origin$next"), transport.requests.map { it.url })
+        assertTrue(transport.requests.all { it.largeTransfer })
+    }
+
+    @Test
     fun classifiesAttachmentRedirectsWithoutRequestingLoginOrOtherUnlistedPages() = runBlocking {
         val origin = "https://phyvlab.bjtu.edu.cn"
         val attachment = PhyVlabAttachment("report.pdf", "$origin/pluginfile.php/17/report.pdf")

@@ -459,11 +459,7 @@ private fun parseSelectionGridTable(
 
                 val scheduleInfo = child.selectFirst("div[style^=max-width]")
                 val scheduleText = scheduleInfo?.text().orEmpty()
-                val rawWeeks = if ('周' in scheduleText) {
-                    (scheduleText.substringBefore('周') + "周").filterNot(Char::isWhitespace)
-                } else {
-                    ""
-                }
+                val rawWeeks = courseWeekText(scheduleText).orEmpty()
                 val embeddedTeacher = scheduleInfo?.selectFirst("i")?.text()?.trim().orEmpty()
                 val fallbackTeacher = teachersByCourse[if (section.isBlank()) cleanName else "$cleanName $section"].orEmpty()
                 val teacher = embeddedTeacher.ifBlank { fallbackTeacher }
@@ -600,6 +596,12 @@ private val CREDIT_REQUIRED_REGEX = Regex("""必修(?:课)?(?:学分)?\s*[：:]?
 private val CREDIT_RESTRICTED_REGEX = Regex("""限选(?:课)?(?:学分)?\s*[：:]?\s*(\d+(?:\.\d+)?)""")
 private val CREDIT_FREE_REGEX = Regex("""(?:任选|公选|通识选修)(?:课)?(?:学分)?\s*[：:]?\s*(\d+(?:\.\d+)?)""")
 
-private val WEEKS_REGEX = Regex("""第?\s*\d{1,2}(?:\s*[-~～]\s*\d{1,2})?(?:\s*[,，]\s*\d{1,2}(?:\s*[-~～]\s*\d{1,2})?)*\s*(?:单|双)?\s*周""")
+// 表格和网格共用。允许“第1-8,10-16周”和“第1-8周,第10-16周”两种写法。
+private const val RANGE = """(?:第\s*)?[0-9]{1,2}(?:\s*[-~～]\s*[0-9]{1,2})?(?:\s*[单双])?"""
+private val WEEKS_REGEX = Regex("""(?<![0-9第~～-])$RANGE(?:(?:\s*周)?\s*[,，]\s*$RANGE){0,63}\s*周""")
+
+internal fun courseWeekText(text: String): String? =
+    WEEKS_REGEX.find(text)?.value?.filterNot(Char::isWhitespace)
+
 private val WEEKDAY_REGEX = Regex("""(?:星期|周)[一二三四五六日天1-7]""")
 private val PERIOD_REGEX = Regex("""第?\s*(?:\d{1,2}\s*[-~～]\s*\d{1,2}\s*小?节|[1-7一二三四五六七]\s*大?节)""")

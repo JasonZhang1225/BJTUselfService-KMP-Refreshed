@@ -115,9 +115,9 @@ internal class AccountCleanupService(
             CleanupStep.DATABASE to {
                 check(cacheAvailable)
                 when (operation) {
-                    CleanupOperation.ACCOUNT_CACHE -> graph?.assignmentCompletionStore?.clearWith { cache.clearAccountCache(owner) }
+                    CleanupOperation.ACCOUNT_CACHE -> graph?.clearRefetchableCache()
                         ?: run { cache.clearAccountCache(owner); true }
-                    CleanupOperation.SIGN_OUT -> { cache.clearAccountData(owner); true }
+                    CleanupOperation.SIGN_OUT -> { cache.clearSignedOutAccount(owner); true }
                     else -> { cache.clearAll(); true }
                 }
             },

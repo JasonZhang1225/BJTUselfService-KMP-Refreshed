@@ -16,6 +16,7 @@ description: 查询北京交通大学“交大自由行”电脑端上传到私�
 |---|---|
 | 这周的 DDL / 有什么作业 / 还有什么没交 | `get_homework`（问某段时间就带 `range` 等范围），**调用一次即可**：结果已包含课程平台、物理在线、CITEL 与手动作业。不要按来源分开查 |
 | 找某道作业 / 按标题 | `get_homework` 的 `keyword`（Site 端按标题/课程过滤）；已知 id 用 `get_assignment` |
+| 图书馆座位预约、签到窗口 | `get_library`，默认查询今天和明天。需要合并日程时用 `get_calendar` 的 `kinds: ["library"]`。 |
 | 今天 / 明天 / 这周 / 下周有什么课、有什么安排 | `get_calendar`，`range` 取 `today` / `tomorrow` / `this_week` / `next_week`；具体日期用 `date` 或 `from`+`to`，第 N 教学周用 `week` |
 | 考试 | `get_exams`（默认只列今天及以后） |
 | 成绩 | `get_grades`（用户没允许上云会返回 `not_allowed`，照实说明） |

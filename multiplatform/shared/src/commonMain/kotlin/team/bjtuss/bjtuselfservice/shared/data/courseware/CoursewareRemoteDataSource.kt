@@ -156,7 +156,7 @@ class SchoolCoursewareRemoteDataSource(
                 "searchName" to "",
             ),
         )
-        val parsedNodes = when (val parsed = parseCoursewareChildren(response.bodyText(), course.id)) {
+        val parsedNodes = when (val parsed = parseOffMain { parseCoursewareChildren(response.bodyText(), course.id) }) {
             is CoursewareJsonParseResult.Failure -> malformed()
             is CoursewareJsonParseResult.Success -> parsed.value
         }
@@ -214,7 +214,7 @@ class SchoolCoursewareRemoteDataSource(
             path = RESOURCE_INFO_PATH,
             query = linkedMapOf("method" to "queryRpInfoById", "rpId" to node.rpId),
         )
-        val paths = when (val parsed = parseCoursewareStoredPaths(info.bodyText())) {
+        val paths = when (val parsed = parseOffMain { parseCoursewareStoredPaths(info.bodyText()) }) {
             is CoursewareJsonParseResult.Failure -> {
                 if (info.looksLikeHtmlPage()) {
                     invalidateSession()
@@ -338,7 +338,7 @@ class SchoolCoursewareRemoteDataSource(
                 "rpId" to node.rpId,
             ),
         )
-        val ticket = when (val parsed = parseCoursewareDownloadTicket(ticketResponse.bodyText())) {
+        val ticket = when (val parsed = parseOffMain { parseCoursewareDownloadTicket(ticketResponse.bodyText()) }) {
             is CoursewareJsonParseResult.Failure -> {
                 // 会话过期时智慧教学接口有时仍返回 200，但正文已经是登录页；
                 // 若只按 JSON 解析失败处理，界面会误报“无效的文件信息”。
@@ -448,7 +448,7 @@ class SchoolCoursewareRemoteDataSource(
                 "xqCode" to course.semesterCode,
             ),
         )
-        when (parseCoursewareTeacherId(platform.bodyText())) {
+        when (parseOffMain { parseCoursewareTeacherId(platform.bodyText()) }) {
             is CoursewareHtmlParseResult.Failure -> malformed()
             is CoursewareHtmlParseResult.Success -> Unit
         }
@@ -456,7 +456,7 @@ class SchoolCoursewareRemoteDataSource(
             path = COURSE_PLATFORM_PATH,
             query = linkedMapOf(),
         )
-        val rawUrl = when (val parsed = parseTeachingCalendarFrameUrl(calendarPage.bodyText())) {
+        val rawUrl = when (val parsed = parseOffMain { parseTeachingCalendarFrameUrl(calendarPage.bodyText()) }) {
             is CoursewareHtmlParseResult.Failure -> malformed()
             is CoursewareHtmlParseResult.Success -> parsed.value
         }
@@ -465,6 +465,7 @@ class SchoolCoursewareRemoteDataSource(
             SchoolHttpRequest(
                 method = SchoolHttpMethod.GET,
                 url = calendarUrl,
+                largeTransfer = true,
                 headers = buildHeaders(includeSession = false),
             ),
         )
@@ -489,7 +490,7 @@ class SchoolCoursewareRemoteDataSource(
             path = PLAYBACK_PATH,
             query = linkedMapOf("method" to "toDisplyTeachCourses", "courseId" to course.id.toString()),
         )
-        return when (val parsed = parsePlaybackLessons(response.bodyText(), course.id)) {
+        return when (val parsed = parseOffMain { parsePlaybackLessons(response.bodyText(), course.id) }) {
             is CoursewareJsonParseResult.Failure -> malformed()
             is CoursewareJsonParseResult.Success -> parsed.value
         }
@@ -508,7 +509,7 @@ class SchoolCoursewareRemoteDataSource(
                 "userId" to userId,
             ),
         )
-        return when (val parsed = parsePlaybackDetail(response.bodyText(), lesson, ::isSchoolPlaybackStreamUrl)) {
+        return when (val parsed = parseOffMain { parsePlaybackDetail(response.bodyText(), lesson, ::isSchoolPlaybackStreamUrl) }) {
             is CoursewareJsonParseResult.Failure -> {
                 // uId 与会话不匹配时学校只回 {"STATUS":"4","message":"出现异常"}；下次重新读取。
                 platformUserId = null
@@ -532,7 +533,7 @@ class SchoolCoursewareRemoteDataSource(
                 "teacherId" to (course.teacherId?.toString() ?: ""),
             ),
         )
-        return parseCoursePlatformUserId(page.bodyText()) ?: malformed()
+        return parseOffMain { parseCoursePlatformUserId(page.bodyText()) } ?: malformed()
     }
 
     private suspend fun ensureInitialized() {
@@ -563,7 +564,7 @@ class SchoolCoursewareRemoteDataSource(
             includeSession = sessionId != null,
         )
         if (sessionId == null) {
-            sessionId = when (val parsed = parseSmartSessionId(article.bodyText())) {
+            sessionId = when (val parsed = parseOffMain { parseSmartSessionId(article.bodyText()) }) {
                 is HomeworkJsonParseResult.Failure -> malformed()
                 is HomeworkJsonParseResult.Success -> parsed.value
             }
@@ -572,7 +573,7 @@ class SchoolCoursewareRemoteDataSource(
             path = SEMESTER_PATH,
             query = linkedMapOf("method" to "queryCurrentXq"),
         )
-        val semesterCode = when (val parsed = parseCurrentSemesterCode(semester.bodyText())) {
+        val semesterCode = when (val parsed = parseOffMain { parseCurrentSemesterCode(semester.bodyText()) }) {
             is HomeworkJsonParseResult.Failure -> malformed()
             is HomeworkJsonParseResult.Success -> parsed.value
         }
@@ -590,7 +591,7 @@ class SchoolCoursewareRemoteDataSource(
                 "xqCode" to semesterCode,
             ),
         )
-        courses = when (val parsed = parseSmartCourses(courseResponse.bodyText())) {
+        courses = when (val parsed = parseOffMain { parseSmartCourses(courseResponse.bodyText()) }) {
             is HomeworkJsonParseResult.Failure -> malformed()
             is HomeworkJsonParseResult.Success -> parsed.value
         }

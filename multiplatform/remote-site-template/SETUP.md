@@ -39,7 +39,7 @@
 | --- | --- |
 | 站点版本 | 用本站已有授权读取 `GET /api/v1/health`，确认 `releaseVersion="2.0.5-Beta"`、`templateVersion="2.0.4"`。若使用本站服务令牌，只在内存里通过 `OAI-Sites-Authorization` 发送 Bearer 凭据，仅发往核实过的本站 HTTPS 地址，不跟随重定向。不能安全传递时跳过并说明。 |
 | 插件能否调用 | 优先从已连接的原插件调用 `get_status`，核对 `version.templateVersion="2.0.4"`。不要用站点服务令牌代替插件的用户授权。首次安装尚未连接时，标记为待连接。 |
-| 工具是否齐全 | 有 MCP 用户授权时用 `/mcp` 的 `tools/list` 核对 18 个工具。若直连返回 401，可将已连接插件暴露的工具名逐个与 `src/mcp.js` 的 `MCP_TOOLS` 对照。说明验证途径，不能把源码计数当成线上调用成功。 |
+| 工具是否齐全 | 有 MCP 用户授权时用 `/mcp` 的 `tools/list` 核对 19 个工具。若直连返回 401，可将已连接插件暴露的工具名逐个与 `src/mcp.js` 的 `MCP_TOOLS` 对照。说明验证途径，不能把源码计数当成线上调用成功。 |
 
 ## 4. 更新插件并交付
 

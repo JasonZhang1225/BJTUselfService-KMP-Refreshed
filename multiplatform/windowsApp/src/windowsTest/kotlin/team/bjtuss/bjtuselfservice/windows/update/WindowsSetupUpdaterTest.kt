@@ -150,8 +150,12 @@ class WindowsSetupUpdaterTest {
             failureMarker = File("C:\\Users\\张三\\AppData\\Local\\BJTUselfServiceKMP\\app-updates\\install-failed"),
             scriptPath = File("C:\\Users\\张三\\AppData\\Local\\BJTUselfServiceKMP\\app-updates\\install-4321.ps1"),
             releaseTag = "v2.0.5-KMP",
+            expectedDigest = "sha256:" + "a".repeat(64),
         )
         val script = buildInstallMonitorScript(request)
+        assertTrue("Get-FileHash -InputStream" in script)
+        assertTrue(script.indexOf("Get-FileHash") < script.indexOf("Start-Process -FilePath \$setupPath"))
+        assertTrue("Write-InstallFailure 'installer_invalid'" in script)
         assertTrue(script.contains("\$parentProcessId = 4321"))
         assertTrue(script.contains("\$setupPath = 'C:\\Users\\张三\\AppData\\Local\\Temp\\更新 缓存\\交大自由行 KMP v2.0.5 (x64)-Setup.exe'"))
         assertTrue(script.contains("\$appExecutable = 'C:\\Program Files\\交大自由行 KMP\\交大自由行 KMP.exe'"))
@@ -209,6 +213,8 @@ class WindowsSetupUpdaterTest {
             val updates = File(root, "updates")
             val validSetup = File(root, "更新 包/valid-Setup.exe")
             writeSetup(validSetup)
+            val digest = "sha256:" + java.security.MessageDigest.getInstance("SHA-256")
+                .digest(validSetup.readBytes()).joinToString("") { "%02x".format(it) }
             val invalidSetup = File(root, "invalid-Setup.exe").apply { writeText("not an msi") }
 
             val unsupported = WindowsSetupUpdater(
@@ -216,7 +222,7 @@ class WindowsSetupUpdaterTest {
                 updateDirectory = File(root, "unsupported"),
                 launchMonitorScript = {},
             )
-            val unsupportedResult = unsupported.startInstall("v2.0.5-KMP", validSetup)
+            val unsupportedResult = unsupported.startInstall("v2.0.5-KMP", validSetup, digest)
             assertIs<WindowsSetupUpdater.InstallResult.Failed>(unsupportedResult)
 
             var launched: File? = null
@@ -228,13 +234,20 @@ class WindowsSetupUpdaterTest {
                 processId = 777,
                 launchMonitorScript = { launched = it },
             )
-            assertIs<WindowsSetupUpdater.InstallResult.Failed>(updater.startInstall("v2.0.5-KMP", invalidSetup))
-            assertIs<WindowsSetupUpdater.InstallResult.Failed>(updater.startInstall("bad tag", validSetup))
+            assertIs<WindowsSetupUpdater.InstallResult.Failed>(updater.startInstall("v2.0.5-KMP", invalidSetup, digest))
+            assertIs<WindowsSetupUpdater.InstallResult.Failed>(updater.startInstall("bad tag", validSetup, digest))
             assertNull(launched)
             assertFalse(File(updates, "install-777.ps1").exists())
             assertFalse(installFailedMarkerFile(updates).exists())
 
-            val started = updater.startInstall("v2.0.5-KMP", validSetup)
+            assertIs<WindowsSetupUpdater.InstallResult.Failed>(updater.startInstall("v2.0.5-KMP", validSetup, null))
+            val bytesBefore = validSetup.readBytes()
+            validSetup.writeBytes(bytesBefore.copyOf().apply { this[lastIndex] = 42 })
+            val rejected = updater.startInstall("v2.0.5-KMP", validSetup, digest)
+            assertFalse(assertIs<WindowsSetupUpdater.InstallResult.Failed>(rejected).retryInstall)
+            assertNull(launched)
+            validSetup.writeBytes(bytesBefore)
+            val started = updater.startInstall("v2.0.5-KMP", validSetup, digest)
             assertIs<WindowsSetupUpdater.InstallResult.Started>(started)
             val script = assertNotNull(launched)
             assertEquals(File(updates, "install-777.ps1").absolutePath, script.absolutePath)
@@ -255,8 +268,9 @@ class WindowsSetupUpdaterTest {
                 processId = 888,
                 launchMonitorScript = { throw IOException("boom") },
             )
-            val failed = failing.startInstall("v2.0.5-KMP", validSetup)
-            assertIs<WindowsSetupUpdater.InstallResult.Failed>(failed)
+            val failed = failing.startInstall("v2.0.5-KMP", validSetup, digest)
+            assertTrue(assertIs<WindowsSetupUpdater.InstallResult.Failed>(failed).retryInstall)
+            assertTrue(validSetup.isFile)
             assertFalse(File(updates, "install-888.ps1").exists())
         }
     }

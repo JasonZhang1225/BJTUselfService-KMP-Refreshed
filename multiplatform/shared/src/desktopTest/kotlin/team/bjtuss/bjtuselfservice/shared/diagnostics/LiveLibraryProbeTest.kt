@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.shared.diagnostics
 import java.io.File
 import kotlin.test.Test
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.data.library.DefaultLibraryRepository
 import team.bjtuss.bjtuselfservice.shared.data.library.LibraryLoginProtocol
@@ -21,15 +22,15 @@ import team.bjtuss.bjtuselfservice.shared.network.createSchoolHttpTransport
 class LiveLibraryProbeTest {
 
     @Test
-    fun probeLibraryRepositoryOnRealServer() = runBlocking {
-        if (System.getenv("BJTU_LIVE_LIBRARY_PROBE") != "1") return@runBlocking
+    fun probeLibraryRepositoryOnRealServer() = runBlocking<Unit> {
+        assumeTrue("设置 BJTU_LIVE_LIBRARY_PROBE=1 后运行", System.getenv("BJTU_LIVE_LIBRARY_PROBE") == "1")
         val credentials = loadCredentials()
         val transport = createSchoolHttpTransport()
         try {
             val protocol = LibraryLoginProtocol(transport, credentialsProvider = { credentials })
             val failure = protocol.ensureSession()
             println("[probe] ensureSession failure=${failure?.kind}")
-            if (failure != null) return@runBlocking
+            check(failure == null) { "图书馆登录失败，kind=${failure?.kind}" }
             val repository = DefaultLibraryRepository(SchoolLibraryRemoteDataSource(transport), protocol)
             runCatching { repository.loadUser() }
                 .onSuccess {

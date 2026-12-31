@@ -48,7 +48,7 @@ sealed interface HomeworkOperationResult<out T> {
          */
         val serverMessage: String? = null,
         /**
-         * 网络类失败时的底层原因（异常类型 + 简短消息），用于让「检查网络」这类
+         * 回执解析失败时的脱敏结构摘要，或网络类失败时的底层原因（异常类型 + 简短消息），用于让「检查网络」这类
          * 模糊文案可定位到连接超时 / 连接被拒 / 传输中断等具体环节。
          * 只包含异常类名与服务端错误文本，不含凭据、Cookie、文件名或正文。
          */
@@ -177,6 +177,7 @@ class DefaultHomeworkRepository(
                 serverMessage = error.message?.takeIf {
                     reason == HomeworkSyncFailure.SUBMIT_REJECTED
                 },
+                diagnostic = error.receiptDiagnostic,
             )
         } catch (error: Exception) {
             HomeworkOperationResult.Failure(

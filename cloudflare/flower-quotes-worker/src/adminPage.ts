@@ -1077,7 +1077,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     try {
       var response = await api("/admin/api/provider-key", {
         method: "PUT",
-        body: { provider: currentProvider, apiKey: value }
+        body: { provider: currentProvider, baseUrl: byId("baseUrl").value, apiKey: value }
       });
       byId("providerApiKey").value = "";
       if (response && response.providerKeys) {
@@ -1102,7 +1102,7 @@ main { max-width: 1220px; margin: 0 auto; padding: 0 24px 64px; display: grid; g
     try {
       var response = await api("/admin/api/provider-key", {
         method: "DELETE",
-        body: { provider: currentProvider }
+        body: { provider: currentProvider, baseUrl: byId("baseUrl").value }
       });
       if (response && response.providerKeys) {
         providerKeyStatuses = response.providerKeys;

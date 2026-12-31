@@ -35,4 +35,4 @@ WHERE key IN ('schema_migration', 'manual_assignment_schema', 'user_sync_schema'
 
 Sites 会在上传 Worker 前应用 Drizzle 迁移。对照原站和新版的 drizzle/meta/_journal.json，只追加缺失项，已应用的 SQL 和历史记录不可改写。若部署失败，迁移可能已执行，重试前先复查数据库。不要同时执行 `migrations/` 与 `drizzle/`，也不要重跑已执行的 ALTER TABLE。0007 增加学校作业忽略和完成标记、回放续播数据，不扩大原设备授权。续播需用户在 App 单独开启。
 
-回到 SETUP.md 第 3、4 节。发布后核对迁移、原有数据、健康接口和 18 个工具。已配对设备无需重配。
+回到 SETUP.md 第 3、4 节。发布后核对迁移、原有数据、健康接口和 19 个工具。已配对设备无需重配。

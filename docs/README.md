@@ -6,7 +6,7 @@
 
 | 目录 / 文件 | 用途 | 维护规则 |
 | --- | --- | --- |
-| [`index.html`](index.html)、[`assets/`](assets/) | GitHub Pages 宣传页入口与海报、截屏、分享图素材 | 由 `main:/docs` 发布；版本与页面内容随正式发版更新；2.0.5 页面留在 `feat/2.0.5-dev` 同一路径，设计源与导出脚本在 `scripts/promo/` |
+| [`index.html`](index.html)、[`assets/`](assets/) | GitHub Pages 宣传页入口与海报、截屏、分享图素材 | 由 `main:/docs` 发布；下载按钮指向 GitHub 最新发布页，预览版保留 Beta 标识。设计源与导出脚本在 `scripts/promo/` |
 | [`iOS-sign-guide.md`](iOS-sign-guide.md) | 用户侧 iOS 安装与签名指南（LiveContainer / SideStore） | 随签名或包安装方式变化更新；由根 `README.md` 与发版说明引用 |
 | [`images/`](images/) | README 宣传图等静态资源 | 保持路径稳定 |
 | [`releases/`](releases/) | 各版本发版说明与内嵌更新日志数据源 | **禁止重命名已有文件**：由 `scripts/sync-bundled-changelog.py`、`.github/workflows/kmp-package.yml` 与 `BundledChangelogTest` 消费 |

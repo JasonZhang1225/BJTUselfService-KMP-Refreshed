@@ -162,6 +162,20 @@ internal data class UpdateSettlement(
     val ready: ReadyInstallerState?,
 )
 
+private fun matchesSetupDigest(installer: File, expected: String): Boolean = runCatching {
+    val sha = java.security.MessageDigest.getInstance("SHA-256")
+    installer.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            sha.update(buffer, 0, count)
+        }
+    }
+    val digest = sha.digest().joinToString("") { "%02x".format(it) }
+    digest.equals(expected.substringAfter(':'), ignoreCase = true)
+}.getOrDefault(false)
+
 internal data class InstallMonitorRequest(
     val parentProcessId: Long,
     val setup: File,
@@ -170,6 +184,7 @@ internal data class InstallMonitorRequest(
     val failureMarker: File,
     val scriptPath: File,
     val releaseTag: String,
+    val expectedDigest: String,
     val waitTimeoutMillis: Long = 20_000L,
 )
 
@@ -189,6 +204,7 @@ internal fun writePowerShellScript(script: File, content: String) {
  */
 internal fun buildInstallMonitorScript(request: InstallMonitorRequest): String {
     val waitIterations = ((request.waitTimeoutMillis + 99) / 100).coerceAtLeast(1)
+    require(SETUP_DIGEST_PATTERN.matches(request.expectedDigest))
     val setupLiteral = escapePowerShellLiteral(request.setup.absolutePath)
     val appLiteral = escapePowerShellLiteral(request.appExecutable.absolutePath)
     val directoryLiteral = escapePowerShellLiteral(request.installDirectory.absolutePath)
@@ -236,8 +252,19 @@ try {
         ${'$'}launchFailed = ${'$'}false
         ${'$'}exitCode = ${'$'}null
         try {
-            ${'$'}installer = Start-Process -FilePath ${'$'}setupPath -Wait -PassThru -ErrorAction Stop
-            ${'$'}exitCode = ${'$'}installer.ExitCode
+            ${'$'}locked = [System.IO.File]::Open(${'$'}setupPath, 'Open', 'Read', 'Read')
+            try {
+                ${'$'}actual = (Get-FileHash -InputStream ${'$'}locked -Algorithm SHA256).Hash
+                if (${'$'}actual -ne '${request.expectedDigest.substringAfter(':')}') {
+                    Write-InstallFailure 'installer_invalid'
+                    Start-AppProcess
+                    return
+                }
+                ${'$'}installer = Start-Process -FilePath ${'$'}setupPath -Wait -PassThru -ErrorAction Stop
+                ${'$'}exitCode = ${'$'}installer.ExitCode
+            } finally {
+                ${'$'}locked.Dispose()
+            }
         } catch {
             ${'$'}launchFailed = ${'$'}true
             ${'$'}exception = ${'$'}_.Exception
@@ -296,7 +323,7 @@ internal class WindowsSetupUpdater(
 ) {
     sealed interface InstallResult {
         data object Started : InstallResult
-        data class Failed(val message: String) : InstallResult
+        data class Failed(val message: String, val retryInstall: Boolean = false) : InstallResult
     }
 
     val supported: Boolean get() = app != null
@@ -305,12 +332,14 @@ internal class WindowsSetupUpdater(
 
     fun isValidInstaller(file: File): Boolean = isValidSetupFile(file)
 
-    fun startInstall(tag: String, installer: File): InstallResult {
+    fun startInstall(tag: String, installer: File, expectedDigest: String?): InstallResult {
         val installed = app ?: return InstallResult.Failed("当前不是安装版，无法在应用内安装更新。")
         if (!tag.matches(RELEASE_TAG_PATTERN)) return InstallResult.Failed("无法识别这个版本的发行标签。")
-        if (!isValidSetupFile(installer)) return InstallResult.Failed("更新安装包校验失败，请重新下载后再安装。")
+        if (expectedDigest == null || !SETUP_DIGEST_PATTERN.matches(expectedDigest) ||
+            !isValidSetupFile(installer) || !matchesSetupDigest(installer, expectedDigest)
+        ) return InstallResult.Failed("更新安装包校验失败，请重新下载后再安装。")
         if (!updateDirectory.isDirectory && !updateDirectory.mkdirs()) {
-            return InstallResult.Failed("无法写入更新目录，请重试或选择“下载安装包”手动安装。")
+            return InstallResult.Failed("无法写入更新目录，请重试或前往发布页手动安装。", retryInstall = true)
         }
         val marker = installFailedMarkerFile(updateDirectory)
         marker.delete()
@@ -324,6 +353,7 @@ internal class WindowsSetupUpdater(
             failureMarker = marker.absoluteFile,
             scriptPath = script.absoluteFile,
             releaseTag = tag,
+            expectedDigest = expectedDigest,
         )
         return try {
             writePowerShellScript(script, buildInstallMonitorScript(request))
@@ -331,7 +361,7 @@ internal class WindowsSetupUpdater(
             InstallResult.Started
         } catch (_: Exception) {
             script.delete()
-            InstallResult.Failed("无法启动安装程序，请重试或选择“下载安装包”手动安装。")
+            InstallResult.Failed("无法启动安装程序，请重试或前往发布页手动安装。", retryInstall = true)
         }
     }
 

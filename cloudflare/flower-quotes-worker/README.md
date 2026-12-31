@@ -8,7 +8,7 @@
 
 ## 1. 安全设计
 
-- **API Key 零泄漏**：`API_KEY`、`ADMIN_TOKEN` 只通过 Worker Secrets 注入，不写进 `wrangler.toml`、源码、KV 或任何响应。错误信息在写入日志/KV 前会用 `[redacted]` 替换密钥。
+- **Worker Secrets**：`API_KEY`、`ADMIN_TOKEN` 只通过 Worker Secrets 注入，不写进 `wrangler.toml`、源码、KV 或任何响应。错误信息在写入日志/KV 前会用 `[redacted]` 替换密钥。
 - **公开接口与模型彻底分离**：`GET /v1/flower-quotes.json`（旧路径 `/api/v1/quotes/latest` 等价保留）只读取 `quotes:latest`，代码路径中没有模型调用。测试会用「一调用 fetch 就失败」的假 fetch 断言公开接口不会请求模型。
 - **后台口令**：`/admin/api/*` 只接受 `Authorization: Bearer <ADMIN_TOKEN>`；不接受 query 参数中的口令。比较时先对两侧做 SHA-256 再逐字节异或，避免长度和前缀时序泄漏。
 - **管理页**：`/admin` 是 Worker 自带的静态控制台，口令只保存在当前页面的 JavaScript 变量里，不进入 URL、`localStorage`、`sessionStorage` 或 HTML；动态内容一律用 `textContent` 渲染。响应使用每次请求生成的 CSP nonce。
@@ -291,7 +291,8 @@ npm run dev -- --local --ip 127.0.0.1
 - **发布错了**：后台「回滚上一版」；回滚会生成新的 `updatedAt` 与 `revision`，`source` 记为 `manual_override`。
 - **两个运营者同时发布**：带 `expectedUpdatedAt` 会返回 `409`；刷新后重新发布。
 - **公开接口 503**：说明 `quotes:latest` 不存在或校验失败。用 `GET /admin/api/quotes` 看错误，然后手动 `PUT` 或重新生成。
-- **密钥轮换**：重新 `wrangler secret put API_KEY` / `ADMIN_TOKEN`，无需改代码；轮换 `ADMIN_TOKEN` 后旧口令立即失效。
+- **密钥轮换** 前请确认是否在管理页单独保存过服务商密钥。这些密钥按服务地址绑定，加密后共用 KV 项 `secret:provider-keys`，解密需要保存时的 `ADMIN_TOKEN`。自定义服务和中转地址要用最新版管理页核对地址后再保存。
+- 如果需要更换 `ADMIN_TOKEN`，先确认能从安全来源重新取得各服务商的密钥，或改用 Worker Secrets。更换口令后，旧数据无法解密，管理页会停止写入和删除，避免覆盖其他服务商的配置。需要重建时，由维护者在私有环境中备份该 KV 项，确认可以恢复后再移除旧项，逐个重新配置并检查服务地址。
 - **KV 一致性**：KV 是最终一致的，发布后不同边缘节点可能有短暂延迟；公开接口还有 60 秒 HTTP 缓存。需要更强即时性时降低缓存时间或在客户端用 `updatedAt` 判断。
 
 ## 10. 客户端接入建议

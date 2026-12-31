@@ -52,6 +52,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.jetbrains.skia.EncodedImageFormat
+import org.junit.Assume.assumeTrue
 import team.bjtuss.bjtuselfservice.shared.PlatformAppTheme
 import team.bjtuss.bjtuselfservice.shared.PlatformFamily
 import team.bjtuss.bjtuselfservice.shared.PlatformInfo
@@ -79,10 +80,10 @@ import kotlin.time.Instant
  * 关闭主题、活动到期或管理员关闭活动后恢复原外观，且已保存的外观偏好未被覆盖。
  *
  * 需要本地 wrangler dev 实例；通过环境变量提供：
+ * - BJTU_PUBLIC_DATA_LIVE_TEST=1（显式启用，默认由 JUnit 标记跳过）
  * - BJTU_PUBLIC_DATA_LIVE_BASE（如 http://127.0.0.1:8791）
  * - BJTU_PUBLIC_DATA_LIVE_ADMIN_TOKEN（默认 local-test-admin-token）
  * - BJTU_PUBLIC_DATA_V3_ARTIFACT_DIR（日志与渲染图输出目录）
- * 未设置 BJTU_PUBLIC_DATA_LIVE_BASE 时测试直接通过（普通 CI 不依赖本地 Worker）。
  */
 class PublicDataV3LiveE2ETest {
     private val cleanup = object : CleanupPlatform {
@@ -92,9 +93,10 @@ class PublicDataV3LiveE2ETest {
     }
 
     @Test
-    fun liveEndToEndV3WorksWithoutLoginSwitchesThemesRecoversAndRestores() = runBlocking {
+    fun liveEndToEndV3WorksWithoutLoginSwitchesThemesRecoversAndRestores() = runBlocking<Unit> {
+        assumeTrue("设置 BJTU_PUBLIC_DATA_LIVE_TEST=1 后运行", System.getenv("BJTU_PUBLIC_DATA_LIVE_TEST") == "1")
         val base = System.getenv("BJTU_PUBLIC_DATA_LIVE_BASE")?.trim().orEmpty()
-        if (base.isEmpty()) return@runBlocking
+        require(base.isNotEmpty()) { "请配置隔离 Worker 的 BJTU_PUBLIC_DATA_LIVE_BASE" }
         val token = System.getenv("BJTU_PUBLIC_DATA_LIVE_ADMIN_TOKEN")?.trim()?.takeIf(String::isNotEmpty)
             ?: "local-test-admin-token"
         val artifactDir = File(

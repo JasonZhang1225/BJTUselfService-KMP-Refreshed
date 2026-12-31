@@ -4,6 +4,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -15,8 +16,9 @@ import team.bjtuss.bjtuselfservice.shared.network.schoolHttpEngineFactory
 /** Opt-in read-only campus query using existing DPAPI credentials; no secret files or logs. */
 class PhysicsDemoLiveTest {
     @Test fun liveLoginQueryAndRepeatQueryInTheKotlinClient()=runBlocking {
-        val path=System.getenv("PHYSICS_DEMO_TEST_DPAPI_PATH") ?: return@runBlocking
-        val python=System.getenv("PHYSICS_DEMO_TEST_PYTHON") ?: return@runBlocking
+        assumeTrue("设置 BJTU_LIVE_PHYSICS_DEMO_TEST=1 后运行", System.getenv("BJTU_LIVE_PHYSICS_DEMO_TEST") == "1")
+        val path = assertNotNull(System.getenv("PHYSICS_DEMO_TEST_DPAPI_PATH"), "请配置 PHYSICS_DEMO_TEST_DPAPI_PATH")
+        val python = assertNotNull(System.getenv("PHYSICS_DEMO_TEST_PYTHON"), "请配置 PHYSICS_DEMO_TEST_PYTHON")
         val work=File(path).parentFile.parentFile.parentFile
         val process=ProcessBuilder(python,"-c",
             "import sys;from pathlib import Path;from phydemo_watch import protect;sys.stdout.buffer.write(protect(Path(sys.argv[1]).read_bytes(),True))",path)

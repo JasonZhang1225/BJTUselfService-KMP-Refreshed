@@ -101,9 +101,9 @@ internal class PlaybackSeekGeneration {
     fun invalidate() { generation++ }
 }
 
-internal const val PLAYBACK_RESUME_METADATA_PREFIX = "playback.resume."
+internal const val PLAYBACK_RESUME_METADATA_PREFIX = team.bjtuss.bjtuselfservice.shared.cache.PLAYBACK_RESUME_METADATA_PREFIX
 internal const val PLAYBACK_BOOST_RATE_SETTING_KEY = "playback.boost_rate"
-private const val PLAYBACK_SYNC_METADATA_KEY = "playback.progress.v1"
+private const val PLAYBACK_SYNC_METADATA_KEY = team.bjtuss.bjtuselfservice.shared.cache.PLAYBACK_SYNC_METADATA_KEY
 private const val PLAYBACK_SYNC_LIMIT = 500
 
 /** 可跨设备同步的续播条目；positionMs=0 是看完后的清除墓碑，仍参与 LWW。 */
@@ -127,6 +127,14 @@ class PlaybackPositionStore(
     private val lock = AccountMutationLock()
     private var entries: Map<String, PlaybackProgressEntry>? = null
     private var lastPersistAt = 0L
+    private var lastResumeWrite: PlaybackProgressEntry? = null
+
+    /** 清缓存后同步失效内存副本，防止下一次上传或保存把旧进度写回。 */
+    internal fun invalidateAfterClear() = lock.withLock {
+        entries = null
+        lastPersistAt = 0L
+        lastResumeWrite = null
+    }
 
     internal fun load(lessonKey: String): Int =
         cache.metadata(accountScope, resumeKey(lessonKey))?.toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -137,10 +145,18 @@ class PlaybackPositionStore(
                 val normalized = millis.coerceAtLeast(0)
                 val previous = entries()[lessonKey]
                 val stamp = nowMillis()
-                writeResume(lessonKey, normalized)
                 val updated = PlaybackProgressEntry(
                     lessonKey, normalized, previous?.durationMs, maxOf(stamp, (previous?.updatedAt ?: 0) + 1),
                 )
+                // 每两秒仍更新内存和同步事件。连续播放最多十秒写一次，切课、跳转、退出和看完立即写。
+                val last = lastResumeWrite
+                if (force || normalized == 0 || last == null || last.lessonKey != lessonKey ||
+                    stamp - last.updatedAt !in 0L until 10_000L || normalized < last.positionMs ||
+                    normalized - last.positionMs > 30_000
+                ) {
+                    writeResume(lessonKey, normalized)
+                    lastResumeWrite = updated
+                }
                 val next = entries() + (lessonKey to updated)
                 if (force || lastPersistAt == 0L || normalized == 0 || stamp - lastPersistAt >= 30_000) {
                     persist(next)
@@ -168,6 +184,7 @@ class PlaybackPositionStore(
                 if (local != null && mergeOrder.compare(entry, local) <= 0) continue
                 current[entry.lessonKey] = entry
                 writeResume(entry.lessonKey, entry.positionMs)
+                if (lastResumeWrite?.lessonKey == entry.lessonKey) lastResumeWrite = null
                 changed = true
             }
             if (changed) persist(current)

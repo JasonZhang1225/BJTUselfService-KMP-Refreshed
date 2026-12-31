@@ -38,14 +38,11 @@ function errorResponse(error) {
 }
 
 async function readBody(request, limit) {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > limit) throw new ProtocolError(413, "too_large", "请求体过大");
-  const text = await request.text();
-  const size = new TextEncoder().encode(text).length;
-  if (size > limit) throw new ProtocolError(413, "too_large", "请求体过大");
-  if (text.length === 0) return { body: {}, size };
+  const bytes = await readBinaryBody(request, limit);
+  const size = bytes.byteLength;
+  if (size === 0) return { body: {}, size };
   try {
-    return { body: JSON.parse(text), size };
+    return { body: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), size };
   } catch {
     throw new ProtocolError(400, "bad_json", "请求不是合法 JSON");
   }
@@ -64,7 +61,7 @@ async function readBinaryBody(request, limit) {
       if (done) break;
       size += value.byteLength;
       if (size > limit) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         throw new ProtocolError(413, "too_large", "请求体过大");
       }
       chunks.push(value);
@@ -120,15 +117,22 @@ export async function handle(request, env, options = {}) {
     }
     if (path === "" && method === "GET") return new Response(page, { headers: HTML_HEADERS });
     if (path === "/dashboard" && method === "GET") return new Response(dashboardPage, { headers: HTML_HEADERS });
-    if (path.startsWith("/api/v1/owner/") && !["GET", "HEAD"].includes(method)) {
+    if ((path === "/mcp" || path.startsWith("/api/v1/owner/")) && !["GET", "HEAD"].includes(method)) {
       const origin = request.headers.get("origin");
-      if (origin && origin !== url.origin) throw new ProtocolError(403, "origin_denied", "拒绝跨站请求");
+      const site = request.headers.get("sec-fetch-site");
+      if ((origin !== null && origin !== url.origin) || (site && !["same-origin", "none"].includes(site))) {
+        throw new ProtocolError(403, "origin_denied", "拒绝跨站请求");
+      }
     }
     if (path === "/api/v1/health" && method === "GET") {
       return json(200, { ok: true, protocolVersion: PROTOCOL_VERSION,
         templateVersion: TEMPLATE_VERSION, releaseVersion: RELEASE_VERSION });
     }
     if (path === "/mcp" && method === "POST") {
+      const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+      if (type !== "application/json" && type !== "application/json-rpc") {
+        throw new ProtocolError(415, "unsupported_media_type", "MCP 请求必须使用 application/json");
+      }
       const { body } = await readBody(request, LIMITS.requestBytes);
       // 元数据发现无业务数据，供 Sites 在首次拥有者访问前建立 canonical 插件。
       if (!["server/discover", "initialize", "notifications/initialized", "tools/list", "ping"].includes(body?.method)) {
@@ -142,7 +146,9 @@ export async function handle(request, env, options = {}) {
     // ----- 设备接口（Windows 主动连接；Site 不登录学校）-----
     if (path === "/api/v1/device/pair" && method === "POST") {
       const { body } = await readBody(request, LIMITS.requestBytes);
-      return json(200, await service.pairDevice(body));
+      // 仅在边缘运行时使用平台提供的地址，不信任调用者自报的转发链。
+      const address = request.cf ? request.headers.get("cf-connecting-ip") : null;
+      return json(200, await service.pairDevice(body, address));
     }
     if (path.startsWith("/api/v1/device/")) {
       const device = await service.authenticateDevice(request.headers.get("authorization"), request.headers.get("x-bjtu-protocol"));

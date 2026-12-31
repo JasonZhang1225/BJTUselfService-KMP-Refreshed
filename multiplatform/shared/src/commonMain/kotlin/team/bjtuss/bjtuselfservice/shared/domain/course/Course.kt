@@ -55,21 +55,24 @@ fun displayShortCoursePlace(value: String): String {
  * 解析 Android v1.7.0 使用的周次文本，例如“第1-3周,第5周”。
  * 任意一段格式不合法时整条记录返回空集合，与原实现一致。
  */
-fun parseCourseWeeks(courseTime: String): List<Int> = try {
-    val normalized = courseTime.replace("第", "").replace("周", "")
-    buildList {
-        normalized.split(",").forEach { segment ->
-            if ('-' in segment) {
-                val range = segment.split("-")
-                for (week in range[0].toInt()..range[1].toInt()) add(week)
-            } else {
-                add(segment.toInt())
-            }
+fun parseCourseWeeks(courseTime: String): List<Int> {
+    // 允许跨学期编号和重复段，先校验边界再展开，避免错误的区间耗尽内存。
+    if (courseTime.length > 1024) return emptyList()
+    val weeks = mutableListOf<Int>()
+    for (segment in courseTime.filterNot(Char::isWhitespace).split(',', '，')) {
+        val match = weekSegment.matchEntire(segment) ?: return emptyList()
+        val start = match.groupValues[1].toInt()
+        val end = match.groupValues[2].toIntOrNull() ?: start
+        if (start < 1 || end < start || weeks.size + (end - start + 1) > 256) return emptyList()
+        val parity = match.groupValues[3]
+        for (week in start..end) {
+            if (parity.isEmpty() || week % 2 == (if (parity == "单") 1 else 0)) weeks += week
         }
     }
-} catch (_: Exception) {
-    emptyList()
+    return weeks
 }
+
+private val weekSegment = Regex("""第?([0-9]{1,2})(?:[-~～]([0-9]{1,2}))?([单双]?)周?""")
 
 /** 周次 0 表示“全部”，否则只保留包含该教学周的课程。 */
 fun coursesForWeek(courses: List<Course>, week: Int): List<Course> = if (week == 0) {

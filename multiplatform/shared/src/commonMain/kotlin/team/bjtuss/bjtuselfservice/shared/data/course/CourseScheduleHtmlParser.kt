@@ -224,11 +224,7 @@ private fun parseCourseChild(
 
     val scheduleInfo = child.selectFirst("div[style^=max-width]")
     val scheduleText = scheduleInfo?.text().orEmpty()
-    val courseTime = if ('周' in scheduleText) {
-        (scheduleText.substringBefore('周') + "周").filterNot(Char::isWhitespace)
-    } else {
-        "未知"
-    }
+    val courseTime = courseWeekText(scheduleText) ?: "未知"
     val embeddedTeacher = scheduleInfo?.selectFirst("i")?.text()?.trim().orEmpty()
     val teacher = embeddedTeacher.ifBlank {
         teachersByCourse[teacherLookupKey(courseName, courseId)].orEmpty().ifBlank { "?" }

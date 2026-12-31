@@ -1,15 +1,44 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-27）
+> ## 顶部摘要（2026-12-31）
 >
-> - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/course-schedule-ui`（PR #127，2.0.5-Beta / Build 50）。本地未提交；用户确认 fix2 在 17 Pro 可正常登录、校历与同步恢复正常。已追加跨节考试/实验/演示实验拉通合并渲染，待重新打包或真机验收。
-> - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
-> - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
-> - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
-> - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
+> - 此分支从上游 `main` 的 `b4b0805` 分出。代码版本仍为 `2.0.5-Beta / Build 50`。上游 #120、#122、#123、#125、#127、#147、#150、#151 已合并。已有 Beta 标签不包含其后的修复。
+> - 分支 `fix/compatibility-and-usability` 用于审查 #128–#146。已对首轮 6 个提交做兼容性复核，验证结果见下文。没有改标签、发布安装包、部署服务或修改线上配置。发布前需由维护者确认版本、热更基线及签名环境。
 
 ## 进行中
+
+### 兼容性修复与回归范围
+
+以下编号对应 [上游问题列表](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/issues)。#146 是索引。各项记录本分支的实际改动，仍需在上游逐项验收。
+
+| 问题 | 已处理 | 仍需核对 |
+| --- | --- | --- |
+| #128、#137 | CLI 识别纯文本拒收、占位评分及旧编码启动脚本。上传或提交后回执不明（包括 POST 跳转）时停止自动重发，提示先刷新核对。退出保留手动作业、自选成绩、忽略状态，清缓存会重置选课与回放缓存。 | 学校真实回执。提交结果不明时先查作业状态。 |
+| #130 | 完整安装包以 GitHub 同标签同名资产的 SHA-256 为准。Windows 和 Android 在安装前复核，macOS 检查代码签名完整性并保留隔离属性。 | 独立签名清单、发布者身份、Windows 签名、macOS 公证和真机更新。 |
+| #131、#142 | 固定外部 Action 提交及 JBR 摘要，签名前校验版本和标签。扩大 Windows、Android、Worker 与播放器测试范围。发布、测试、镜像任务使用不同并发组。真实服务探测默认跳过。 | 按 [打包说明](docs/build/gitee-mirror.md) 设置受保护的 release 环境并迁移凭据，验证四端 CI。 |
+| #132、#133 | 模型密钥绑定服务地址，解密失败时阻止覆盖和删除。远程任务按查询类型、设备及授权范围检查，日程查询出错时保留错误状态。 | 旧自定义服务或中转地址的密钥需要在管理页重新保存。站点升级后检查托管层身份与权限。 |
+| #135、#136 | 小花生成词库时不读取预约或座位数据。限制 Android 文件授权和读取大小，清理 Windows DPAPI 明文缓冲区。 | 移动端缓存加密、备份及钥匙串策略未覆盖。 |
+| #138、#140 | 限制周次展开、JSON 层数、节点数和响应字节数。富文本改用显式栈，部分解析移出主线程，减少回放连续写盘。物理实验附件及其跳转沿用大文件限制。 | 超大附件和长时间播放需要实机压测。 |
+| #143、#145 | 修订版本和隐私说明，统一 19 个 MCP 工具的文档与测试，移除摘要中的私人部署标识。 | 历史标签、个人笔记与仓库历史由原维护者决定如何处理。 |
+| #144 | 恢复时逐文件核验，非关键冲突保留两份。卸载前的残缺备份可在归档失败后重试。播放组件复用前核对内容。 | 单实例仲裁、热更加载和真实迁移仍待复核。 |
+| #129、#134、#139、#141 | 按原帖暂缓 macOS 闪烁。旧 HTTP 接口保留并在 README 提示。独立账号验证码流程补充回归用例。 | 尚未替换旧接口，iPad 宽屏弹层、无障碍、架构分层需单独处理。 |
+
+### 首轮验证（Windows，JDK 21）
+
+- 在英文路径的独立副本运行 Gradle，改动文件逐字节核对。共享模块 `:shared:desktopTest` 选跑 95 个测试类，776 项通过，10 项在线探测跳过。完整 `:windowsApp:windowsTest` 119 项通过，2 项硬件或在线测试跳过。Windows 原生播放组件编译成功。
+- Android 的文件读取和已下载 APK 复核在 JVM 单独运行，6 项通过。Windows 命令行另测 437、936、1252、65001 代码页，核对中文参数、空格及特殊字符路径、退出码和原代码页。
+- 两个 Worker 类型检查通过。Worker、站点与播放器使用 `node --test` 共 301 项通过。远程站点通过 `node scripts/build.mjs`。仓库根目录 `python -B -m unittest discover -s scripts/tests` 通过 82 项，跳过 9 项。版本和离线更新日志一致性检查通过。
+- 本机没有 Android SDK 和 Xcode，跳过共享模块的跨平台依赖检查。未打四端包，未实测学校登录、提交、生产部署和真机安装。以上数字不重复累计前几轮的相同用例。
+
+### 提交前审计复测（Windows，JDK 21）
+
+- 共享桌面模块完整运行 415 组。首次仅有两项 macOS 卸载测试未考虑 Windows 无法删除正持有的锁文件。复现后增加 Windows 部分失败与后续清理断言，正式卸载逻辑不变。第二次完整测试中有一项页面状态用例等待瞬时时间值超时。改用明确的作业筛选变化，单独连续复测 30 次通过。最终运行 `:shared:desktopTest`，2569 项通过，11 项跳过。完整 `:windowsApp:windowsTest` 121 项通过，2 项跳过。
+- 两个 Worker 类型检查、站点构建均通过。Worker、远程站点、网页播放器共 305 项通过。脚本测试 84 项通过、9 项跳过。Windows 默认编码和关闭 Python UTF-8 模式时均可生成并核对中文更新日志。各轮结果有重叠，不能相加。
+- 使用英文路径副本，跳过跨平台依赖检查。后两次完整运行复用构建标识和 Windows 测试结果。未验证四端安装、学校真实业务、生产发布或密钥轮换。选择 Gitee 后，应用内完整安装包仍需从 GitHub 核对摘要。
+
+### 上游历史开发记录
+
+下列内容保留当时的验证环境与现象。原有“未提交”“未合入”及版本描述仅代表记录当日，当前合并状态见顶部摘要。
 
 - **12 月 27 日 · macOS 稳定代码签名与跨版本钥匙串授权修复（基于 `origin/main` `c157ca41`）**：
   - 根因：`multiplatform/desktopApp/build.gradle.kts` 中 `FinalizeMacDistributable` 与 `FinalizeMacDmg` 两处均硬编码 `codesign --force --deep --sign -`，且 `FinalizeMacDmg` 在签名后再次改写 `Info.plist` / `InfoPlist.strings` 并 ad-hoc 重签，导致每次构建 DR 仅绑定 `CDHash`、跨版本升级重复触发钥匙串授权。
@@ -82,7 +111,6 @@
 
 ## 当前痛点与风险
 
-- **私人 Site 模板 MCP 工具计数文档不一致**：`remote-site-template/src/mcp.js` 的 `MCP_TOOLS` 含 19 个工具（多出 `get_library`），但 `PROMPT.md`/`SETUP.md`/`README.md` 与已连接插件仍为 18 个，直连 `/mcp` 返回 401（需用户 OAuth），未在本次顺手改写。
 - **自定义域名有效期**：`flower.myaiworkplatformzjg.xyz` 只有一年且不打算续期；客户端已在 `PublicBackendEndpoints.kt` 保留 `workers.dev` 长期兜底并预留插入新域名的位置。
 - **Windows 主工作区继承 ACL**：`C:\Users\zjg\BJTUselfService-KMP-Refreshed` 含 `Everyone:(CI)(DENY)(DC)`，导致本机 `jpackage` 判定目标目录不可写，需在干净 ACL 工作树配合短路径 `TEMP` 打包 MSI。
 
@@ -90,7 +118,7 @@
 
 1. 安装最新 `20261222` 四端包复查选课课表 JSON 导出的 `college` / `courseStatus` / `seats` / `hours` / `credits` 与 `海淀西校区` 字段。
 2. 在开 PR / 手动触发 GitHub Actions `kmp-security-check` 时补齐解锁态 macOS Keychain 测试，并用双端 `Downloads` 中的 `20261222` 四端包在真机抽查选课 JSON 导出、教务/作业同步、密码同步与图书馆预约回顶。
-3. 核对并统一 `remote-site-template` 的 MCP 工具计数（18 vs 19）与插件工具清单；准备正式发布 2.0.5 时再同步四端版本号、`AppUpdateChecker`、发布说明 `docs/releases/v2.0.5*.md` 并合入 `main`。
+3. 新版本发布前同步四端版本、构建号、热更新基线与发布说明，并重新打包验证。
 
 ## 日常维护备忘
 

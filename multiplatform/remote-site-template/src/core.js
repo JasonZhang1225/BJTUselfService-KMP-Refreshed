@@ -2,13 +2,13 @@
 // 便于在 Sites/D1 上运行，也能在本地用 node:sqlite 适配器做真实 SQL 测试。
 
 import {
-  DEFAULT_SCOPES, LIMITS, requireAttachmentKey, validateAttachmentMeta, MAX_ACTIVE_DEVICES, PROTOCOL_VERSION, ProtocolError, SCOPES, TEMPLATE_VERSION,
+  LIMITS, OPERATIONS, requireAssignmentId, requireAttachmentId, requireAttachmentKey, validateAttachmentMeta, MAX_ACTIVE_DEVICES, PROTOCOL_VERSION, ProtocolError, SCOPES, TEMPLATE_VERSION,
   bad, requireId, requireInt, requireObject, requireProtocol,
   validatePairRequest, validateScopes, validateSnapshot, validateTaskRequest, validateTaskResult,
   MANUAL_ASSIGNMENT_SCHEMA_VERSION, validateManualAssignmentPut, validateManualAssignmentDelete,
   USER_STATE_SCHEMA_VERSION, validateUserStatePut,
 } from "./protocol.js";
-import { SCOPE_SOURCES, commandAllowed, permittedSources } from "./query.js";
+import { COMMAND_SCOPES, SCOPE_SOURCES, liveCalendarKinds, liveQueryAllowed, permittedSources, scopedTaskData } from "./query.js";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PAIR_FAILURE_WINDOW_SECONDS = 10 * 60;
@@ -18,6 +18,10 @@ const POLL_GRACE_SECONDS = 30;
 // 旧客户端不报周期，按其配置允许的最长间隔判断。
 const MAX_POLL_INTERVAL_SECONDS = 300;
 const TERMINAL = ["succeeded", "partial", "failed"];
+// 认证后也可能撤权或暂停。入队、领取、续租与交回均在写入语句中复核。
+const taskAccess = `EXISTS (SELECT 1 FROM devices WHERE device_id = ? AND scopes_revision = ?
+    AND device_kind = 'desktop' AND revoked_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM template_meta WHERE key = 'queries_paused' AND value = 'true')`;
 
 function base64url(bytes) {
   let binary = "";
@@ -205,19 +209,18 @@ export class RemoteService {
     return { pairingCode: code, expiresAt: now + LIMITS.pairingTtlSeconds };
   }
 
-  async pairingLocked(now) {
-    const row = await this.q("SELECT value FROM template_meta WHERE key = 'pair_failures'").first();
-    const state = parseJson(row?.value ?? "", null);
-    return state && now - state.start < PAIR_FAILURE_WINDOW_SECONDS && state.count >= PAIR_FAILURE_LIMIT;
-  }
-
-  async recordPairFailure(now) {
-    const row = await this.q("SELECT value FROM template_meta WHERE key = 'pair_failures'").first();
-    let state = parseJson(row?.value ?? "", null);
-    if (!state || now - state.start >= PAIR_FAILURE_WINDOW_SECONDS) state = { start: now, count: 0 };
-    state.count += 1;
-    await this.q("INSERT INTO template_meta (key, value) VALUES ('pair_failures', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      JSON.stringify(state)).run();
+  async reservePairAttempt(input, address, now) {
+    // 在一次 SQL 写入中占用额度，避免并发错码互相覆盖。没有受信地址时按设备绑定隔离。
+    const source = address ? `ip:${address}` : `device:${input.accountBindingId}`;
+    const key = `pair_failures:${await sha256Hex(source)}`;
+    const expired = now - PAIR_FAILURE_WINDOW_SECONDS;
+    const row = await this.q(`INSERT INTO template_meta (key, value) VALUES (?, json_object('start', ?, 'count', 1))
+      ON CONFLICT(key) DO UPDATE SET value = CASE WHEN json_extract(value, '$.start') <= ?
+        THEN excluded.value ELSE json_set(value, '$.count', json_extract(value, '$.count') + 1) END
+      WHERE json_extract(value, '$.start') <= ? OR json_extract(value, '$.count') < ? RETURNING value`,
+      key, now, expired, expired, PAIR_FAILURE_LIMIT).first();
+    if (!row) throw new ProtocolError(429, "pairing_locked", "配对失败次数过多，请 10 分钟后在 Site 重新生成配对码");
+    return { key, start: JSON.parse(row.value).start };
   }
 
   /**
@@ -225,34 +228,39 @@ export class RemoteService {
    * 一个 Site 可同时绑定电脑和手机（最多 MAX_ACTIVE_DEVICES 台）。同名同类型的旧绑定视为同一台设备重新配对，
    * 连同其未完成任务一起撤销；超出上限时撤销最早的绑定。
    */
-  async pairDevice(body) {
+  async pairDevice(body, address = null) {
     const input = validatePairRequest(body);
     const now = this.now();
-    if (await this.pairingLocked(now)) throw new ProtocolError(429, "pairing_locked", "配对失败次数过多，请 10 分钟后在 Site 重新生成配对码");
+    const attempt = await this.reservePairAttempt(input, address, now);
     const codeHash = await sha256Hex(input.pairingCode);
     // 先占用：只有一个并发请求能把同一配对码标记为已用。
     const claimed = await this.q(
       "UPDATE pairing_codes SET used_at = ?, attempts = attempts + 1 WHERE code_hash = ? AND used_at IS NULL AND expires_at > ? AND attempts < ? RETURNING code_hash",
       now, codeHash, now, LIMITS.pairingMaxAttempts).first();
     if (!claimed) {
-      await this.recordPairFailure(now);
       throw new ProtocolError(403, "pairing_invalid", "配对码无效、已过期或已使用");
     }
     const deviceId = `dev_${randomId(12)}`;
     const deviceToken = `bjtud_${randomId(32)}`;
     const sameDevice = "SELECT device_id FROM devices WHERE revoked_at IS NULL AND device_name = ? AND device_kind = ?";
     const accountMatches = "EXISTS (SELECT 1 FROM template_meta WHERE key = 'school_account_hash' AND value = ?)";
-    const [, , , inserted] = await this.db.batch([
+    const results = await this.db.batch([
+      this.q(`UPDATE template_meta SET value = json_set(value, '$.count', json_extract(value, '$.count') - 1)
+        WHERE key = ? AND json_extract(value, '$.start') = ?`, attempt.key, attempt.start),
       this.q("INSERT INTO template_meta (key, value) VALUES ('school_account_hash', ?) ON CONFLICT(key) DO NOTHING", input.schoolAccountHash),
-      this.q(`UPDATE tasks SET status = 'revoked', completed_at = ? WHERE status IN ('queued', 'running') AND device_id IN (${sameDevice}) AND ${accountMatches}`,
+      this.q(`UPDATE tasks SET status = 'revoked', completed_at = ?, result_json = NULL WHERE device_id IN (${sameDevice}) AND ${accountMatches}`,
         now, input.deviceName, input.deviceKind, input.schoolAccountHash),
+      this.q(`DELETE FROM snapshots WHERE device_id IN (${sameDevice}) AND ${accountMatches}`,
+        input.deviceName, input.deviceKind, input.schoolAccountHash),
+      this.q(`DELETE FROM attachments WHERE device_id IN (${sameDevice}) AND ${accountMatches}`,
+        input.deviceName, input.deviceKind, input.schoolAccountHash),
       this.q(`UPDATE devices SET revoked_at = ? WHERE device_id IN (${sameDevice}) AND ${accountMatches}`,
         now, input.deviceName, input.deviceKind, input.schoolAccountHash),
       this.q(`INSERT INTO devices (device_id, token_hash, device_name, account_binding_id, protocol_version, created_at, last_seen_at, scopes_json, scopes_revision, device_kind)
               SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, ? WHERE ${accountMatches}`,
         deviceId, await sha256Hex(deviceToken), input.deviceName, input.accountBindingId, PROTOCOL_VERSION, now, now, JSON.stringify(input.scopes), input.deviceKind, input.schoolAccountHash),
     ]);
-    if (!inserted.meta.changes) {
+    if (!results.at(-1).meta.changes) {
       throw new ProtocolError(409, "school_account_mismatch", "此 Site 已绑定另一学校账号，请切换到原账号或使用另一个 Site");
     }
     const overflow = (await this.activeDevices()).slice(MAX_ACTIVE_DEVICES);
@@ -626,6 +634,8 @@ export class RemoteService {
   /** 拥有者读取：在有权的设备里取完整的那份。 */
   async getAttachment(assignmentId, attachmentId) {
     await this.ensureQueriesAllowed();
+    requireAssignmentId(assignmentId);
+    requireAttachmentId(attachmentId);
     const allowed = (await this.activeDevices()).filter((d) => parseJson(d.scopes_json, []).includes("assignments"));
     for (const device of allowed) {
       const meta = await this.q("SELECT * FROM attachments WHERE device_id = ? AND assignment_id = ? AND attachment_id = ?", device.device_id, assignmentId, attachmentId).first();
@@ -657,16 +667,33 @@ export class RemoteService {
     const scopesJson = JSON.stringify(scopes);
     // 同版本重复请求幂等；新版本以条件写阻止晚到的旧请求覆盖。
     if (revision === device.scopes_revision && scopesJson === device.scopes_json) return { scopes, scopesRevision: revision };
-    const updated = await this.q(`UPDATE devices SET scopes_json = ?, scopes_revision = ?
-      WHERE device_id = ? AND scopes_revision < ? AND revoked_at IS NULL RETURNING device_id`,
-      scopesJson, revision, device.device_id, revision).first();
-    if (!updated) {
+    // 缩小授权时，保留仍有授权的单范围任务，作废跨范围查询和刷新。
+    // 与权限、附件一起提交，避免旧请求删掉新授权后的附件。
+    const changing = `SELECT device_id FROM devices WHERE device_id = ? AND scopes_revision < ? AND revoked_at IS NULL`;
+    const keepOperations = OPERATIONS.filter(op => op !== "refresh_all" && op !== "query" && taskAllowed(op, {}, scopes));
+    const keepCommands = Object.keys(COMMAND_SCOPES).filter(command =>
+      COMMAND_SCOPES[command].length === 1 && liveQueryAllowed({ command }, scopes));
+    const changes = [
+      this.q(`UPDATE tasks SET status = 'revoked', completed_at = ?
+        WHERE status IN ('queued', 'running')
+          AND operation NOT IN (SELECT value FROM json_each(?))
+          AND (operation <> 'query' OR COALESCE(json_extract(arguments_json, '$.command'), '') NOT IN (SELECT value FROM json_each(?)))
+          AND device_id IN (${changing}
+          AND EXISTS (SELECT 1 FROM json_each(scopes_json) WHERE value NOT IN (SELECT value FROM json_each(?))))`,
+        this.now(), JSON.stringify(keepOperations), JSON.stringify(keepCommands), device.device_id, revision, scopesJson),
+    ];
+    if (!scopes.includes("assignments")) {
+      changes.push(this.q(`DELETE FROM attachments WHERE device_id IN (${changing})`, device.device_id, revision));
+    }
+    changes.push(this.q(`UPDATE devices SET scopes_json = ?, scopes_revision = ?
+      WHERE device_id = ? AND scopes_revision < ? AND revoked_at IS NULL`,
+      scopesJson, revision, device.device_id, revision));
+    const updated = await this.db.batch(changes);
+    if (!updated.at(-1).meta.changes) {
       const current = await this.q("SELECT scopes_json, scopes_revision FROM devices WHERE device_id = ? AND revoked_at IS NULL", device.device_id).first();
       if (current?.scopes_revision === revision && current.scopes_json === scopesJson) return { scopes, scopesRevision: revision };
       throw new ProtocolError(409, "scopes_changed", "数据范围请求已过期，请使用最新范围版本");
     }
-    // 关闭作业范围后立即删掉云端附件，不等下一次同步。
-    if (!scopes.includes("assignments")) await this.q("DELETE FROM attachments WHERE device_id = ?", device.device_id).run();
     return { scopes, scopesRevision: revision };
   }
 
@@ -691,13 +718,26 @@ export class RemoteService {
             AND (status = 'queued' OR (status = 'running' AND lease_until < ?))
           ORDER BY created_at LIMIT 1)
           AND (status = 'queued' OR (status = 'running' AND lease_until < ?))
+          AND ${taskAccess}
         RETURNING *`,
-      leaseId, now + LIMITS.leaseSeconds, device.device_id, now, LIMITS.maxAttempts, now, now).first();
+      leaseId, now + LIMITS.leaseSeconds, device.device_id, now, LIMITS.maxAttempts, now, now,
+      device.device_id, device.scopes_revision).first();
+    const scopes = parseJson(device.scopes_json, []);
+    let task = taskView(row);
+    if (task && !taskAllowed(task.operation, task.arguments, scopes)) {
+      // 升级之前排队、当前已无权领取的请求也不能发给设备。
+      await this.q("UPDATE tasks SET status = 'revoked', completed_at = ? WHERE request_id = ? AND lease_id = ?",
+        now, row.request_id, leaseId).run();
+      task = null;
+    }
+    if (task?.operation === "query" && task.arguments.command === "calendar") {
+      task.arguments.kinds = liveCalendarKinds(task.arguments, scopes);
+    }
     return {
       protocolVersion: PROTOCOL_VERSION,
       serverTime: now,
       scopesRevision: device.scopes_revision,
-      task: row ? { ...taskView(row), leaseId: row.lease_id, leaseUntil: row.lease_until } : null,
+      task: task ? { ...task, leaseId: row.lease_id, leaseUntil: row.lease_until } : null,
     };
   }
 
@@ -707,12 +747,25 @@ export class RemoteService {
     const leaseId = requireId(body.leaseId, "leaseId");
     const seconds = requireInt(body.leaseSeconds ?? LIMITS.leaseSeconds, "leaseSeconds", 10, LIMITS.maxLeaseSeconds);
     const now = this.now();
+    await this.authorizedTask(device, requestId);
     const row = await this.q(`UPDATE tasks SET lease_until = MIN(?, created_at + ? + ?)
         WHERE request_id = ? AND device_id = ? AND status = 'running' AND lease_id = ? AND lease_until >= ?
+          AND ${taskAccess}
         RETURNING lease_until`,
-      now + seconds, LIMITS.taskQueueTtlSeconds, LIMITS.maxLeaseSeconds, requestId, device.device_id, leaseId, now).first();
+      now + seconds, LIMITS.taskQueueTtlSeconds, LIMITS.maxLeaseSeconds, requestId, device.device_id, leaseId, now,
+      device.device_id, device.scopes_revision).first();
     if (!row) throw new ProtocolError(409, "stale_lease", "租约已失效或已被重新领取");
     return { requestId, leaseUntil: row.lease_until };
+  }
+
+  async authorizedTask(device, requestId) {
+    const row = await this.q("SELECT operation, arguments_json FROM tasks WHERE request_id = ? AND device_id = ?",
+      requestId, device.device_id).first();
+    if (!row) throw new ProtocolError(404, "not_found", "任务不存在");
+    const scopes = parseJson(device.scopes_json, []);
+    const args = parseJson(row.arguments_json, {});
+    if (!taskAllowed(row.operation, args, scopes)) throw new ProtocolError(409, "stale_lease", "授权已撤销");
+    return { operation: row.operation, args, scopes };
   }
 
   /**
@@ -724,11 +777,14 @@ export class RemoteService {
     if (rawLength > LIMITS.resultBytes) throw new ProtocolError(413, "too_large", "结果超过大小上限");
     const input = validateTaskResult(body);
     const now = this.now();
-    const resultJson = JSON.stringify({ status: input.status, data: input.result, error: input.error });
+    const { operation, args, scopes } = await this.authorizedTask(device, requestId);
+    const data = scopedTaskData(operation, args, input.result, scopes);
+    const resultJson = JSON.stringify({ status: input.status, data, error: input.error });
     const updated = await this.q(`UPDATE tasks SET status = ?, result_json = ?, completed_at = ?
         WHERE request_id = ? AND device_id = ? AND status = 'running' AND lease_id = ? AND lease_until >= ?
+          AND ${taskAccess}
         RETURNING request_id`,
-      input.status, resultJson, now, requestId, device.device_id, input.leaseId, now).first();
+      input.status, resultJson, now, requestId, device.device_id, input.leaseId, now, device.device_id, device.scopes_revision).first();
     if (updated) return { requestId, accepted: true, duplicate: false };
     const current = await this.q("SELECT status, lease_id FROM tasks WHERE request_id = ? AND device_id = ?", requestId, device.device_id).first();
     if (current && TERMINAL.includes(current.status) && current.lease_id === input.leaseId) {
@@ -756,8 +812,10 @@ export class RemoteService {
   }
 
   async setQueriesPaused(paused) {
-    await this.q("INSERT INTO template_meta (key, value) VALUES ('queries_paused', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      paused ? "true" : "false").run();
+    const changes = [this.q("INSERT INTO template_meta (key, value) VALUES ('queries_paused', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      paused ? "true" : "false")];
+    if (paused) changes.push(this.q("UPDATE tasks SET status = 'revoked', completed_at = ? WHERE status IN ('queued', 'running')", this.now()));
+    await this.db.batch(changes);
     return { paused };
   }
 
@@ -786,7 +844,7 @@ export class RemoteService {
       if (row.operation !== input.operation || row.arguments_json !== argsJson) {
         throw new ProtocolError(409, "idempotency_conflict", "相同幂等键对应不同的请求");
       }
-      const view = requirePolling ? await this.getTask(row.request_id) : taskView(row);
+      const view = await this.getTask(row.request_id);
       return { ...view, created: false };
     };
     if (requirePolling) {
@@ -795,7 +853,7 @@ export class RemoteService {
     }
     const device = currentPoller ?? await this.taskDevice();
     if (!device) throw new ProtocolError(409, "no_device", "还没有绑定可以执行即时查询的电脑（手机只在刷新时上传快照）");
-    const scopes = parseJson(device.scopes_json, DEFAULT_SCOPES);
+    const scopes = parseJson(device.scopes_json, []);
     if (!taskAllowed(input.operation, input.arguments, scopes)) {
       throw new ProtocolError(403, "scope_denied", "查询超出设备授权范围，请在电脑端“允许上云的数据”里开启");
     }
@@ -806,9 +864,10 @@ export class RemoteService {
     const requestId = `req_${randomId(12)}`;
     const inserted = await this.q(`INSERT INTO tasks (request_id, idempotency_key, device_id, account_binding_id, operation, arguments_json, created_at, expires_at, status)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'queued' WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE ${keyFilter})
+          AND ${taskAccess}
         ON CONFLICT(device_id, idempotency_key) DO NOTHING RETURNING *`,
       requestId, input.idempotencyKey, device.device_id, device.account_binding_id, input.operation,
-      argsJson, now, now + LIMITS.taskQueueTtlSeconds, ...keys).first();
+      argsJson, now, now + LIMITS.taskQueueTtlSeconds, ...keys, device.device_id, device.scopes_revision).first();
     if (!inserted) return reused(await findExisting(...keys));
     return { ...(requirePolling ? this.taskPollingView(inserted, device) : taskView(inserted)), created: true };
   }
@@ -819,7 +878,11 @@ export class RemoteService {
     const leaseActive = row.status === "running" && row.lease_until >= now;
     const canBeClaimed = (row.status === "queued" || row.status === "running") &&
       row.expires_at > now && row.attempt < LIMITS.maxAttempts && polling.state === "active";
-    return { ...taskView(row), polling, waitForResult: leaseActive || canBeClaimed };
+    const view = taskView(row);
+    if (view.result?.data) {
+      view.result.data = scopedTaskData(view.operation, view.arguments, view.result.data, parseJson(device.scopes_json, []));
+    }
+    return { ...view, polling, waitForResult: leaseActive || canBeClaimed };
   }
 
   async getTask(requestId) {
@@ -1020,8 +1083,9 @@ export class RemoteService {
     requireId(deviceId, "deviceId");
     const now = this.now();
     await this.db.batch([
-      this.q("UPDATE tasks SET status = 'revoked', completed_at = ? WHERE device_id = ? AND status IN ('queued', 'running')", now, deviceId),
+      this.q("UPDATE tasks SET status = 'revoked', completed_at = ?, result_json = NULL WHERE device_id = ?", now, deviceId),
       this.q("UPDATE devices SET revoked_at = COALESCE(revoked_at, ?) WHERE device_id = ?", now, deviceId),
+      this.q("DELETE FROM snapshots WHERE device_id = ?", deviceId),
       this.q("DELETE FROM attachments WHERE device_id = ?", deviceId),
     ]);
     return { deviceId, revoked: true };
@@ -1062,6 +1126,9 @@ export class RemoteService {
         now, now - LIMITS.resultRetentionSeconds, n),
       this.q("DELETE FROM tasks WHERE rowid IN (SELECT rowid FROM tasks WHERE created_at < ? LIMIT ?)", now - LIMITS.taskRetentionSeconds, n),
       this.q("DELETE FROM pairing_codes WHERE rowid IN (SELECT rowid FROM pairing_codes WHERE expires_at < ? LIMIT ?)", now - 3600, n),
+      this.q(`DELETE FROM template_meta WHERE key IN (SELECT key FROM template_meta
+        WHERE key GLOB 'pair_failures:*' AND json_extract(value, '$.start') <= ? LIMIT ?)`,
+        now - PAIR_FAILURE_WINDOW_SECONDS, n),
     ]);
     return {
       expired: results[0].meta?.changes ?? 0,
@@ -1101,8 +1168,8 @@ export function applySnapshotPatch(base, patch) {
 
 /** 即时任务在当前授权下是否允许（与 KMP remoteTaskAllowed 一致）。 */
 function taskAllowed(operation, args, scopes) {
-  if (operation === "query") return commandAllowed(args?.command, scopes);
+  if (operation === "query") return liveQueryAllowed(args, scopes);
   if (operation === "citel_problem" || operation === "assignment_detail") return scopes.includes("assignments");
   if (operation === "mail_message") return scopes.includes("mail");
-  return true;
+  return operation === "refresh_all";
 }

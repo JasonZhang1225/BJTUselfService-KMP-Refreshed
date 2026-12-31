@@ -105,7 +105,9 @@ class SecurityReleaseConfigTest {
             "multiplatform/androidApp/src/main/kotlin/team/bjtuss/bjtuselfservice/kmp/AndroidFileGateway.kt",
         ).readText()
         assertTrue("ClipData.newRawUri" in gateway)
-        assertTrue("grantUriPermission" in gateway)
+        assertFalse("grantUriPermission" in gateway)
+        assertFalse("queryIntentActivities" in gateway)
+        assertTrue("Intent.FLAG_GRANT_READ_URI_PERMISSION" in gateway)
         assertTrue("previewContentType" in gateway)
         assertTrue("Intent.createChooser(view, \"打开方式\")" in gateway)
 
@@ -192,12 +194,13 @@ class SecurityReleaseConfigTest {
         assertTrue("RELEASE_VERSION = \"$version\"" in templateDir.resolve("src/protocol.js").readText())
         val setup = templateDir.resolve("SETUP.md").readText()
         assertTrue("发布版本 $version" in setup)
-        assertTrue("18 个工具" in setup)
+        assertTrue("19 个工具" in setup)
         assertTrue("0006_manual_assignment_completion.sql" in setup)
         assertTrue("0007_user_sync_state.sql" in setup)
         val readme = templateDir.resolve("README.md").readText()
         assertTrue("模板指纹 2.0.4" in readme)
-        assertTrue("当前最新为 `0007`" in readme)
+        assertTrue("当前最新为 `0008`" in readme)
+        assertTrue("0008_private_vault.sql" in setup)
         listOf("PROMPT.md", "SETUP.md", "UPGRADE.md", "README.md").forEach { path ->
             val doc = templateDir.resolve(path).readText()
             assertTrue("/api/v1/health" in doc, path)

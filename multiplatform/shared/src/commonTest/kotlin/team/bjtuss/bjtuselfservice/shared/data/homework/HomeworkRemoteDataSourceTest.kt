@@ -238,31 +238,99 @@ class HomeworkRemoteDataSourceTest {
         assertFalse("%E6%8F%90" in submitRequest.toString())
     }
 
+    private fun initializedTransport(vararg receipts: SchoolHttpResponse) = QueueTransport(
+        smartResponse("<html></html>"),
+        smartResponse("""{"sessionId":"session-value"}"""),
+        smartResponse("""{"STATUS":"0","result":[{"xqCode":"2026-1"}]}"""),
+        smartResponse("""{"STATUS":"0","courseList":[{"id":17,"name":"程序设计","teacher_id":28}]}"""),
+        *receipts,
+    )
+
+    private fun successfulUpload() = smartResponse(
+        """{"STATUS":"0","fileNameNoExt":"answer","fileExtName":"pdf","fileSize":"4","visitName":"server-visit"}""",
+    )
+
+    private suspend fun submitFailure(transport: SchoolHttpTransport): HomeworkRemoteException =
+        assertFailsWith<HomeworkRemoteException> {
+            SchoolHomeworkRemoteDataSource(transport).submitHomework(
+                homework(), "提交说明", listOf(FileContent("答案.pdf", "application/pdf", byteArrayOf(1, 2, 3, 4))),
+            )
+        }
+
     @Test
-    fun retriesUploadOnceAfterTransientNetworkFailure() = runBlocking {
-        // 模拟器上真实出现过：唯一一次上传请求抖动就让整次提交报「上传失败，请检查网络后重试」，
-        // 作业弹层没有别的重试路径。第一次上传抛网络异常，第二次必须能补上并完成提交。
-        val transport = FailingFirstUploadTransport(
-            smartResponse("<html></html>"),
-            smartResponse("""{"sessionId":"session-value"}"""),
-            smartResponse("""{"STATUS":"0","result":[{"xqCode":"2026-1"}]}"""),
-            smartResponse("""{"STATUS":"0","courseList":[{"id":17,"name":"程序设计","teacher_id":28}]}"""),
-            smartResponse(
-                """{"STATUS":"0","fileNameNoExt":"answer","fileExtName":"pdf","fileSize":"4","visitName":"server-visit"}""",
-            ),
-            smartResponse("""{"flag":"success"}"""),
-        )
-        val remote = SchoolHomeworkRemoteDataSource(transport, requestDelayMillis = 0)
+    fun postRedirectIsAnUnconfirmedReceiptRatherThanAReasonToReplay() = runBlocking {
+        for (code in listOf(301, 302, 303, 307, 308)) {
+            val redirect = SchoolHttpResponse(
+                statusCode = code,
+                finalUrl = "https://bksycenter.bjtu.edu.cn/ve/",
+                headers = mapOf("Location" to listOf("/ve/confirmation?private=hidden")),
+            )
+            for (upload in listOf(true, false)) {
+                val transport = if (upload) initializedTransport(redirect) else initializedTransport(successfulUpload(), redirect)
+                val failure = submitFailure(transport)
+                assertEquals(HomeworkRemoteFailure.MALFORMED_RESPONSE, failure.reason)
+                val stage = if (upload) "上传回执" else "提交回执"
+                assertTrue(failure.receiptDiagnostic.orEmpty().startsWith("$stage HTTP $code"))
+                assertFalse("hidden" in failure.receiptDiagnostic.orEmpty())
+                assertEquals(if (upload) 1 else 2, transport.requests.count { it.method == SchoolHttpMethod.POST })
+                assertFalse(transport.requests.any { "confirmation" in it.url })
+            }
+        }
+    }
 
-        remote.submitHomework(
-            homework = homework(),
-            content = "提交说明",
-            files = listOf(FileContent("答案.pdf", "application/pdf", byteArrayOf(1, 2, 3, 4))),
-        )
+    @Test
+    fun doesNotReplayAcceptedWritesAfterLosingEitherReceipt() = runBlocking {
+        for (target in listOf("homeworkUpload.shtml", "sendStuHomeWorks")) {
+            val server = initializedTransport(successfulUpload(), smartResponse("""{"flag":"success"}"""))
+            val transport = object : SchoolHttpTransport by server {
+                override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse {
+                    val accepted = server.executeWithoutRedirects(request)
+                    if (target in request.url) throw SchoolNetworkException("connection reset while reading receipt")
+                    return accepted
+                }
+            }
+            assertEquals(HomeworkRemoteFailure.NETWORK, submitFailure(transport).reason)
+            assertEquals(1, server.requests.count { "homeworkUpload.shtml" in it.url })
+            assertEquals(if (target == "sendStuHomeWorks") 1 else 0, server.requests.count { "sendStuHomeWorks" in it.url })
+            assertTrue(server.requests.filter { it.method == SchoolHttpMethod.POST }.none { it.retryable })
+        }
+    }
 
-        assertEquals(1, transport.failedUploads)
-        assertEquals(2, transport.requests.count { "homeworkUpload.shtml" in it.url })
-        assertEquals(1, transport.requests.count { "sendStuHomeWorks" in it.url })
+    @Test
+    fun uploadRecognizesUtf8AndLegacyGbkRejectionsWithoutSubmitting() = runBlocking {
+        val message = "上传文件类型不支持，请更换文件！"
+        val gbk = byteArrayOf(
+            -55, -49, -76, -85, -50, -60, -68, -2, -64, -32, -48, -51, -78, -69, -42, -89,
+            -77, -42, -93, -84, -57, -21, -72, -4, -69, -69, -50, -60, -68, -2, -93, -95,
+        )
+        for (response in listOf(
+            smartResponse(message),
+            smartBytes(gbk, "text/plain; charset=GBK"),
+            smartBytes(gbk, "text/plain"),
+        )) {
+            val transport = initializedTransport(response)
+            val failure = submitFailure(transport)
+            assertEquals(HomeworkRemoteFailure.SUBMIT_REJECTED, failure.reason)
+            assertEquals(message, failure.message)
+            assertTrue(transport.requests.none { "sendStuHomeWorks" in it.url })
+        }
+    }
+
+    @Test
+    fun malformedReceiptsReportStageWithoutEchoingSensitiveContent() = runBlocking {
+        val html = smartBytes("<html>private 上传文件类型不支持</html>".encodeToByteArray(), "text/html; charset=utf-8")
+        val uploadFailure = submitFailure(initializedTransport(html))
+        assertEquals(HomeworkRemoteFailure.MALFORMED_RESPONSE, uploadFailure.reason)
+        val upload = uploadFailure.receiptDiagnostic.orEmpty()
+        assertTrue("上传回执" in upload && "HTTP 200" in upload && "Content-Type=text/html" in upload)
+        assertFalse("private" in upload)
+
+        val badJson = smartResponse("""{"flag":"private","private-key":"private-value"}""")
+        val submitFailure = submitFailure(initializedTransport(successfulUpload(), badJson))
+        assertEquals(HomeworkRemoteFailure.MALFORMED_RESPONSE, submitFailure.reason)
+        val submit = submitFailure.receiptDiagnostic.orEmpty()
+        assertTrue("提交回执" in submit && "keys=[flag]" in submit)
+        assertFalse("private" in submit)
     }
 
     @Test
@@ -501,27 +569,6 @@ class HomeworkRemoteDataSourceTest {
 
         override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
             requests += request
-            return queue.removeFirst()
-        }
-
-        override suspend fun executeWithoutRedirects(request: SchoolHttpRequest): SchoolHttpResponse =
-            execute(request)
-
-        override fun clearSession() = Unit
-    }
-
-    /** 第一次上传请求抛网络异常，之后按队列正常返回。 */
-    private class FailingFirstUploadTransport(vararg responses: SchoolHttpResponse) : SchoolHttpTransport {
-        private val queue = responses.toMutableList()
-        val requests = mutableListOf<SchoolHttpRequest>()
-        var failedUploads = 0
-
-        override suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse {
-            requests += request
-            if ("homeworkUpload.shtml" in request.url && failedUploads == 0) {
-                failedUploads += 1
-                throw SchoolNetworkException("synthetic transient upload failure")
-            }
             return queue.removeFirst()
         }
 

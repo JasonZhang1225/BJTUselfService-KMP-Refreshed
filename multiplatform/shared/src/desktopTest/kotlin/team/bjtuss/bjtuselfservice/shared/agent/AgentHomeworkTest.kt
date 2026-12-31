@@ -188,6 +188,16 @@ class AgentHomeworkTest {
     }
 
     @Test
+    fun previewWarnsOnlyForPublishedScoresWithoutChangingTheJsonScore() = runBlocking {
+        for (score in listOf("未公布成绩", "暂未公布", " 未评分 ", "待评分", "-", "0", "优秀")) {
+            val repository = FakeRepository(listOf(homework().copy(score = score)))
+            val preview = assertIs<AgentHomeworkOutcome.Done>(executor(repository).run(submitRequest(execute = false))).result
+            assertEquals(score, preview.score)
+            assertEquals(score == "0" || score == "优秀", preview.warnings.any { "已有评分" in it }, score)
+        }
+    }
+
+    @Test
     fun submitUsesRequestedNameAndVerifiesAfterSync() = runBlocking {
         val repository = FakeRepository(listOf(homework()))
         var refreshes = 0
@@ -263,6 +273,22 @@ class AgentHomeworkTest {
         val failed = assertIs<AgentHomeworkOutcome.Failed>(executor(repository).run(submitRequest(execute = true)))
         assertEquals(AgentHomeworkFailureCode.REJECTED, failed.code)
         assertTrue("上传文件类型不支持" in failed.message)
+    }
+
+    @Test
+    fun unconfirmedSubmissionShowsHowToCheckWithoutReplayingOrLeakingExceptions() = runBlocking {
+        for (reason in listOf(HomeworkSyncFailure.NETWORK, HomeworkSyncFailure.TIMEOUT, HomeworkSyncFailure.MALFORMED_RESPONSE)) {
+            val repository = FakeRepository(listOf(homework()))
+            val diagnostic = if (reason == HomeworkSyncFailure.MALFORMED_RESPONSE) "提交回执 HTTP 200" else "private"
+            repository.submitFailures += HomeworkOperationResult.Failure(reason, diagnostic = diagnostic)
+            val result = executor(repository, reauthenticate = { error("不应恢复登录") }).run(submitRequest(execute = true))
+            val failed = assertIs<AgentHomeworkOutcome.Failed>(result)
+            assertEquals(AgentHomeworkFailureCode.NETWORK, failed.code)
+            assertTrue("homework show course_platform:107" in failed.message)
+            assertFalse("private" in failed.message)
+            if (reason == HomeworkSyncFailure.MALFORMED_RESPONSE) assertTrue(diagnostic in failed.message)
+            assertTrue(repository.submissions.isEmpty())
+        }
     }
 
     @Test

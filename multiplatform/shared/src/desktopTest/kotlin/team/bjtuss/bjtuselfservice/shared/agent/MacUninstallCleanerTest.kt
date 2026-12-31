@@ -46,6 +46,14 @@ class MacUninstallCleanerTest {
         File(support,"bjtuselfservice_cache.db-shm").writeText("fixture")
         File(home,"Library/Caches/BJTUselfServiceKMP").apply { mkdirs(); resolve("temporary").writeText("fixture") }
         File(home,"Library/Preferences/com.apple.java.util.prefs.plist").apply { parentFile.mkdirs(); writeText("unrelated shared file") }
+        if (isWindows) {
+            verifyLockedFixtureCleanup(cleaner)
+            assertEquals(listOf("secrets"), events)
+            assertTrue(app.isDirectory)
+            assertFalse(integration.status().installed)
+            assertFalse(prefs.nodeExists("/team/bjtuss/bjtuselfservice/kmp"))
+            events.clear()
+        }
         assertEquals(0, cleaner.uninstall().exitCode)
         assertEquals(listOf("secrets","trash"), events)
         assertEquals("yes",prefs.node("/unrelated-app").get("keep",null))
@@ -81,8 +89,26 @@ class MacUninstallCleanerTest {
         Files.delete(cleaner.supportDirectory.toPath())
         cleaner.supportDirectory.mkdirs()
         Files.createSymbolicLink(File(cleaner.supportDirectory,"nested-link").toPath(),outside.toPath())
+        if (isWindows) {
+            verifyLockedFixtureCleanup(cleaner)
+            assertEquals("yes", File(outside, "keep").readText())
+        }
         assertEquals(0,cleaner.uninstall().exitCode)
         assertEquals("yes",File(outside,"keep").readText())
+    }
+
+    private val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
+    // macOS 可在持锁期间移除目录项，Windows 的 RandomAccessFile 会阻止删除锁文件。
+    // 先验证清理停在锁文件，再移除临时目录中已释放的锁，继续验证成功路径。
+    private fun verifyLockedFixtureCleanup(cleaner: MacUninstallCleaner) {
+        val result = cleaner.uninstall()
+        assertEquals(AgentExit.PARTIAL, result.exitCode)
+        assertContains(result.stderr, "删除缓存目录")
+        val directory = cleaner.supportDirectory
+        assertEquals(listOf("app-running.lock"), directory.list()?.toList())
+        Files.delete(directory.resolve("app-running.lock").toPath())
+        Files.delete(directory.toPath())
     }
 
     @Test fun liveSettingsWipeLeavesEmptyOpenDatabaseAndDoesNotTrashApp() = temporaryHome { home ->
