@@ -3,7 +3,7 @@
 > ## 顶部摘要（2026-12-31）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `chore/unify-build-toolchains`，基于 main 的 b4b08050。Windows 应用镜像与 Android Debug APK 构建通过，Apple 端交由 CI 验证。
+> - **当前分支** `chore/unify-build-toolchains`，PR #152，基于 main 的 b4b08050。Windows 应用镜像与 Android Debug APK 构建通过，Apple 端交由 CI 验证。
 > - **此前课表工作** `feat/course-schedule-ui`（PR #127，2.0.5-Beta / Build 50）。本地未提交；用户确认 fix2 在 17 Pro 可正常登录、校历与同步恢复正常。已追加跨节考试/实验/演示实验拉通合并渲染，待重新打包或真机验收。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
@@ -12,7 +12,7 @@
 
 ## 进行中
 
-- **构建工具链统一**（2026-12-31，`chore/unify-build-toolchains`）：Gradle 和打包均用 JBR SDK 25.0.5.1-b635.117，Wrapper 9.9.4、Kotlin 2.5.0、AGP 9.5.3、Compose 1.13.0、Android SDK 37.2、Xcode 27.2、Node 26.15.1。移除个人路径与跳过 SDK 检查的开关。Windows 实测 `:windowsApp:createDistributable :androidApp:assembleDebug`、站点 145 项与脚本 78 项通过（另 9 项跳过）。待确认 PR CI，不调整应用版本或发布基线。
+- **构建工具链统一**（2026-12-31，`chore/unify-build-toolchains`）：Gradle 和打包均用 JBR SDK 25.0.5.1-b635.117，Wrapper 9.9.4、Kotlin 2.5.0、AGP 9.5.3、Compose 1.13.0、Android SDK 37.2、Xcode 27.2、Node 26.15.1。移除个人路径与跳过 SDK 检查的开关。Windows 实测 `:windowsApp:createDistributable :androidApp:assembleDebug`、站点 145 项与脚本 78 项通过（另 9 项跳过）。评审修正后，本机 `:shared:desktopTest --tests "*.packaging.*"` 19 项通过，已恢复 Apple、Windows 依赖缓存。待确认 PR CI，不调整应用版本或发布基线。
 
 - **12 月 27 日 · macOS 稳定代码签名与跨版本钥匙串授权修复（基于 `origin/main` `c157ca41`）**：
   - 根因：`multiplatform/desktopApp/build.gradle.kts` 中 `FinalizeMacDistributable` 与 `FinalizeMacDmg` 两处均硬编码 `codesign --force --deep --sign -`，且 `FinalizeMacDmg` 在签名后再次改写 `Info.plist` / `InfoPlist.strings` 并 ad-hoc 重签，导致每次构建 DR 仅绑定 `CDHash`、跨版本升级重复触发钥匙串授权。
@@ -100,4 +100,4 @@
 - 文档分工与读写规则见 `AGENTS.md`：未合入改动只记在本文件「进行中」；合入或发版后移入 `history_full.md` 末尾，不改写旧条目。
 - `memory.md` 是动态记忆：每次任务结束增删改，已解决痛点删除，已合入事项移入日志，同一事项不能同时出现在「进行中」和「接下来」。
 - 本地验证产物放 `.artifacts/`（已忽略）；新建工作树放 `.artifacts/tree/<app名称>/`。
-- 本机 Android SDK 在 `C:\Users\zjg\Android\Sdk`；模拟器 `BJTU-API36-x86_64`（手机）与 `BJTU-API36-tablet-x86_64`（平板）。Gradle 命令都在 `multiplatform/` 下执行。
+- Gradle 命令在 `multiplatform/` 下执行。SDK 读取本机 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir`。遵循用户选择和 `ANDROID_SERIAL`，用 `adb devices -l`、`emulator -list-avds` 确认设备，按任务选择，不固定 AVD 名或路径。
