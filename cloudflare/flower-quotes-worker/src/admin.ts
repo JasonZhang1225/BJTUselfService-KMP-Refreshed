@@ -854,7 +854,10 @@ async function handleDeleteProviderKey(
     maxBytes: MAX_ADMIN_JSON_BYTES,
   });
   const provider = validateProviderId(body.provider);
-  await deleteStoredProviderKey(env, provider);
+  await deleteStoredProviderKey(
+    env, provider,
+    body.baseUrl === undefined ? undefined : validateProviderBaseUrl(body.baseUrl),
+  );
   const config = readConfig(env);
   const keyStatuses = await listProviderKeyStatuses(env, config, (await readPromptConfig(env)).config);
   return jsonResponse({

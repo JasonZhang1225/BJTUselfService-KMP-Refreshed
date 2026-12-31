@@ -1248,10 +1248,66 @@ test("KV keys stay pinned across edits and deletion; a legacy key cannot migrate
   await writeStoredProviderKey(env, "custom", "custom-only", "https://other.example/v1");
   assert.equal((await resolve("custom", "https://other.example/v2")).apiKey, "custom-only");
   assert.equal((await resolve("custom", "https://llm.example")).source, "default_secret");
-  await deleteStoredProviderKey(env, "custom");
+  await deleteStoredProviderKey(env, "custom", "https://other.example/v1");
   assert.equal((await resolve("gemini", GEMINI_RELAY_ORIGIN)).apiKey, "relay-only");
   assert.equal((await resolve("gemini", GEMINI_OFFICIAL_ORIGIN)).source, "none");
   await assert.rejects(writeStoredProviderKey(env, "gemini", "invalid", "https://other.example"));
+});
+
+test("legacy custom key requests cannot overwrite or delete a different gateway's binding", async () => {
+  const a = "https://default.example";
+  const b = "https://active.example";
+  const env = makeEnv({ LLM_BASE_URL: a, ALLOWED_LLM_ORIGINS: [a, b, GEMINI_OFFICIAL_ORIGIN].join(",") });
+  const call = (method: string, body: object) =>
+    fetchWorker(jsonRequest("/admin/api/provider-key", method, { provider: "custom", ...body }, authHeaders(env)), env);
+  const prompt = await fetchWorker(jsonRequest("/admin/api/prompt", "PUT",
+    { provider: "custom", baseUrl: b + "/v1" }, authHeaders(env)), env);
+  assert.equal(prompt.status, 200);
+  await writeStoredProviderKey(env, "gemini", "official-key");
+  assert.equal((await call("PUT", { baseUrl: b, apiKey: "active-key" })).status, 200);
+  const before = env.FLOWER_KV.raw(KEY_PROVIDER_KEYS);
+  for (const baseUrl of [undefined, "  "]) {
+    for (const method of ["PUT", "DELETE"]) {
+      const response = await call(method, { baseUrl, ...(method === "PUT" ? { apiKey: "legacy" } : {}) });
+      assert.equal(response.status, 400);
+      assert.match(await response.text(), /刷新管理页/);
+      assert.equal(env.FLOWER_KV.raw(KEY_PROVIDER_KEYS), before);
+    }
+  }
+  assert.equal((await call("DELETE", { baseUrl: a })).status, 400);
+  assert.equal(env.FLOWER_KV.raw(KEY_PROVIDER_KEYS), before);
+  const config = readConfig(env);
+  assert.equal((await resolveProviderApiKey(env, config, "custom", a)).source, "default_secret");
+  assert.equal((await resolveProviderApiKey(env, config, "custom", b)).apiKey, "active-key");
+  assert.equal((await call("DELETE", { baseUrl: b + "/v2" })).status, 200);
+  assert.equal((await resolveProviderApiKey(env, config, "custom", b)).source, "none");
+  assert.equal((await resolveProviderApiKey(env, config, "gemini", GEMINI_OFFICIAL_ORIGIN)).apiKey, "official-key");
+});
+
+test("saving one provider does not erase a locked or damaged key store", async () => {
+  const env = makeEnv();
+  await writeStoredProviderKey(env, "deepseek", "existing-key");
+  const before = env.FLOWER_KV.raw(KEY_PROVIDER_KEYS);
+  await assert.rejects(writeStoredProviderKey(
+    { ...env, ADMIN_TOKEN: "rotated-token" }, "gemini", "replacement-key",
+  ));
+  assert.equal(env.FLOWER_KV.raw(KEY_PROVIDER_KEYS), before);
+  await env.FLOWER_KV.put(KEY_PROVIDER_KEYS, "invalid-json");
+  await assert.rejects(writeStoredProviderKey(env, "gemini", "replacement-key"));
+  assert.equal(env.FLOWER_KV.raw(KEY_PROVIDER_KEYS), "invalid-json");
+});
+
+test("deleting one provider does not erase an unreadable key store", async () => {
+  const env = makeEnv();
+  await writeStoredProviderKey(env, "deepseek", "other-key");
+  await writeStoredProviderKey(env, "custom", "custom-key", "https://llm.example");
+  const before = env.FLOWER_KV.raw(KEY_PROVIDER_KEYS);
+  for (const adminToken of [undefined, "rotated-token"]) {
+    await assert.rejects(deleteStoredProviderKey(
+      { ...env, ADMIN_TOKEN: adminToken }, "custom", "https://llm.example",
+    ));
+    assert.equal(env.FLOWER_KV.raw(KEY_PROVIDER_KEYS), before);
+  }
 });
 
 test("configured external gateway keeps its default API_KEY and wire format without inheriting official secrets", async () => {

@@ -20,7 +20,7 @@ fun decodeLibrarySeatBookings(raw: String?): List<LibrarySeatBooking> =
         runCatching { librarySeatBookingJson.decodeFromString(ListSerializer(LibrarySeatBooking.serializer()), text) }.getOrNull()
     }.orEmpty()
 
-/** 写入本机预约语境（供 CLI、远程快照与本地小花 BYOK 读取；fixture 与刷新流程共用）。 */
+/** 写入本机预约语境（供 CLI 与已授权的远程快照读取；fixture 与刷新流程共用）。 */
 fun saveLibrarySeatBookings(cache: CacheStore, studentId: String, bookings: List<LibrarySeatBooking>) {
     cache.putMetadata(studentId, LIBRARY_SEAT_RESERVATIONS_KEY, encodeLibrarySeatBookings(bookings))
 }

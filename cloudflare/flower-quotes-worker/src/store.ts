@@ -537,7 +537,7 @@ export async function readStoredProviderKeys(
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { keys: {}, warning: "后台保存的供应商 API Key 数据损坏，请重新保存" };
+    return { keys: {}, warning: "后台保存的供应商 API Key 数据损坏，已暂停修改。请从备份恢复密钥配置。" };
   }
   const envelope = parsed as EncryptedEnvelope;
   const decrypted = await decryptSecretPayload(envelope, masterSecret);
@@ -545,7 +545,7 @@ export async function readStoredProviderKeys(
     return {
       keys: {},
       warning:
-        "后台保存的供应商 API Key 无法解密（可能更换过 ADMIN_TOKEN），请重新保存或改用 Worker Secret",
+        "后台保存的供应商 API Key 无法解密，已暂停修改。请检查 ADMIN_TOKEN 或改用 Worker Secret。",
     };
   }
   try {
@@ -566,8 +566,19 @@ export async function readStoredProviderKeys(
     }
     return { keys, origins };
   } catch {
-    return { keys: {}, warning: "后台保存的供应商 API Key 格式异常，请重新保存" };
+    return { keys: {}, warning: "后台保存的供应商 API Key 格式异常，已暂停修改。请从备份恢复密钥配置。" };
   }
+}
+
+// 旧管理页只传服务商。自定义服务没有固定地址，不能猜测应修改哪个网关的密钥。
+function providerKeyTarget(provider: LlmProviderId, baseUrl?: string): string {
+  if (provider === "custom") {
+    if (!baseUrl?.trim()) {
+      throw new ValidationError("请刷新管理页，确认自定义服务地址后再操作 API Key。");
+    }
+    return baseUrl;
+  }
+  return (baseUrl ?? officialProviderOrigin(provider)) || PROVIDER_PRESETS[provider].baseUrl;
 }
 
 export async function writeStoredProviderKey(
@@ -590,14 +601,15 @@ export async function writeStoredProviderKey(
   }
   // Older admin clients supplied only a provider. Never bind a new key to
   // a relay chosen by an earlier, unrelated edit of the prompt.
-  const target = baseUrl ?? officialProviderOrigin(provider);
-  const effective = target || (provider === "custom" ? config.llmBaseUrl : PROVIDER_PRESETS[provider].baseUrl);
+  const effective = providerKeyTarget(provider, baseUrl);
   const origin = originOfHttpsUrl(effective);
   if (!origin || !isAllowedLlmOrigin(effective, config.allowedLlmOrigins) ||
       providerForEndpoint(config, effective) !== provider) {
     throw new ValidationError("请先为此服务商选择已授权的 baseUrl，再保存 API Key");
   }
   const current = await readStoredProviderKeys(env);
+  // 密钥共用一个存储项。解密失败时不能把其他服务商当成空配置覆盖。
+  if (current.warning) throw new ConfigError(current.warning);
   const next: Partial<Record<LlmProviderId, string>> = {
     ...current.keys,
     [provider]: trimmed,
@@ -613,13 +625,20 @@ export async function writeStoredProviderKey(
 export async function deleteStoredProviderKey(
   env: Env,
   provider: LlmProviderId,
+  baseUrl?: string,
 ): Promise<void> {
+  const origin = originOfHttpsUrl(providerKeyTarget(provider, baseUrl));
   const masterSecret = readConfig(env).adminToken;
   if (!masterSecret) {
-    await env.FLOWER_KV.delete(KEY_PROVIDER_KEYS);
-    return;
+    throw new ConfigError("尚未配置 ADMIN_TOKEN，无法单独清除服务商密钥");
   }
   const current = await readStoredProviderKeys(env);
+  if (current.warning) throw new ConfigError(current.warning);
+  if (!current.keys[provider]) return;
+  const boundOrigin = current.origins?.[provider];
+  if (!origin || (boundOrigin && boundOrigin !== origin)) {
+    throw new ValidationError("此密钥与当前地址不匹配，请选择保存密钥时的服务地址后再清除。");
+  }
   const next: Partial<Record<LlmProviderId, string>> = { ...current.keys };
   delete next[provider];
   const origins = { ...current.origins };

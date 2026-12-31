@@ -106,8 +106,6 @@ internal class FlowerQuoteRepository(
     private val today: () -> LocalDate = {
         Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
     },
-    /** 本地 BYOK 的个人图书馆预约语境；默认不生成，只在模型请求结束后用于选择本机模板。 */
-    private val libraryContextProvider: (LocalDate, Long) -> FlowerLibraryPromptContext? = { _, _ -> null },
 ) {
     private var apiKey: String? = null
     private var keyLoaded = false
@@ -306,8 +304,7 @@ internal class FlowerQuoteRepository(
         val model = preferences.flowerAiModel.trim().ifBlank { provider.defaultModel }
         if (model.isBlank()) return FlowerGenerationResult.Failure("请填写模型 ID，或先拉取模型列表。")
 
-        val dateLocal = today()
-        val date = dateLocal.toString()
+        val date = today().toString()
         return mutex.withLock {
             // 后台任务与手动生成竞争时，今天已有词库就不重复调用 API，避免烧额度。
             if (!manual) {
@@ -370,26 +367,16 @@ internal class FlowerQuoteRepository(
                     return@withLock FlowerGenerationResult.Failure("AI 返回的短句全部未通过校验，请换一个模型或补充提示词。")
                 }
                 val updatedAt = nowMillis()
-                // 预约提醒只取本机模板，模型无须知道用户是否预约，也不能替用户编造签到时间。
-                val context = runCatching { libraryContextProvider(dateLocal, updatedAt) }.getOrNull()
-                val libraryBuckets = buildMap {
-                    if (context != null && FLOWER_LIBRARY_BUCKET_MORNING in context.activeBuckets) {
-                        put(FLOWER_LIBRARY_BUCKET_MORNING, listOf("明早有馆约，今晚早点睡"))
-                    }
-                    if (context != null && FLOWER_LIBRARY_BUCKET_CHECKIN in context.activeBuckets) {
-                        put(FLOWER_LIBRARY_BUCKET_CHECKIN, listOf("记得在{checkInAt}前签到"))
-                    }
-                }
-                val activeBucketNames = buckets.keys.map { it.name } + libraryBuckets.keys
+                // 统一词库是设备级设置，不能把当前账号的预约状态写给其他账号。
+                // 仅保留首页实际展示的通用分桶，忽略模型返回的个人预约字段。
                 val stored = FlowerQuotePayload(
                     version = 3,
                     date = date,
                     updatedAt = updatedAt,
                     revision = "$date-$updatedAt",
                     source = "ai_generated",
-                    activeBuckets = activeBucketNames,
+                    activeBuckets = buckets.keys.map { it.name },
                     model = model,
-                    libraryBuckets = libraryBuckets,
                     buckets = buckets.mapKeys { it.key.name }.mapValues { it.value },
                 )
                 runCatching {

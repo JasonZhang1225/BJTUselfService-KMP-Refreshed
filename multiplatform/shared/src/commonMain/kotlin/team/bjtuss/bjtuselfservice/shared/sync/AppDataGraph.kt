@@ -69,7 +69,6 @@ import team.bjtuss.bjtuselfservice.shared.feature.exam.ExamScheduleScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.grade.GradeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.HomeScreenModel
 import team.bjtuss.bjtuselfservice.shared.feature.home.FlowerQuoteRepository
-import team.bjtuss.bjtuselfservice.shared.feature.home.loadFlowerLibraryContext
 import team.bjtuss.bjtuselfservice.shared.feature.publicdata.FixturePublicDataSourceFetcher
 import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceFetcher
 import team.bjtuss.bjtuselfservice.shared.feature.publicdata.PublicDataSourceRepository
@@ -376,7 +375,6 @@ class AppDataGraph internal constructor(
         client = flowerQuoteClient ?: team.bjtuss.bjtuselfservice.shared.feature.home.sharedFlowerQuoteHttpClient,
         remoteUrls = flowerQuoteRemoteUrls ?: team.bjtuss.bjtuselfservice.shared.feature.home.FLOWER_QUOTES_REMOTE_URLS,
         nowMillis = flowerQuoteNowMillis ?: { kotlin.time.Clock.System.now().toEpochMilliseconds() },
-        libraryContextProvider = { _, nowMillis -> loadFlowerLibraryContext(appCacheStore, accountScope, nowMillis) },
     )
     /** 公开数据源（公告 + 节假日 + 可选活动主题）：离线/待登录也可刷新，不依赖学校会话。 */
     internal val publicDataSource = publicDataSourceRepository ?: PublicDataSourceRepository(
