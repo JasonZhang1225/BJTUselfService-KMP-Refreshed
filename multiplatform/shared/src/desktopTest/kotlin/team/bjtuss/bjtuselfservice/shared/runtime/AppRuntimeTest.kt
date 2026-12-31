@@ -1792,17 +1792,28 @@ class AppRuntimeTest {
                 }
             }
             try {
+                // 先等缓存恢复完成，避免把初始化引起的重组计入本次操作。
+                val pages = session.pageStateModel!!.state
+                val initialFilter = runBlocking {
+                    withTimeout(5000) {
+                        account.syncTasks.homeCacheReady.first { it }
+                        val homework = session.homeworkModel.state.value
+                        val grade = session.gradeModel.state.value
+                        pages.first { it.inputs.gradeState == grade && it.inputs.homeworkState.hideSubmitted == homework.hideSubmitted }
+                        homework.hideSubmitted
+                    }
+                }
                 settle()
                 val beforeGrade = grades
                 val beforeHome = home
-                session.homeworkModel.updateTime()
-                val instant = session.homeworkModel.state.value.nowInstant
-                runBlocking { withTimeout(5000) { session.pageStateModel!!.state.first { it.inputs.homeworkState.nowInstant == instant } } }
+                // 账号时钟也会写入作业时间，合并更新时可能跳过某个瞬间。筛选值会一直保留。
+                session.homeworkModel.setHideSubmitted(!initialFilter)
+                runBlocking { withTimeout(5000) { pages.first { it.inputs.homeworkState.hideSubmitted != initialFilter } } }
                 settle()
                 assertEquals(beforeGrade, grades)
                 assertTrue(home > beforeHome)
                 session.settingsModel.setDynamicColor(false)
-                runBlocking { withTimeout(5000) { session.pageStateModel!!.state.first { !it.inputs.settingsState.preferences.dynamicColor } } }
+                runBlocking { withTimeout(5000) { pages.first { !it.inputs.settingsState.preferences.dynamicColor } } }
                 settle()
                 assertTrue(grades > beforeGrade)
             } finally {
