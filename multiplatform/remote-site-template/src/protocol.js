@@ -257,11 +257,22 @@ export function validateSnapshot(body, device) {
   const schedule = data.schedule;
   if (schedule != null) {
     requireObject(schedule, "data.schedule");
+    if (schedule.sessions != null && (!Array.isArray(schedule.sessions) ||
+        schedule.sessions.some(s => !s || typeof s !== "object" || Array.isArray(s) || !["class", "lab"].includes(s.kind)))) {
+      throw bad("bad_request", "data.schedule.sessions 必须是课程或实验对象数组");
+    }
     if (schedule.selectionSchedule !== undefined && schedule.selectionSchedule !== null) {
       const sel = requireObject(schedule.selectionSchedule, "data.schedule.selectionSchedule");
       if (sel.courses !== undefined && (!Array.isArray(sel.courses) || sel.courses.some((c) => !c || typeof c !== "object" || Array.isArray(c)))) {
         throw bad("bad_request", "data.schedule.selectionSchedule.courses 必须是对象数组");
       }
+    }
+  }
+  for (const section of ["exams", "grades", "mail"]) {
+    if (data[section] == null) continue;
+    const { items } = requireObject(data[section], `data.${section}`);
+    if (items != null && (!Array.isArray(items) || items.some(item => !item || typeof item !== "object" || Array.isArray(item)))) {
+      throw bad("bad_request", `data.${section}.items 必须是对象数组`);
     }
   }
   const assignments = data.assignments;
@@ -360,11 +371,16 @@ export function requireAttachmentKey(value) {
   return value;
 }
 
+export function requireAttachmentId(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw bad("bad_request", "attachmentId 无效");
+  return value;
+}
+
 export function validateAttachmentMeta(body, key) {
   requireObject(body, "body");
   if (body.key !== key) throw bad("bad_request", "附件 key 与路径不一致");
   requireAssignmentId(body.assignmentId);
-  if (typeof body.attachmentId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.attachmentId)) throw bad("bad_request", "attachmentId 无效");
+  requireAttachmentId(body.attachmentId);
   if (typeof body.name !== "string" || body.name.length === 0 || body.name.length > 255) throw bad("bad_request", "附件名无效");
   if (typeof body.contentType !== "string" || !/^[\w.+-]+\/[\w.+-]+$/.test(body.contentType)) throw bad("bad_request", "contentType 无效");
   const sizeBytes = requireInt(body.sizeBytes, "sizeBytes", 1, LIMITS.attachmentBytes);

@@ -1,6 +1,6 @@
-# Windows 本地开发与私人 Site 搭建（发布 2.0.4-Expressive / 模板指纹 2.0.4 / 协议 1 / 快照 schema 2 / 数据集 schema 3）
+# Windows 本地开发与私人 Site 搭建（2.0.5-Beta / 模板指纹 2.0.4 / 协议 1 / 快照 schema 2 / 数据集 schema 3）
 
-维护源：[v2.0.4-Expressive 模板目录](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/tree/v2.0.4-Expressive/multiplatform/remote-site-template)，安装指导见其中的 [SETUP.md](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/blob/v2.0.4-Expressive/multiplatform/remote-site-template/SETUP.md)。该目录与 Gradle 工程独立，无第三方 Node 依赖，要求 Node ≥22.5。
+请使用[本版本模板目录](../../multiplatform/remote-site-template)，安装步骤见 [SETUP.md](../../multiplatform/remote-site-template/SETUP.md)。该目录与 Gradle 工程独立，无第三方 Node 依赖，要求 Node ≥22.5。
 MCP 工具、Skill 与本机 CLI 共用的查询参数和返回结构见同目录 `agent-query-contract.md`；工具与 Skill 的唯一维护源是模板的 `src/mcp.js` 与 `plugin/skills/bjtuss-remote/SKILL.md`，不要另存副本。
 
 ## Windows 本地开发
@@ -9,7 +9,7 @@ MCP 工具、Skill 与本机 CLI 共用的查询参数和返回结构见同目�
 所有示例均为虚构数据，数据库在内存中，重启重置。它不读取 App 的真实缓存、DPAPI 或学校账号。
 预览拥有者鉴权由回环开发服务器处理；此服务器不能用作线上部署入口。
 
-`plugin/` 为本地开发插件。使用目标宿主支持的本地插件导入流程选择该目录后，应能发现 18 个工具，包括联网读取作业详情的 `request_assignment_detail`、读取已上传附件的 `get_assignment_attachment`，以及只操作用户手动作业的 `create_manual_assignment`、`update_manual_assignment`、`set_manual_assignment_completed`、`delete_manual_assignment` 和单条查询 `get_assignment`。学校数据仍严格只读。
+`plugin/` 为本地开发插件。使用目标宿主支持的本地插件导入流程选择该目录后，应能发现 19 个工具，包括查询图书馆预约的 `get_library`、联网读取作业详情的 `request_assignment_detail`、读取已上传附件的 `get_assignment_attachment`，以及只操作用户手动作业的 `create_manual_assignment`、`update_manual_assignment`、`set_manual_assignment_completed`、`delete_manual_assignment` 和单条查询 `get_assignment`。学校数据仍严格只读。
 也可用 JSONL 向 `node plugin/server/stdio.mjs` 输入 `initialize`、`tools/list` 和 `tools/call` 验证。
 默认连接本地虚构预览；仅在需要受控远程调试时，在进程环境配置 `BJTU_REMOTE_SITE_URL`、
 `BJTU_REMOTE_OWNER_TOKEN`、`BJTU_REMOTE_PLATFORM_ACCESS`。凭据不能放入插件包或命令参数。

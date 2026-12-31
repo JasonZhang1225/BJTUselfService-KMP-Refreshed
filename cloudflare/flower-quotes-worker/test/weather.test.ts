@@ -508,7 +508,8 @@ test("buildWeatherSummary works standalone with history and no live sources", ()
   assert.match(summary, /昨天多云 -1~5℃/);
 });
 
-test("admin context exposes dual-source status and history date; public v2 stays weather-free", async () => {
+test("admin context exposes dual-source status and history date; public v2 stays weather-free", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW_MS });
   const env = weatherEnv();
   const originalFetch = globalThis.fetch;
   const summaryMarker = "近两日回顾：";
@@ -537,7 +538,7 @@ test("admin context exposes dual-source status and history date; public v2 stays
     }>(contextResponse);
     assert.equal(contextBody.weather.qweatherOk, true);
     assert.equal(contextBody.weather.openMeteoOk, true);
-    assert.ok(contextBody.weather.historyLatestDate);
+    assert.equal(contextBody.weather.historyLatestDate, "2026-12-14");
     assert.match(contextBody.weather.summary, new RegExp(summaryMarker));
     assert.match(contextBody.promptText, /天气参考/);
     assert.match(contextBody.promptText, /不要像天气预报那样生硬报数/);

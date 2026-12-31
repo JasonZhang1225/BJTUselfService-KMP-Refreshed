@@ -124,7 +124,7 @@ function boolValue(raw: string | undefined, fallback: boolean): boolean {
 export function originOfHttpsUrl(raw: string): string | null {
   try {
     const url = new URL(raw.trim());
-    if (url.protocol !== "https:") return null;
+    if (url.protocol !== "https:" || url.username || url.password) return null;
     return url.origin.toLowerCase();
   } catch {
     return null;
@@ -138,6 +138,24 @@ export function inferProviderFromBaseUrl(baseUrl: string): LlmProviderId {
     return "gemini";
   }
   return "custom";
+}
+
+/** Allowlisting a relay for HTTP traffic never authorizes a provider's Worker Secret there. */
+export function officialProviderOrigin(provider: LlmProviderId): string | undefined {
+  if (provider === "deepseek") return PROVIDER_PRESETS.deepseek.origin;
+  if (provider === "gemini") return GEMINI_OFFICIAL_ORIGIN;
+  return undefined;
+}
+
+/** An explicitly configured custom gateway may use a provider's wire format,
+ * but never a provider-specific environment key. Known origins cannot be relabelled. */
+export function providerForEndpoint(config: RuntimeConfig, baseUrl: string): LlmProviderId {
+  const known = inferProviderFromBaseUrl(baseUrl);
+  const origin = originOfHttpsUrl(baseUrl);
+  if (known === "custom" && origin && origin === originOfHttpsUrl(config.defaultEnvBaseUrl)) {
+    return config.llmProvider;
+  }
+  return known;
 }
 
 export function parseProviderId(

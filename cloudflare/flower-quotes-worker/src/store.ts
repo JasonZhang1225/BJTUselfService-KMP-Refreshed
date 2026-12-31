@@ -5,7 +5,10 @@ import {
   defaultReasoningEffortFor,
   defaultThinkingEnabledFor,
   inferProviderFromBaseUrl,
+  isAllowedLlmOrigin,
+  officialProviderOrigin,
   originOfHttpsUrl,
+  providerForEndpoint,
   readConfig,
 } from "./config.ts";
 import {
@@ -409,7 +412,7 @@ export async function readPromptConfig(env: Env): Promise<PromptReadResult> {
     const effectiveBaseUrl = baseUrl || config.llmBaseUrl;
     const provider =
       record.provider === undefined
-        ? inferProviderFromBaseUrl(effectiveBaseUrl)
+        ? providerForEndpoint(config, effectiveBaseUrl)
         : validateProviderId(record.provider);
     const thinkingEnabled =
       record.thinkingEnabled === undefined
@@ -514,6 +517,7 @@ export async function writePromptConfig(
 
 export interface StoredProviderKeysResult {
   keys: Partial<Record<LlmProviderId, string>>;
+  origins?: Partial<Record<LlmProviderId, string>>;
   warning?: string;
 }
 
@@ -547,13 +551,20 @@ export async function readStoredProviderKeys(
   try {
     const obj = JSON.parse(decrypted) as Record<string, unknown>;
     const keys: Partial<Record<LlmProviderId, string>> = {};
+    const origins: Partial<Record<LlmProviderId, string>> = {};
     for (const provider of LLM_PROVIDER_IDS) {
       const value = obj[provider];
       if (typeof value === "string" && value.trim().length > 0) {
         keys[provider] = value.trim();
+        // Old envelopes only named the provider. Never infer a relay or custom
+        // origin from mutable settings; those keys must be saved once again.
+        const origin = obj.origins === undefined
+          ? officialProviderOrigin(provider)
+          : (obj.origins as Record<string, unknown>)?.[provider];
+        if (typeof origin === "string") origins[provider] = origin;
       }
     }
-    return { keys };
+    return { keys, origins };
   } catch {
     return { keys: {}, warning: "后台保存的供应商 API Key 格式异常，请重新保存" };
   }
@@ -563,7 +574,8 @@ export async function writeStoredProviderKey(
   env: Env,
   provider: LlmProviderId,
   apiKey: string,
-): Promise<void> {
+  baseUrl?: string,
+): Promise<string> {
   const trimmed = apiKey.trim();
   if (trimmed.length === 0 || trimmed.length > 512) {
     throw new ValidationError("API Key 不能为空且不超过 512 字符");
@@ -571,9 +583,19 @@ export async function writeStoredProviderKey(
   if (/[\r\n\u0000-\u001F\u007F]/.test(trimmed)) {
     throw new ValidationError("API Key 不能包含换行或控制字符");
   }
-  const masterSecret = readConfig(env).adminToken;
+  const config = readConfig(env);
+  const masterSecret = config.adminToken;
   if (!masterSecret) {
     throw new ConfigError("尚未配置 ADMIN_TOKEN，无法安全加密保存 API Key");
+  }
+  // Older admin clients supplied only a provider. Never bind a new key to
+  // a relay chosen by an earlier, unrelated edit of the prompt.
+  const target = baseUrl ?? officialProviderOrigin(provider);
+  const effective = target || (provider === "custom" ? config.llmBaseUrl : PROVIDER_PRESETS[provider].baseUrl);
+  const origin = originOfHttpsUrl(effective);
+  if (!origin || !isAllowedLlmOrigin(effective, config.allowedLlmOrigins) ||
+      providerForEndpoint(config, effective) !== provider) {
+    throw new ValidationError("请先为此服务商选择已授权的 baseUrl，再保存 API Key");
   }
   const current = await readStoredProviderKeys(env);
   const next: Partial<Record<LlmProviderId, string>> = {
@@ -581,10 +603,11 @@ export async function writeStoredProviderKey(
     [provider]: trimmed,
   };
   const envelope = await encryptSecretPayload(
-    JSON.stringify(next),
+    JSON.stringify({ ...next, origins: { ...current.origins, [provider]: origin } }),
     masterSecret,
   );
   await env.FLOWER_KV.put(KEY_PROVIDER_KEYS, JSON.stringify(envelope));
+  return effective;
 }
 
 export async function deleteStoredProviderKey(
@@ -599,42 +622,41 @@ export async function deleteStoredProviderKey(
   const current = await readStoredProviderKeys(env);
   const next: Partial<Record<LlmProviderId, string>> = { ...current.keys };
   delete next[provider];
+  const origins = { ...current.origins };
+  delete origins[provider];
   if (Object.keys(next).length === 0) {
     await env.FLOWER_KV.delete(KEY_PROVIDER_KEYS);
     return;
   }
   const envelope = await encryptSecretPayload(
-    JSON.stringify(next),
+    JSON.stringify({ ...next, origins }),
     masterSecret,
   );
   await env.FLOWER_KV.put(KEY_PROVIDER_KEYS, JSON.stringify(envelope));
 }
 
-function envSecretForProvider(
+function providerCredentials(
   config: RuntimeConfig,
-  provider: LlmProviderId,
-): string | undefined {
-  if (provider === "deepseek") return config.deepseekApiKey;
-  if (provider === "gemini") return config.geminiApiKey;
-  return undefined;
-}
-
-function defaultSecretAllowedFor(
-  config: RuntimeConfig,
+  stored: StoredProviderKeysResult,
   provider: LlmProviderId,
   effectiveBaseUrl: string,
-): boolean {
-  if (!config.apiKey) return false;
-  const defaultOrigin = originOfHttpsUrl(config.defaultEnvBaseUrl);
-  const targetOrigin = originOfHttpsUrl(effectiveBaseUrl);
-  if (defaultOrigin && targetOrigin && defaultOrigin === targetOrigin) {
-    return true;
+): { apiKey?: string; source: ProviderKeySource; hasEnvSecret: boolean } {
+  const origin = originOfHttpsUrl(effectiveBaseUrl);
+  if (!origin || !isAllowedLlmOrigin(effectiveBaseUrl, config.allowedLlmOrigins) ||
+      providerForEndpoint(config, effectiveBaseUrl) !== provider) {
+    return { source: "none", hasEnvSecret: false };
   }
-  // If provider matches the default env provider and no custom baseUrl redirected it elsewhere.
-  if (provider === config.llmProvider && !targetOrigin) {
-    return true;
-  }
-  return false;
+  const kv = stored.origins?.[provider] === origin ? stored.keys[provider] : undefined;
+  const secret = origin === officialProviderOrigin(provider)
+    ? (provider === "deepseek" ? config.deepseekApiKey : config.geminiApiKey)
+    : undefined;
+  const fallback = provider === config.llmProvider && origin === originOfHttpsUrl(config.defaultEnvBaseUrl)
+    ? config.apiKey : undefined;
+  return {
+    apiKey: kv ?? secret ?? fallback,
+    source: kv ? "kv" : secret ? "secret" : fallback ? "default_secret" : "none",
+    hasEnvSecret: Boolean(secret || fallback),
+  };
 }
 
 export interface ResolvedProviderKey {
@@ -663,18 +685,8 @@ export async function resolveProviderApiKey(
     ...Object.values(stored.keys),
   ];
 
-  const kvKey = stored.keys[provider];
-  if (kvKey) {
-    return { apiKey: kvKey, source: "kv", allSecrets };
-  }
-  const providerSecret = envSecretForProvider(config, provider);
-  if (providerSecret) {
-    return { apiKey: providerSecret, source: "secret", allSecrets };
-  }
-  if (defaultSecretAllowedFor(config, provider, effectiveBaseUrl)) {
-    return { apiKey: config.apiKey, source: "default_secret", allSecrets };
-  }
-  return { apiKey: undefined, source: "none", allSecrets };
+  const { apiKey, source } = providerCredentials(config, stored, provider, effectiveBaseUrl);
+  return { apiKey, source, allSecrets };
 }
 
 function maskKeyPrefix(secret: string | undefined): string | undefined {
@@ -689,7 +701,7 @@ function maskKeyPrefix(secret: string | undefined): string | undefined {
 export async function listProviderKeyStatuses(
   env: Env,
   config: RuntimeConfig,
-  customBaseUrl = "",
+  active?: Pick<PromptConfig, "provider" | "baseUrl">,
 ): Promise<{
   statuses: Record<LlmProviderId, ProviderKeyStatus>;
   warning?: string;
@@ -697,40 +709,30 @@ export async function listProviderKeyStatuses(
   const stored = await readStoredProviderKeys(env);
   const statuses = {} as Record<LlmProviderId, ProviderKeyStatus>;
   for (const provider of LLM_PROVIDER_IDS) {
-    const baseUrl =
-      provider === "deepseek"
-        ? PROVIDER_PRESETS.deepseek.baseUrl
-        : provider === "gemini"
-          ? PROVIDER_PRESETS.gemini.baseUrl
-          : customBaseUrl || config.defaultEnvBaseUrl;
-    const kvKey = stored.keys[provider];
-    const providerSecret = envSecretForProvider(config, provider);
-    const hasKvKey = Boolean(kvKey);
-    const hasProviderSecret = Boolean(providerSecret);
-    const hasDefaultSecret = defaultSecretAllowedFor(config, provider, baseUrl);
-    let source: ProviderKeySource = "none";
-    let activeSecret: string | undefined;
-    if (hasKvKey) {
-      source = "kv";
-      activeSecret = kvKey;
-    } else if (hasProviderSecret) {
-      source = "secret";
-      activeSecret = providerSecret;
-    } else if (hasDefaultSecret) {
-      source = "default_secret";
-      activeSecret = config.apiKey;
-    }
-    const keyPrefix = maskKeyPrefix(activeSecret);
+    const defaultUrl = provider === "custom" ? config.defaultEnvBaseUrl : PROVIDER_PRESETS[provider].baseUrl;
+    const baseUrl = active?.provider === provider
+      ? active.baseUrl || defaultUrl
+      : stored.origins?.[provider] || officialProviderOrigin(provider) || defaultUrl;
+    const { apiKey, source, hasEnvSecret } = providerCredentials(config, stored, provider, baseUrl);
+    const keyPrefix = maskKeyPrefix(apiKey);
     statuses[provider] = {
       provider,
       configured: source !== "none",
       source,
-      hasKvKey,
-      hasEnvSecret: hasProviderSecret || hasDefaultSecret,
+      hasKvKey: Boolean(stored.keys[provider]),
+      hasEnvSecret,
       ...(keyPrefix ? { keyPrefix } : {}),
     };
   }
-  return { statuses, warning: stored.warning };
+  const status = active && statuses[active.provider];
+  const needsBinding = status?.hasKvKey && status.source !== "kv";
+  const relayWithoutKey = active?.provider === "gemini" && !status?.configured && config.geminiApiKey;
+  const warning = needsBinding
+    ? "已有密钥未绑定当前地址。请核对服务商和地址，确认后重新保存此地址专用的 API Key。"
+    : relayWithoutKey
+      ? "GEMINI_API_KEY 仅适用于 Gemini 官方地址。中继需要单独保存与地址绑定的 API Key。"
+      : undefined;
+  return { statuses, warning: stored.warning ?? warning };
 }
 
 export async function readCorpus(env: Env): Promise<CorpusReadResult> {

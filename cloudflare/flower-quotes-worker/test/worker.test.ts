@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import worker from "../src/index.ts";
 import { renderAdminPage } from "../src/adminPage.ts";
+import { GEMINI_OFFICIAL_ORIGIN, GEMINI_RELAY_ORIGIN, readConfig } from "../src/config.ts";
+import { encryptSecretPayload } from "../src/security.ts";
 import { buildFlowerQuotes, validateQuoteBuckets } from "../src/quotes.ts";
 import {
   KEY_DRAFT,
@@ -11,6 +13,9 @@ import {
   KEY_PREVIOUS,
   KEY_PROMPT,
   KEY_PROVIDER_KEYS,
+  resolveProviderApiKey,
+  writeStoredProviderKey,
+  deleteStoredProviderKey,
 } from "../src/store.ts";
 import type { Env, FlowerQuotes, FlowerQuotesDraft, FlowerQuotesV1 } from "../src/types.ts";
 import {
@@ -1196,6 +1201,106 @@ test("rollback after cron heals legacy 19-char v1 KV succeeds with strict 7-buck
   assert.ok(rolled.buckets.IN_CLASS.length > 0);
   assert.ok(rolled.buckets.UPCOMING_SOON.length > 0);
   assert.ok(rolled.buckets.UPCOMING_LATER.length > 0);
+});
+
+test("provider secrets require an allowed official HTTPS origin; partial edits cannot mix providers", async () => {
+  const deepseek = "https://api.deepseek.com";
+  const env = makeEnv({
+    LLM_BASE_URL: deepseek + "/v1", DEEPSEEK_API_KEY: "test-deepseek",
+    GEMINI_API_KEY: "test-gemini", GEMINI_PROXY_KEY: "test-proxy",
+  });
+  const config = readConfig(env);
+  const resolve = (provider: "deepseek" | "gemini", url: string) =>
+    resolveProviderApiKey(env, config, provider, url);
+  assert.equal((await resolve("deepseek", deepseek + ":443/v1")).apiKey, "test-deepseek");
+  assert.equal((await resolve("gemini", GEMINI_OFFICIAL_ORIGIN)).apiKey, "test-gemini");
+  for (const url of [deepseek, GEMINI_RELAY_ORIGIN, "https://example.org", "invalid"]) {
+    assert.equal((await resolve("gemini", url)).source, "none");
+  }
+  for (const url of [GEMINI_OFFICIAL_ORIGIN, GEMINI_RELAY_ORIGIN, deepseek + ":444", "http://api.deepseek.com"]) {
+    assert.equal((await resolve("deepseek", url)).source, "none");
+  }
+  const restricted = { ...config, allowedLlmOrigins: [deepseek] };
+  assert.equal((await resolveProviderApiKey(env, restricted, "gemini", GEMINI_OFFICIAL_ORIGIN)).source, "none");
+  for (const body of [{ provider: "gemini" }, { provider: "deepseek", baseUrl: GEMINI_RELAY_ORIGIN }]) {
+    const response = await fetchWorker(jsonRequest("/admin/api/prompt", "PUT", body, authHeaders(env)), env);
+    assert.equal(response.status, 400);
+  }
+  assert.equal(env.FLOWER_KV.raw(KEY_PROMPT), undefined);
+});
+
+test("KV keys stay pinned across edits and deletion; a legacy key cannot migrate to a relay", async () => {
+  const env = makeEnv({
+    LLM_BASE_URL: "https://llm.example/v1",
+    ALLOWED_LLM_ORIGINS: ["https://llm.example", "https://other.example", GEMINI_OFFICIAL_ORIGIN, GEMINI_RELAY_ORIGIN].join(","),
+  });
+  const config = readConfig(env);
+  const resolve = (provider: "custom" | "gemini", url: string) =>
+    resolveProviderApiKey(env, config, provider, url);
+  const old = await encryptSecretPayload(JSON.stringify({ gemini: "legacy", custom: "unbound" }), env.ADMIN_TOKEN!);
+  await env.FLOWER_KV.put(KEY_PROVIDER_KEYS, JSON.stringify(old));
+  assert.equal((await resolve("gemini", GEMINI_OFFICIAL_ORIGIN)).apiKey, "legacy");
+  assert.equal((await resolve("gemini", GEMINI_RELAY_ORIGIN)).source, "none");
+  assert.equal((await resolve("custom", "https://other.example")).source, "none");
+  assert.equal((await resolve("custom", "https://llm.example")).source, "default_secret");
+  assert.equal((await resolve("custom", "garbage")).source, "none");
+  await writeStoredProviderKey(env, "gemini", "relay-only", GEMINI_RELAY_ORIGIN);
+  await writeStoredProviderKey(env, "custom", "custom-only", "https://other.example/v1");
+  assert.equal((await resolve("custom", "https://other.example/v2")).apiKey, "custom-only");
+  assert.equal((await resolve("custom", "https://llm.example")).source, "default_secret");
+  await deleteStoredProviderKey(env, "custom");
+  assert.equal((await resolve("gemini", GEMINI_RELAY_ORIGIN)).apiKey, "relay-only");
+  assert.equal((await resolve("gemini", GEMINI_OFFICIAL_ORIGIN)).source, "none");
+  await assert.rejects(writeStoredProviderKey(env, "gemini", "invalid", "https://other.example"));
+});
+
+test("configured external gateway keeps its default API_KEY and wire format without inheriting official secrets", async () => {
+  const env = makeEnv({
+    LLM_PROVIDER: "gemini", LLM_BASE_URL: "https://gateway.example/v1beta",
+    API_KEY: "gateway-only", GEMINI_API_KEY: "google-only", GEMINI_PROXY_KEY: "proxy-only",
+  });
+  const config = readConfig(env);
+  assert.equal((await resolveProviderApiKey(env, config, "gemini", "https://gateway.example/v1")).apiKey, "gateway-only");
+  assert.equal((await resolveProviderApiKey(env, config, "gemini", GEMINI_OFFICIAL_ORIGIN)).apiKey, "google-only");
+  assert.equal((await resolveProviderApiKey(env, config, "gemini", GEMINI_RELAY_ORIGIN)).source, "none");
+  const response = await fetchWorker(jsonRequest("/admin/api/prompt", "PUT",
+    { baseUrl: "https://gateway.example/v1beta/openai" }, authHeaders(env)), env);
+  assert.equal(response.status, 200);
+  assert.equal((await readJson<{ prompt: { provider: string } }>(response)).prompt.provider, "gemini");
+});
+
+test("relay needs its own explicit key binding; redirect never forwards either key", async (t) => {
+  const env = makeEnv({ GEMINI_API_KEY: "official-only", GEMINI_PROXY_KEY: "relay-proxy" });
+  const baseUrl = GEMINI_RELAY_ORIGIN + "/v1beta/openai";
+  const put = (path: string, body: object) => fetchWorker(jsonRequest("/admin/api/" + path, "PUT", body, authHeaders(env)), env);
+  const generate = () => fetchWorker(jsonRequest("/admin/api/generate", "POST",
+    { publish: false, date: "2026-12-12", perBucket: 5 }, authHeaders(env)), env);
+  const calls: Array<{ url: string; headers: Headers; redirect?: RequestRedirect }> = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (isWeatherRequest(input)) return weatherDownResponse();
+    calls.push({ url: String(input), headers: new Headers(init?.headers), redirect: init?.redirect });
+    return new Response(null, { status: 307, headers: { Location: GEMINI_OFFICIAL_ORIGIN } });
+  });
+  assert.equal((await put("prompt", { provider: "gemini", baseUrl })).status, 200);
+  assert.equal((await put("provider-key", { provider: "gemini", apiKey: "legacy-client" })).status, 200);
+  assert.equal((await generate()).status, 503);
+  assert.equal(calls.length, 0);
+  const state = await fetchWorker(request("/admin/api/state", { headers: authHeaders(env) }), env);
+  const { config } = await readJson<{ config: { providerKeysWarning: string; secrets: { apiKeyConfigured: boolean } } }>(state);
+  assert.equal(config.secrets.apiKeyConfigured, false);
+  assert.match(config.providerKeysWarning, /重新保存/);
+  assert.equal((await put("provider-key", { provider: "gemini", baseUrl, apiKey: "relay-only" })).status, 200);
+  assert.equal((await generate()).status, 502);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, baseUrl + "/chat/completions");
+  assert.equal(calls[0].headers.get("authorization"), "Bearer relay-only");
+  assert.equal(calls[0].headers.get("x-proxy-key"), "relay-proxy");
+  assert.equal(calls[0].redirect, "manual");
+  assert.equal((await put("prompt", { baseUrl: GEMINI_OFFICIAL_ORIGIN + "/v1beta/openai" })).status, 200);
+  assert.equal((await generate()).status, 502);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].headers.get("authorization"), "Bearer official-only");
+  assert.equal(calls[1].headers.get("x-proxy-key"), null);
 });
 
 test("provider presets, encrypted per-provider API keys, and cross-provider key isolation", async () => {
