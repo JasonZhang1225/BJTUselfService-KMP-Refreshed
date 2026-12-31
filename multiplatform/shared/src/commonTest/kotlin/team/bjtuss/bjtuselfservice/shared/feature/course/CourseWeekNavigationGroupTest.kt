@@ -136,6 +136,23 @@ class CourseWeekNavigationGroupTest {
         assertEquals(1, span(second, second.copy(id = 3)))
     }
 
+    @Test fun mergedMorningPairKeepsActualTimesForOngoingStatus() {
+        val date = LocalDate(2026, 12, 4)
+        val first = Course(1, "CS", "程序设计", "教师", 5, "第1-16周", "SX305", false)
+        val second = first.copy(id = 2, courseLocationIndex = 13)
+        val span = selectedOrdinaryCourseSpan(first, listOf(first, second))
+        assertEquals(2, span)
+        fun ongoing(hour: Int, minute: Int, staggered: Boolean) =
+            courseOngoingNow(first, date, staggered, LocalDateTime(date, LocalTime(hour, minute)), span)
+        assertTrue(ongoing(8, 30, true))
+        assertFalse(ongoing(10, 15, true))
+        assertTrue(ongoing(10, 15, false))
+        assertTrue(ongoing(10, 30, true))
+        assertTrue(ongoing(12, 10, true))
+        assertFalse(ongoing(12, 10, false))
+        assertFalse(ongoing(12, 20, true))
+    }
+
     @Test fun mergedOrdinaryCourseOngoingChecksEachSlotWithoutMarkingBreak() {
         val date = LocalDate(2026, 12, 1)
         val sixthSlot = Course(

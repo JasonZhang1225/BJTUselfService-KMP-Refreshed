@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -13,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.datetime.LocalDate
@@ -24,6 +27,7 @@ import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleRepository
 import team.bjtuss.bjtuselfservice.shared.data.course.CourseScheduleSnapshot
 import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.OccupancyWeekDate
 import team.bjtuss.bjtuselfservice.shared.domain.course.Course
+import team.bjtuss.bjtuselfservice.shared.domain.time.displaySchoolClockText
 import team.bjtuss.bjtuselfservice.shared.files.UnavailableFileGateway
 
 /** 合成课表渲染错峰色块与详情，图片写到 build/reports/staggered-class-time/ 供人工查看。 */
@@ -116,6 +120,9 @@ class StaggeredClassTimeRenderTest {
             course(8, "概率统计", 20, "海淀主校区,逸夫教学楼,YF105"),
             // 周一第二节与普通课并存（单双周等），检验混排。
             course(9, "形势与政策", 9, "海淀主校区,逸夫教学楼,YF201"),
+            // 连堂卡片以第一节为代表，仍须标明第二节的错峰开始时间。
+            course(10, "连堂课", 5, "YF209"),
+            course(10, "连堂课", 5, "YF209").copy(id = 11, courseLocationIndex = 13),
         )
         val weeks = listOf(OccupancyWeekDate(5, "", "", LocalDate(2026, 10, 12)))
         SwingUtilities.invokeAndWait {
@@ -148,6 +155,19 @@ class StaggeredClassTimeRenderTest {
                 }
                 try {
                     repeat(8) { scene.render(1_000_000_000L + it * 16_000_000L).close() }
+                    fun markers(node: SemanticsNode): List<String> =
+                        node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                            .filter { it.startsWith("第二节错峰，") && node.boundsInRoot.width > 0f } +
+                            node.children.flatMap(::markers)
+                    val actual = scene.semanticsOwners.flatMap { markers(it.unmergedRootSemanticsNode) }
+                    val expected = if (page == "week" || page == "week-dark") {
+                        // 周一半格、周二至四单节、周五连堂。其他节次和关闭错峰时不显示。
+                        (12..16).map { day ->
+                            val start = displaySchoolClockText("10:30", LocalDate(2026, 10, day), markerSeparator = "\n")
+                            "第二节错峰，$start 开始"
+                        }
+                    } else emptyList()
+                    assertEquals(expected.sorted(), actual.sorted(), page)
                     val image = scene.render(1_200_000_000L)
                     try {
                         val data = image.encodeToData(EncodedImageFormat.PNG)!!

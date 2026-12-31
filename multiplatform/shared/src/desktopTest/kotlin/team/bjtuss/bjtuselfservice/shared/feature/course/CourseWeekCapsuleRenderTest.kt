@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -55,7 +56,6 @@ class CourseWeekCapsuleRenderTest {
         val texts: List<String>,
         val badgeCount: Int,
         val image: BufferedImage,
-        val actionButtons: List<String> = emptyList(),
     )
 
     // ------------------------------------------------ 1 · 真实宽度实测选档
@@ -151,17 +151,13 @@ class CourseWeekCapsuleRenderTest {
     }
 
     @Test fun largeTextScaleDropsDatesWithoutEllipsis() = SwingUtilities.invokeAndWait {
-        // 1.5× 字号：控制栏切到上下两行，周次胶囊占满整行。宽度足够就保留完整日期，
-        // 不够才整体省略日期；绝不允许日期被截成半截或出现省略号。
+        // 1.5× 字号仍保留一行操作，日期区间和本周状态可由读屏获取。
         val render = renderWorkspace(
             width = 393, height = 780, selectedWeek = 13, currentWeek = 13, expanded = false, fontScale = 1.5f,
         )
         val texts = render.second.texts
         assertTrue(texts.contains("第 13 周"), "1.5× 字号保留周次：$texts")
-        assertTrue(
-            texts == listOf("第 13 周", "12/7–12/13 · 本周") || texts == listOf("第 13 周", "本周"),
-            "1.5× 字号只能是完整态或紧凑态，不能出现半截日期：$texts",
-        )
+        assertTrue(texts.none { "/" in it }, "窄屏不显示半截日期：$texts")
         assertNoEllipsis(texts)
         write("workspace-phone-393-large-text.png", render.first)
     }
@@ -185,37 +181,79 @@ class CourseWeekCapsuleRenderTest {
         assertTrue(wideCapsule.texts.none { it.contains("本周") }, "非本周不能标为本周：${wideCapsule.texts}")
         write("workspace-wide-1280.png", wide.first)
 
-        // 393 / 375 / 360dp 手机：第一排为完整宽度周次胶囊，第二排为学期切换和「前往日期」。
-        for (width in listOf(393, 375, 360)) {
+        for (width in listOf(393, 375, 360, 320)) {
             val phone = renderWorkspace(width = width, height = 780, selectedWeek = 13, currentWeek = 13, expanded = false)
             val texts = phone.second.texts
             assertTrue("第 13 周" in texts, "${width}dp 手机保留周次：$texts")
             assertNoEllipsis(texts)
-            if (texts.any { it.contains('/') || it.contains('–') }) {
-                assertTrue(texts.any { it.contains("· 本周") }, "${width}dp 显示日期时本周标识仍完整：$texts")
-            } else {
-                assertEquals(listOf("第 13 周", "本周"), texts, "${width}dp 紧凑时省略日期但保留本周：$texts")
-            }
-            assertEquals(
-                listOf("本学期/选课课表", "前往日期"),
-                phone.second.actionButtons,
-                "${width}dp 第二排按钮顺序正确",
-            )
+            assertEquals(listOf("第 13 周", "本周"), texts, "${width}dp 紧凑时省略日期但保留本周：$texts")
             write("workspace-phone-$width.png", phone.first)
             composeComparison("capsule-compare-workspace-$width.png", wide.first, phone.first)
         }
 
-        // 概览态（第 0 周）文案改为「概览（左右切换周数）」，常规宽度下无省略号。
-        val overviewPhone = renderWorkspace(width = 393, height = 780, selectedWeek = 0, currentWeek = 13, expanded = false)
-        assertTrue(
-            overviewPhone.second.texts.contains("概览（左右切换周数）"),
-            "概览态周次胶囊显示新文案：${overviewPhone.second.texts}",
+        val overviewPhone = renderWorkspace(
+            width = 393, height = 780, selectedWeek = 0, currentWeek = 13, expanded = false,
+            selection = true, colorByCourse = true,
         )
+        assertEquals(listOf("概览"), overviewPhone.second.texts)
         assertNoEllipsis(overviewPhone.second.texts)
         write("workspace-phone-393-overview.png", overviewPhone.first)
+        write("workspace-phone-320-overview-large.png", renderWorkspace(
+            320, 780, 0, 13, false, fontScale = 1.5f, selection = true, colorByCourse = true,
+        ).first)
 
         val darkPhone = renderWorkspace(width = 393, height = 780, selectedWeek = 13, currentWeek = 13, expanded = false, dark = true)
         write("workspace-phone-393-dark.png", darkPhone.first)
+    }
+
+    @Test fun compactControlsDispatchEachActionAndSelectSchedule() = SwingUtilities.invokeAndWait {
+        val actions = mutableListOf<String>()
+        val scene = ImageComposeScene(360, 480, Density(1f), coroutineContext = Dispatchers.Unconfined) {
+            PlatformAppTheme(false, false) {
+                CompactCourseControls(
+                    scheduleType = CourseScheduleType.CURRENT,
+                    isOverview = false,
+                    weekLabel = "第 13 周",
+                    weekRange = "12/7–12/13",
+                    onCurrentWeek = true,
+                    canPrevious = true,
+                    canNext = true,
+                    onToggleScheduleType = { actions += "学期" },
+                    onPrevious = { actions += "前" },
+                    onNext = { actions += "后" },
+                    onOpenWeekPicker = { actions += "周" },
+                    onPickDate = { actions += "日期" },
+                )
+            }
+        }
+        try {
+            var time = 1_000_000_000L
+            fun advance() = repeat(12) {
+                scene.render(time).close()
+                time += 16_000_000L
+            }
+            fun click(label: String) {
+                val node = scene.nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { label in it }
+                }
+                assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
+            }
+            advance()
+            click("切换到上一个周位")
+            click("点按前往教学周")
+            click("切换到下一个周位")
+            click("前往日期")
+            click("当前为本学期")
+            advance()
+            assertEquals(listOf("前", "周", "后", "日期"), actions)
+            val selection = scene.nodes().single { node ->
+                node.config.getOrNull(SemanticsActions.OnClick) != null && "选课课表" in subtreeTexts(node)
+            }
+            assertTrue(selection.config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals(listOf("前", "周", "后", "日期", "学期"), actions)
+        } finally {
+            scene.close()
+        }
     }
 
     // ------------------------------------------------------------- 工具
@@ -285,6 +323,7 @@ class CourseWeekCapsuleRenderTest {
         colorByCourse: Boolean = false,
         showSaturday: Boolean = true,
         showSunday: Boolean = true,
+        selection: Boolean = false,
     ): Pair<BufferedImage, CapsuleRender> {
         val baseCourses = listOf(
             course(1, "高等数学（A）II", 1, "海淀主校区,思源楼,SY101", code = "M101", teacher = "张明"),
@@ -315,7 +354,7 @@ class CourseWeekCapsuleRenderTest {
             override suspend fun refresh() = CourseScheduleRefreshResult.Success(load())
         })
         val scene = ImageComposeScene(width, height, Density(1f), coroutineContext = Dispatchers.Unconfined) {
-            PlatformAppTheme(dark, false, "sangiorgio") {
+            PlatformAppTheme(dark, false, if (selection) null else "sangiorgio") {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                     androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.pageCanvas)) {
                         if (expanded) team.bjtuss.bjtuselfservice.shared.feature.shell.AppSidebar(
@@ -326,12 +365,13 @@ class CourseWeekCapsuleRenderTest {
                         Column(Modifier.weight(1f)) {
                             CompactAppTopBar(
                                 title = "课程表", isRefreshing = false, onRefresh = {},
-                                primaryActionLabel = "添加到日历", onPrimaryActionClick = {},
-                                idleStatusText = "已同步", onStatusClick = {},
+                                primaryActionLabel = if (selection) "导出" else "添加到日历", onPrimaryActionClick = {},
+                                idleStatusText = if (selection) "离线模式" else "已同步", onStatusClick = {},
                             )
                             CourseScheduleWorkspace(
                                 CourseScheduleUiState(
-                                    courses = courses,
+                                    courses = if (selection) courses.map { it.copy(isCurrentSemester = true) } else courses,
+                                    scheduleType = if (selection) CourseScheduleType.SELECTION else CourseScheduleType.CURRENT,
                                     academicWeeks = weeks,
                                     selectedWeek = selectedWeek,
                                     currentWeek = currentWeek,
@@ -370,15 +410,50 @@ class CourseWeekCapsuleRenderTest {
                 scene.render(time).close()
                 time += 16_000_000L
             }
-            val expectedActions = setOf("本学期/选课课表", "前往日期")
-            val actionButtons = scene.nodes()
-                .mapNotNull { node ->
-                    val label = node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text
-                    if (label != null && label in expectedActions) label to node.boundsInRoot.left else null
+            if (!expanded) {
+                val nodes = scene.nodes()
+                val controls = listOf(
+                    if (selection) "当前为选课课表" else "当前为本学期",
+                    "切换到上一个周位", "点按前往教学周", "切换到下一个周位", "前往日期",
+                ).map { label ->
+                    nodes.single { node ->
+                        node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { label in it }
+                    }
                 }
-                .distinctBy { it.first }
-                .sortedBy { it.second }
-                .map { it.first }
+                val bounds = controls.map { it.boundsInRoot }
+                assertTrue(bounds.all { it.height >= 48f && it.width >= 48f }, "触区不足 $bounds")
+                assertTrue(bounds.zipWithNext().all { (a, b) -> a.right <= b.left && a.center.y == b.center.y },
+                    "课表、前后周、周次与日期需要在同一行且不重叠 $bounds")
+                assertTrue(controls.all { it.config.getOrNull(SemanticsActions.OnClick) != null })
+                if (fontScale == 1f) {
+                    assertTrue(bounds.all { it.top == 52f && it.height == 48f }, "保留标题栏与控制行高度 $bounds")
+                    // 奇数屏宽下两侧分别取整，居中区域允许相差 1 px。
+                    if (selectedWeek == 0) assertEquals(152f, bounds[3].right - bounds[1].left, 1f)
+                }
+                val visibleNodes = nodes.filter { it.boundsInRoot.width > 0f && it.boundsInRoot.height > 0f }
+                val axis = visibleNodes.single { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "节次" }
+                }
+                val dayPattern = Regex("周[一二三四五六日]")
+                val weekdays = visibleNodes.flatMap { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                }.flatMap { it.split('，') }.filter { dayPattern.matches(it) }
+                val expected = listOfNotNull("周一", "周二", "周三", "周四", "周五",
+                    "周六".takeIf { showSaturday }, "周日".takeIf { showSunday })
+                assertEquals(expected, weekdays)
+                if (colorByCourse && fontScale == 1f) {
+                    val headerHeight = if (selectedWeek == 0) 24f else 36f
+                    assertEquals(bounds.first().bottom + headerHeight / 2, axis.boundsInRoot.center.y, 0.5f)
+                }
+                if (selectedWeek == currentWeek) {
+                    val description = controls[2].config[SemanticsProperties.ContentDescription].single()
+                    assertTrue("本周" in description && "12/7–12/13" in description, description)
+                }
+                if (width >= 360 && fontScale == 1f) {
+                    assertTrue("前往日期" in subtreeTexts(controls.last()))
+                    assertTrue((if (selection) "选课课表" else "本学期") in subtreeTexts(controls.first()))
+                }
+            }
             scene.image(time) to CapsuleRender(
                 texts = capsuleTexts(scene),
                 badgeCount = scene.nodes().count { node ->
@@ -386,7 +461,6 @@ class CourseWeekCapsuleRenderTest {
                         .orEmpty().any { it == "回到本周" }
                 },
                 image = scene.image(time),
-                actionButtons = actionButtons,
             )
         } finally {
             scene.close()
