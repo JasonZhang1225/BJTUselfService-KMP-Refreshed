@@ -598,6 +598,61 @@ class WindowsInstallMigrationTest {
     }
 
     @Test
+    fun partialBackupCanBeArchivedOnRetryWithoutStartingAnUninstall() {
+        for (phase in listOf(MigrationPhase.DETECTED, MigrationPhase.BACKING_UP, MigrationPhase.INTERRUPTED)) {
+            withFixture { fixture ->
+                val journal = MigrationJournal(
+                    phase = phase,
+                    oldProductCode = fixture.oldProductCode,
+                    oldInstallLocation = fixture.oldDirectory.absolutePath,
+                    oldExecutable = fixture.oldExecutable.absolutePath,
+                    newInstallDirectory = fixture.installedDirectory.absolutePath,
+                    newVersion = "test-version+51",
+                    updatedAtMillis = 1L,
+                    detail = if (phase == MigrationPhase.INTERRUPTED) "backup_cleanup_failed" else "",
+                )
+                assertTrue(fixture.journalStore.write(journal))
+                assertTrue(fixture.backupDirectory.mkdirs())
+                val partial = File(fixture.backupDirectory, "data.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+                val blocker = File(fixture.backupDirectory, "journal.tmp")
+                assertTrue(blocker.mkdir())
+                var attempts = 0
+                val migration = migration(fixture) {
+                    attempts++
+                    MsiUninstallOutcome.Cancelled
+                }
+                assertEquals(MigrationOutcome.Failed("pending_backup"), migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+                assertEquals(phase, fixture.journalStore.read()?.phase)
+                assertContentEquals(byteArrayOf(1, 2, 3), partial.readBytes())
+                assertTrue(blocker.delete())
+                assertEquals(MigrationOutcome.SkippedAfterPreviousAttempt, migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+                assertEquals(0, attempts)
+                assertFalse(fixture.backupDirectory.exists())
+                val archive = fixture.stateDirectory.listFiles().orEmpty().single { it.name.startsWith("backup-conflict-") }
+                assertContentEquals(byteArrayOf(1, 2, 3), File(archive, "data.bin").readBytes())
+                assertEquals(MigrationPhase.INTERRUPTED, fixture.journalStore.read()?.phase)
+                assertEquals(fixture.cacheMarker, fixture.dataFile.readText())
+            }
+        }
+    }
+
+    @Test
+    fun partialBackupAfterUninstallRemainsPendingOnRetry() {
+        withFixture { fixture ->
+            assertTrue(fixture.journalStore.write(MigrationJournal(phase = MigrationPhase.UNINSTALLING)))
+            assertTrue(fixture.backupDirectory.mkdirs())
+            val partial = File(fixture.backupDirectory, "data.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val migration = migration(fixture) { error("must not restart an interrupted uninstall") }
+            repeat(2) {
+                assertEquals(MigrationOutcome.Failed("pending_backup"), migration.run(MigrationTrigger.AUTOMATIC_STARTUP))
+                assertContentEquals(byteArrayOf(1, 2, 3), partial.readBytes())
+                assertEquals(MigrationPhase.INTERRUPTED, fixture.journalStore.read()?.phase)
+                assertEquals("recovery_failed", fixture.journalStore.read()?.detail)
+            }
+        }
+    }
+
+    @Test
     fun legacyDetectedJournalWithPartialBackupDirectoryIsCleanedInsteadOfBlockingForever() {
         withFixture { fixture ->
             val legacyJournal = MigrationJournal(

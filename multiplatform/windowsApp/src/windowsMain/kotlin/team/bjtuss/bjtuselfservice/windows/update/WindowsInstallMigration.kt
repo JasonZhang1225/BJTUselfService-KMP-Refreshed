@@ -1114,9 +1114,10 @@ internal class WindowsInstallMigration(
      */
     private fun recoverPendingBackup(): RecoveryResult {
         val journal = journalStore.read() ?: return RecoveryResult.NONE
-        // DETECTED（旧版本把 backup 建完前只写到这个阶段）与 BACKING_UP 都表示备份尚未
-        // 被确认完整。只有它们也可能出现“备份目录存在但 data.bin/prefs.bin 残缺”的状态。
-        val backupPhase = journal.phase == MigrationPhase.DETECTED || journal.phase == MigrationPhase.BACKING_UP
+        // 旧版清理未完成的备份失败后会写入 INTERRUPTED。只认卸载前专用的失败标记，
+        // 其他中断可能发生在卸载之后，不能把仅存的恢复备份当成残缺快照移走。
+        val backupPhase = journal.phase == MigrationPhase.DETECTED || journal.phase == MigrationPhase.BACKING_UP ||
+            (journal.phase == MigrationPhase.INTERRUPTED && journal.detail == "backup_cleanup_failed")
         if (!backupPhase && journal.phase !in setOf(
                 MigrationPhase.BACKED_UP, MigrationPhase.UNINSTALLING,
                 MigrationPhase.CANCELLED_ELEVATION, MigrationPhase.FAILED, MigrationPhase.INTERRUPTED,
@@ -1144,7 +1145,7 @@ internal class WindowsInstallMigration(
             val finished = finishBackup(backup)
             journalStore.write(
                 journal.copy(
-                    phase = MigrationPhase.INTERRUPTED,
+                    phase = if (finished) MigrationPhase.INTERRUPTED else journal.phase,
                     detail = if (finished) backup.detail("backup_incomplete") else "backup_cleanup_failed",
                     updatedAtMillis = clock(),
                 ),
