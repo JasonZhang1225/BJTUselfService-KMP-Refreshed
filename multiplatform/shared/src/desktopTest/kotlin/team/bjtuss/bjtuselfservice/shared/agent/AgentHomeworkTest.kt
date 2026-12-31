@@ -284,7 +284,7 @@ class AgentHomeworkTest {
             val result = executor(repository, reauthenticate = { error("不应恢复登录") }).run(submitRequest(execute = true))
             val failed = assertIs<AgentHomeworkOutcome.Failed>(result)
             assertEquals(AgentHomeworkFailureCode.NETWORK, failed.code)
-            assertTrue("bjtu homework show course_platform:107" in failed.message)
+            assertTrue("homework show course_platform:107" in failed.message)
             assertFalse("private" in failed.message)
             if (reason == HomeworkSyncFailure.MALFORMED_RESPONSE) assertTrue(diagnostic in failed.message)
             assertTrue(repository.submissions.isEmpty())

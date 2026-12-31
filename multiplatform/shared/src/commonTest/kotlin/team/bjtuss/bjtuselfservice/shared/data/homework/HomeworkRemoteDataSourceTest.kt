@@ -258,6 +258,27 @@ class HomeworkRemoteDataSourceTest {
         }
 
     @Test
+    fun postRedirectIsAnUnconfirmedReceiptRatherThanAReasonToReplay() = runBlocking {
+        for (code in listOf(301, 302, 303, 307, 308)) {
+            val redirect = SchoolHttpResponse(
+                statusCode = code,
+                finalUrl = "https://bksycenter.bjtu.edu.cn/ve/",
+                headers = mapOf("Location" to listOf("/ve/confirmation?private=hidden")),
+            )
+            for (upload in listOf(true, false)) {
+                val transport = if (upload) initializedTransport(redirect) else initializedTransport(successfulUpload(), redirect)
+                val failure = submitFailure(transport)
+                assertEquals(HomeworkRemoteFailure.MALFORMED_RESPONSE, failure.reason)
+                val stage = if (upload) "上传回执" else "提交回执"
+                assertTrue(failure.receiptDiagnostic.orEmpty().startsWith("$stage HTTP $code"))
+                assertFalse("hidden" in failure.receiptDiagnostic.orEmpty())
+                assertEquals(if (upload) 1 else 2, transport.requests.count { it.method == SchoolHttpMethod.POST })
+                assertFalse(transport.requests.any { "confirmation" in it.url })
+            }
+        }
+    }
+
+    @Test
     fun doesNotReplayAcceptedWritesAfterLosingEitherReceipt() = runBlocking {
         for (target in listOf("homeworkUpload.shtml", "sendStuHomeWorks")) {
             val server = initializedTransport(successfulUpload(), smartResponse("""{"flag":"success"}"""))

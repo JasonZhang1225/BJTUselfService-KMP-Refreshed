@@ -245,7 +245,7 @@ class AgentHomeworkExecutor(
                 HomeworkSyncFailure.MALFORMED_RESPONSE, HomeworkSyncFailure.NETWORK, HomeworkSyncFailure.TIMEOUT -> {
                     val detail = result.diagnostic?.takeIf { result.reason == HomeworkSyncFailure.MALFORMED_RESPONSE }
                     val cause = detail?.let { "无法识别学校的回执（$it）。" } ?: result.reason.describe("提交")
-                    "$cause 提交结果未确认，请先运行 bjtu homework show ${summary.id} 核对，避免重复提交。"
+                    "$cause 提交结果未确认，请用原来的 bjtu 命令路径运行 homework show ${summary.id} 核对，避免重复提交。"
                 }
                 else -> result.reason.describe("提交")
             }

@@ -486,6 +486,15 @@ class SchoolHomeworkRemoteDataSource(
         if (response.statusCode in 300..399) {
             // 自定义 sessionid 头不是 Authorization，Ktor 跨域跟随不会剥掉。
             // 3xx 必须在发出第二跳之前拒绝，不能等 finalUrl 再检查。
+            // POST 后的 303 可能指向成功页。若归为会话过期，上层会把上传与提交全部重放。
+            if (method == SchoolHttpMethod.POST) {
+                invalidateSmartSession()
+                val stage = if (path == UPLOAD_PATH) "上传回执" else "提交回执"
+                throw HomeworkRemoteException(
+                    HomeworkRemoteFailure.MALFORMED_RESPONSE,
+                    receiptDiagnostic = "$stage HTTP ${response.statusCode}，收到重定向，未跟随",
+                )
+            }
             logClassifiedFailure("Homework", url, response, SchoolHttpFailureKind.SESSION_EXPIRED)
             invalidateSmartSession()
             sessionExpired()

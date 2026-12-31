@@ -509,8 +509,8 @@ private class HomeworkTransferState(
             when (val finalResult = result ?: HomeworkOperationResult.Failure(HomeworkSyncFailure.NETWORK)) {
                 is HomeworkOperationResult.Failure -> {
                     val reasonText = when (finalResult.reason) {
-                        HomeworkSyncFailure.NETWORK -> "上传失败，请检查网络后重试。"
-                        HomeworkSyncFailure.TIMEOUT -> "上传超时，请稍后重试。"
+                        HomeworkSyncFailure.NETWORK -> "网络异常，提交结果未确认。请在网络恢复后先刷新作业列表，核对是否已提交。"
+                        HomeworkSyncFailure.TIMEOUT -> "请求超时，提交结果未确认。请先刷新作业列表，核对是否已提交。"
                         HomeworkSyncFailure.RATE_LIMITED -> "课程平台当前繁忙或触发限流（429/503），请稍后重试。"
                         HomeworkSyncFailure.ACCESS_BLOCKED -> "请求被课程平台拦截（403），请稍后再试。"
                         HomeworkSyncFailure.SESSION_EXPIRED -> "课程平台登录已失效，请重新登录后再提交。"
@@ -518,7 +518,7 @@ private class HomeworkTransferState(
                         // 回执没有可读原因时仍要给出可执行的下一步。
                         HomeworkSyncFailure.SUBMIT_REJECTED -> finalResult.serverMessage
                             ?: "学校平台没有接受这次提交，请更换文件或稍后重试。"
-                        HomeworkSyncFailure.MALFORMED_RESPONSE -> "学校平台没有确认提交成功，请稍后重试。"
+                        HomeworkSyncFailure.MALFORMED_RESPONSE -> "无法识别学校回执，提交结果未确认。请先刷新作业列表，核对是否已提交。"
                         HomeworkSyncFailure.SECURE_CHANNEL_UNAVAILABLE -> "无法安全连接到课程平台，已停止提交。请刷新作业列表后重试。"
                         HomeworkSyncFailure.CACHE -> "提交已停止，本地缓存不可用。"
                     }
@@ -1356,7 +1356,7 @@ private fun HomeworkDetailSheetBody(
         }
         fileFailure?.let {
             Text(
-                "附件或提交状态读取失败，请稍后重试。",
+                "未能获取附件或确认提交状态，请先刷新作业列表核对。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
