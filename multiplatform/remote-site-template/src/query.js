@@ -73,6 +73,8 @@ export function scopedTaskData(operation, args, data, scopes) {
   if (args.command !== "calendar") {
     return { ...result, ...select(data, ["query", "summary", "items", "notes"]) };
   }
+  // 没有校历等错误只含错误信息。失败任务也可能只在外层带 error，不能伪造空日程。
+  if (data.error != null || !Array.isArray(data.days)) return result;
   const kinds = liveCalendarKinds(args, scopes);
   const days = rows(data.days).map(day => ({
     ...select(day, scopes.includes("schedule") ? ["date", "weekday", "week"] : ["date", "weekday"]),

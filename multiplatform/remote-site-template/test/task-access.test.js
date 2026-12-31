@@ -46,6 +46,27 @@ test("即时日程对显式类别逐一验权，默认范围在领取和返回�
   assert.equal(data.summary.grades, undefined);
 });
 
+test("旧版日程错误和失败任务在读取及幂等重放时不变成空日程", async t => {
+  const { site, token, enqueue, poll, submit, read } = await setup(t);
+  const args = { command: "calendar", week: 17 };
+  const error = { code: "bad_request", message: "没有第 17 周的校历" };
+  for (const key of ["error", "failed"]) {
+    await enqueue(key, args);
+    const task = await poll();
+    const response = key === "error"
+      ? await submit(task, { command: "calendar", error })
+      : await site.call("POST", `/api/v1/device/tasks/${task.requestId}/result`, {
+        token, body: { leaseId: task.leaseId, status: "failed", error },
+      });
+    assert.equal(response.status, 200);
+    for (const view of [await read(task), await enqueue(key, args)]) {
+      const { result } = view.body;
+      assert.deepEqual(result.data, key === "error" ? { command: "calendar", error } : {});
+      if (key === "failed") assert.deepEqual(result.error, error);
+    }
+  }
+});
+
 test("旧版客户端返回超出范围的 status 与来源时，存储、读取和幂等重放均按当前授权过滤", async t => {
   const { site, token, enqueue, poll, submit, read } = await setup(t, ["schedule", "grades"]);
   const args = { command: "status" };
