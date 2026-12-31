@@ -79,7 +79,7 @@ class WindowsAppUpdateDownloadsTest {
             val bytes = setupFixture()
             val release = AppUpdateChecker.Release(
                 tagName = tag, htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
-                assets = listOf(AppUpdateChecker.ReleaseAsset("app-Setup.exe", url, bytes.size.toLong())),
+                assets = listOf(AppUpdateChecker.ReleaseAsset("app-Setup.exe", url, bytes.size.toLong(), "sha256:${sha256(bytes)}")),
                 winHotpatchBuild = 51,
             )
             val newer = release.copy(winHotpatchBuild = 52)
@@ -198,8 +198,11 @@ class WindowsAppUpdateDownloadsTest {
             )
             assertFalse(untrustedHotpatch.supported)
             val tag = "v2.0.6-KMP"
-            val release = patchRelease(tag, fixture.runtimeFingerprint)
             val setupBytes = setupFixture() + ByteArray(256)
+            val original = patchRelease(tag, fixture.runtimeFingerprint)
+            val release = original.copy(assets = original.assets.map {
+                if (it.name.endsWith(".exe")) it.copy(digest = "sha256:${sha256(setupBytes)}") else it
+            })
             val requests = mutableListOf<String>()
             val engine = MockEngine { request ->
                 val url = request.url.toString()
@@ -468,7 +471,7 @@ class WindowsAppUpdateDownloadsTest {
             val lookup = "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"
             val release = AppUpdateChecker.Release(
                 tagName = tag, htmlUrl = primary,
-                assets = listOf(AppUpdateChecker.ReleaseAsset("app-Setup.exe", primary)),
+                assets = listOf(AppUpdateChecker.ReleaseAsset("app-Setup.exe", primary, digest = "sha256:${sha256(setupFixture())}")),
                 winHotpatchBuild = 52,
             )
             val assets = listOf("app.apk", "app.ipa", "app.dmg", "app-Setup.exe").joinToString(",") { name ->
@@ -551,7 +554,10 @@ class WindowsAppUpdateDownloadsTest {
                 size = zipBytes.size.toLong(),
                 digest = "sha256:${sha256(zipBytes)}",
             )
-            val setupAsset = AppUpdateChecker.ReleaseAsset(name = "app-Setup.exe", downloadUrl = "$base/app-Setup.exe")
+            val setupBytes = setupFixture() + ByteArray(1024)
+            val setupAsset = AppUpdateChecker.ReleaseAsset(
+                name = "app-Setup.exe", downloadUrl = "$base/app-Setup.exe", digest = "sha256:${sha256(setupBytes)}",
+            )
             val release = AppUpdateChecker.Release(
                 tagName = tag,
                 htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag",
@@ -562,7 +568,6 @@ class WindowsAppUpdateDownloadsTest {
             )
             val requests = mutableListOf<String>()
             val giteeApi = "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"
-            val setupBytes = setupFixture() + ByteArray(1024)
             val engine = MockEngine { request ->
                 val url = request.url.toString()
                 requests += url

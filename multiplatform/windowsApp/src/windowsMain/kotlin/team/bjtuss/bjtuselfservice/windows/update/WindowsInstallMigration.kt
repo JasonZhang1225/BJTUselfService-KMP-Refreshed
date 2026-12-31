@@ -15,6 +15,8 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.charset.StandardCharsets
@@ -30,6 +32,8 @@ import java.nio.file.attribute.AclEntryPermission
 import java.nio.file.attribute.AclEntryType
 import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -44,6 +48,7 @@ import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.windows.Dpapi
 import team.bjtuss.bjtuselfservice.windows.autostartCommand
 import team.bjtuss.bjtuselfservice.windows.startupApprovedEnabled
+import team.bjtuss.bjtuselfservice.windows.useSecretBytes
 
 /**
  * UpgradeCode used by legacy default per-machine builds of this application.
@@ -929,8 +934,8 @@ internal class WindowsInstallMigration(
                 return MigrationOutcome.Failed("install_failed")
             }
             runCatching { startupEntries.migrate(plan.executable, app.executable) }
-            deleteBackup()
-            journalStore.write(journalBase.copy(phase = MigrationPhase.COMPLETED, detail = "migrated", updatedAtMillis = clock()))
+            if (!finishBackup(backup)) return MigrationOutcome.Failed("backup_cleanup_failed")
+            journalStore.write(journalBase.copy(phase = MigrationPhase.COMPLETED, detail = backup.detail("migrated"), updatedAtMillis = clock()))
             return MigrationOutcome.Completed
         }
 
@@ -940,11 +945,11 @@ internal class WindowsInstallMigration(
         return when (outcome) {
             MsiUninstallOutcome.Cancelled -> {
                 val restored = restoreDataAndPreferencesIfNeeded(backup)
-                if (restored) deleteBackup() else keepBackup()
+                if (!restored || !finishBackup(backup)) keepBackup()
                 journalStore.write(
                     journalBase.copy(
                         phase = MigrationPhase.CANCELLED_ELEVATION,
-                        detail = "elevation_cancelled",
+                        detail = backup.detail("elevation_cancelled"),
                         updatedAtMillis = clock(),
                     ),
                 )
@@ -952,12 +957,12 @@ internal class WindowsInstallMigration(
             }
             else -> {
                 val restored = restoreDataAndPreferencesIfNeeded(backup)
-                if (restored) deleteBackup() else keepBackup()
+                if (!restored || !finishBackup(backup)) keepBackup()
                 val code = (outcome as? MsiUninstallOutcome.Failed)?.exitCode ?: 1602
                 journalStore.write(
                     journalBase.copy(
                         phase = MigrationPhase.FAILED,
-                        detail = if (restored) "uninstall_failed_$code" else "restore_failed_$code",
+                        detail = if (restored) backup.detail("uninstall_failed_$code") else "restore_failed_$code",
                         updatedAtMillis = clock(),
                     ),
                 )
@@ -1011,25 +1016,52 @@ internal class WindowsInstallMigration(
         if (!backupDirectory.mkdirs()) throw IOException("cannot create backup directory")
         if (!WindowsAclLockdown.lockCurrentUser(backupDirectory)) throw IOException("cannot restrict backup directory ACL")
         val dataPlain = if (dataDirectory.isDirectory) zipDirectory(dataDirectory) else emptyZip()
-        val prefsPlain = preferences.capture()
-        val dataCipher = backupCrypto.encrypt(dataPlain)
-        val prefsCipher = backupCrypto.encrypt(prefsPlain)
-        val dataFile = File(backupDirectory, "data.bin")
-        val prefsFile = File(backupDirectory, "prefs.bin")
-        dataFile.writeBytes(dataCipher)
-        prefsFile.writeBytes(prefsCipher)
-        if (!backupCrypto.decrypt(dataFile.readBytes()).contentEquals(dataPlain) ||
-            !backupCrypto.decrypt(prefsFile.readBytes()).contentEquals(prefsPlain)
-        ) throw IOException("backup verification failed")
-        if (!WindowsAclLockdown.lockCurrentUser(dataFile) || !WindowsAclLockdown.lockCurrentUser(prefsFile)) {
-            throw IOException("cannot restrict backup file ACL")
+        return dataPlain.useSecretBytes { data ->
+            preferences.capture().useSecretBytes { prefs ->
+                val dataCipher = backupCrypto.encrypt(data)
+                val prefsCipher = backupCrypto.encrypt(prefs)
+                val dataFile = File(backupDirectory, "data.bin")
+                val prefsFile = File(backupDirectory, "prefs.bin")
+                dataFile.writeBytes(dataCipher)
+                prefsFile.writeBytes(prefsCipher)
+                if (!backupCrypto.decrypt(dataFile.readBytes()).useSecretBytes { it.contentEquals(data) } ||
+                    !backupCrypto.decrypt(prefsFile.readBytes()).useSecretBytes { it.contentEquals(prefs) }
+                ) throw IOException("backup verification failed")
+                if (!WindowsAclLockdown.lockCurrentUser(dataFile) || !WindowsAclLockdown.lockCurrentUser(prefsFile)) {
+                    throw IOException("cannot restrict backup file ACL")
+                }
+                BackupHandle(dataFile, prefsFile)
+            }
         }
-        dataPlain.fill(0)
-        prefsPlain.fill(0)
-        return BackupHandle(dataFile, prefsFile)
     }
 
-    private data class BackupHandle(val dataFile: File, val prefsFile: File)
+    private class BackupHandle(val dataFile: File, val prefsFile: File) {
+        var conflictArchive: String? = null
+            private set
+        fun retain() {
+            if (conflictArchive == null) conflictArchive = "backup-conflict-${UUID.randomUUID()}"
+        }
+        fun detail(value: String): String = conflictArchive?.let { "$value:$it" } ?: value
+    }
+
+    /** 现有文件可能是更新的用户数据，也可能是上次恢复中断后的残片。保留双方，不覆盖或删除任一份。 */
+    private fun finishBackup(backup: BackupHandle): Boolean = runCatching {
+        val archive = backup.conflictArchive
+        if (archive == null) {
+            deleteBackup()
+            return !backupDirectory.exists()
+        }
+        // 同卷重命名整个受限目录，带上加密数据、偏好及可重试的迁移记录；归档失败时原备份保持待恢复。
+        val journal = journalStore.read() ?: return false
+        if (!WindowsAclLockdown.lockCurrentUser(backupDirectory)) return false
+        for (file in listOf(backup.dataFile, backup.prefsFile)) {
+            if (file.isFile && !WindowsAclLockdown.lockCurrentUser(file)) return false
+        }
+        val record = journal.copy(phase = MigrationPhase.INTERRUPTED, detail = "file_conflict", updatedAtMillis = clock())
+        if (!MigrationJournalStore(backupDirectory).write(record)) return false
+        Files.move(backupDirectory.toPath(), File(stateDirectory, archive).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        true
+    }.getOrDefault(false)
 
     private fun keepBackup() {
         // Encrypted backup and journal stay encrypted/restricted for a later manual retry.
@@ -1041,33 +1073,36 @@ internal class WindowsInstallMigration(
     }
 
     private fun restoreDataAndPreferencesIfNeeded(backup: BackupHandle): Boolean = runCatching {
-        val dataCipher = backup.dataFile.readBytes()
-        val prefsCipher = backup.prefsFile.readBytes()
-        val dataPlain = backupCrypto.decrypt(dataCipher)
-        val prefsPlain = backupCrypto.decrypt(prefsCipher)
-        val entries = readZipEntries(dataPlain)
-        if (entries.isNotEmpty()) {
+        val entries = backupCrypto.decrypt(backup.dataFile.readBytes()).useSecretBytes(::readZipEntries)
+        try {
             // 数据库和日志必须属于同一份快照，禁止将旧 WAL 拼到新库上。
-            val critical = listOf(WINDOWS_CACHE_DATABASE_NAME, "$WINDOWS_CACHE_DATABASE_NAME-wal",
+            val critical = setOf(WINDOWS_CACHE_DATABASE_NAME, "$WINDOWS_CACHE_DATABASE_NAME-wal",
                 "$WINDOWS_CACHE_DATABASE_NAME-shm", "$WINDOWS_CACHE_DATABASE_NAME-journal", ".cache-encryption-v1")
-            for (name in critical) {
-                val current = File(dataDirectory, name)
-                if (!current.exists()) continue
-                val saved = entries.firstOrNull { it.first.equals(name, ignoreCase = true) } ?: return false
-                if (!current.readBytes().contentEquals(saved.second)) return false
+            if (entries.isNotEmpty()) {
+                for (name in critical) {
+                    val current = File(dataDirectory, name).toPath()
+                    if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) continue
+                    val saved = entries.firstOrNull { it.first.equals(name, ignoreCase = true) } ?: return false
+                    if (!matchesSnapshot(current, saved.second)) return false
+                }
             }
-            restoreMissingDataEntries(entries)
-            if (entries.any { (name, bytes) ->
-                    name in critical && !File(dataDirectory, name).readBytes().contentEquals(bytes)
-                }) return false
+            backupCrypto.decrypt(backup.prefsFile.readBytes()).useSecretBytes { prefs ->
+                val restored = restoreMissingDataEntries(entries)
+                val prefsOk = preferences.verifyUsable(prefs) ||
+                    (preferences.restoreMissing(prefs) && preferences.verifyUsable(prefs))
+                if (!prefsOk || !dataUsableOrAbsent()) return false
+                for ((name, bytes) in entries) {
+                    val target = File(dataDirectory, name).toPath()
+                    if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || !Files.isReadable(target)) return false
+                    if (matchesSnapshot(target, bytes)) continue
+                    if (name in restored || name.lowercase() in critical) return false
+                    backup.retain()
+                }
+                true
+            }
+        } finally {
+            entries.forEach { (_, bytes) -> bytes.fill(0) }
         }
-        val prefsOk = when {
-            preferences.verifyUsable(prefsPlain) -> true
-            else -> preferences.restoreMissing(prefsPlain) && preferences.verifyUsable(prefsPlain)
-        }
-        dataPlain.fill(0)
-        prefsPlain.fill(0)
-        (entries.isEmpty() || (verifyDataUsable() && allDataEntriesPresent(entries))) && prefsOk
     }.getOrDefault(false)
 
     private enum class RecoveryResult { NONE, RECOVERED, Completed }
@@ -1104,13 +1139,13 @@ internal class WindowsInstallMigration(
             false
         }
         if (backupPhase && !restored) {
-            // 备份从未确认完整（或旧版本遗留）：残缺/无法解密的目录不是可用快照，
-            // 删除它并把 journal 回退为中断，后续重跑 Setup 才不会被 pending_backup 永久拒绝。
-            deleteBackup()
+            // 仅限尚未开始卸载的阶段。空目录可清理，残缺或暂时不能解密的密文仍归档，避免阻塞旧版启动。
+            if (backup.dataFile.exists() || backup.prefsFile.exists()) backup.retain()
+            val finished = finishBackup(backup)
             journalStore.write(
                 journal.copy(
                     phase = MigrationPhase.INTERRUPTED,
-                    detail = if (backupDirectory.exists()) "backup_cleanup_failed" else "backup_incomplete",
+                    detail = if (finished) backup.detail("backup_incomplete") else "backup_cleanup_failed",
                     updatedAtMillis = clock(),
                 ),
             )
@@ -1134,9 +1169,9 @@ internal class WindowsInstallMigration(
                 val oldExe = journal.oldExecutable.takeIf { it.isNotBlank() }?.let(::File)
                 if (oldExe != null) runCatching { startupEntries.migrate(oldExe, app.executable) }
             }
-            deleteBackup()
+            if (!finishBackup(backup)) return RecoveryResult.NONE
             journalStore.write(
-                journal.copy(phase = MigrationPhase.COMPLETED, detail = "recovered", updatedAtMillis = clock()),
+                journal.copy(phase = MigrationPhase.COMPLETED, detail = backup.detail("recovered"), updatedAtMillis = clock()),
             )
             return RecoveryResult.Completed
         }
@@ -1145,11 +1180,11 @@ internal class WindowsInstallMigration(
             // not delete the backup if data had to be restored, but reset to an
             // interrupted automatic-skip state so the next run does not loop UAC.
             if (oldStillRegistered && verifyDataUsable()) {
-                deleteBackup()
+                if (!finishBackup(backup)) return RecoveryResult.NONE
             }
             if (journal.phase != MigrationPhase.CANCELLED_ELEVATION && journal.phase != MigrationPhase.FAILED) {
                 journalStore.write(
-                    journal.copy(phase = MigrationPhase.INTERRUPTED, detail = "recovered_interrupted", updatedAtMillis = clock()),
+                    journal.copy(phase = MigrationPhase.INTERRUPTED, detail = backup.detail("recovered_interrupted"), updatedAtMillis = clock()),
                 )
             }
             return RecoveryResult.RECOVERED
@@ -1232,24 +1267,43 @@ internal class WindowsInstallMigration(
         return entries
     }
 
-    private fun restoreMissingDataEntries(entries: List<Pair<String, ByteArray>>) {
+    private fun restoreMissingDataEntries(entries: List<Pair<String, ByteArray>>): Set<String> {
+        if (entries.isEmpty()) return emptySet()
         val root = dataDirectory.toPath().toAbsolutePath().normalize()
+        val realRoot = Files.createDirectories(root).toRealPath()
+        val restored = mutableSetOf<String>()
         for ((name, bytes) in entries) {
             val target = root.resolve(name).normalize()
             if (!target.startsWith(root)) throw IOException("backup entry escapes data directory")
-            if (Files.isRegularFile(target) && Files.isReadable(target)) continue
-            val parent = target.parent
-            if (parent != null) Files.createDirectories(parent)
-            Files.write(target, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            val parent = Files.createDirectories(target.parent)
+            if (!parent.toRealPath().startsWith(realRoot)) throw IOException("unsafe restore directory")
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) continue
+            val temp = Files.createTempFile(parent, ".bjtu-restore-", ".tmp")
+            try {
+                FileChannel.open(temp, StandardOpenOption.WRITE).use { channel ->
+                    val buffer = ByteBuffer.wrap(bytes)
+                    while (buffer.hasRemaining()) channel.write(buffer)
+                    channel.force(true)
+                }
+                // Windows 同目录 move 使用 MoveFileEx(0)，目标已出现时失败。ATOMIC_MOVE 在 Windows 会覆盖目标。
+                Files.move(temp, target)
+                restored += name
+            } finally {
+                Files.deleteIfExists(temp)
+            }
         }
+        return restored
     }
 
-    private fun allDataEntriesPresent(entries: List<Pair<String, ByteArray>>): Boolean {
-        val root = dataDirectory.toPath().toAbsolutePath().normalize()
-        return entries.all { (name, _) ->
-            val target = root.resolve(name).normalize()
-            target.startsWith(root) && Files.isRegularFile(target) && Files.isReadable(target)
+    /** 从已解密的原始条目计算长度和摘要，无需改变备份格式，旧版生成的 ZIP 也可逐项核对。 */
+    private fun matchesSnapshot(target: Path, bytes: ByteArray): Boolean {
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.size(target) != bytes.size.toLong()) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        val expected = digest.digest(bytes)
+        DigestInputStream(Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS), digest).use {
+            it.transferTo(OutputStream.nullOutputStream())
         }
+        return digest.digest().contentEquals(expected)
     }
 
 }

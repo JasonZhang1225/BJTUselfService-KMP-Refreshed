@@ -1,11 +1,7 @@
 package team.bjtuss.bjtuselfservice.windows
 
-import com.sun.jna.Library
-import com.sun.jna.Memory
-import com.sun.jna.Native
-import com.sun.jna.Pointer
-import com.sun.jna.WString
-import com.sun.jna.ptr.PointerByReference
+import com.sun.jna.platform.win32.Crypt32Util
+import com.sun.jna.platform.win32.WinCrypt.CRYPTPROTECT_UI_FORBIDDEN
 import java.util.Base64
 import java.security.SecureRandom
 import java.util.prefs.Preferences
@@ -55,10 +51,9 @@ class WindowsDpapiCredentialVault(
 
     override suspend fun save(credentials: Credentials) {
         try {
-            val encrypted = Dpapi.cryptProtect(
-                encodeCredentialPayload(credentials),
-                ENTROPY_BYTES,
-            )
+            val encrypted = encodeCredentialPayload(credentials).useSecretBytes {
+                Dpapi.cryptProtect(it, ENTROPY_BYTES)
+            }
             preferences.put(PAYLOAD_KEY, Base64.getEncoder().encodeToString(encrypted))
             preferences.flush()
         } catch (error: Exception) {
@@ -73,7 +68,7 @@ class WindowsDpapiCredentialVault(
                 Base64.getDecoder().decode(payload),
                 ENTROPY_BYTES,
             )
-            decodeCredentialPayload(decrypted)
+            decrypted.useSecretBytes(::decodeCredentialPayload)
                 ?: throw IllegalStateException("Invalid credential payload")
         } catch (error: Exception) {
             throw CredentialVaultException(CredentialVaultOperation.LOAD, cause = error)
@@ -128,18 +123,17 @@ internal fun loadOrCreateWindowsCacheKey(
         "/team/bjtuss/bjtuselfservice/kmp/cache",
     ),
 ): WindowsCacheKey {
-    val entropy = "team.bjtuss.bjtuselfservice.kmp.cache-key.v1".encodeToByteArray()
-    preferences.get(CACHE_KEY_PAYLOAD, null)?.let { encoded ->
-        val key = Dpapi.cryptUnprotect(Base64.getDecoder().decode(encoded), entropy)
-        require(key.size == 32) { "Invalid cache encryption key" }
-        return WindowsCacheKey(key, created = false)
-    }
-
+    loadExistingWindowsCacheKey(preferences)?.let { return WindowsCacheKey(it, created = false) }
     val key = ByteArray(32).also(SecureRandom()::nextBytes)
-    val encrypted = Dpapi.cryptProtect(key, entropy)
-    preferences.put(CACHE_KEY_PAYLOAD, Base64.getEncoder().encodeToString(encrypted))
-    preferences.flush()
-    return WindowsCacheKey(key, created = true)
+    return try {
+        val encrypted = Dpapi.cryptProtect(key, CACHE_KEY_ENTROPY)
+        preferences.put(CACHE_KEY_PAYLOAD, Base64.getEncoder().encodeToString(encrypted))
+        preferences.flush()
+        WindowsCacheKey(key, created = true)
+    } catch (error: Throwable) {
+        key.fill(0)
+        throw error
+    }
 }
 
 /** 只读取已有缓存密钥，不新建（AI Agent 命令行用）；没有则返回 null。 */
@@ -149,133 +143,32 @@ internal fun loadExistingWindowsCacheKey(
     ),
 ): ByteArray? {
     val encoded = preferences.get(CACHE_KEY_PAYLOAD, null) ?: return null
-    val key = Dpapi.cryptUnprotect(
-        Base64.getDecoder().decode(encoded),
-        "team.bjtuss.bjtuselfservice.kmp.cache-key.v1".encodeToByteArray(),
-    )
-    require(key.size == 32) { "Invalid cache encryption key" }
+    val key = Dpapi.cryptUnprotect(Base64.getDecoder().decode(encoded), CACHE_KEY_ENTROPY)
+    require(key.size == 32) {
+        key.fill(0)
+        "Invalid cache encryption key"
+    }
     return key
 }
 
 private const val CACHE_KEY_PAYLOAD = "cache_key_payload"
+private val CACHE_KEY_ENTROPY = "team.bjtuss.bjtuselfservice.kmp.cache-key.v1".encodeToByteArray()
 
-/** JNA 绑定 crypt32 的 DPAPI；只在此文件内使用，业务层不接触 JNA。 */
-internal object Dpapi {
-    const val CRYPTPROTECT_UI_FORBIDDEN = 0x1
-
-    fun cryptProtect(data: ByteArray, entropy: ByteArray): ByteArray {
-        val input = DataBlob.from(data)
-        val entropyBlob = DataBlob.from(entropy)
-        val output = DataBlob()
-        return try {
-            val success = Crypt32.INSTANCE.CryptProtectData(
-                input.pointer,
-                null,
-                entropyBlob.pointer,
-                null,
-                null,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                output.pointer,
-            )
-            if (!success) {
-                throw DpapiException("CryptProtectData failed: ${Native.getLastError()}")
-            }
-            output.readBytes()
-        } finally {
-            input.free()
-            entropyBlob.free()
-            output.free()
-        }
-    }
-
-    fun cryptUnprotect(encrypted: ByteArray, entropy: ByteArray): ByteArray {
-        val input = DataBlob.from(encrypted)
-        val entropyBlob = DataBlob.from(entropy)
-        val output = DataBlob()
-        return try {
-            val success = Crypt32.INSTANCE.CryptUnprotectData(
-                input.pointer,
-                null,
-                entropyBlob.pointer,
-                null,
-                null,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                output.pointer,
-            )
-            if (!success) {
-                throw DpapiException("CryptUnprotectData failed: ${Native.getLastError()}")
-            }
-            output.readBytes()
-        } finally {
-            input.free()
-            entropyBlob.free()
-            output.free()
-        }
-    }
-}
-
-internal class DpapiException(message: String) : Exception(message)
-
-private interface Crypt32 : Library {
-    fun CryptProtectData(
-        dataIn: Pointer,
-        dataDescr: WString?,
-        optionalEntropy: Pointer,
-        reserved: Pointer?,
-        promptStruct: Pointer?,
-        flags: Int,
-        dataOut: Pointer,
-    ): Boolean
-
-    fun CryptUnprotectData(
-        dataIn: Pointer,
-        dataDescr: Pointer?,
-        optionalEntropy: Pointer,
-        reserved: Pointer?,
-        promptStruct: Pointer?,
-        flags: Int,
-        dataOut: Pointer,
-    ): Boolean
-
-    companion object {
-        val INSTANCE: Crypt32 by lazy {
-            Native.load("Crypt32", Crypt32::class.java)
-        }
-    }
+/** 仅用于临时明文。仍需移交给调用者的缓存密钥由接收方在使用后清零。 */
+internal inline fun <T> ByteArray.useSecretBytes(block: (ByteArray) -> T): T = try {
+    block(this)
+} finally {
+    fill(0)
 }
 
 /**
- * DATA_BLOB 结构：DWORD cbData（偏移 0，4 字节）+ 对齐填充 + BYTE* pbData
- * （偏移 8，x64 上 8 字节），共 16 字节。持有结构体与数据两段原生内存，
- * free() 必须同时释放两者。
+ * 使用项目已有的 JNA 5.17 绑定。Crypt32Util 在 finally 中擦除原生输入、熵和输出缓冲区，
+ * 并对 DPAPI 分配的输出执行 LocalFree。沿用旧版用户作用域、熵、标志和空描述。
  */
-private class DataBlob {
-    private var memory: Memory? = null
-    private var data: Memory? = null
+internal object Dpapi {
+    fun cryptProtect(data: ByteArray, entropy: ByteArray): ByteArray =
+        Crypt32Util.cryptProtectData(data, entropy, CRYPTPROTECT_UI_FORBIDDEN, null, null)
 
-    val pointer: Pointer
-        get() = memory ?: Memory(2L * Native.POINTER_SIZE).also { memory = it }
-
-    fun readBytes(): ByteArray {
-        val size = pointer.getInt(0)
-        val data = pointer.getPointer(Native.POINTER_SIZE.toLong())
-        return data.getByteArray(0, size)
-    }
-
-    fun free() {
-        data?.let { it.clear() }
-        memory?.let { it.clear() }
-        data = null
-        memory = null
-    }
-
-    companion object {
-        fun from(bytes: ByteArray): DataBlob = DataBlob().also { blob ->
-            val data = Memory(bytes.size.toLong())
-            data.write(0, bytes, 0, bytes.size)
-            blob.data = data
-            blob.pointer.setInt(0, bytes.size)
-            blob.pointer.setPointer(Native.POINTER_SIZE.toLong(), data)
-        }
-    }
+    fun cryptUnprotect(encrypted: ByteArray, entropy: ByteArray): ByteArray =
+        Crypt32Util.cryptUnprotectData(encrypted, entropy, CRYPTPROTECT_UI_FORBIDDEN, null)
 }

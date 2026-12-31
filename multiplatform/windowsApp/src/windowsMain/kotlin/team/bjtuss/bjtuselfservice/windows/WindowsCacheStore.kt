@@ -22,10 +22,10 @@ fun createWindowsCacheStore(
     }
     val databaseFile = File(baseDirectory, CACHE_DATABASE_FILE_NAME)
     val encryptionMarker = File(baseDirectory, CACHE_ENCRYPTION_MARKER)
-    val key = loadOrCreateWindowsCacheKey()
     val cacheFilesExist = windowsCacheFiles(databaseFile).any(File::exists)
+    val key = loadOrCreateWindowsCacheKey()
+    val protector = key.bytes.useSecretBytes { JvmAesCacheValueProtector(it) }
     val resetNeeded = cacheFilesExist && (!encryptionMarker.isFile || key.created)
-    val protector = JvmAesCacheValueProtector(key.bytes).also { key.bytes.fill(0) }
     return openCacheStoreWithRecovery(
         openDriver = {
             check(!resetNeeded) { "本地加密材料与已有缓存不匹配，已保留原数据库。" }

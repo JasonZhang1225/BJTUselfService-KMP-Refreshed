@@ -56,6 +56,7 @@ object AppUpdateChecker {
     const val MIRROR_TEST = "<!-- bjtu-mirror-test:v1 -->"
 
     private val SAFE_TAG = Regex("[A-Za-z0-9._-]+")
+    private val INSTALLER_DIGEST = Regex("sha256:[0-9a-fA-F]{64}")
     private val SAFE_ASSET_NAME = Regex("[A-Za-z0-9._-]+")
     private val WIN_HOTPATCH_ASSET_NAME = Regex("""[A-Za-z0-9._-]+-win-patch\.zip""")
     private val WIN_HOTPATCH_COMMENT = Regex("""<!--\s*bjtu-win-hotpatch:v1(?=\s|-->)([\s\S]*?)-->""")
@@ -227,6 +228,18 @@ object AppUpdateChecker {
         UpdateSource.AUTO -> null
     }
 
+    /** 完整安装包只采用同标签 GitHub 发布记录的摘要。镜像只能提供下载字节。 */
+    internal fun installerReference(
+        github: Release,
+        tag: String,
+        asset: ReleaseAsset,
+    ): ReleaseAsset? {
+        if (github.source != UpdateSource.GITHUB || github.draft || github.tagName != tag) return null
+        return github.assets.singleOrNull { it.name == asset.name }?.takeIf {
+            isStableReleaseAsset(github, it) && it.digest?.matches(INSTALLER_DIGEST) == true
+        }
+    }
+
     /** Stable installer URLs only; never persist an expiring CDN URL or open an arbitrary asset host. */
     fun installerDownloadUrl(release: Release, platform: PlatformInfo): String? =
         installerDownloadAsset(release, platform)?.downloadUrl
@@ -255,6 +268,10 @@ object AppUpdateChecker {
             WIN_HOTPATCH_ASSET_NAME.matches(asset.name) && isStableReleaseAsset(release, asset)
         }
     }
+
+    /** 校验失败时只打开可信发布页，避免再次链接未经验证的附件。 */
+    internal fun githubReleasePage(tag: String): String =
+        if (isSafeTag(tag)) "https://github.com/$REPO/releases/tag/$tag" else "https://github.com/$REPO/releases"
 
     private fun isSafeTag(tag: String): Boolean =
         tag != "." && tag != ".." && SAFE_TAG.matches(tag)

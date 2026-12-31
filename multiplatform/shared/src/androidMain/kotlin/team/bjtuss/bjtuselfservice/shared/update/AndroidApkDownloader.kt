@@ -50,11 +50,19 @@ class AndroidApkDownloader internal constructor(
         this(createAndroidUpdateHttpClient(), directory, acceptsPackage)
 
     sealed interface Result {
-        data class Complete(val source: UpdateSource, val apk: File) : Result
+        data class Complete(val source: UpdateSource, val apk: File, val verifiedDigest: String? = null) : Result
         data class Failed(val message: String) : Result
     }
 
     private val android = PlatformInfo(PlatformFamily.Android, "Android")
+
+    /** 恢复旧下载时只向发布源重新取摘要，不信任本地缓存的摘要或镜像提供的值。 */
+    suspend fun publishedApkDigest(tag: String): String? {
+        if (tag == "." || tag == ".." || !tag.matches(Regex("[A-Za-z0-9._-]+"))) return null
+        val release = findRelease(UpdateSource.GITHUB, tag) ?: return null
+        val apk = AppUpdateChecker.installerDownloadAsset(release, android) ?: return null
+        return AppUpdateChecker.installerReference(release, tag, apk)?.digest
+    }
 
     suspend fun download(
         release: AppUpdateChecker.Release,
@@ -74,6 +82,7 @@ class AndroidApkDownloader internal constructor(
         }
 
         val original = AppUpdateChecker.installerDownloadAsset(release, android)
+        var github = release.takeIf { it.source == UpdateSource.GITHUB && original != null }
         val partial = File(directory, "partial.apk")
         val packageDirectory = File(directory, "ready")
         val destination = File(packageDirectory, "${release.tagName}.apk")
@@ -83,8 +92,11 @@ class AndroidApkDownloader internal constructor(
             val switchedSource = source != first
             onProgress(source, null, switchedSource)
             try {
-                val asset = if (!switchedSource) original else {
-                    findRelease(source, release.tagName)?.let {
+                val primary = github ?: findRelease(UpdateSource.GITHUB, release.tagName)?.also { github = it }
+                    ?: return@withContext Result.Failed("无法从 GitHub 核对 APK，请稍后重试。")
+                val asset = if (!switchedSource && original != null) original else {
+                    val candidate = if (source == UpdateSource.GITHUB) primary else findRelease(source, release.tagName)
+                    candidate?.let {
                         AppUpdateChecker.installerDownloadAsset(it, android, original?.name)
                             ?: AppUpdateChecker.installerDownloadAsset(it, android)
                     }
@@ -94,12 +106,13 @@ class AndroidApkDownloader internal constructor(
                     continue
                 }
 
-                fetchApk(asset, original, partial) { onProgress(source, it, switchedSource) }
+                val trusted = AppUpdateChecker.installerReference(primary, release.tagName, asset) ?: continue
+                fetchApk(asset, trusted, partial) { onProgress(source, it, switchedSource) }
                 if (!acceptsPackage(partial)) throw IOException("APK package could not be verified")
                 currentCoroutineContext().ensureActive()
                 Files.createDirectories(packageDirectory.toPath())
                 Files.move(partial.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                return@withContext Result.Complete(source, destination)
+                return@withContext Result.Complete(source, destination, trusted.digest)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -133,13 +146,13 @@ class AndroidApkDownloader internal constructor(
 
     private suspend fun fetchApk(
         asset: AppUpdateChecker.ReleaseAsset,
-        original: AppUpdateChecker.ReleaseAsset?,
+        original: AppUpdateChecker.ReleaseAsset,
         partial: File,
         progress: (Float?) -> Unit,
     ) {
-        val expectedSize = (original?.size ?: asset.size)?.takeIf { it > 0 }
-        val expectedHash = original?.digest ?: asset.digest
-        val sha256 = expectedHash?.takeIf { it.startsWith("sha256:") }?.let { MessageDigest.getInstance("SHA-256") }
+        val expectedSize = (original.size ?: asset.size)?.takeIf { it > 0 }
+        val expectedHash = requireNotNull(original.digest)
+        val sha256 = MessageDigest.getInstance("SHA-256")
         client.prepareGet(asset.downloadUrl).execute { response ->
             if (response.status != HttpStatusCode.OK) throw IOException("APK download returned ${response.status.value}")
             val reportedSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it > 0 }
@@ -159,7 +172,7 @@ class AndroidApkDownloader internal constructor(
                     downloaded += count
                     if (total != null && downloaded > total) throw IOException("APK is longer than expected")
                     output.write(buffer, 0, count)
-                    sha256?.update(buffer, 0, count)
+                    sha256.update(buffer, 0, count)
                     if (total != null) {
                         val percent = (downloaded * 100 / total).toInt()
                         if (percent != lastPercent) {
@@ -170,11 +183,9 @@ class AndroidApkDownloader internal constructor(
                 }
             }
             if (downloaded == 0L || (total != null && downloaded != total)) throw IOException("APK is incomplete")
-            if (sha256 != null) {
-                val actualHash = sha256.digest().joinToString("") { "%02x".format(it) }
-                if (!actualHash.equals(expectedHash.substringAfter(':'), ignoreCase = true)) {
-                    throw IOException("APK checksum differs from release metadata")
-                }
+            val actualHash = sha256.digest().joinToString("") { "%02x".format(it) }
+            if (!actualHash.equals(expectedHash.substringAfter(':'), ignoreCase = true)) {
+                throw IOException("APK checksum differs from release metadata")
             }
         }
     }

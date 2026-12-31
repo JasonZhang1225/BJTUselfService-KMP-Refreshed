@@ -33,13 +33,13 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     private var resumedHosts = 0
     private var waiting: AppUpdateChecker.Release? = null
     private var transfer: Job? = null
-    private val downloader by lazy {
-        AndroidApkDownloader(directory) { apk ->
-            @Suppress("DEPRECATION")
-            val archive = application.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
-            archive != null && archive.packageName == application.packageName &&
-                archive.longVersionCode >= BuildConfig.VERSION_CODE
-        }
+    private val downloader by lazy { AndroidApkDownloader(directory, ::acceptsPackage) }
+
+    private fun acceptsPackage(apk: File): Boolean {
+        @Suppress("DEPRECATION")
+        val archive = application.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+        return archive != null && archive.packageName == application.packageName &&
+            archive.longVersionCode >= BuildConfig.VERSION_CODE
     }
 
     @Composable
@@ -107,7 +107,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
                 is AndroidApkDownloader.Result.Failed -> failed(release, result.message)
                 is AndroidApkDownloader.Result.Complete -> {
                     val previous = ready
-                    val downloaded = ReadyApk(release.tagName, result.source, result.apk)
+                    val downloaded = ReadyApk(release.tagName, result.source, result.apk, result.verifiedDigest)
                     ready = downloaded
                     settings.edit()
                         .putString("tag", downloaded.tag)
@@ -134,10 +134,25 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         }
     }
 
-    fun apkForInstall(tag: String): File? {
+    suspend fun apkForInstall(tag: String): File? {
         val downloaded = readyFor(tag) ?: return null
         consumeAutomaticInstall()
-        return downloaded.file
+        val result = verifyCachedApk(
+            downloaded.file, downloaded.inMemoryDigest, { downloader.publishedApkDigest(tag) }, ::acceptsPackage,
+        )
+        if (ready !== downloaded) return null
+        when (result) {
+            ApkVerification.Verified -> return downloaded.file
+            ApkVerification.Unavailable -> installUnavailable(tag, "暂时无法从 GitHub 核对安装包，请联网后重试。")
+            ApkVerification.Invalid -> {
+                ready = null
+                settings.edit().remove("tag").apply()
+                downloaded.file.delete()
+                val release = AppUpdateChecker.Release(tag, htmlUrl = "https://github.com/${AppUpdateChecker.REPO}/releases/tag/$tag")
+                failed(release, "安装包校验失败，请重新下载。")
+            }
+        }
+        return null
     }
 
     fun installUnavailable(tag: String, detail: String) {
@@ -145,7 +160,8 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     }
 
     private fun openInstaller(tag: String) {
-        if (apkForInstall(tag) == null) return
+        if (readyFor(tag) == null) return
+        consumeAutomaticInstall()
         try {
             application.startActivity(AndroidUpdateInstallActivity.intent(application, tag).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: RuntimeException) {
@@ -204,7 +220,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         return if (source != UpdateSource.AUTO && apk.isFile) ReadyApk(tag, source, apk) else null
     }
 
-    private data class ReadyApk(val tag: String, val source: UpdateSource, val file: File)
+    private data class ReadyApk(val tag: String, val source: UpdateSource, val file: File, val inMemoryDigest: String? = null)
 }
 
 internal class AndroidUpdateServiceInterrupted(message: String) : CancellationException(message)

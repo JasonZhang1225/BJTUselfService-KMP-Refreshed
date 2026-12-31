@@ -25,12 +25,16 @@ internal class WindowsRemoteSecretStore(
 
     private suspend fun read(key: String): String? = withContext(Dispatchers.IO) {
         val payload = node.get(key, null) ?: return@withContext null
-        String(Dpapi.cryptUnprotect(Base64.getDecoder().decode(payload), ENTROPY), Charsets.UTF_8)
+        Dpapi.cryptUnprotect(Base64.getDecoder().decode(payload), ENTROPY).useSecretBytes { it.decodeToString() }
     }
 
     private suspend fun write(key: String, value: String?) = withContext(Dispatchers.IO) {
-        if (value == null) node.remove(key)
-        else node.put(key, Base64.getEncoder().encodeToString(Dpapi.cryptProtect(value.toByteArray(Charsets.UTF_8), ENTROPY)))
+        if (value == null) {
+            node.remove(key)
+        } else {
+            val encrypted = value.encodeToByteArray().useSecretBytes { Dpapi.cryptProtect(it, ENTROPY) }
+            node.put(key, Base64.getEncoder().encodeToString(encrypted))
+        }
         node.flush()
     }
 

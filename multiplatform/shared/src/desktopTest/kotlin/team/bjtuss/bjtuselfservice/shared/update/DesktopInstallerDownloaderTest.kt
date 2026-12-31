@@ -224,25 +224,26 @@ class DesktopInstallerDownloaderTest {
     }
 
     @Test
-    fun downloadWithoutDigestMetadataStillCompletes() = runBlocking {
+    fun fullInstallersRequireAnIndependentValidDigest() = runBlocking {
         withTempDirectory { root ->
-            val payload = ByteArray(90_000) { (it % 113).toByte() }
-            val engine = MockEngine { request ->
-                val url = request.url.toString()
-                if (url == "${giteeBase()}/releases/download/$tag/app-Setup.exe") {
-                    respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
-                } else error("Unexpected request $url")
-            }
-            val directory = File(root, "updates")
-            val downloader = DesktopInstallerDownloader(testClient(engine), directory, windows) { true }
-            try {
-                val result = downloader.download(release(UpdateSource.GITEE)) { _, _, _ -> }
-                val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
-                assertEquals(UpdateSource.GITEE, complete.source)
-                assertEquals(File(directory, "ready/$tag-Setup.exe"), complete.installer)
-                assertContentEquals(payload, complete.installer.readBytes())
-            } finally {
-                downloader.close()
+            val payload = "mirror bytes".encodeToByteArray()
+            for (digest in listOf(null, "md5:invalid", "sha256:abc", "sha256:" + "z".repeat(64))) {
+                val engine = MockEngine { request ->
+                    if (request.url.host == "api.github.com") {
+                        respond(githubReleaseJson(size = payload.size.toLong(), digest = digest))
+                    } else {
+                        respond(payload)
+                    }
+                }
+                val downloader = DesktopInstallerDownloader(testClient(engine), root, windows) { true }
+                try {
+                    val mirror = release(UpdateSource.GITEE, digest = "sha256:${sha256(payload)}")
+                    assertIs<DesktopInstallerDownloader.Result.Failed>(downloader.download(mirror) { _, _, _ -> })
+                    assertFalse(File(root, "ready/$tag-Setup.exe").exists())
+                    assertFalse(File(root, "partial-Setup.exe").exists())
+                } finally {
+                    downloader.close()
+                }
             }
         }
     }
@@ -326,7 +327,7 @@ class DesktopInstallerDownloaderTest {
                 val downloader = DesktopInstallerDownloader(testClient(engine), directory, windows) { true }
                 try {
                     val result = downloader.download(
-                        release(UpdateSource.GITHUB, size = metadataSize),
+                        release(UpdateSource.GITHUB, size = metadataSize, digest = "sha256:${sha256(body)}"),
                     ) { _, _, _ -> }
                     assertIs<DesktopInstallerDownloader.Result.Failed>(result)
                     assertFalse(File(directory, "ready/$tag-Setup.exe").exists())
@@ -355,7 +356,7 @@ class DesktopInstallerDownloaderTest {
                 var partialExisted = false
                 lateinit var job: Job
                 job = launch(start = CoroutineStart.LAZY) {
-                    downloader.download(release(UpdateSource.GITHUB, size = payload.size.toLong())) { _, fraction, _ ->
+                    downloader.download(release(UpdateSource.GITHUB, size = payload.size.toLong(), digest = "sha256:${sha256(payload)}")) { _, fraction, _ ->
                         if (fraction != null && fraction > 0f) {
                             partialExisted = File(directory, "partial-Setup.exe").isFile
                             cancelRequested = true
@@ -398,7 +399,7 @@ class DesktopInstallerDownloaderTest {
                 false
             }
             try {
-                val result = downloader.download(release(UpdateSource.GITHUB, size = payload.size.toLong())) { _, _, _ -> }
+                val result = downloader.download(release(UpdateSource.GITHUB, size = payload.size.toLong(), digest = "sha256:${sha256(payload)}")) { _, _, _ -> }
                 assertIs<DesktopInstallerDownloader.Result.Failed>(result)
                 assertEquals(File(directory, "partial-Setup.exe").absolutePath, checkedPath)
                 assertTrue(checkedFileExisted)
@@ -430,7 +431,7 @@ class DesktopInstallerDownloaderTest {
             val dirHttps = File(root, "https")
             val httpsDownloader = DesktopInstallerDownloader(testClient(httpsEngine), dirHttps, windows) { true }
             try {
-                val result = httpsDownloader.download(release(UpdateSource.GITHUB)) { _, _, _ -> }
+                val result = httpsDownloader.download(release(UpdateSource.GITHUB, digest = "sha256:${sha256(payload)}")) { _, _, _ -> }
                 val complete = assertIs<DesktopInstallerDownloader.Result.Complete>(result)
                 assertContentEquals(payload, complete.installer.readBytes())
             } finally {
@@ -453,7 +454,7 @@ class DesktopInstallerDownloaderTest {
             val dirDowngrade = File(root, "downgrade")
             val downgradeDownloader = DesktopInstallerDownloader(testClient(downgradeEngine), dirDowngrade, windows) { true }
             try {
-                val result = downgradeDownloader.download(release(UpdateSource.GITHUB)) { _, _, _ -> }
+                val result = downgradeDownloader.download(release(UpdateSource.GITHUB, digest = "sha256:${sha256(payload)}")) { _, _, _ -> }
                 assertIs<DesktopInstallerDownloader.Result.Failed>(result)
                 assertFalse(File(dirDowngrade, "ready/$tag-Setup.exe").exists())
                 assertFalse(File(dirDowngrade, "partial-Setup.exe").exists())

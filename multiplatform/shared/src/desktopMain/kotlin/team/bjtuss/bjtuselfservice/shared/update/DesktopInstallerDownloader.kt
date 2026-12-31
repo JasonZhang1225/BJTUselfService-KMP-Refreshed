@@ -44,7 +44,7 @@ internal fun createDesktopUpdateHttpClient(): HttpClient = HttpClient(CIO) {
  * 桌面端安装包（Windows `-Setup.exe` 与 macOS `.dmg`）应用内下载器。
  *
  * 行为与 Android 端对齐：先尝试发现更新的来源，失败后只切换到另一站同版本（同 `tagName`）
- * 安装包；校验 Content-Length 与元数据中的 `sha256:` 摘要，跳过没有摘要元数据的资产校验；
+ * 安装包；校验 Content-Length 与元数据中的 `sha256:` 摘要，完整安装包缺少 GitHub 摘要时中止；
  * 取消或失败时清理临时文件，成功后原子移动到 `<directory>/ready/<tagName>.<ext>`。
  * 重定向只允许 HTTPS，拒绝任何降级到 HTTP 的重定向。
  */
@@ -61,7 +61,7 @@ class DesktopInstallerDownloader(
     ) : this(createDesktopUpdateHttpClient(), directory, platform, acceptsInstaller)
 
     sealed interface Result {
-        data class Complete(val source: UpdateSource, val installer: File) : Result
+        data class Complete(val source: UpdateSource, val installer: File, val verifiedDigest: String? = null) : Result
         data class Failed(val message: String) : Result
     }
 
@@ -148,6 +148,9 @@ class DesktopInstallerDownloader(
         }
 
         var referenceAsset = selectStableAsset(release, selectAsset)
+        // 热更 ZIP 另有独立的签名清单，保留其既有下载与验证流程。
+        val fullInstaller = targetFileName.endsWith("-Setup.exe") || targetFileName.endsWith(".dmg")
+        var github = release.takeIf { it.source == UpdateSource.GITHUB && referenceAsset != null }
         val partial = File(directory, partialFileName)
         val packageDirectory = File(directory, "ready")
         val destination = File(packageDirectory, targetFileName)
@@ -157,8 +160,13 @@ class DesktopInstallerDownloader(
             val switchedSource = source != first
             onProgress(source, null, switchedSource)
             try {
+                if (fullInstaller && github == null) {
+                    github = findRelease(UpdateSource.GITHUB, release.tagName)
+                    if (github == null) break
+                }
                 val asset = if (!switchedSource && referenceAsset != null) referenceAsset else {
-                    findRelease(source, release.tagName)?.let { found ->
+                    val candidate = if (fullInstaller && source == UpdateSource.GITHUB) github else findRelease(source, release.tagName)
+                    candidate?.let { found ->
                         selectStableAsset(found, selectAsset)
                     }
                 }
@@ -168,7 +176,14 @@ class DesktopInstallerDownloader(
                     continue
                 }
 
-                fetchInstaller(asset, referenceAsset, partial) { onProgress(source, it, switchedSource) }
+                val trusted = if (fullInstaller) {
+                    val primary = github ?: break
+                    val selected = selectStableAsset(primary, selectAsset) ?: break
+                    if (selected.name != asset.name) continue
+                    AppUpdateChecker.installerReference(primary, release.tagName, asset)
+                        ?: return@withContext Result.Failed("发布页缺少有效的安装包校验信息，请稍后重试。")
+                } else referenceAsset
+                fetchInstaller(asset, trusted, partial) { onProgress(source, it, switchedSource) }
                 if (!acceptsAsset(partial)) throw IOException("Installer could not be verified")
                 currentCoroutineContext().ensureActive()
                 Files.createDirectories(packageDirectory.toPath())
@@ -178,7 +193,7 @@ class DesktopInstallerDownloader(
                     StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING,
                 )
-                return@withContext Result.Complete(source, destination)
+                return@withContext Result.Complete(source, destination, trusted?.digest?.lowercase())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -187,7 +202,9 @@ class DesktopInstallerDownloader(
                 partial.delete()
             }
         }
-        val message = if (mirrorMissing) {
+        val message = if (fullInstaller && github == null) {
+            "无法从 GitHub 核对安装包，请检查网络后重试，或前往发布页。"
+        } else if (mirrorMissing) {
             "${first.label} 下载失败，${second.label} 暂无 ${release.tagName} 的安装包。"
         } else {
             "GitHub 和 Gitee 都未能下载 ${release.tagName}，请稍后重试。"

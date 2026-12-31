@@ -2,7 +2,9 @@ package team.bjtuss.bjtuselfservice.shared.media
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
@@ -70,7 +72,7 @@ internal object WindowsPlaybackCompositor : ProgressiveVideoCompositor {
     }
 }
 
-/** 允许用系统属性指定小程序路径，便于本地排查。 */
+/** 仅在源码环境没有打包资源时才允许指定调试路径。 */
 private const val HELPER_PROPERTY = "bjtu.playback.compositor.helper"
 
 private const val HELPER_RESOURCE = "/native/BJTUPlaybackCompositor.exe"
@@ -82,11 +84,10 @@ internal fun windowsHelperDirectory(): File {
 }
 
 internal fun locateHelper(): File? {
-    System.getProperty(HELPER_PROPERTY)
+    if (WindowsPlaybackCompositor::class.java.getResource(HELPER_RESOURCE) != null) return extractHelper()
+    return System.getProperty(HELPER_PROPERTY)
         ?.let(::File)
         ?.takeIf { it.isFile }
-        ?.let { return it }
-    return extractHelper()
 }
 
 /**
@@ -109,21 +110,35 @@ internal fun extractHelper(): File? {
  */
 internal fun writeHelperFile(directory: File, bytes: ByteArray): File? {
     val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-    val tag = digest.take(4).joinToString("") { "%02x".format(it) }
-    if (!directory.isDirectory && !directory.mkdirs()) return null
+    val tag = digest.joinToString("") { "%02x".format(it) }
+    if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) return null
     val target = File(directory, "BJTUPlaybackCompositor-$tag.exe")
-    if (target.isFile && target.length() == bytes.size.toLong()) return target
-    val temporary = File(directory, "BJTUPlaybackCompositor-$tag.exe.tmp")
+    fun matches(): Boolean {
+        if (!Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) || target.length() != bytes.size.toLong()) return false
+        return Files.newInputStream(target.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
+            input.readNBytes(bytes.size).contentEquals(bytes) && input.read() == -1
+        }
+    }
     try {
-        temporary.writeBytes(bytes)
-        Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-    } catch (error: IOException) {
-        temporary.delete()
+        if (matches()) return target
+        val temporary = Files.createTempFile(directory.toPath(), "compositor-", ".tmp")
+        try {
+            Files.write(temporary, bytes)
+            try {
+                Files.move(temporary, target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+        if (!matches()) return null
+    } catch (_: IOException) {
         return null
     }
-    // 顺手清掉旧版本，目录里只留当前这一个。
+    val oldHelper = Regex("""BJTUPlaybackCompositor-(?:[0-9a-f]{8}|[0-9a-f]{64})\.exe""")
     directory.listFiles()
-        ?.filter { it.name.startsWith("BJTUPlaybackCompositor-") && it.name != target.name }
+        ?.filter { it.name != target.name && oldHelper.matches(it.name) && it.isFile }
         ?.forEach { it.delete() }
     return target
 }
