@@ -6,7 +6,7 @@
   <title>交大自由行 KMP · 北京交通大学校园服务客户端</title>
   <meta name="description" content="交大自由行 KMP（BJTU Self Service）：基于 Kotlin Multiplatform 与 Material 3 Expressive 重构的北京交通大学校园服务客户端，支持 Android / iOS / macOS / Windows，集成课表、自习室 2D 选座、作业聚合、成绩分析、校内邮箱与 15 套莫奈情绪画布。" />
   <meta property="og:title" content="交大自由行 KMP · Material 3 Expressive 校园服务客户端" />
-  <meta property="og:description" content="一个 App，多端同步。课表、自习室 2D 选座、作业聚合、成绩算分与校内邮箱一站整合，凭据与解析全程本地完成。" />
+  <meta property="og:description" content="一个 App，四端可用。课表、自习室 2D 选座、作业聚合、成绩算分与校内邮箱一站整合，校园服务默认由设备直连。" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:site_name" content="交大自由行 KMP" />
@@ -14,10 +14,10 @@
   <meta property="og:image" content="https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/assets/share.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="交大自由行 KMP 2.0.5 宣传海报" />
+  <meta property="og:image:alt" content="交大自由行 KMP 2.0.5 Beta 宣传海报" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="交大自由行 KMP · Material 3 Expressive 校园服务客户端" />
-  <meta name="twitter:description" content="一个 App，多端同步。课表、自习室 2D 选座、作业聚合、成绩算分与校内邮箱一站整合，凭据与解析全程本地完成。" />
+  <meta name="twitter:description" content="一个 App，四端可用。课表、自习室 2D 选座、作业聚合、成绩算分与校内邮箱一站整合，校园服务默认由设备直连。" />
   <meta name="twitter:image" content="https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/assets/share.jpg" />
   <meta name="theme-color" content="#eef2f9" id="themeColorMeta" />
   <link rel="icon" type="image/png" href="assets/app_mark.png" />
@@ -2621,7 +2621,7 @@
             <div class="brand-title-col">
               <div class="brand-name-row">
                 <h1 class="brand-name">交大自由行</h1>
-                <span class="version-pill">v2.0.5</span>
+                <span class="version-pill">v2.0.5-Beta</span>
               </div>
               <div class="brand-sub">BJTU SELF SERVICE · KMP</div>
             </div>
@@ -2629,15 +2629,15 @@
 
           <div class="hero-headline">
             北京交通大学校园服务<br />
-            <span class="accent">一个 App，多端同步</span>
+            <span class="accent">一个 App，四端可用</span>
           </div>
 
           <p class="hero-desc" data-web-only>
-            Material 3 Expressive 校园服务客户端 —— 课表、自习室 2D 选座、作业、成绩与校内邮箱一站整合，四端同步、数据全程本地处理。
+            Material 3 Expressive 校园服务客户端 —— 课表、自习室 2D 选座、作业、成绩与校内邮箱一站整合，支持四个平台，可按需开启同步。
           </p>
           <p class="hero-desc" data-poster-only>
             采用 Material 3 Expressive 设计语言、实时 AGSL 液态玻璃底栏与 15 套莫奈情绪画布重构。<br />
-            课表、自习室选座、作业、成绩与邮箱一站整合，凭据与解析全程本地完成。
+            课表、自习室选座、作业、成绩与邮箱一站整合，校园服务默认由设备直连。
           </p>
 
           <div class="hero-actions" data-web-only>
@@ -2650,13 +2650,13 @@
               <span>GitHub 仓库</span>
             </a>
           </div>
-          <div class="hero-hint" id="heroHint" data-web-only>支持 Android · iOS · macOS · Windows · 四端同步</div>
+          <div class="hero-hint" id="heroHint" data-web-only>支持 Android · iOS · macOS · Windows · 按需同步</div>
 
           <ul class="hero-facts" data-web-only aria-label="核心亮点">
             <li>自习室 2D 选座</li>
             <li>15 套莫奈色卡</li>
-            <li>四端同步</li>
-            <li>全程本地解析</li>
+            <li>按需同步</li>
+            <li>可选远程查询</li>
           </ul>
 
           <div class="pill-cloud" data-poster-only>
@@ -2785,7 +2785,7 @@
                 </span>
                 <h3 class="card-title">自习室座位 · 2D 平面图选座</h3>
               </div>
-              <span class="card-tag tag-new">2.0.5 NEW</span>
+              <span class="card-tag tag-new">2.0.5 Beta</span>
             </div>
             <p class="card-desc">全馆三时段余座分布、2D 真实平面图缩放选座、跨时段连选与预约签到全流程覆盖。</p>
           </div>
@@ -2874,7 +2874,7 @@
           </svg>
           <div>
             <h2 class="section-title">15 套莫奈情绪画布 · 深浅模式与本地安全</h2>
-            <p class="section-subtitle">HCT 动态色彩阶梯、有机形状选卡、AGSL 液态玻璃折射与端到端本地加密</p>
+            <p class="section-subtitle">HCT 动态色彩阶梯、有机形状选卡、AGSL 液态玻璃折射与系统凭据保护</p>
           </div>
         </div>
         <div class="section-pill-note">ColorScheme · 撞色 / 浓郁 / 纯黑</div>
@@ -2980,7 +2980,7 @@
                 </div>
                 <span class="card-tag tag-blue">交大蓝</span>
               </div>
-              <p class="card-desc">全链路本地解析与平台级安全密钥保管，不经任何第三方云端中转。</p>
+              <p class="card-desc">启用远程查询时，授权的数据会上传到配对的私人站点。自定义小花 AI 会将提示词发给所选服务商。</p>
             </div>
             <ul class="mini-points">
               <li><span class="mini-dot" style="background:#0068b7;"></span>Android Keystore / Apple Keychain / DPAPI 保护凭据</li>
@@ -3005,7 +3005,7 @@
             </svg>
             <div>
               <h2 class="section-title">下载交大自由行</h2>
-              <p class="section-subtitle">v2.0.5 · 选择你的设备，四端同步开始使用</p>
+              <p class="section-subtitle">v2.0.5-Beta · 选择设备，前往 GitHub 查看最新安装包</p>
             </div>
           </div>
           <div class="section-pill-note">Android · iOS · macOS · Windows</div>
@@ -3051,7 +3051,7 @@
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5-Beta</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*-arm64-v8a.apk</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">Android 9.0+</span></li>
                   <li><span class="spec-key">下载源</span><span class="spec-val">GitHub Releases / Gitee</span></li>
@@ -3078,7 +3078,7 @@
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5-Beta</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*-iOS-unsigned.ipa</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">iOS 18.0+</span></li>
                   <li><span class="spec-key">安装方式</span><span class="spec-val">自签侧载 · 保留扩展</span></li>
@@ -3105,7 +3105,7 @@
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5-Beta</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*.dmg · arm64</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">macOS 12+</span></li>
                   <li><span class="spec-key">芯片</span><span class="spec-val">Apple Silicon</span></li>
@@ -3132,7 +3132,7 @@
               </div>
               <div class="panel-side">
                 <ul class="spec-list">
-                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5</span></li>
+                  <li><span class="spec-key">版本</span><span class="spec-val">v2.0.5-Beta</span></li>
                   <li><span class="spec-key">文件</span><span class="spec-val code">*-Setup.exe · x64</span></li>
                   <li><span class="spec-key">系统要求</span><span class="spec-val">Windows 10 / 11</span></li>
                   <li><span class="spec-key">特性</span><span class="spec-val">托盘 · 后台静默启动</span></li>
