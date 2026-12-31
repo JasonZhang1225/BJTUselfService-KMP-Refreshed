@@ -33,6 +33,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.offset
@@ -53,6 +54,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -83,6 +85,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayScheduleCourseName
 import team.bjtuss.bjtuselfservice.shared.domain.course.displayTitleWithTeacher
@@ -92,6 +98,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -137,7 +144,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -153,15 +160,11 @@ import team.bjtuss.bjtuselfservice.shared.feature.theme.ContentMotion
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveCorners
 import team.bjtuss.bjtuselfservice.shared.feature.theme.ExpressiveSpacing
 import team.bjtuss.bjtuselfservice.shared.feature.theme.controlSurface
+import team.bjtuss.bjtuselfservice.shared.feature.theme.contrastRatio
 import team.bjtuss.bjtuselfservice.shared.feature.theme.rememberContentMotion
 
 /** 详情/网格等完整日名。 */
 private val dayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-/**
- * 紧凑端日选择：单字保证任意机型单行七等分；比「周一」或 Mon 更省宽。
- * 选中态用容器色区分，不依赖长文案。
- */
-private val compactDayLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 private val compactSlotLabels = listOf(
     "1\n08:00\n09:50",
     "2\n10:10\n12:00",
@@ -217,6 +220,41 @@ private fun Course.displayStartTime(staggered: Boolean, schoolDate: LocalDate): 
     (displayEventTime(schoolDate) ?: displayClassTime(staggered, schoolDate))
         ?.substringBefore('–')?.substringBefore('-')
         ?.replace("前日 ", "前日\n")?.replace("次日 ", "次日\n")
+
+/** 连堂卡片以首节为代表，错峰时间取它实际覆盖的第二节。 */
+private fun Course.staggeredStart(enabled: Boolean, slotSpan: Int, date: LocalDate): String? {
+    val offset = STAGGERED_SLOT_INDEX - courseLocationIndex / 8
+    if (!enabled || offset !in 0 until slotSpan) return null
+    val entry = if (offset == 0) this else copy(courseLocationIndex = courseLocationIndex + offset * 8)
+    return if (entry.isStaggered(enabled)) entry.displayStartTime(enabled, date) else null
+}
+
+@Composable
+private fun StaggeredTimeMarker(start: String, tint: Color, showClockText: Boolean, modifier: Modifier) {
+    BoxWithConstraints(
+        modifier.clearAndSetSemantics { contentDescription = "第二节错峰，$start 开始" },
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        val style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 8.5.sp, lineHeight = 10.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium,
+        )
+        val icon = 10.dp
+        val gap = ExpressiveSpacing.connection
+        val measurer = rememberTextMeasurer()
+        val fits = showClockText && '\n' !in start && with(LocalDensity.current) {
+            measurer.measure(start, style).size.width.toDp() + icon + gap <= maxWidth
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+            Canvas(Modifier.size(icon)) {
+                val unit = size.minDimension / 10
+                drawCircle(tint, 4.2f * unit, style = Stroke(unit))
+                drawLine(tint, center, center - Offset(0f, 2.5f * unit), unit, StrokeCap.Round)
+                drawLine(tint, center, center + Offset(1.8f, unit), unit, StrokeCap.Round)
+            }
+            if (fits) Text(start, style = style, color = tint, maxLines = 1)
+        }
+    }
+}
 
 @OptIn(
     ExperimentalLayoutApi::class,
@@ -279,10 +317,10 @@ fun CourseScheduleWorkspace(
     }
 
     Column(
-        modifier = if (expanded) {
-            modifier.padding(vertical = 4.dp)
-        } else {
-            modifier.padding(top = 4.dp)
+        modifier = when {
+            expanded -> modifier.padding(vertical = 4.dp)
+            state.failure != null -> modifier.padding(top = 4.dp)
+            else -> modifier
         },
         verticalArrangement = Arrangement.spacedBy(if (expanded) 8.dp else 6.dp),
     ) {
@@ -399,7 +437,7 @@ fun CourseScheduleWorkspace(
                                             weekStartDate = page.startDate,
                                             selectedCourseId = state.selectedCourseId,
                                             onOpen = model::showCourseDetails,
-                                            modifier = Modifier.fillMaxSize().padding(start = 8.dp),
+                                            modifier = Modifier.fillMaxSize(),
                                         )
                                     }
                                 }
@@ -907,32 +945,16 @@ private fun WeekGrid(
     fitAllSlots: Boolean = false,
 ) {
     val byLocation = courses.groupBy(Course::courseLocationIndex)
-    val staggerGap = if (courses.any { it.isStaggered(true) }) 8.dp else 0.dp
     val showOccurrenceClocks = weekNeedsOccurrenceClocks(weekStartDate)
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
     val headerHeight = 42.dp * fontScale
     val axisWidth = 54.dp * fontScale.coerceAtMost(1.3f)
     val colors = MaterialTheme.colorScheme
-    val headerLine = colors.outlineVariant.copy(alpha = 0.45f)
-    val axisLine = colors.outlineVariant.copy(alpha = 0.35f)
     val todayTint = colors.primary.copy(alpha = 0.04f)
-    val gridShape = RoundedCornerShape(16.dp)
     ReadableWeekGridViewport(modifier, fitAllSlots) { gridModifier ->
-        Column(
-            modifier = gridModifier
-                .clip(gridShape)
-                .background(colors.contentCard, gridShape)
-                .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f), gridShape),
-        ) {
+        Column(modifier = gridModifier) {
             val today = schoolNow().date
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(headerHeight)
-                    .drawBehind {
-                        drawLine(headerLine, Offset(0f, size.height), Offset(size.width, size.height), 0.5.dp.toPx())
-                    },
-            ) {
+            Row(Modifier.fillMaxWidth().height(headerHeight)) {
                 Box(modifier = Modifier.width(axisWidth).fillMaxHeight())
                 visibleDays.forEach { index ->
                     WeekDayHeaderCell(
@@ -948,12 +970,7 @@ private fun WeekGrid(
                 Column(Modifier.width(axisWidth).fillMaxHeight()) {
                     repeat(7) { slot ->
                         Box(
-                            modifier = Modifier
-                                .width(axisWidth)
-                                .weight(1f)
-                                .drawBehind {
-                                    drawLine(axisLine, Offset(size.width, 0f), Offset(size.width, size.height), 0.5.dp.toPx())
-                                },
+                            modifier = Modifier.width(axisWidth).weight(1f),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -965,7 +982,6 @@ private fun WeekGrid(
                                 maxLines = 4,
                             )
                         }
-                        if (slot == STAGGERED_SLOT_INDEX) Spacer(Modifier.height(staggerGap))
                     }
                 }
                 visibleDays.forEach { day ->
@@ -975,7 +991,6 @@ private fun WeekGrid(
                         byLocation = byLocation,
                         day = day,
                         showClocks = showOccurrenceClocks,
-                        staggerGap = staggerGap,
                         compact = false,
                         modifier = Modifier.weight(1f).fillMaxHeight().then(if (isTodayCol) Modifier.background(todayTint) else Modifier),
                     ) { placement, cellModifier ->
@@ -1038,10 +1053,16 @@ private val gridLevelSuffix = Regex("""[（(]([A-Za-z])[）)]\s*([IVXⅠ-Ⅻ]+)$
 
 /** 窄列把课程等级作为一个整体排版，末行孤字与前一个汉字一起移下去。 */
 @Composable
-private fun gridTitle(text: String, width: Dp, size: androidx.compose.ui.unit.TextUnit, lines: Int): String {
+private fun gridTitle(
+    text: String,
+    width: Dp,
+    size: androidx.compose.ui.unit.TextUnit,
+    lines: Int,
+    weight: FontWeight = FontWeight.SemiBold,
+): String {
     if (lines < 2 || text.length < 4) return text
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelSmall.copy(fontSize = size, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
+    val style = MaterialTheme.typography.labelSmall.copy(fontSize = size, fontWeight = weight, letterSpacing = 0.sp)
     val pixels = with(LocalDensity.current) { width.roundToPx().coerceAtLeast(1) }
     val constraints = androidx.compose.ui.unit.Constraints(maxWidth = pixels)
     val layout = measurer.measure(text, style, constraints = constraints)
@@ -1075,7 +1096,6 @@ internal fun courseSlotSpan(byLocation: Map<Int, List<Course>>, location: Int): 
     var span = 1
     while (location / 8 + span < 7) {
         val next = byLocation[location + span * 8]?.singleOrNull() ?: break
-        if (first.isStaggered(true) != next.isStaggered(true)) break
         if (next.copy(id = first.id, courseLocationIndex = location) != first) break
         span++
     }
@@ -1101,14 +1121,10 @@ internal data class DayColumnBlock(
     val endSlot: Int,
     val startOffsetFraction: Float,
     val endFraction: Float,
-    val staggeredShift: Boolean = false,
     val isMergedEvent: Boolean = false,
 ) {
-    fun topPx(slotTop: (Int) -> Float, slotHeight: Float, staggerGap: Float): Float =
-        slotTop(startSlot) + slotHeight * startOffsetFraction + if (staggeredShift) staggerGap else 0f
-
-    fun bottomPx(slotTop: (Int) -> Float, slotHeight: Float, staggerGap: Float): Float =
-        slotTop(endSlot) + slotHeight * endFraction + if (staggeredShift) staggerGap else 0f
+    fun topPx(slotHeight: Float): Float = (startSlot + startOffsetFraction) * slotHeight
+    fun bottomPx(slotHeight: Float): Float = (endSlot + endFraction) * slotHeight
 }
 
 internal data class DayBlockPlacement(
@@ -1126,7 +1142,6 @@ internal fun buildDayColumnBlocks(
     byLocation: Map<Int, List<Course>>,
     day: Int,
     showClocks: Boolean,
-    staggered: Boolean,
 ): List<DayColumnBlock> {
     val ordinaryByLocation = mutableMapOf<Int, MutableList<Course>>()
     val eventsByKey = linkedMapOf<EventGroupKey, MutableList<Pair<Int, Course>>>()
@@ -1162,7 +1177,6 @@ internal fun buildDayColumnBlocks(
                 endSlot = lastPair.first,
                 startOffsetFraction = startOffset,
                 endFraction = endFraction,
-                staggeredShift = false,
                 isMergedEvent = runEnd > runStart,
             )
             runStart = runEnd + 1
@@ -1185,7 +1199,6 @@ internal fun buildDayColumnBlocks(
                 endSlot = slot + span - 1,
                 startOffsetFraction = 0f,
                 endFraction = 1f,
-                staggeredShift = course.isStaggered(staggered),
             )
             slot += span
         } else {
@@ -1196,7 +1209,6 @@ internal fun buildDayColumnBlocks(
                     endSlot = slot,
                     startOffsetFraction = 0f,
                     endFraction = 1f,
-                    staggeredShift = course.isStaggered(staggered),
                 )
             }
             slot++
@@ -1205,20 +1217,15 @@ internal fun buildDayColumnBlocks(
     return blocks
 }
 
-private fun blockSortKey(block: DayColumnBlock, slotTop: (Int) -> Float, slotHeight: Float, staggerGap: Float) =
-    block.topPx(slotTop, slotHeight, staggerGap)
-
 internal fun assignDayBlockPlacements(
     blocks: List<DayColumnBlock>,
     compact: Boolean,
-    slotTop: (Int) -> Float,
     slotHeight: Float,
-    staggerGap: Float,
 ): List<DayBlockPlacement> {
     if (blocks.isEmpty()) return emptyList()
     val epsilon = 0.5f
-    fun topOf(b: DayColumnBlock) = b.topPx(slotTop, slotHeight, staggerGap)
-    fun bottomOf(b: DayColumnBlock) = b.bottomPx(slotTop, slotHeight, staggerGap)
+    fun topOf(b: DayColumnBlock) = b.topPx(slotHeight)
+    fun bottomOf(b: DayColumnBlock) = b.bottomPx(slotHeight)
     fun overlaps(a: DayColumnBlock, b: DayColumnBlock): Boolean =
         topOf(a) < bottomOf(b) - epsilon && topOf(b) < bottomOf(a) - epsilon
     fun overlapAmount(a: DayColumnBlock, b: DayColumnBlock): Float =
@@ -1227,7 +1234,7 @@ internal fun assignDayBlockPlacements(
     // 先按时间起点排序，同起点时跨度更长、事件优先、周次靠前的排在前。
     val sorted = blocks.sortedWith(
         compareBy<DayColumnBlock>(
-            { blockSortKey(it, slotTop, slotHeight, staggerGap) },
+            { topOf(it) },
             { -(bottomOf(it) - topOf(it)) },
             { it.course.scheduleEventKind == null },
             { parseCourseWeeks(it.course.courseTime).minOrNull() ?: Int.MAX_VALUE },
@@ -1269,8 +1276,7 @@ internal fun assignDayBlockPlacements(
         val sameSingleSlot = cluster.all { it.startSlot == firstSlot && it.endSlot == firstSlot }
         val allFullSlot = cluster.all { it.startOffsetFraction == 0f && it.endFraction == 1f }
         if (compact && sameSingleSlot && allFullSlot) {
-            val allStaggered = cluster.all { it.staggeredShift }
-            val cellTop = slotTop(firstSlot) + if (allStaggered) staggerGap else 0f
+            val cellTop = firstSlot * slotHeight
             val cellBottom = cellTop + slotHeight
             val ordered = cluster.sortedWith(
                 compareBy<DayColumnBlock>(
@@ -1346,37 +1352,32 @@ private fun CourseDayColumn(
     byLocation: Map<Int, List<Course>>,
     day: Int,
     showClocks: Boolean,
-    staggerGap: Dp,
     compact: Boolean,
     modifier: Modifier,
     blockContent: @Composable (DayBlockPlacement, Modifier) -> Unit,
 ) {
-    val line = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)
-    val staggered = LocalStaggeredClassTimes.current
-    val blocks = remember(byLocation, day, showClocks, staggered) {
-        buildDayColumnBlocks(byLocation, day, showClocks, staggered)
+    val line = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val blocks = remember(byLocation, day, showClocks) {
+        buildDayColumnBlocks(byLocation, day, showClocks)
     }
     BoxWithConstraints(
-        modifier = modifier.drawBehind {
-            val gapPx = staggerGap.toPx()
-            val slotH = ((size.height - gapPx).coerceAtLeast(0f)) / 7f
+        modifier = modifier.drawWithCache {
+            val slotH = size.height / 7f
             val strokePx = 0.5.dp.toPx()
-            for (slot in 1..6) {
-                val y = slotH * slot + if (slot > STAGGERED_SLOT_INDEX) gapPx else 0f
-                drawLine(line, Offset(0f, y), Offset(size.width, y), strokePx)
+            val dash = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx()))
+            onDrawBehind {
+                for (slot in 1..6) {
+                    val y = slotH * slot
+                    drawLine(line, Offset(0f, y), Offset(size.width, y), strokePx, pathEffect = dash)
+                }
             }
         },
     ) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
-        val gapPx = with(density) { staggerGap.toPx() }
-        val slotH = ((heightPx - gapPx).coerceAtLeast(0f)) / 7f
-        val slotTop: (Int) -> Float = { slot ->
-            slotH * slot + if (slot > STAGGERED_SLOT_INDEX) gapPx else 0f
-        }
-        val placements = remember(blocks, compact, heightPx, gapPx) {
-            assignDayBlockPlacements(blocks, compact, slotTop, slotH, gapPx)
+        val placements = remember(blocks, compact, heightPx) {
+            assignDayBlockPlacements(blocks, compact, heightPx / 7f)
         }
         placements.forEach { placement ->
             val xStart = (widthPx * placement.xFraction).roundToInt()
@@ -1413,12 +1414,14 @@ private fun CourseGridBlockCard(
     val colors = resolvedCourseColors(course, courseTypesByCode, colorMode, colorSlots)
     val isSelected = course.id == selectedCourseId
     val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolClock, slotSpan)
+    val staggeredStart = course.staggeredStart(staggered, slotSpan, schoolDate)
     val place = displayShortCoursePlace(course.coursePlace)
     val teacher = course.courseTeacher.trim()
         .takeIf { it.isNotBlank() && course.scheduleEventKind != "exam" }
         .orEmpty()
     BoxWithConstraints(modifier) {
-        val effectiveHeight = maxHeight
+        val footer = if (staggeredStart == null) 0.dp else maxOf(10.dp, with(LocalDensity.current) { 10.sp.toDp() }) + 4.dp
+        val effectiveHeight = maxHeight - footer
         val roomyWidth = maxWidth >= 76.dp
         val titleSize = if (roomyWidth) 13.5.sp else 11.5.sp
         val titleLineHeight = if (roomyWidth) 16.sp else 13.5.sp
@@ -1430,7 +1433,7 @@ private fun CourseGridBlockCard(
             effectiveHeight >= if (showTime) 72.dp else 44.dp
         val showTeacher = teacher.isNotBlank() && maxWidth >= 52.dp &&
             effectiveHeight >= 58.dp && !showTime
-        val roomyForOngoing = maxHeight >= 52.dp
+        val roomyForOngoing = effectiveHeight >= 52.dp
         val titleMaxLines = when {
             showTime -> 1
             effectiveHeight >= 110.dp && showTeacher && showLocation -> 4
@@ -1443,7 +1446,7 @@ private fun CourseGridBlockCard(
             onClick = { onOpen(course.id) },
             modifier = Modifier.fillMaxSize().padding(CourseBlockGapInset),
             color = colors.container,
-            shape = RoundedCornerShape(8.dp),
+            shape = MaterialTheme.shapes.medium,
             border = androidx.compose.foundation.BorderStroke(
                 width = when {
                     isSelected -> 2.dp
@@ -1453,14 +1456,15 @@ private fun CourseGridBlockCard(
                 color = when {
                     isSelected -> MaterialTheme.colorScheme.primary
                     ongoing -> colors.accent
-                    else -> colors.accent.copy(alpha = 0.24f)
+                    else -> colors.accent.copy(alpha = 0.20f)
                 },
             ),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .padding(bottom = footer),
                 verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
             ) {
                 Text(
@@ -1518,6 +1522,12 @@ private fun CourseGridBlockCard(
                     color = colors.onContainer,
                 )
             }
+            if (staggeredStart != null) {
+                StaggeredTimeMarker(
+                    staggeredStart, colors.onContainer, showClockText = !showTime,
+                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                )
+            }
         }
     }
 }
@@ -1525,17 +1535,10 @@ private fun CourseGridBlockCard(
 /** 合并控制栏周次条的固定高度：44.dp。 */
 internal val CourseControlBarHeight = 44.dp
 
-/** 第二排快捷操作按钮（学期 / 前往日期）的统一最小高度。 */
+/** 宽屏和横屏侧栏快捷操作按钮的最小高度。 */
 internal val CourseControlActionHeight = 38.dp
 
-/**
- * 课表顶部控制区：
- * - 第一排：连接式周次切换（‹ 第 X 周 / 概览（左右切换周数） ›）；点击中央打开「前往周数」；
- * - 第二排：学期切换 + 前往日期；
- * - 宽屏（可用 ≥ 520.dp 且常规字号）合并为单行；手机与窄屏/大字号下排成两行，
- *   第二排用 FlowRow 保证 1.5× 以上字号自然换行不截断。
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** 手机课表的三组操作共用一行，宽屏仍显示周日期区间。 */
 @Composable
 private fun CourseControlBar(
     state: CourseScheduleUiState,
@@ -1565,29 +1568,21 @@ private fun CourseControlBar(
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val fontScale = LocalDensity.current.fontScale
-            val stacked = maxWidth < 520.dp || fontScale >= 1.3f
-            if (stacked) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CourseWeekNavigationGroup(
-                        weekLabel = weekLabel,
-                        subtitle = weekRange,
-                        canPrevious = canPrevious,
-                        canNext = canNext,
-                        onPrevious = onPrevious,
-                        onNext = onNext,
-                        onOpenPicker = onOpenWeekPicker,
-                        modifier = Modifier.fillMaxWidth(),
-                        dense = true,
-                        onCurrentWeek = onCurrentWeek,
-                    )
-                    CourseControlActionRow(
-                        scheduleType = state.scheduleType,
-                        onToggleScheduleType = onToggleScheduleType,
-                        onPickDate = onPickDate,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            if (maxWidth < 520.dp || LocalDensity.current.fontScale >= 1.3f) {
+                CompactCourseControls(
+                    scheduleType = state.scheduleType,
+                    isOverview = state.selectedWeek == 0 && !state.isNonTeachingWeek,
+                    weekLabel = weekLabel,
+                    weekRange = weekRange,
+                    onCurrentWeek = onCurrentWeek,
+                    canPrevious = canPrevious,
+                    canNext = canNext,
+                    onToggleScheduleType = onToggleScheduleType,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onOpenWeekPicker = onOpenWeekPicker,
+                    onPickDate = onPickDate,
+                )
             } else {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1852,15 +1847,18 @@ private fun WeekDayHeaderCell(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 label,
-                style = if (large) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                style = if (large) MaterialTheme.typography.labelLarge
+                else MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 fontWeight = FontWeight.SemiBold,
+                autoSize = if (large) null else TextAutoSize.StepBased(8.sp, 12.sp, 0.5.sp),
+                maxLines = 1,
                 color = if (isToday) colors.onSecondaryContainer else colors.onSurface,
             )
             date?.let {
                 Text(
                     it.displayMonthDay(),
                     style = if (large) MaterialTheme.typography.labelSmall
-                    else MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    else MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 13.sp),
                     color = if (isToday) colors.onSecondaryContainer else colors.onSurfaceVariant,
                     maxLines = 1,
                 )
@@ -1889,7 +1887,10 @@ private fun CourseCompactScrollableContent(
         val landscape = maxWidth >= 520.dp && maxWidth > maxHeight
         val landscapeControlsWidth = (maxWidth * 0.28f).coerceIn(210.dp, 280.dp)
         if (landscape) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                Modifier.fillMaxSize().padding(top = if (state.failure == null) 4.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 LandscapeCourseControls(
                     state = state,
                     courseTypesByCode = courseTypesByCode,
@@ -1925,7 +1926,6 @@ private fun CourseCompactScrollableContent(
             val gridHeight = 42.dp + 56.dp * 7 * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f) + 50.dp
             Column(
                 modifier = if (shortViewport) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 CourseControlBar(
                     state = state,
@@ -2095,7 +2095,7 @@ private fun ExpandedWeekPager(
                 weekStartDate = weekPage.startDate,
                 selectedCourseId = state.selectedCourseId,
                 onOpen = model::showCourseDetails,
-                modifier = Modifier.fillMaxSize().padding(start = 8.dp),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             WeekGrid(
@@ -2108,7 +2108,7 @@ private fun ExpandedWeekPager(
                     ?: weekPage.teachingWeek?.let { state.weekDate(it)?.startDate },
                 selectedCourseId = state.selectedCourseId,
                 onOpen = model::showCourseDetails,
-                modifier = Modifier.fillMaxSize().padding(start = 8.dp),
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
@@ -2226,12 +2226,13 @@ private fun CompactWeekPager(
                     weekStartDate = weekPage.startDate,
                     selectedCourseId = state.selectedCourseId,
                     onOpen = model::showCourseDetails,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                    modifier = Modifier.fillMaxSize(),
                     fitAllSlots = fitAllSlots,
                 )
             } else {
                 CompactWeekGrid(
                     visibleDays = visibleDays,
+                    isOverview = weekPage.isOverview,
                     courses = state.coursesForPage(weekPage.teachingWeek ?: 0, weekPage.startDate),
                     courseTypesByCode = courseTypesByCode,
                     colorMode = colorMode,
@@ -2240,7 +2241,7 @@ private fun CompactWeekPager(
                         ?: weekPage.teachingWeek?.let { state.weekDate(it)?.startDate },
                     onOpen = onOpen,
                     onOpenSlotCourses = onOpenSlotCourses,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                    modifier = Modifier.fillMaxSize(),
                     fitAllSlots = fitAllSlots,
                 )
             }
@@ -2313,6 +2314,7 @@ private fun CourseLegendRow(
 @Composable
 private fun CompactWeekGrid(
     visibleDays: List<Int>,
+    isOverview: Boolean,
     courses: List<Course>,
     courseTypesByCode: Map<String, CourseType>?,
     colorMode: CourseColorMode,
@@ -2324,36 +2326,29 @@ private fun CompactWeekGrid(
     fitAllSlots: Boolean = false,
 ) {
     val byLocation = courses.groupBy(Course::courseLocationIndex)
-    val staggerGap = if (courses.any { it.isStaggered(true) }) 8.dp else 0.dp
     val showOccurrenceClocks = weekNeedsOccurrenceClocks(weekStartDate)
     val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val headerHeight = 36.dp * fontScale
+    val headerHeight = (if (isOverview) 24.dp else 36.dp) * fontScale
     val colors = MaterialTheme.colorScheme
-    val headerLine = colors.outlineVariant.copy(alpha = 0.45f)
-    val axisLine = colors.outlineVariant.copy(alpha = 0.35f)
     val todayTint = colors.primary.copy(alpha = 0.04f)
-    val gridShape = RoundedCornerShape(16.dp)
     val axisWidth = 31.dp * fontScale.coerceAtMost(1.35f)
     ReadableWeekGridViewport(modifier, fitAllSlots) { gridModifier ->
-        Column(
-            modifier = gridModifier
-                .clip(gridShape)
-                .background(colors.contentCard, gridShape)
-                .border(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f), gridShape),
-        ) {
+        Column(modifier = gridModifier) {
             val today = schoolNow().date
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(headerHeight)
-                    .drawBehind {
-                        drawLine(headerLine, Offset(0f, size.height), Offset(size.width, size.height), 0.5.dp.toPx())
-                    },
-            ) {
-                Box(modifier = Modifier.width(axisWidth).fillMaxHeight())
+            Row(Modifier.fillMaxWidth().height(headerHeight)) {
+                Box(Modifier.width(axisWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "节次",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 14.sp),
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurfaceVariant,
+                        autoSize = TextAutoSize.StepBased(8.sp, 10.sp, 0.5.sp),
+                        maxLines = 1,
+                    )
+                }
                 for (day in visibleDays) {
                     WeekDayHeaderCell(
-                        label = compactDayLabels[day],
+                        label = dayLabels[day],
                         date = weekStartDate?.plusDays(day),
                         today = today,
                         large = false,
@@ -2365,25 +2360,28 @@ private fun CompactWeekGrid(
                 Column(Modifier.width(axisWidth).fillMaxHeight()) {
                     repeat(7) { slot ->
                         Box(
-                            modifier = Modifier
-                                .width(axisWidth)
-                                .weight(1f)
-                                .drawBehind {
-                                    drawLine(axisLine, Offset(size.width, 0f), Offset(size.width, size.height), 0.5.dp.toPx())
-                                },
+                            modifier = Modifier.width(axisWidth).weight(1f),
                             contentAlignment = Alignment.Center,
                         ) {
+                            val label = if (showOccurrenceClocks) (slot + 1).toString()
+                            else displaySchoolClockText(compactSlotLabels[slot], weekStartDate ?: today, markerSeparator = "\n")
                             Text(
-                                if (showOccurrenceClocks) (slot + 1).toString()
-                                else displaySchoolClockText(compactSlotLabels[slot], weekStartDate ?: schoolNow().date, markerSeparator = "\n"),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.5.sp),
+                                buildAnnotatedString {
+                                    append(label)
+                                    addStyle(
+                                        SpanStyle(color = colors.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                        0, 1,
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.5.sp, lineHeight = 11.sp, letterSpacing = 0.sp,
+                                ),
                                 color = colors.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 // 序号 + 开始时间 + 结束时间，换时区后可能多一行“前日/次日”。
                                 maxLines = 4,
                             )
                         }
-                        if (slot == STAGGERED_SLOT_INDEX) Spacer(Modifier.height(staggerGap))
                     }
                 }
                 visibleDays.forEach { day ->
@@ -2393,7 +2391,6 @@ private fun CompactWeekGrid(
                         byLocation = byLocation,
                         day = day,
                         showClocks = showOccurrenceClocks,
-                        staggerGap = staggerGap,
                         compact = true,
                         modifier = Modifier.weight(1f).fillMaxHeight().then(if (isTodayCol) Modifier.background(todayTint) else Modifier),
                     ) { placement, cellModifier ->
@@ -2436,25 +2433,29 @@ private fun CompactCourseCard(
     val colors = resolvedCourseColors(course, courseTypesByCode, colorMode, colorSlots)
     val staggered = LocalStaggeredClassTimes.current
     val ongoing = courseOngoingNow(course, schoolDate, staggered, schoolNow(), slotSpan)
+    val staggeredStart = course.staggeredStart(staggered, slotSpan, schoolDate)
     val name = displayScheduleCourseName(course.courseName)
     val teacher = course.courseTeacher.trim()
         .takeIf { it.isNotBlank() && course.scheduleEventKind != "exam" }
         .orEmpty()
     val shortPlace = displayShortCoursePlace(course.coursePlace)
-    val eventTag = when (course.scheduleEventKind) {
-        "exam" -> "考"
-        "physicslab", "phydemo" -> "实"
+    val eventType = when (course.scheduleEventKind) {
+        "exam" -> "考试"
+        "physicslab", "phydemo" -> "实验"
         else -> null
     }
-    val displayTitle = if (eventTag != null && !name.startsWith(eventTag)) "[$eventTag]$name" else name
-    val nameSize = 9.sp
-    val nameLineHeight = 10.5.sp
-    val metaSize = 8.sp
-    val metaLineHeight = 9.5.sp
+    val eventLabel = course.scheduleEventTypeLabel?.takeIf { name.endsWith("（$it）") } ?: eventType
+    val titleStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 10.sp, lineHeight = 11.5.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Bold,
+    )
+    val normalMetaStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 9.sp, lineHeight = 10.5.sp, letterSpacing = 0.sp,
+    )
     BoxWithConstraints(modifier) {
-        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val effectiveHeight = maxHeight
-        val normalizedHeight = effectiveHeight / fontScale
+        val density = LocalDensity.current
+        val fontScale = density.fontScale.coerceAtLeast(1f)
+        val footer = if (staggeredStart == null) 0.dp else maxOf(10.dp, with(density) { 10.sp.toDp() }) + 4.dp
+        val normalizedHeight = (maxHeight - footer) / fontScale
         val showPlace = shortPlace.isNotBlank() && normalizedHeight >= 32.dp && !showTime
         val showTeacher = teacher.isNotBlank() && normalizedHeight >= 46.dp && !showTime
         val showOngoingLabel = ongoing && normalizedHeight >= 34.dp && !showTime
@@ -2478,7 +2479,31 @@ private fun CompactCourseCard(
             else -> 2
         }
         val inset = if (maxWidth < 44.dp) 3.dp else 4.dp
-        val title = gridTitle(displayTitle, maxWidth - 2.5.dp - inset * 2, nameSize, titleMaxLines)
+        val textWidth = maxWidth - (CourseBlockGapInset + inset) * 2
+        val clock = if (showTime) course.displayStartTime(staggered, schoolDate) else null
+        val metaLines = extraBottomLines + (clock?.lines()?.size ?: 0)
+        val titleHeight = with(density) { titleStyle.lineHeight.toDp() } * titleMaxLines
+        val lineHeight = with(density) { normalMetaStyle.lineHeight.toDp() }
+        val gap = ExpressiveSpacing.connection
+        val room = maxHeight - footer - CourseBlockGapInset * 2 - titleHeight - (lineHeight + gap) * metaLines
+        // 仅在短卡接近显示阈值时收紧行距，避免末行「进行中」被截掉。
+        val metaStyle = if (room < 0.dp) normalMetaStyle.copy(lineHeight = 9.sp) else normalMetaStyle
+        val rowGap = when {
+            room < 0.dp -> 0.dp
+            room < 8.dp -> 1.dp
+            else -> gap
+        }
+        // 事件类型优先放在末行。短卡或并排窄卡保留短前缀，不挤占原有的课名与地点行数。
+        val status = eventLabel?.takeIf {
+            !showTime && room >= lineHeight + gap + 6.dp &&
+                textWidth >= with(density) { metaStyle.fontSize.toDp() } * it.length
+        }
+        val displayTitle = when {
+            status != null -> name.removeSuffix("（$status）")
+            eventType != null && !name.startsWith(eventType.first()) -> "[${eventType.first()}]$name"
+            else -> name
+        }
+        val title = gridTitle(displayTitle, textWidth, titleStyle.fontSize, titleMaxLines, FontWeight.Bold)
         Surface(
             onClick = onClick,
             modifier = Modifier.fillMaxSize().padding(CourseBlockGapInset).semantics {
@@ -2493,89 +2518,64 @@ private fun CompactCourseCard(
                     (if (ongoing) "，进行中" else "") + extraDesc + "，点按查看详情"
             },
             color = colors.container,
-            shape = RoundedCornerShape(8.dp),
+            shape = MaterialTheme.shapes.medium,
             border = androidx.compose.foundation.BorderStroke(
                 width = if (ongoing) 1.5.dp else 0.5.dp,
-                color = if (ongoing) colors.accent else colors.accent.copy(alpha = 0.24f),
+                color = if (ongoing) colors.accent else colors.accent.copy(alpha = 0.20f),
             ),
         ) {
             Box(Modifier.fillMaxSize()) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = inset, vertical = if (normalizedHeight >= 60.dp) 5.dp else 3.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = inset)
+                        .padding(top = if (room < 8.dp) 2.dp else 4.dp, bottom = footer),
+                    verticalArrangement = Arrangement.spacedBy(rowGap),
+                    horizontalAlignment = Alignment.Start,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        title,
+                        style = titleStyle,
+                        maxLines = titleMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                        color = colors.onContainer,
+                    )
+                    if (clock != null) {
+                        Text(clock, style = metaStyle, maxLines = 2, color = colors.onContainer)
+                    }
+                    if (showPlace) {
                         Text(
-                            title,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = nameSize,
-                                letterSpacing = 0.sp,
-                                lineHeight = nameLineHeight,
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = titleMaxLines,
+                            shortPlace,
+                            style = metaStyle,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = colors.onContainer,
                         )
-                        if (showTime) {
-                            course.displayStartTime(staggered, schoolDate)?.let { clock ->
-                                Text(
-                                    clock,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = metaSize,
-                                        lineHeight = metaLineHeight,
-                                    ),
-                                    maxLines = 2,
-                                    color = colors.onContainer,
-                                )
-                            }
-                        }
                     }
                     if (showTeacher) {
+                        val muted = colors.onContainer.accessibleAlpha(0.82f)
                         Text(
                             teacher,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = metaSize,
-                                lineHeight = metaLineHeight,
-                            ),
+                            style = metaStyle,
                             fontWeight = FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = colors.onContainer.accessibleAlpha(0.92f),
+                            color = if (contrastRatio(muted.compositeOver(colors.container), colors.container) >= 4.5)
+                                muted else colors.onContainer,
                         )
                     }
-                    if (showOngoingLabel || showPlace) {
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            if (showOngoingLabel) {
-                                Text(
-                                    "进行中",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 8.sp,
-                                        lineHeight = 9.5.sp,
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    color = colors.onContainer,
-                                )
-                            }
-                            if (showPlace) {
-                                Text(
-                                    shortPlace,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        letterSpacing = 0.sp,
-                                        fontSize = metaSize,
-                                        lineHeight = metaLineHeight,
-                                    ),
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = colors.onContainer,
-                                )
-                            }
-                        }
+                    if (status != null) {
+                        Text(status, style = metaStyle, fontWeight = FontWeight.Medium, maxLines = 1, color = colors.onContainer)
                     }
+                    if (showOngoingLabel) {
+                        Text("进行中", style = metaStyle, fontWeight = FontWeight.Bold, maxLines = 1, color = colors.onContainer)
+                    }
+                }
+                if (staggeredStart != null) {
+                    StaggeredTimeMarker(
+                        staggeredStart, colors.onContainer, showClockText = !showTime && extraCount == 0,
+                        modifier = Modifier.fillMaxSize().padding(start = inset, end = inset, bottom = 3.dp),
+                    )
                 }
                 if (extraCount > 0) {
                     Box(

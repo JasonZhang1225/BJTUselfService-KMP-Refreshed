@@ -27,7 +27,10 @@ class WindowsBootstrapLoaderLifecycleTest {
             fixtureSource.writeText(
                 """
                 import java.io.File;
+                import java.io.IOException;
+                import java.io.UncheckedIOException;
                 import java.nio.file.Files;
+                import java.nio.file.StandardCopyOption;
 
                 public final class BootstrapLoaderFixture {
                     public static void main(String[] args) throws Exception {
@@ -36,19 +39,26 @@ class WindowsBootstrapLoaderLifecycleTest {
                         final String probeName = args[2];
                         final ClassLoader loader = Thread.currentThread().getContextClassLoader();
                         Thread worker = new Thread(() -> {
+                            String outcome;
                             try {
                                 long deadline = System.currentTimeMillis() + 8000L;
                                 while (!signal.exists() && System.currentTimeMillis() < deadline) {
                                     Thread.sleep(20L);
                                 }
+                                if (!signal.exists()) throw new AssertionError("main did not return in time");
                                 Class<?> probe = Class.forName(probeName, true, loader);
                                 Object value = probe.getMethod("value").invoke(null);
-                                Files.writeString(result.toPath(), "ok:" + value);
+                                outcome = "ok:" + value;
                             } catch (Throwable error) {
-                                try {
-                                    Files.writeString(result.toPath(), "error:" + error);
-                                } catch (Exception ignored) {
-                                }
+                                outcome = "error:" + error;
+                            }
+                            // The reader treats file existence as completion. Publish only after close.
+                            try {
+                                var pending = result.toPath().resolveSibling("result.tmp");
+                                Files.writeString(pending, outcome);
+                                Files.move(pending, result.toPath(), StandardCopyOption.ATOMIC_MOVE);
+                            } catch (IOException error) {
+                                throw new UncheckedIOException(error);
                             }
                         }, "bootstrap-loader-fixture-worker");
                         worker.setDaemon(true);

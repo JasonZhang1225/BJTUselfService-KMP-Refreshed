@@ -4,7 +4,7 @@ import team.bjtuss.bjtuselfservice.shared.domain.classroomoccupancy.SLOT_TIME_RA
 
 /**
  * 第二大节错峰：教室在逸夫教学楼（YF）或思源西楼（SX）时，10:10–12:00 整体推迟到 10:30–12:20。
- * 只改时间，不新增节次；课表网格仍画在第二节，只是色块略微下移。
+ * 只改变实际时间。课表网格仍按原节次等高排列。
  */
 const val STAGGERED_SLOT_INDEX = 1
 const val STAGGERED_SHIFT_MINUTES = 20
