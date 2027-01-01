@@ -1,19 +1,25 @@
 package team.bjtuss.bjtuselfservice.shared.network
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import team.bjtuss.bjtuselfservice.shared.auth.Credentials
+import team.bjtuss.bjtuselfservice.shared.data.moodle.MoodleAssignmentFailure
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabRemoteException
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabRemoteFailure
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSessionProtocol
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSessionResult
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.SchoolPhyVlabRemoteDataSource
+import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabActivity
 import team.bjtuss.bjtuselfservice.shared.domain.phyvlab.PhyVlabAttachment
 import team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoFailure
 import team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoRemote
 import team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabFailure
 import team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabRemote
+import team.bjtuss.bjtuselfservice.shared.feature.phyvlab.phyVlabCaptchaHtml
+import team.bjtuss.bjtuselfservice.shared.files.FileContent
 import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -168,24 +174,279 @@ class CampusWebVpnTest {
 
     @Test
     fun concurrentEnsureAuthenticatedLogsInOnceAndReusesPortalSession() = runBlocking {
-        val fake = FakeWebVpnTransport()
+        val enteredPost = CompletableDeferred<Unit>()
+        val releasePost = CompletableDeferred<Unit>()
+        val fake = FakeWebVpnTransport().apply {
+            onSsoPost = {
+                enteredPost.complete(Unit)
+                releasePost.await()
+            }
+        }
         val session = CampusWebVpnSession(
             transport = fake,
             credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
             fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
         )
 
-        val results = listOf(
-            async { session.ensureAuthenticated() },
-            async { session.ensureAuthenticated() },
-            async { session.ensureAuthenticated() },
-        ).awaitAll()
+        val first = async(start = CoroutineStart.UNDISPATCHED) { session.ensureAuthenticated() }
+        enteredPost.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { session.ensureAuthenticated() }
+        val third = async(start = CoroutineStart.UNDISPATCHED) { session.ensureAuthenticated() }
+        releasePost.complete(Unit)
+        val results = listOf(first, second, third).awaitAll()
         assertTrue(results.all { it is CampusWebVpnAuthResult.Ready })
         assertEquals(1, fake.ssoPostCount)
 
         // 再次调用复用已登录门户，不重复提交密码
         assertEquals(CampusWebVpnAuthResult.Ready, session.ensureAuthenticated())
         assertEquals(1, fake.ssoPostCount)
+    }
+
+    @Test
+    fun concurrentEnsureAuthenticatedShares503FailureWithoutReplayingAndAllowsLaterRetry() = runBlocking {
+        val enteredPost = CompletableDeferred<Unit>()
+        val releasePost = CompletableDeferred<Unit>()
+        val fake = FakeWebVpnTransport().apply {
+            ssoPostStatus = 503
+            onSsoPost = {
+                if (!enteredPost.isCompleted) {
+                    enteredPost.complete(Unit)
+                    releasePost.await()
+                }
+            }
+        }
+        val session = CampusWebVpnSession(
+            transport = fake,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+
+        val first = async(start = CoroutineStart.UNDISPATCHED) { session.ensureAuthenticated() }
+        enteredPost.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { session.ensureAuthenticated() }
+        val third = async(start = CoroutineStart.UNDISPATCHED) { session.ensureAuthenticated() }
+        releasePost.complete(Unit)
+        val results = listOf(first, second, third).awaitAll()
+        assertTrue(results.all { it == CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.SERVICE_ERROR) })
+        assertEquals(1, fake.ssoPostCount)
+
+        // 后续新一轮用户重试不被永久锁存，服务端恢复后可正常登录。
+        fake.ssoPostStatus = null
+        assertEquals(CampusWebVpnAuthResult.Ready, session.ensureAuthenticated())
+        assertEquals(2, fake.ssoPostCount)
+    }
+
+    @Test
+    fun physicsLabHttpErrorDoesNotFallbackWhenSharedCacheTurnsUnreachable() = runBlocking {
+        lateinit var vpn: CampusWebVpnSession
+        val fake = FakeWebVpnTransport().apply {
+            directWlsyStatus = 503
+            onDirectWlsyRequest = { vpn.markCampusUnreachable() }
+        }
+        vpn = CampusWebVpnSession(
+            transport = fake,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            directProbeTimeoutMillis = 1_000L,
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        assertFailsWith<PhysicsLabFailure> {
+            PhysicsLabRemote(fake, vpn).fetchWithRoute(Credentials("lab-user", "lab-pw"))
+        }
+        assertEquals(0, fake.ssoPostCount)
+        assertTrue(fake.requests.none { CampusWebVpn.HOST in it.url })
+    }
+
+    @Test
+    fun phyVlabDetectsRelativeAndAttachmentWebVpnAuthRedirectsAsSessionExpired() = runBlocking {
+        val fake = FakeWebVpnTransport()
+        val vpn = CampusWebVpnSession(
+            transport = fake,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        assertEquals(CampusWebVpnAuthResult.Ready, vpn.ensureAuthenticated())
+        vpn.setPhyVlabRoute(CampusWebVpnRoute.WEBVPN)
+        val remote = SchoolPhyVlabRemoteDataSource(fake, vpn)
+
+        // 相对 /login 跳转（普通页面 & 附件下载）均须判定为 SESSION_EXPIRED，而不是 NETWORK。
+        fake.expireWebVpn = true
+        fake.webVpnExpireLocation = "/login"
+        assertEquals(
+            PhyVlabRemoteFailure.SESSION_EXPIRED,
+            assertFailsWith<PhyVlabRemoteException> { remote.fetchCourses() }.reason,
+        )
+        assertEquals(
+            PhyVlabRemoteFailure.SESSION_EXPIRED,
+            assertFailsWith<PhyVlabRemoteException> {
+                remote.downloadAttachment(PhyVlabAttachment("r.pdf", "https://phyvlab.bjtu.edu.cn/pluginfile.php/1/r.pdf"))
+            }.reason,
+        )
+
+        // 绝对网关登录地址跳转（附件下载）同样须判定为 SESSION_EXPIRED。
+        fake.webVpnExpireLocation = CampusWebVpn.LOGIN_URL
+        assertEquals(
+            PhyVlabRemoteFailure.SESSION_EXPIRED,
+            assertFailsWith<PhyVlabRemoteException> {
+                remote.downloadAttachment(PhyVlabAttachment("r.pdf", "https://phyvlab.bjtu.edu.cn/pluginfile.php/1/r.pdf"))
+            }.reason,
+        )
+
+        // 非认证外部地址仍按 NETWORK 拒绝。
+        fake.webVpnExpireLocation = "https://example.com/login/index.php"
+        assertEquals(
+            PhyVlabRemoteFailure.NETWORK,
+            assertFailsWith<PhyVlabRemoteException> {
+                remote.downloadAttachment(PhyVlabAttachment("r.pdf", "https://phyvlab.bjtu.edu.cn/pluginfile.php/1/r.pdf"))
+            }.reason,
+        )
+    }
+
+    @Test
+    fun phyVlabSaveAssignmentAbortsWriteWhenRouteChangesMidOperation() = runBlocking {
+        val activity = PhyVlabActivity(
+            3700, 72, "物理", "实验", "作业",
+            "https://phyvlab.bjtu.edu.cn/mod/assign/view.php?id=3700",
+        )
+        lateinit var vpn: CampusWebVpnSession
+        val fake = FakeWebVpnTransport().apply {
+            onWebVpnPhyVlabGet = { url ->
+                if ("action=editsubmission" in url) {
+                    vpn.setPhyVlabRoute(CampusWebVpnRoute.DIRECT)
+                    SchoolHttpResponse(
+                        200,
+                        url,
+                        body = """
+                            <form action="${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}/mod/assign/view.php">
+                                <input type="hidden" name="sesskey" value="abc123"><input type="hidden" name="id" value="3700">
+                                <input type="hidden" name="action" value="savesubmission"><input type="hidden" name="files_filemanager" value="42">
+                            </form>
+                            <script>M.form_filemanager.init(Y,{"itemid":42,"client_id":"client-3700","context":{"id":17},"maxfiles":20,"maxbytes":1000,"accepted_types":[".pdf"],"list":[],"filepicker":{"repositories":{"4":{"type":"upload"}}}});</script>
+                        """.trimIndent().encodeToByteArray(),
+                    )
+                } else if ("mod/assign/view.php?id=3700" in url) {
+                    SchoolHttpResponse(
+                        200,
+                        url,
+                        body = """<main id="region-main"><form><input name="action" value="editsubmission"></form></main>""".encodeToByteArray(),
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+        vpn = CampusWebVpnSession(
+            transport = fake,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        assertEquals(CampusWebVpnAuthResult.Ready, vpn.ensureAuthenticated())
+        vpn.setPhyVlabRoute(CampusWebVpnRoute.WEBVPN)
+
+        val remote = SchoolPhyVlabRemoteDataSource(fake, vpn)
+        assertFailsWith<MoodleAssignmentFailure> {
+            remote.saveAssignment(activity, listOf(FileContent("report.pdf", "application/pdf", byteArrayOf(1, 2))), emptySet())
+        }
+        assertEquals(0, fake.requests.count { it.method == SchoolHttpMethod.POST && "phyvlab" in it.url })
+        assertEquals(0, fake.requests.count { it.method == SchoolHttpMethod.POST && CampusWebVpn.PHYVLAB_PATH in it.url })
+    }
+
+    @Test
+    fun phyVlabWebVpnSessionOwnershipLogsOutMismatchedOrStaleUserBeforeReLogin() = runBlocking {
+        val fake = FakeWebVpnTransport().apply { trackPhyVlabSession = true }
+        var currentAccount = Credentials("user-a", "pw-a")
+        val vpn = CampusWebVpnSession(
+            transport = fake,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            directProbeTimeoutMillis = 1_000L,
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        val protocol = PhyVlabSessionProtocol(
+            transport = fake,
+            credentials = { currentAccount },
+            webVpn = vpn,
+        )
+
+        // 1. WebVPN 登录账号 A
+        assertIs<PhyVlabSessionResult.Ready>(protocol.establishSession())
+        assertEquals(listOf("user-a"), fake.phyVlabPostedUsers)
+
+        // 2. 切直连登录账号 B（此时 WebVPN 上仍保留 A 的 Moodle 会话）
+        currentAccount = Credentials("user-b", "pw-b")
+        fake.directPhyVlabOk = true
+        vpn.markCampusReachable()
+        assertIs<PhyVlabSessionResult.Ready>(protocol.establishSession())
+        assertEquals(CampusWebVpnRoute.DIRECT, vpn.phyVlabRoute)
+
+        // 3. 再切回 WebVPN（账号 B），不得误认 A 的仍存活 WebVPN 会话，必须注销 A 再用 B 登录。
+        fake.directPhyVlabOk = false
+        vpn.markCampusUnreachable()
+        assertIs<PhyVlabSessionResult.Ready>(protocol.establishSession())
+        assertEquals(CampusWebVpnRoute.WEBVPN, vpn.phyVlabRoute)
+        assertEquals(1, fake.phyVlabLogoutCount)
+        assertEquals(listOf("user-a", "user-b", "user-b"), fake.phyVlabPostedUsers)
+    }
+
+    @Test
+    fun phyVlabManualLoginFallsBackOnFastConnectivityErrorAndIsolatesWebVpnVerification() = runBlocking {
+        // 1. 直连快速网络异常（而非超时）必须触发 WebVPN 回退，且使用独立传输不触动共享会话。
+        val shared = FakeWebVpnTransport().apply {
+            trackPhyVlabSession = true
+            webVpnAuthed = true
+            webVpnPhyVlabLoggedIn = true
+        }
+        val vpn = CampusWebVpnSession(
+            transport = shared,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            directProbeTimeoutMillis = 5_000L,
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        val protocol = PhyVlabSessionProtocol(
+            transport = shared,
+            credentials = { Credentials("user-a", "pw-a") },
+            webVpn = vpn,
+        )
+        val isolatedDirect = FakeWebVpnTransport()
+        val isolatedWebVpn = FakeWebVpnTransport().apply { trackPhyVlabSession = true }
+        val attempt = protocol.prepareManualLoginWithFactories(
+            directTransportFactory = { isolatedDirect },
+            webVpnTransportFactory = { isolatedWebVpn },
+        )
+        try {
+            assertIs<PhyVlabSessionResult.Ready>(attempt.complete(Credentials("user-b", "pw-b")))
+        } finally {
+            attempt.close()
+        }
+        assertEquals(0, shared.phyVlabLogoutCount)
+        assertEquals(0, shared.phyVlabPostCount)
+        assertEquals(listOf("user-b"), isolatedWebVpn.phyVlabPostedUsers)
+        assertTrue(isolatedWebVpn.closed)
+
+        // 2. 直连返回 HTTP 503（无连接异常 cause）不得回退到 WebVPN。
+        val vpn2 = CampusWebVpnSession(
+            transport = shared,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            directProbeTimeoutMillis = 5_000L,
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        val protocol2 = PhyVlabSessionProtocol(shared, webVpn = vpn2)
+        val direct503 = FakeWebVpnTransport().apply { directPhyVlabStatus = 503 }
+        var webVpnFactoryCalls = 0
+        assertEquals(
+            PhyVlabRemoteFailure.NETWORK,
+            assertFailsWith<PhyVlabRemoteException> {
+                protocol2.prepareManualLoginWithFactories(
+                    directTransportFactory = { direct503 },
+                    webVpnTransportFactory = { webVpnFactoryCalls++; FakeWebVpnTransport() },
+                )
+            }.reason,
+        )
+        assertEquals(0, webVpnFactoryCalls)
+    }
+
+    @Test
+    fun manualCaptchaHtmlMentionsCampusNetworkOnlyOnLoadFailure() {
+        val html = phyVlabCaptchaHtml("a".repeat(32))
+        assertTrue("学校验证码加载失败，请连接校园网后重试。" in html)
     }
 
     @Test
@@ -372,18 +633,34 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
     val requests = mutableListOf<SchoolHttpRequest>()
     var webVpnAuthed = false
     var expireWebVpn = false
+    var webVpnExpireLocation: String = CampusWebVpn.LOGIN_URL
     var requireMfaOnLoginPage = false
     var rejectPassword = false
+    var ssoPostStatus: Int? = null
+    var onSsoPost: (suspend () -> Unit)? = null
+    var onDirectWlsyRequest: (() -> Unit)? = null
+    var onWebVpnPhyVlabGet: ((String) -> SchoolHttpResponse?)? = null
     var directWlsyStatus: Int? = null
     var directBackupWlsyOk = false
     var directPhyVlabStatus: Int? = null
+    var directPhyVlabOk = false
+    var trackPhyVlabSession = false
+    var directPhyVlabLoggedIn = false
+    var webVpnPhyVlabLoggedIn = false
     var wlsyPostReturnsLogin200 = false
     var demoPostReturns200 = false
     var ssoPostCount = 0
     var wlsyPostCount = 0
     var demoPostCount = 0
     var phyVlabPostCount = 0
+    var phyVlabLogoutCount = 0
+    var closed = false
+    val phyVlabPostedUsers = mutableListOf<String>()
     val rawAttachmentHtml = """<a href="${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}/keep">unchanged</a>"""
+
+    override fun close() {
+        closed = true
+    }
 
     override fun clearSession() = Unit
 
@@ -394,6 +671,7 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
         val url = request.url
         return when {
             url.startsWith("http://wlsy.bjtu.edu.cn/") -> {
+                onDirectWlsyRequest?.invoke()
                 directWlsyStatus?.let { return SchoolHttpResponse(it, url) }
                 throw SchoolNetworkException("direct wlsy unreachable")
             }
@@ -411,7 +689,30 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
                 throw SchoolNetworkException("direct demo unreachable")
             url.startsWith("https://phyvlab.bjtu.edu.cn/") -> {
                 directPhyVlabStatus?.let { return SchoolHttpResponse(it, url) }
-                throw SchoolNetworkException("direct phyvlab unreachable")
+                if (!directPhyVlabOk) throw SchoolNetworkException("direct phyvlab unreachable")
+                when {
+                    request.method == SchoolHttpMethod.POST && url.endsWith("/login/index.php") -> {
+                        phyVlabPostCount++
+                        request.formFields["username"]?.let { phyVlabPostedUsers += it }
+                        directPhyVlabLoggedIn = true
+                        SchoolHttpResponse(
+                            303,
+                            url,
+                            headers = mapOf("Location" to listOf("https://phyvlab.bjtu.edu.cn/")),
+                        )
+                    }
+                    url.contains("/login/logout.php") -> {
+                        phyVlabLogoutCount++
+                        directPhyVlabLoggedIn = false
+                        SchoolHttpResponse(303, url, headers = mapOf("Location" to listOf("https://phyvlab.bjtu.edu.cn/login/index.php")))
+                    }
+                    url.endsWith("/login/index.php") && trackPhyVlabSession && directPhyVlabLoggedIn ->
+                        SchoolHttpResponse(200, url, body = """<html><body><a href="https://phyvlab.bjtu.edu.cn/login/logout.php?sesskey=direct">退出</a></body></html>""".encodeToByteArray())
+                    url.endsWith("/login/index.php") ->
+                        SchoolHttpResponse(200, url, body = phyVlabLoginHtml("https://phyvlab.bjtu.edu.cn").encodeToByteArray())
+                    else ->
+                        SchoolHttpResponse(200, url, body = """<html><body><a href="https://phyvlab.bjtu.edu.cn/login/logout.php?sesskey=direct">退出</a></body></html>""".encodeToByteArray())
+                }
             }
             url == "${CampusWebVpn.ORIGIN}/" -> {
                 if (webVpnAuthed && !expireWebVpn) {
@@ -434,6 +735,10 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
             url.startsWith(CampusWebVpn.SSO_LOGIN_URL) -> {
                 if (request.method == SchoolHttpMethod.POST) {
                     ssoPostCount++
+                    onSsoPost?.invoke()
+                    ssoPostStatus?.let { status ->
+                        return SchoolHttpResponse(status, CampusWebVpn.SSO_LOGIN_URL)
+                    }
                     if (rejectPassword) {
                         val body = ssoLoginHtml(errorJson = """{"code":40400,"msg":"用户名或密码错误"}""")
                         SchoolHttpResponse(200, CampusWebVpn.SSO_LOGIN_URL, body = body.encodeToByteArray())
@@ -459,7 +764,7 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
             url.startsWith("${CampusWebVpn.ORIGIN}/login?") ->
                 SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf("/")))
             url.startsWith("${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYSICS_LAB_PATH}/") -> {
-                if (expireWebVpn) return SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf(CampusWebVpn.LOGIN_URL)))
+                if (expireWebVpn) return SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf(webVpnExpireLocation)))
                 when {
                     request.method == SchoolHttpMethod.POST -> {
                         wlsyPostCount++
@@ -476,7 +781,7 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
                 }
             }
             url.startsWith("${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYSICS_DEMO_PATH}/phydemo/") -> {
-                if (expireWebVpn) return SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf(CampusWebVpn.LOGIN_URL)))
+                if (expireWebVpn) return SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf(webVpnExpireLocation)))
                 when {
                     request.method == SchoolHttpMethod.POST -> {
                         demoPostCount++
@@ -493,16 +798,28 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
                 }
             }
             url.startsWith("${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}/") -> {
-                if (expireWebVpn) return SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf(CampusWebVpn.LOGIN_URL)))
+                if (expireWebVpn) return SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf(webVpnExpireLocation)))
+                if (request.method == SchoolHttpMethod.GET) {
+                    onWebVpnPhyVlabGet?.invoke(url)?.let { return it }
+                }
                 when {
                     request.method == SchoolHttpMethod.POST && url.endsWith("/login/index.php") -> {
                         phyVlabPostCount++
+                        request.formFields["username"]?.let { phyVlabPostedUsers += it }
+                        webVpnPhyVlabLoggedIn = true
                         SchoolHttpResponse(
                             303,
                             url,
                             headers = mapOf("Location" to listOf("${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}/")),
                         )
                     }
+                    url.contains("/login/logout.php") -> {
+                        phyVlabLogoutCount++
+                        webVpnPhyVlabLoggedIn = false
+                        SchoolHttpResponse(303, url, headers = mapOf("Location" to listOf("${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}/login/index.php")))
+                    }
+                    url.endsWith("/login/index.php") && trackPhyVlabSession && webVpnPhyVlabLoggedIn ->
+                        SchoolHttpResponse(200, url, body = """<html><body><a href="${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}/login/logout.php?sesskey=abc">退出</a></body></html>""".encodeToByteArray())
                     url.endsWith("/login/index.php") ->
                         SchoolHttpResponse(200, url, body = phyVlabLoginHtml().encodeToByteArray())
                     url.endsWith("/my/courses.php") ->
@@ -573,9 +890,9 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
         </body></html>
     """.trimIndent()
 
-    private fun phyVlabLoginHtml() = """
+    private fun phyVlabLoginHtml(origin: String = "${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}") = """
         <html><body>
-          <form id="login" action="${CampusWebVpn.ORIGIN}${CampusWebVpn.PHYVLAB_PATH}/login/index.php" method="post">
+          <form id="login" action="$origin/login/index.php" method="post">
             <input type="hidden" name="logintoken" value="tok-1">
             <input type="text" name="username">
             <input type="password" name="password">

@@ -124,9 +124,14 @@ class IndependentAccountGuideUiTest {
                 settle()
                 assertNotNull(text(other.title))
                 assertNull(text("需要连接校园网"))
-                if (other == GuideSite.LAB) assertNotNull(nodes().firstOrNull { node ->
-                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "HTTP" in it.text }
-                })
+                if (other == GuideSite.LAB) {
+                    val labTexts = nodes().flatMap { node ->
+                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+                    }
+                    assertTrue(labTexts.any { "WebVPN" in it }, "$name: missing WebVPN hint in $labTexts")
+                    assertTrue(labTexts.any { "HTTP" in it && "直连" in it }, "$name: missing direct HTTP hint in $labTexts")
+                    assertTrue(labTexts.none { "请仅在可信校园网使用" in it }, "$name: stale campus-only warning in $labTexts")
+                }
                 scrollToBottom()
                 capture(other.id)
             }

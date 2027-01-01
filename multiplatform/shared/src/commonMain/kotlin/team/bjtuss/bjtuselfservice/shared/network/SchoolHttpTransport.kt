@@ -193,6 +193,8 @@ interface SchoolHttpTransport {
     fun clearSession()
     /** Clear only the independent demo-lab login, without touching CAS or physics labs. */
     fun clearPhysicsDemoSession() {}
+    /** Clear only the isolated campus WebVPN cookie jar, without touching MIS or direct sessions. */
+    fun clearWebVpnSession() {}
 }
 
 /** 物理在线独立登录的根路径会话 Cookie；仅在内存中传递。 */

@@ -75,6 +75,7 @@ class KtorSchoolHttpTransport(
     private var physicsLabClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
     private var physicsDemoClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
     // WebVPN 会话与 MIS/直连物理 Cookie 罐完全隔离，仅驻内存。
+    @Volatile
     private var webVpnClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
 
     companion object {
@@ -181,15 +182,20 @@ class KtorSchoolHttpTransport(
         physicsDemoClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
     }
 
+    override fun clearWebVpnSession() {
+        val previous = webVpnClient
+        webVpnClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
+        previous.close()
+    }
+
     override fun clearSession() {
         client.close()
         rawClient.close()
         physicsLabClient.close()
         physicsDemoClient.close()
-        webVpnClient.close()
+        clearWebVpnSession()
         physicsLabClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
         physicsDemoClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
-        webVpnClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
         cookieStorage = AcceptAllCookiesStorage()
         client = newClient(cookieStorage, sessionScoped = true)
         rawClient = newClient(cookieStorage, sessionScoped = true, followRedirects = false)

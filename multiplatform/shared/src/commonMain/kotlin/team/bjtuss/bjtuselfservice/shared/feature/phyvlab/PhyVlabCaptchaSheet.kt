@@ -224,7 +224,7 @@ internal fun phyVlabCaptchaHtml(
         let timeout;
         function failed() {
           clearTimeout(timeout);
-          message.textContent = '学校验证码加载失败，请重新加载。';
+          message.textContent = '学校验证码加载失败，请连接校园网后重试。';
           reload.disabled = false;
         }
         // 结果已经交给应用却一直没有反应时，把重试入口放回来，避免停在“正在提交验证结果…”。
@@ -258,7 +258,7 @@ internal fun phyVlabCaptchaHtml(
               if (typeof readyHook === 'function') readyHook.call(captcha, ready);
               else ready();
               captcha.onError(() => {
-                message.textContent = '学校验证码出现异常，请重新加载。';
+                message.textContent = '学校验证码出现异常，请重新加载；若当前不在校园网，请连接校园网后重试。';
               });
               captcha.onSuccess(() => {
                 const value = captcha.getValidate();

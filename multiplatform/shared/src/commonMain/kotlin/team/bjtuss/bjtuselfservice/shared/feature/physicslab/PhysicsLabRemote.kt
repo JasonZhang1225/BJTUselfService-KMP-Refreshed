@@ -141,7 +141,7 @@ class PhysicsLabRemote internal constructor(
             }
         }
         if (selectedOrigin == null && webVpn != null &&
-            ((hadConnectivityFailure && !sawCampusHttpError) || webVpn.isCampusLikelyUnreachable())
+            (!sawCampusHttpError && (hadConnectivityFailure || webVpn.isCampusLikelyUnreachable()))
         ) {
             if (hadConnectivityFailure) webVpn.markCampusUnreachable()
             when (val auth = webVpn.ensureAuthenticated()) {

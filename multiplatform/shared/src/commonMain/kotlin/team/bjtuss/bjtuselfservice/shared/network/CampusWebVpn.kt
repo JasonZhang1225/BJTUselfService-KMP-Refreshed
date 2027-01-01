@@ -7,6 +7,7 @@ import io.ktor.http.takeFrom
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -195,6 +196,15 @@ internal object CampusWebVpn {
             path == "$WEBVPN_SSO_PATH/sso/login"
     }
 
+    /** 兼容绝对地址与网关相对 Location（例如 `/login`），用于识别 WebVPN 票据过期跳转。 */
+    fun isWebVpnAuthRedirectLocation(location: String, base: String = ORIGIN): Boolean {
+        val raw = location.trim()
+        if (raw.isEmpty()) return false
+        if (isWebVpnAuthRedirect(raw)) return true
+        val resolved = resolveAuthTarget(base, raw) ?: return false
+        return isWebVpnAuthRedirect(resolved)
+    }
+
     fun isPortalAuthenticatedPage(response: SchoolHttpResponse): Boolean {
         if (response.statusCode !in 200..299) return false
         val parsed = runCatching { Url(response.finalUrl) }.getOrNull() ?: return false
@@ -372,7 +382,8 @@ internal fun Throwable.isCampusConnectivityFailure(): Boolean {
 /**
  * 账号作用域的 WebVPN 内存会话与选路器。
  *
- * - 三个物理系统并发刷新时共用同一把 [authMutex]，只发起一次 WebVPN 统一身份认证。
+ * - 三个物理系统并发刷新时共用同一轮在途认证（`inFlightAuth`），只发起一次 WebVPN 统一身份认证；
+ *   同一轮等待者共享成功或瞬时失败结果，避免 503 等失败后排队调用重放密码 POST，后续新一轮操作仍可重试。
  * - 直连失败仅在短窗口（默认 60 秒）内跳过重复直连等待；任一直连成功立即清除。
  * - 若 WebVPN 拒绝凭据或要求验证码/短信二次验证，对同一份凭据锁存失败，避免连续轰炸 SSO。
  */
@@ -384,13 +395,18 @@ internal class CampusWebVpnSession(
     private val campusUnreachableCacheMillis: Long = DEFAULT_CAMPUS_UNREACHABLE_CACHE_MS,
     private val fingerprintProvider: () -> String = ::randomFingerprintHex,
 ) {
-    private val authMutex = Mutex()
+    private val stateMutex = Mutex()
+    private var inFlightAuth: CompletableDeferred<CampusWebVpnAuthResult>? = null
 
     @Volatile
     private var campusUnreachableUntilMillis: Long = 0L
 
     @Volatile
     private var authenticated: Boolean = false
+
+    @Volatile
+    var sessionGeneration: Long = 0L
+        private set
 
     @Volatile
     private var latchedFailure: Pair<Credentials, CampusWebVpnFailure>? = null
@@ -413,11 +429,46 @@ internal class CampusWebVpnSession(
         phyVlabRoute = route
     }
 
+    fun existingLatchedFailure(): CampusWebVpnFailure? {
+        val credentials = credentialsProvider()?.takeIf(Credentials::isValid) ?: return null
+        return latchedFailure?.takeIf { it.first == credentials }?.second
+    }
+
+    fun adoptLatchedFailureFrom(other: CampusWebVpnSession) {
+        val otherLatched = other.latchedFailure ?: return
+        val current = credentialsProvider()?.takeIf(Credentials::isValid) ?: return
+        if (otherLatched.first == current) {
+            latchedFailure = otherLatched
+        }
+    }
+
+    fun createIsolatedSession(isolatedTransport: SchoolHttpTransport): CampusWebVpnSession {
+        val snapshot = credentialsProvider()?.takeIf(Credentials::isValid)
+        return CampusWebVpnSession(
+            transport = isolatedTransport,
+            credentialsProvider = { snapshot },
+            nowMillis = nowMillis,
+            directProbeTimeoutMillis = directProbeTimeoutMillis,
+            campusUnreachableCacheMillis = campusUnreachableCacheMillis,
+            fingerprintProvider = fingerprintProvider,
+        )
+    }
+
     fun clear() {
         campusUnreachableUntilMillis = 0L
         authenticated = false
+        sessionGeneration += 1L
         latchedFailure = null
         phyVlabRoute = CampusWebVpnRoute.DIRECT
+    }
+
+    private suspend fun invalidateAuthenticatedState() {
+        stateMutex.withLock {
+            if (authenticated) {
+                authenticated = false
+            }
+            sessionGeneration += 1L
+        }
     }
 
     suspend fun requestViaWebVpn(
@@ -431,22 +482,77 @@ internal class CampusWebVpnSession(
             headers = CampusWebVpn.rewriteOutgoingHeaders(request.headers),
         )
         val response = transport.executeWithoutRedirects(mappedRequest)
-        if (response.statusCode in 300..399) {
+        val authRedirectTarget = if (response.statusCode in 300..399) {
             val location = response.header("Location").orEmpty()
-            val resolved = if (location.isNotBlank()) {
+            if (location.isNotBlank()) {
                 CampusWebVpn.resolveAuthTarget(response.finalUrl, location)
+                    ?.takeIf(CampusWebVpn::isWebVpnAuthRedirect)
             } else {
                 null
             }
-            if (resolved != null && CampusWebVpn.isWebVpnAuthRedirect(resolved)) {
-                authenticated = false
-                AppLog.d("CampusWebVpn", "session expired during request, auth redirect received")
+        } else {
+            null
+        }
+        if (authRedirectTarget != null) {
+            invalidateAuthenticatedState()
+            AppLog.d("CampusWebVpn", "session expired during request, auth redirect received")
+        }
+        val rewritten = parseOffMain {
+            CampusWebVpn.rewriteResponse(request.url, response, skipBodyRewrite = skipBodyRewrite)
+        }
+        if (authRedirectTarget == null) return rewritten
+        val normalizedHeaders = rewritten.headers.mapValues { (key, values) ->
+            if (key.equals("Location", ignoreCase = true)) {
+                values.map { raw ->
+                    if (CampusWebVpn.isWebVpnAuthRedirect(raw)) raw else authRedirectTarget
+                }
+            } else {
+                values
             }
         }
-        return CampusWebVpn.rewriteResponse(request.url, response, skipBodyRewrite = skipBodyRewrite)
+        return rewritten.copy(headers = normalizedHeaders)
     }
 
-    suspend fun ensureAuthenticated(): CampusWebVpnAuthResult = authMutex.withLock {
+    suspend fun ensureAuthenticated(): CampusWebVpnAuthResult {
+        val existing: CompletableDeferred<CampusWebVpnAuthResult>?
+        val mine: CompletableDeferred<CampusWebVpnAuthResult>?
+        stateMutex.withLock {
+            val current = inFlightAuth
+            if (current != null) {
+                existing = current
+                mine = null
+            } else {
+                val created = CompletableDeferred<CampusWebVpnAuthResult>()
+                inFlightAuth = created
+                existing = null
+                mine = created
+            }
+        }
+        if (existing != null) {
+            return existing.await()
+        }
+        val deferred = checkNotNull(mine)
+        var outcome: CampusWebVpnAuthResult? = null
+        try {
+            val result = ensureAuthenticatedLeader()
+            outcome = result
+            return result
+        } catch (e: CancellationException) {
+            // 领导者被取消时不能把取消传播给其它未取消的等待者，也不能让等待者立刻重放可能已发出的密码 POST。
+            outcome = CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.NETWORK)
+            throw e
+        } finally {
+            stateMutex.withLock {
+                if (inFlightAuth === deferred) {
+                    inFlightAuth = null
+                }
+            }
+            deferred.complete(outcome ?: CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.NETWORK))
+        }
+    }
+
+    private suspend fun ensureAuthenticatedLeader(): CampusWebVpnAuthResult {
+        val startGeneration = sessionGeneration
         val credentials = credentialsProvider()?.takeIf(Credentials::isValid)
         if (authenticated) {
             val probe = runCatching {
@@ -463,22 +569,22 @@ internal class CampusWebVpnSession(
                 if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 null
             }
-            if (probe != null && CampusWebVpn.isPortalAuthenticatedPage(probe)) {
-                return@withLock CampusWebVpnAuthResult.Ready
+            if (probe != null && parseOffMain { CampusWebVpn.isPortalAuthenticatedPage(probe) }) {
+                return CampusWebVpnAuthResult.Ready
             }
             if (probe == null || probe.statusCode in 500..599) {
-                return@withLock CampusWebVpnAuthResult.Failed(
+                return CampusWebVpnAuthResult.Failed(
                     if (probe == null) CampusWebVpnFailure.NETWORK else CampusWebVpnFailure.SERVICE_ERROR,
                 )
             }
-            authenticated = false
+            invalidateAuthenticatedState()
         }
         if (credentials == null) {
-            return@withLock CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.CREDENTIALS_MISSING)
+            return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.CREDENTIALS_MISSING)
         }
         latchedFailure?.let { (failedCreds, reason) ->
             if (failedCreds == credentials) {
-                return@withLock CampusWebVpnAuthResult.Failed(reason)
+                return CampusWebVpnAuthResult.Failed(reason)
             }
             latchedFailure = null
         }
@@ -490,31 +596,41 @@ internal class CampusWebVpnSession(
         } catch (_: Exception) {
             CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.NETWORK)
         }
-        when (outcome) {
-            CampusWebVpnAuthResult.Ready -> {
-                authenticated = true
-                latchedFailure = null
-            }
-            is CampusWebVpnAuthResult.Failed -> {
-                authenticated = false
-                if (outcome.reason in LATCHED_FAILURES) {
-                    latchedFailure = credentials to outcome.reason
+        stateMutex.withLock {
+            if (sessionGeneration == startGeneration) {
+                when (outcome) {
+                    CampusWebVpnAuthResult.Ready -> {
+                        authenticated = true
+                        sessionGeneration += 1L
+                        latchedFailure = null
+                    }
+                    is CampusWebVpnAuthResult.Failed -> {
+                        authenticated = false
+                        if (outcome.reason in LATCHED_FAILURES) {
+                            latchedFailure = credentials to outcome.reason
+                        }
+                    }
                 }
             }
         }
-        outcome
+        return outcome
+    }
+
+    private sealed interface SsoPageCheck {
+        data object MfaRequired : SsoPageCheck
+        data class Parsed(val result: ParseResult<team.bjtuss.bjtuselfservice.shared.auth.SsoLoginPage>) : SsoPageCheck
     }
 
     private suspend fun authenticateOnce(credentials: Credentials): CampusWebVpnAuthResult {
         val start = followAuthRedirects(CampusWebVpn.LOGIN_URL)
             ?: return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.NETWORK)
-        if (CampusWebVpn.isPortalAuthenticatedPage(start)) return CampusWebVpnAuthResult.Ready
+        if (parseOffMain { CampusWebVpn.isPortalAuthenticatedPage(start) }) return CampusWebVpnAuthResult.Ready
 
         val ssoPage = if (start.finalUrl.substringBefore('?').endsWith("/fingerprint")) {
             val fp = fingerprintProvider()
             val afterFp = followAuthRedirects("${CampusWebVpn.SET_FINGERPRINT_URL}?fingerprint=$fp")
                 ?: return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.NETWORK)
-            if (CampusWebVpn.isPortalAuthenticatedPage(afterFp)) return CampusWebVpnAuthResult.Ready
+            if (parseOffMain { CampusWebVpn.isPortalAuthenticatedPage(afterFp) }) return CampusWebVpnAuthResult.Ready
             afterFp
         } else {
             start
@@ -523,11 +639,15 @@ internal class CampusWebVpnSession(
         if (!ssoPage.finalUrl.startsWith(CampusWebVpn.SSO_LOGIN_URL)) {
             return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.SERVICE_ERROR)
         }
-        val body = ssoPage.bodyText()
-        if (CampusWebVpn.looksLikeMfaChallenge(body)) {
+        val pageCheck = parseOffMain {
+            val body = ssoPage.bodyText()
+            if (CampusWebVpn.looksLikeMfaChallenge(body)) SsoPageCheck.MfaRequired
+            else SsoPageCheck.Parsed(parseSsoLoginPage(body))
+        }
+        if (pageCheck is SsoPageCheck.MfaRequired) {
             return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.MFA_REQUIRED)
         }
-        val parsed = (parseSsoLoginPage(body) as? ParseResult.Success)?.value
+        val parsed = ((pageCheck as SsoPageCheck.Parsed).result as? ParseResult.Success)?.value
             ?: return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.SERVICE_ERROR)
         if (parsed.error?.requiresCaptcha == true) {
             return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.CAPTCHA_REQUIRED)
@@ -578,24 +698,27 @@ internal class CampusWebVpnSession(
         } else {
             submitted
         }
-        if (CampusWebVpn.isPortalAuthenticatedPage(landing)) {
-            return CampusWebVpnAuthResult.Ready
+        return parseOffMain {
+            if (CampusWebVpn.isPortalAuthenticatedPage(landing)) {
+                return@parseOffMain CampusWebVpnAuthResult.Ready
+            }
+            val landingBody = landing.bodyText()
+            when {
+                CampusWebVpn.looksLikeMfaChallenge(landingBody) ->
+                    CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.MFA_REQUIRED)
+                landing.finalUrl.startsWith(CampusWebVpn.SSO_LOGIN_URL) -> {
+                    val error = (parseSsoLoginPage(landingBody) as? ParseResult.Success)?.value?.error
+                    CampusWebVpnAuthResult.Failed(
+                        when {
+                            error?.requiresCaptcha == true -> CampusWebVpnFailure.CAPTCHA_REQUIRED
+                            error?.wrongCredentials == true -> CampusWebVpnFailure.CREDENTIALS_REJECTED
+                            else -> CampusWebVpnFailure.SERVICE_ERROR
+                        },
+                    )
+                }
+                else -> CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.SERVICE_ERROR)
+            }
         }
-        val landingBody = landing.bodyText()
-        if (CampusWebVpn.looksLikeMfaChallenge(landingBody)) {
-            return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.MFA_REQUIRED)
-        }
-        if (landing.finalUrl.startsWith(CampusWebVpn.SSO_LOGIN_URL)) {
-            val error = (parseSsoLoginPage(landingBody) as? ParseResult.Success)?.value?.error
-            return CampusWebVpnAuthResult.Failed(
-                when {
-                    error?.requiresCaptcha == true -> CampusWebVpnFailure.CAPTCHA_REQUIRED
-                    error?.wrongCredentials == true -> CampusWebVpnFailure.CREDENTIALS_REJECTED
-                    else -> CampusWebVpnFailure.SERVICE_ERROR
-                },
-            )
-        }
-        return CampusWebVpnAuthResult.Failed(CampusWebVpnFailure.SERVICE_ERROR)
     }
 
     private suspend fun followAuthRedirects(startUrl: String, maxHops: Int = 10): SchoolHttpResponse? {

@@ -128,6 +128,9 @@ class AppDataGraph internal constructor(
     publicDataSourceNowSeconds: (() -> Long)? = null,
     publicDataSourceRepository: PublicDataSourceRepository? = null,
 ) {
+    private val rawTransport = transport
+    @kotlin.concurrent.Volatile
+    private var webVpnCleared = false
     private val appCacheStore = cacheStore
     internal val cleanupCache get() = appCacheStore
     private val fallbackCleanupCoordinator = team.bjtuss.bjtuselfservice.shared.cleanup.AccountCleanupCoordinator()
@@ -492,6 +495,12 @@ class AppDataGraph internal constructor(
         entryWork?.stop()
         accountWork.stop()
         campusWebVpn.clear()
+        // 结束账号时立即清理底层 WebVPN Cookie，避免下一个账号复用旧门户会话；仅清理一次，
+        // 防止随后异步执行的 stopAndJoin() 误清已登录的新账号会话。
+        if (!webVpnCleared) {
+            webVpnCleared = true
+            rawTransport.clearWebVpnSession()
+        }
         assignmentCompletionStore.close()
         refreshCoordinator.close()
         playbackModel.close()

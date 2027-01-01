@@ -105,11 +105,13 @@ class PhyVlabSessionProtocol internal constructor(
         credentials: suspend () -> Credentials? = { null },
     ) : this(transport, sessionVault, credentials, webVpn = null, skipDirectSessionRestore = false)
 
-    private val isWebVpnRoute: Boolean
-        get() = webVpn?.phyVlabRoute == CampusWebVpnRoute.WEBVPN
+    private fun currentRoute(): CampusWebVpnRoute = webVpn?.phyVlabRoute ?: CampusWebVpnRoute.DIRECT
 
-    private suspend fun executeNoRedirect(request: SchoolHttpRequest): SchoolHttpResponse =
-        if (isWebVpnRoute && webVpn != null) webVpn.requestViaWebVpn(request)
+    private suspend fun executeNoRedirect(
+        request: SchoolHttpRequest,
+        route: CampusWebVpnRoute = currentRoute(),
+    ): SchoolHttpResponse =
+        if (route == CampusWebVpnRoute.WEBVPN && webVpn != null) webVpn.requestViaWebVpn(request)
         else transport.executeWithoutRedirects(request)
     internal val loginMutex = Mutex()
     private val sessionGeneration = MutableStateFlow(0L)
@@ -121,8 +123,11 @@ class PhyVlabSessionProtocol internal constructor(
 
     private val sessionVaultMutex = Mutex()
     private var lastSavedSession: Credentials? = null
+    // 会话归属按路由隔离；WebVPN 归属还绑定到当前票据代次，防止跨通道或跨账号误认旧会话。
     @Volatile
-    private var activeSessionUsername: String? = null
+    private var activeDirectSessionUsername: String? = null
+    @Volatile
+    private var activeWebVpnSession: Pair<Long, String>? = null
 
     suspend fun establishSession(): PhyVlabSessionResult = establishSession { }
 
@@ -133,25 +138,56 @@ class PhyVlabSessionProtocol internal constructor(
         }
 
     private suspend fun establishSessionLocked(): PhyVlabSessionResult = try {
-        val loginPage = selectRouteAndLoadLoginPage()
+        val (route, loginPage) = selectRouteAndLoadLoginPage()
         if (parseOffMain { loginPage.pageMarks() }.authenticated) {
-            val owner = activeSessionUsername
-            val account = if (sessionVault != null || owner != null) credentials() else null
-            if ((sessionVault != null || owner != null) && (owner == null || account?.username != owner)) {
-                // A new app account may share the login runtime's transport. Restore only
-                // a session tied to this account, even if that transport still has a cookie.
-                if (!isWebVpnRoute) transport.clearPhyVlabSession()
-                activeSessionUsername = null
-                if (account == null) PhyVlabSessionResult.AccountRequired
-                else restoreSessionOrLogin(if (isWebVpnRoute) loginPage else loadLoginPage(), account)
+            if (route == CampusWebVpnRoute.WEBVPN) {
+                val currentGen = webVpn?.sessionGeneration ?: 0L
+                val owner = activeWebVpnSession?.takeIf { it.first == currentGen }?.second
+                val account = credentials()?.takeIf { it.isValid }
+                if (owner == null || account?.username != owner) {
+                    // WebVPN 归属未知、票据已更新或与当前账号不符时，先注销旧会话再重登。
+                    activeWebVpnSession = null
+                    val loggedOut = logoutCurrentWebVpnSession(loginPage)
+                    when {
+                        account == null -> PhyVlabSessionResult.AccountRequired
+                        !loggedOut -> PhyVlabSessionResult.Failed(
+                            PhyVlabRemoteFailure.SESSION_EXPIRED,
+                            detail = "webvpn-session-owner-mismatch",
+                        )
+                        else -> {
+                            val freshPage = loadLoginPage(route)
+                            if (parseOffMain { freshPage.pageMarks() }.authenticated) {
+                                PhyVlabSessionResult.Failed(
+                                    PhyVlabRemoteFailure.SESSION_EXPIRED,
+                                    detail = "webvpn-session-owner-mismatch",
+                                )
+                            } else {
+                                restoreSessionOrLogin(freshPage, account, route)
+                            }
+                        }
+                    }
+                } else {
+                    PhyVlabSessionResult.Ready(PHYVLAB_HOME_URL)
+                }
             } else {
-                if (sessionVault != null && account != null) rememberCurrentSession(account.username)
-                PhyVlabSessionResult.Ready(PHYVLAB_HOME_URL)
+                val owner = activeDirectSessionUsername
+                val account = if (sessionVault != null || owner != null) credentials() else null
+                if ((sessionVault != null || owner != null) && (owner == null || account?.username != owner)) {
+                    // A new app account may share the login runtime's transport. Restore only
+                    // a session tied to this account, even if that transport still has a cookie.
+                    transport.clearPhyVlabSession()
+                    activeDirectSessionUsername = null
+                    if (account == null) PhyVlabSessionResult.AccountRequired
+                    else restoreSessionOrLogin(loadLoginPage(route), account, route)
+                } else {
+                    if (sessionVault != null && account != null) rememberCurrentSession(account.username)
+                    PhyVlabSessionResult.Ready(PHYVLAB_HOME_URL)
+                }
             }
         } else {
             val account = credentials()?.takeIf { it.isValid }
             if (account == null) PhyVlabSessionResult.AccountRequired
-            else restoreSessionOrLogin(loginPage, account)
+            else restoreSessionOrLogin(loginPage, account, route)
         }
     } catch (error: PhyVlabWebVpnAuthException) {
         PhyVlabSessionResult.Failed(PhyVlabRemoteFailure.NETWORK, detail = error.userMessage)
@@ -159,14 +195,21 @@ class PhyVlabSessionProtocol internal constructor(
         PhyVlabSessionResult.Failed(error.reason, detail = error.reason.name.lowercase())
     }
 
-    private suspend fun selectRouteAndLoadLoginPage(): SchoolHttpResponse {
-        val vpn = webVpn ?: return loadLoginPage()
+    private suspend fun logoutCurrentWebVpnSession(loginPage: SchoolHttpResponse): Boolean {
+        val logout = parseOffMain { parsePhyVlabLogoutUrl(loginPage.bodyText()) } ?: return false
+        val response = executeRaw(logout, referer = loginPage.finalUrl, route = CampusWebVpnRoute.WEBVPN)
+        if (response.statusCode in 300..399) followHandshake(response, route = CampusWebVpnRoute.WEBVPN)
+        return true
+    }
+
+    private suspend fun selectRouteAndLoadLoginPage(): Pair<CampusWebVpnRoute, SchoolHttpResponse> {
+        val vpn = webVpn ?: return CampusWebVpnRoute.DIRECT to loadLoginPage(CampusWebVpnRoute.DIRECT)
         if (vpn.isCampusLikelyUnreachable()) {
             when (val auth = vpn.ensureAuthenticated()) {
                 is CampusWebVpnAuthResult.Failed -> throw PhyVlabWebVpnAuthException(auth.reason.userMessage)
                 CampusWebVpnAuthResult.Ready -> {
                     vpn.setPhyVlabRoute(CampusWebVpnRoute.WEBVPN)
-                    return loadLoginPage()
+                    return CampusWebVpnRoute.WEBVPN to loadLoginPage(CampusWebVpnRoute.WEBVPN)
                 }
             }
         }
@@ -193,18 +236,22 @@ class PhyVlabSessionProtocol internal constructor(
         if (directProbe != null) {
             vpn.markCampusReachable()
             vpn.setPhyVlabRoute(CampusWebVpnRoute.DIRECT)
-            val settled = if (directProbe.statusCode in 300..399) followHandshake(directProbe) else directProbe
+            val settled = if (directProbe.statusCode in 300..399) {
+                followHandshake(directProbe, route = CampusWebVpnRoute.DIRECT)
+            } else {
+                directProbe
+            }
             if (settled.statusCode !in 200..299) {
                 throw PhyVlabRemoteException(PhyVlabRemoteFailure.NETWORK)
             }
-            return settled
+            return CampusWebVpnRoute.DIRECT to settled
         }
         vpn.markCampusUnreachable()
         when (val auth = vpn.ensureAuthenticated()) {
             is CampusWebVpnAuthResult.Failed -> throw PhyVlabWebVpnAuthException(auth.reason.userMessage)
             CampusWebVpnAuthResult.Ready -> {
                 vpn.setPhyVlabRoute(CampusWebVpnRoute.WEBVPN)
-                return loadLoginPage()
+                return CampusWebVpnRoute.WEBVPN to loadLoginPage(CampusWebVpnRoute.WEBVPN)
             }
         }
     }
@@ -212,15 +259,16 @@ class PhyVlabSessionProtocol internal constructor(
     private suspend fun restoreSessionOrLogin(
         loginPage: SchoolHttpResponse,
         account: Credentials,
+        route: CampusWebVpnRoute,
     ): PhyVlabSessionResult {
         // WebVPN 模式下 MoodleSession 由学校网关服务端托管；跳过直连 Cookie 恢复，以免误删校内已保存会话。
-        if (!isWebVpnRoute && !skipDirectSessionRestore) {
+        if (route == CampusWebVpnRoute.DIRECT && !skipDirectSessionRestore) {
             val saved = readRememberedSession(account.username)
             val cookie = saved?.password?.let(PhyVlabLoginSession::fromCookie)
             if (cookie != null) {
                 when (probeAndAdoptSession(cookie)) {
                     SessionProbe.READY -> {
-                        activeSessionUsername = account.username
+                        activeDirectSessionUsername = account.username
                         rememberCurrentSession(account.username)
                         return PhyVlabSessionResult.Ready(PHYVLAB_HOME_URL)
                     }
@@ -230,10 +278,14 @@ class PhyVlabSessionProtocol internal constructor(
                 }
             }
         }
-        return submitLoginWithSilentCaptcha(loginPage, account).also {
+        return submitLoginWithSilentCaptcha(loginPage, account, route).also {
             if (it is PhyVlabSessionResult.Ready) {
-                activeSessionUsername = account.username
-                rememberCurrentSession(account.username)
+                if (route == CampusWebVpnRoute.WEBVPN) {
+                    activeWebVpnSession = (webVpn?.sessionGeneration ?: 0L) to account.username
+                } else {
+                    activeDirectSessionUsername = account.username
+                    rememberCurrentSession(account.username)
+                }
             }
         }
     }
@@ -247,13 +299,14 @@ class PhyVlabSessionProtocol internal constructor(
     private suspend fun submitLoginWithSilentCaptcha(
         loginPage: SchoolHttpResponse,
         account: Credentials,
+        route: CampusWebVpnRoute = currentRoute(),
     ): PhyVlabSessionResult {
-        if (!PhyVlabCaptchaPolicy.SILENT_FIRST) return submitLogin(loginPage, account)
+        if (!PhyVlabCaptchaPolicy.SILENT_FIRST) return submitLogin(loginPage, account, route = route)
         if (!parseOffMain { phyVlabLoginRequiresCaptcha(loginPage.bodyText()) }) {
-            return submitLogin(loginPage, account)
+            return submitLogin(loginPage, account, route = route)
         }
-        return when (trySilentCaptchaPass()) {
-            is PhyVlabSilentCaptchaOutcome.Passed -> submitLogin(loginPage, account, captchaVerified = true)
+        return when (trySilentCaptchaPass(route)) {
+            is PhyVlabSilentCaptchaOutcome.Passed -> submitLogin(loginPage, account, captchaVerified = true, route = route)
             is PhyVlabSilentCaptchaOutcome.Rejected,
             is PhyVlabSilentCaptchaOutcome.Unavailable,
             -> PhyVlabSessionResult.CaptchaRequired
@@ -267,7 +320,9 @@ class PhyVlabSessionProtocol internal constructor(
      * 学校恢复真校验后 `ok === false`，这里自然退回人工面板，App 不用发版。
      * 占位值只用于内部探测，不进入 [PhyVlabCaptchaProof]。
      */
-    private suspend fun trySilentCaptchaPass(): PhyVlabSilentCaptchaOutcome {
+    private suspend fun trySilentCaptchaPass(
+        route: CampusWebVpnRoute = currentRoute(),
+    ): PhyVlabSilentCaptchaOutcome {
         val response = try {
             executeNoRedirect(
                 SchoolHttpRequest(
@@ -277,6 +332,7 @@ class PhyVlabSessionProtocol internal constructor(
                     rawBody = phyVlabSilentCaptchaBody().encodeToByteArray(),
                     rawBodyContentType = "application/json",
                 ),
+                route = route,
             )
         } catch (e: CancellationException) {
             throw e
@@ -313,9 +369,12 @@ class PhyVlabSessionProtocol internal constructor(
     }.toString()
 
     internal suspend fun rememberCurrentSession(username: String) {
-        activeSessionUsername = username
-        // WebVPN 下不持久化会话 Cookie，以免污染直连 MoodleSession 保险箱。
-        if (isWebVpnRoute || skipDirectSessionRestore) return
+        // WebVPN 下不持久化会话 Cookie，也不能让隔离校验结果误认共享 WebVPN 会话归属。
+        if (currentRoute() == CampusWebVpnRoute.WEBVPN || skipDirectSessionRestore) {
+            if (activeWebVpnSession?.second != username) activeWebVpnSession = null
+            return
+        }
+        activeDirectSessionUsername = username
         val vault = sessionVault ?: return
         try {
             sessionVaultMutex.withLock {
@@ -336,7 +395,8 @@ class PhyVlabSessionProtocol internal constructor(
     internal suspend fun clearRememberedSession() {
         sessionVaultMutex.withLock {
             try {
-                activeSessionUsername = null
+                activeDirectSessionUsername = null
+                activeWebVpnSession = null
                 sessionVault?.clear()
                 lastSavedSession = null
             } finally {
@@ -381,17 +441,25 @@ class PhyVlabSessionProtocol internal constructor(
      * 只有登录成功才算校验通过。
      */
     suspend fun signInWith(account: Credentials): PhyVlabSessionResult = try {
-        var loginPage = loadLoginPage()
+        val route = currentRoute()
+        var loginPage = loadLoginPage(route)
         if (parseOffMain { loginPage.pageMarks() }.authenticated) {
-            activeSessionUsername = null
+            if (route == CampusWebVpnRoute.WEBVPN) activeWebVpnSession = null
+            else activeDirectSessionUsername = null
             parseOffMain { parsePhyVlabLogoutUrl(loginPage.bodyText()) }?.let { logout ->
-                val response = executeRaw(logout, referer = loginPage.finalUrl)
-                if (response.statusCode in 300..399) followHandshake(response)
+                val response = executeRaw(logout, referer = loginPage.finalUrl, route = route)
+                if (response.statusCode in 300..399) followHandshake(response, route = route)
             }
-            loginPage = loadLoginPage()
+            loginPage = loadLoginPage(route)
         }
-        submitLoginWithSilentCaptcha(loginPage, account).also { result ->
-            if (result is PhyVlabSessionResult.Ready) activeSessionUsername = account.username
+        submitLoginWithSilentCaptcha(loginPage, account, route = route).also { result ->
+            if (result is PhyVlabSessionResult.Ready) {
+                if (route == CampusWebVpnRoute.WEBVPN) {
+                    activeWebVpnSession = (webVpn?.sessionGeneration ?: 0L) to account.username
+                } else {
+                    activeDirectSessionUsername = account.username
+                }
+            }
         }
     } catch (error: PhyVlabRemoteException) {
         PhyVlabSessionResult.Failed(error.reason, detail = error.reason.name.lowercase())
@@ -434,13 +502,22 @@ class PhyVlabSessionProtocol internal constructor(
         }
     }
 
-    internal suspend fun prepareManualLogin(): PhyVlabManualLogin {
+    internal suspend fun prepareManualLogin(): PhyVlabManualLogin =
+        prepareManualLoginWithFactories(
+            directTransportFactory = { KtorSchoolHttpTransport(schoolHttpEngineFactory()) },
+            webVpnTransportFactory = { KtorSchoolHttpTransport(schoolHttpEngineFactory()) },
+        )
+
+    internal suspend fun prepareManualLoginWithFactories(
+        directTransportFactory: () -> SchoolHttpTransport,
+        webVpnTransportFactory: () -> SchoolHttpTransport,
+    ): PhyVlabManualLogin {
         val vpn = webVpn
         if (vpn != null && vpn.isCampusLikelyUnreachable()) {
-            return prepareManualLoginViaWebVpn(vpn)
+            return prepareManualLoginViaWebVpn(vpn, webVpnTransportFactory)
         }
         // A failed first configuration must leave any previously working session alone.
-        val isolated = KtorSchoolHttpTransport(schoolHttpEngineFactory())
+        val isolated = directTransportFactory()
         if (vpn == null) return prepareManualLogin(isolated, isolated::close)
         val directResult = try {
             withTimeoutOrNull(vpn.directProbeTimeoutMillis) {
@@ -456,25 +533,45 @@ class PhyVlabSessionProtocol internal constructor(
         }
         if (directResult != null) {
             vpn.markCampusReachable()
-            vpn.setPhyVlabRoute(CampusWebVpnRoute.DIRECT)
             return directResult
         }
         isolated.close()
         vpn.markCampusUnreachable()
-        return prepareManualLoginViaWebVpn(vpn)
+        return prepareManualLoginViaWebVpn(vpn, webVpnTransportFactory)
     }
 
-    private suspend fun prepareManualLoginViaWebVpn(vpn: CampusWebVpnSession): PhyVlabManualLogin {
-        when (val auth = vpn.ensureAuthenticated()) {
-            is CampusWebVpnAuthResult.Failed -> throw PhyVlabWebVpnAuthException(auth.reason.userMessage)
-            CampusWebVpnAuthResult.Ready -> vpn.setPhyVlabRoute(CampusWebVpnRoute.WEBVPN)
+    internal suspend fun prepareManualLoginViaWebVpn(
+        vpn: CampusWebVpnSession,
+        isolatedTransportFactory: () -> SchoolHttpTransport = { KtorSchoolHttpTransport(schoolHttpEngineFactory()) },
+    ): PhyVlabManualLogin {
+        vpn.existingLatchedFailure()?.let { reason ->
+            throw PhyVlabWebVpnAuthException(reason.userMessage)
         }
-        val bridge = object : SchoolHttpTransport {
-            override suspend fun execute(request: SchoolHttpRequest) = vpn.requestViaWebVpn(request)
-            override suspend fun executeWithoutRedirects(request: SchoolHttpRequest) = vpn.requestViaWebVpn(request)
-            override fun clearSession() = Unit
+        // 使用独立 WebVPN 传输与票据会话，避免复用已登录的共享会话导致登录页无表单，且失败时不扰动现有会话。
+        val isolatedTransport = isolatedTransportFactory()
+        val isolatedVpn = vpn.createIsolatedSession(isolatedTransport)
+        try {
+            when (val auth = isolatedVpn.ensureAuthenticated()) {
+                is CampusWebVpnAuthResult.Failed -> {
+                    vpn.adoptLatchedFailureFrom(isolatedVpn)
+                    throw PhyVlabWebVpnAuthException(auth.reason.userMessage)
+                }
+                CampusWebVpnAuthResult.Ready -> Unit
+            }
+            val bridge = object : SchoolHttpTransport {
+                override suspend fun execute(request: SchoolHttpRequest) = isolatedVpn.requestViaWebVpn(request)
+                override suspend fun executeWithoutRedirects(request: SchoolHttpRequest) = isolatedVpn.requestViaWebVpn(request)
+                override fun clearSession() = isolatedTransport.clearSession()
+            }
+            return prepareManualLoginInternal(bridge, close = {
+                isolatedVpn.clear()
+                isolatedTransport.close()
+            }, skipAdopt = true)
+        } catch (e: Exception) {
+            isolatedVpn.clear()
+            isolatedTransport.close()
+            throw e
         }
-        return prepareManualLoginInternal(bridge, close = {}, skipAdopt = true)
     }
 
     internal suspend fun prepareManualLogin(
@@ -535,13 +632,12 @@ class PhyVlabSessionProtocol internal constructor(
                     when (val result = protocol.submitLogin(page, account, captchaVerified = captchaId != null)) {
                         is PhyVlabSessionResult.Ready -> {
                             if (skipAdopt) {
-                                activeSessionUsername = account.username
                                 result
                             } else {
                                 val session = isolated.phyVlabSessionCookie()
                                 when (session?.let { probeAndAdoptSession(it) }) {
                                     SessionProbe.READY -> {
-                                        activeSessionUsername = account.username
+                                        activeDirectSessionUsername = account.username
                                         result
                                     }
                                     SessionProbe.UNAVAILABLE -> PhyVlabSessionResult.Failed(PhyVlabRemoteFailure.NETWORK, "manual-session-probe")
@@ -564,10 +660,12 @@ class PhyVlabSessionProtocol internal constructor(
         }
     }
 
-    private suspend fun loadLoginPage(): SchoolHttpResponse {
-        val login = executeRaw(PHYVLAB_LOGIN_URL, referer = PHYVLAB_HOME_URL)
+    private suspend fun loadLoginPage(
+        route: CampusWebVpnRoute = currentRoute(),
+    ): SchoolHttpResponse {
+        val login = executeRaw(PHYVLAB_LOGIN_URL, referer = PHYVLAB_HOME_URL, route = route)
         // Moodle/反向代理有时会先把登录入口规范化到带语言或 redirect 参数的地址。
-        val page = if (login.statusCode in 300..399) followHandshake(login) else login
+        val page = if (login.statusCode in 300..399) followHandshake(login, route = route) else login
         if (page.statusCode !in 200..299) {
             throw PhyVlabRemoteException(PhyVlabRemoteFailure.NETWORK)
         }
@@ -578,6 +676,7 @@ class PhyVlabSessionProtocol internal constructor(
         loginPage: SchoolHttpResponse,
         account: Credentials,
         captchaVerified: Boolean = false,
+        route: CampusWebVpnRoute = currentRoute(),
     ): PhyVlabSessionResult {
         if (!account.isValid) return PhyVlabSessionResult.AccountRequired
         if (!captchaVerified && parseOffMain { phyVlabLoginRequiresCaptcha(loginPage.bodyText()) }) {
@@ -599,6 +698,7 @@ class PhyVlabSessionProtocol internal constructor(
                         "password" to account.password,
                     ),
                 ),
+                route = route,
             )
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
@@ -606,14 +706,14 @@ class PhyVlabSessionProtocol internal constructor(
             throw PhyVlabRemoteException(PhyVlabRemoteFailure.NETWORK)
         }
         phyVlabDebug("login POST -> ${submitted.statusCode}")
-        val landing = if (submitted.statusCode in 300..399) followHandshake(submitted) else submitted
+        val landing = if (submitted.statusCode in 300..399) followHandshake(submitted, route = route) else submitted
         val marks = parseOffMain { landing.pageMarks() }
         if (marks.authenticated) return PhyVlabSessionResult.Ready(PHYVLAB_HOME_URL)
         if (marks.phyVlabLoginPage) return loginRejection(landing)
 
         // 登录后的落地页可能只是无导航的中间页；再探测一次“我的课程”确认登录态。
-        val probe = executeRaw(PHYVLAB_COURSES_URL, referer = landing.finalUrl)
-        val settled = if (probe.statusCode in 300..399) followHandshake(probe) else probe
+        val probe = executeRaw(PHYVLAB_COURSES_URL, referer = landing.finalUrl, route = route)
+        val settled = if (probe.statusCode in 300..399) followHandshake(probe, route = route) else probe
         val settledMarks = parseOffMain { settled.pageMarks() }
         phyVlabDebug(
             "login landing ${safePhyVlabEndpoint(settled.finalUrl)} " +
@@ -637,7 +737,10 @@ class PhyVlabSessionProtocol internal constructor(
     }
 
     /** 依次处理 Moodle 的 303 跳转（testsession、wantsurl），只在 phyvlab 内跟随。 */
-    private suspend fun followHandshake(first: SchoolHttpResponse): SchoolHttpResponse {
+    private suspend fun followHandshake(
+        first: SchoolHttpResponse,
+        route: CampusWebVpnRoute = currentRoute(),
+    ): SchoolHttpResponse {
         var current = first
         repeat(MAX_HOPS) {
             if (current.statusCode !in 300..399) return current
@@ -645,13 +748,17 @@ class PhyVlabSessionProtocol internal constructor(
             if (location.isEmpty()) return current
             val target = resolveAllowedTarget(current.finalUrl, location)
                 ?: throw PhyVlabRemoteException(PhyVlabRemoteFailure.SESSION_EXPIRED)
-            current = executeRaw(url = target, referer = current.finalUrl)
+            current = executeRaw(url = target, referer = current.finalUrl, route = route)
             if (current.statusCode !in 300..399) return current
         }
         return current
     }
 
-    private suspend fun executeRaw(url: String, referer: String): SchoolHttpResponse = try {
+    private suspend fun executeRaw(
+        url: String,
+        referer: String,
+        route: CampusWebVpnRoute = currentRoute(),
+    ): SchoolHttpResponse = try {
         val request = SchoolHttpRequest(
             method = SchoolHttpMethod.GET,
             url = url,
@@ -660,7 +767,7 @@ class PhyVlabSessionProtocol internal constructor(
                 "Referer" to referer,
             ),
         )
-        val response = executeNoRedirect(request)
+        val response = executeNoRedirect(request, route = route)
         phyVlabDebug(
             "raw GET ${safePhyVlabEndpoint(url)} -> ${response.statusCode} " +
                 "${safePhyVlabEndpoint(response.finalUrl)} bytes=${response.body.size}",
@@ -668,9 +775,9 @@ class PhyVlabSessionProtocol internal constructor(
         response
     } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
-    } catch (_: Exception) {
+    } catch (error: Exception) {
         phyVlabDebug("raw GET ${safePhyVlabEndpoint(url)} -> exception")
-        throw PhyVlabRemoteException(PhyVlabRemoteFailure.NETWORK)
+        throw PhyVlabRemoteException(PhyVlabRemoteFailure.NETWORK, error)
     }
 }
 

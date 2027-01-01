@@ -165,7 +165,9 @@ internal fun GuideDialog(
             GuideField(form, password = false, onDone = { focus.moveFocus(FocusDirection.Next) })
             GuideField(form, password = true, onDone = { if (form.canSubmit) submit(onLogin) })
             if (site == GuideSite.LAB) {
-                Text("物理实验使用 HTTP 明文传输账号、密码和实验数据，请仅在可信校园网使用。",
+                Text("校外会尝试通过北交大官方 WebVPN 访问。",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("直连校园网时使用 HTTP 明文传输账号、密码和实验数据，请在可信网络使用。",
                     style = MaterialTheme.typography.bodyMedium, color = scheme.error)
             }
             form.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.error) }
