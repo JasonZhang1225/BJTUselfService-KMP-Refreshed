@@ -63,7 +63,8 @@ val generatePackageBuildInfo = tasks.register<GeneratePackageBuildInfo>("generat
 kotlin {
     android {
         namespace = "team.bjtuss.bjtuselfservice.shared"
-        compileSdk = 36
+        compileSdk { version = release(37) { minorApiLevel = 2 } }
+        buildToolsVersion = "37.0.0"
         minSdk = 28
 
         androidResources {

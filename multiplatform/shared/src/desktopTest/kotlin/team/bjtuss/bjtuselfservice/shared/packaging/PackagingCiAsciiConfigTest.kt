@@ -20,17 +20,24 @@ class PackagingCiAsciiConfigTest {
     }
 
     @Test
-    fun iosJobUsesXcode27SdkForDuoApis() {
-        val workflow = File(findRepoRoot(), ".github/workflows/kmp-package.yml").readText()
-        assertTrue("runs-on: xcode-27" in workflow)
-        assertTrue("Xcode_27.1.app" in workflow)
-        assertTrue("Need iPhoneOS SDK >= 27.1" in workflow)
+    fun appleJobsUseXcode272AndIosChecksMinimumSdkForDuoApis() {
+        val workflows = findRepoRoot().resolve(".github/workflows")
+        val release = workflows.resolve("kmp-package.yml").readText().replace("\r\n", "\n")
+        val ios = release.substringAfter("\n  ios:", "").substringBefore("\n  release:")
+        val macos = release.substringAfter("\n  macos:", "").substringBefore("\n  ios:")
+        val apple = workflows.resolve("kmp-security-check.yml").readText().replace("\r\n", "\n")
+            .substringAfter("\n  apple:", "").substringBefore("\n  windows:")
+        for (job in listOf(ios, macos, apple)) {
+            assertTrue("runs-on: xcode-27" in job)
+            assertTrue("xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer" in job)
+        }
+        assertTrue("Need iPhoneOS SDK >= 27.1" in ios)
     }
 
     @Test
     fun debugTagsPackageAndOfficialReleaseRequiresAnExplicitDispatch() {
         val root = findRepoRoot()
-        val packageWorkflow = root.resolve(".github/workflows/kmp-package.yml").readText()
+        val packageWorkflow = root.resolve(".github/workflows/kmp-package.yml").readText().replace("\r\n", "\n")
         val packageTriggers = packageWorkflow.substringAfter("\non:\n").substringBefore("\nconcurrency:")
         val tagPush = packageTriggers.substringAfter("  push:").substringBefore("  workflow_dispatch:")
         assertEquals(listOf("- \"debug-*\""), tagPush.lineSequence().map { it.trim() }.filter { it.startsWith("- ") }.toList())
@@ -47,7 +54,7 @@ class PackagingCiAsciiConfigTest {
         assertTrue("needs.release.result == 'success'" in mirror)
         assertTrue("github.event_name == 'workflow_dispatch' && inputs.mirror_tag != ''" in mirror)
 
-        val mirrorWorkflow = root.resolve(".github/workflows/gitee-release-mirror.yml").readText()
+        val mirrorWorkflow = root.resolve(".github/workflows/gitee-release-mirror.yml").readText().replace("\r\n", "\n")
         val mirrorTriggers = mirrorWorkflow.substringAfter("\non:\n").substringBefore("\npermissions:")
         assertFalse(mirrorTriggers.lineSequence().any { it.trim() == "release:" || it.trim() == "push:" })
     }

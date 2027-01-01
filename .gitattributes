@@ -1,0 +1,3 @@
+/multiplatform/gradlew text eol=lf
+/multiplatform/gradlew.bat text eol=crlf
+/multiplatform/gradle/wrapper/gradle-wrapper.jar binary

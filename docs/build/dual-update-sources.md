@@ -24,7 +24,7 @@ GitHub 保持既有 Releases 列表首条非 draft 逻辑（包括紧急修复 p
 
 ## 本地验证
 
-在 `multiplatform/` 使用 Android Studio JBR 21，桌面打包 runtime 为 Temurin 25：
+在 `multiplatform/` 使用 README 指定的 JBR SDK 25 编译及打包：
 
 ```sh
 ./gradlew :shared:desktopTest :androidApp:assembleDebug :desktopApp:compileKotlin :windowsApp:compileKotlinWindows :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64

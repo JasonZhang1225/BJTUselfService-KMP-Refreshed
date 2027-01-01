@@ -174,9 +174,10 @@
 
 ### 环境要求
 
-- **JDK 21+**：日常编译与测试可用 Temurin 21 或 Android Studio 自带 JBR 21；构建桌面安装包（`packageDmg` / `packageMsi`）须使用包含 `jpackage` 的完整 JDK 21+（Windows 自定义标题栏推荐 JetBrains Runtime SDK 21，Android Studio 内置 JBR 不含 `jpackage`）
-- **Android SDK**：`compileSdk 36`，`minSdk 28`（Android 9.0）
-- **macOS / iOS 工具链**：Apple Silicon Mac + Xcode（iOS 最低部署版本 `18.0`）
+- **JDK**：Gradle 与桌面打包共用一份 [JetBrains Runtime SDK 25.0.5.1-b635.117](https://github.com/JetBrains/JetBrainsRuntime/releases/tag/jbr-release-25.0.5.1b635.117)。下载对应架构的 `jbrsdk`（含 `javac` 和 `jpackage`），将 `JAVA_HOME` 与 IDE 的 Gradle JDK 指向同一目录。Windows 自定义标题栏需要 JBR，macOS 启动器要求 JDK 25。Android Studio 自带运行时仅供 IDE 使用。
+- **构建工具**：只用项目 Wrapper（Gradle 9.9.4）。[版本目录](multiplatform/gradle/libs.versions.toml) 固定 AGP 9.5.3、Kotlin 2.5.0、Compose Multiplatform 与 Material 3 1.13.0。站点测试使用 [Node.js 版本文件](.node-version)。
+- **Android SDK**：通过 `ANDROID_HOME` 或 `multiplatform/local.properties` 的 `sdk.dir` 定位。安装 `platforms;android-37.2` 与 `build-tools;37.0.0`。应用 `targetSdk 35`、`minSdk 28`（Android 9.0）。
+- **macOS / iOS 工具链**：Apple Silicon Mac + Xcode 27.2，iOS 最低部署版本 18.0。详见 [macOS 启动器](docs/build/macos-sdk-launcher.md)。
 - **Windows 打包工具**：Windows 10/11 x64 + WiX Toolset 3.x（用于生成 `.msi`）；可选安装 Visual Studio C++ 生成工具以编译回放并排合成器（未安装时自动跳过，分开保存两路视频）
 
 ### 构建与运行（KMP）
@@ -212,7 +213,7 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Releas
 
 > **本地构建提示**：
 > - **Android 签名**：工程默认校验统一签名配置以支持覆盖安装。本机无正式上传密钥时，可将环境变量 `BJTU_ANDROID_KEYSTORE` 指向 `~/.android/debug.keystore`，并将 `BJTU_ANDROID_STORE_PASSWORD`、`BJTU_ANDROID_KEY_PASSWORD` 设为 `android`、`BJTU_ANDROID_KEY_ALIAS` 设为 `androiddebugkey`（x86_64 模拟器可另设 `BJTU_ANDROID_ABIS=x86_64`）。
-> - **Windows 打包 JDK**：执行 `:windowsApp:packageMsi` 前，请通过环境变量或 `~/.gradle/gradle.properties` 设置 `WINDOWS_PACKAGE_JAVA_HOME` 指向含 `jpackage` 的 JDK / JBR SDK 路径。
+> - **打包 JDK**：默认使用 `JAVA_HOME`，未设置时使用 Gradle JVM。需要覆盖时，Windows 按环境变量、用户 Gradle 属性的顺序读取 `WINDOWS_PACKAGE_JAVA_HOME`，macOS 读取环境变量 `DESKTOP_PACKAGE_JAVA_HOME`。用 `./gradlew --version` 和 `jpackage --version` 核对。
 
 ### 仓库与发布
 

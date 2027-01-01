@@ -91,7 +91,6 @@ object MacSigningCommand {
 fun resolveDesktopPackageJavaHome(): String {
     val candidates = listOfNotNull(
         System.getenv("DESKTOP_PACKAGE_JAVA_HOME")?.trim()?.takeIf(String::isNotEmpty),
-        "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home",
         System.getenv("JAVA_HOME")?.trim()?.takeIf(String::isNotEmpty),
         // Android Studio 的 Gradle 守护进程通常没有 JAVA_HOME（用自带 JBR），
         // 但 IDE 同步也会配置本模块；缺这一项会让整仓同步直接失败。打包时若该
@@ -733,8 +732,7 @@ compose.desktop {
     application {
         mainClass = "team.bjtuss.bjtuselfservice.desktop.MainKt"
         // jpackage 只在完整 JDK 有，Android Studio JBR 没有；运行时检测/打包单独指向系统完整 JDK，
-        // 与守护进程 JDK 解耦（Kotlin 编译仍在 JBR 下跑，避免 KGP 在 JDK 25 下崩溃）。
-        // 本机默认 Temurin 25；CI / 其他机器走 DESKTOP_PACKAGE_JAVA_HOME 或 JAVA_HOME。
+        // 默认复用构建 JDK，允许通过 DESKTOP_PACKAGE_JAVA_HOME 单独指定打包 SDK。
         javaHome = desktopPackageJavaHome
         val inputSourceHelperFile =
             layout.buildDirectory.file("generated/input-source/libBJTUInputSourceHelper.dylib")

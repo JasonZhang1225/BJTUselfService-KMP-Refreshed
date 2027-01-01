@@ -1,0 +1,16 @@
+name: Set up project JBR SDK
+description: Install the same verified JetBrains SDK for Gradle and packaging
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/bjtu-jbr-archive
+        key: jbr-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup-jbr/install.py') }}
+    - shell: bash
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          python "$GITHUB_WORKSPACE/.github/actions/setup-jbr/install.py"
+        else
+          python3 "$GITHUB_WORKSPACE/.github/actions/setup-jbr/install.py"
+        fi
