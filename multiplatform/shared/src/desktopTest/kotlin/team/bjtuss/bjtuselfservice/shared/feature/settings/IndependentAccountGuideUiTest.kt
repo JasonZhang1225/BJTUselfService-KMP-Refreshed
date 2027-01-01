@@ -85,7 +85,7 @@ class IndependentAccountGuideUiTest {
                 settle()
             }
             settle()
-            assertNotNull(text("需要连接校园网"))
+            assertNull(text("需要连接校园网"))
             assertNotNull(text("1 / 4"))
             capture("initial")
             form.username = "fixture"
@@ -123,7 +123,7 @@ class IndependentAccountGuideUiTest {
                 site.value = other
                 settle()
                 assertNotNull(text(other.title))
-                assertEquals(other != GuideSite.CITEL, text("需要连接校园网") != null)
+                assertNull(text("需要连接校园网"))
                 if (other == GuideSite.LAB) assertNotNull(nodes().firstOrNull { node ->
                     node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "HTTP" in it.text }
                 })

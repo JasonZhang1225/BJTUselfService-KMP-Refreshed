@@ -30,7 +30,7 @@ import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDismissNativeSheet
 
 internal const val PHYVLAB_CAPTCHA_REQUIRED_MESSAGE = "请完成物理在线的人机验证。"
 internal const val PHYVLAB_ACCOUNT_REJECTED_MESSAGE = "物理在线账号或密码错误，请在设置中检查。"
-internal const val PHYVLAB_LOGIN_NETWORK_MESSAGE = "无法登录物理在线，请检查校园网后重试。"
+internal const val PHYVLAB_LOGIN_NETWORK_MESSAGE = "无法登录物理在线，请检查网络后重试。"
 internal const val PHYVLAB_LOGIN_TIMEOUT_MESSAGE = "物理在线登录超时，请重试。"
 
 /** 提交验证结果后等待学校响应的上限；超过就结束本次尝试，把控制权还给用户。 */

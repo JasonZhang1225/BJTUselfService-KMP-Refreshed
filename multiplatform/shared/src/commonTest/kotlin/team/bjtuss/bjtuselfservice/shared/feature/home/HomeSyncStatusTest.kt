@@ -22,7 +22,7 @@ class HomeSyncStatusTest {
         assertEquals("正在读取作业折扣与截止时间", item(true).detail)
     }
 
-    @Test fun physicsItemsSitTogetherAndAllNeedCampusNetwork() {
+    @Test fun physicsItemsSitTogetherWithoutCampusNetworkSuffix() {
         val items = buildHomeSyncItems(
             isLoggingIn = false, homeBusy = false, homeFailed = false, homeReady = true,
             gradeBusy = false, gradeFailed = false, gradeReady = true,
@@ -38,7 +38,7 @@ class HomeSyncStatusTest {
         val physics = listOf("物理实验", "演示实验", "物理在线")
         val start = titles.indexOf("物理实验")
         assertEquals(physics, titles.subList(start, start + 3))
-        assertTrue(items.filter { it.title in physics }.all { "需要校园网" in it.detail })
+        assertTrue(items.filter { it.title in physics }.none { "需要校园网" in it.detail })
     }
 
     @Test

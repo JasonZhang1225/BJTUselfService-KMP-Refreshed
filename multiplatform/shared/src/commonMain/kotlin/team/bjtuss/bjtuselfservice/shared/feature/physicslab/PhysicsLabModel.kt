@@ -204,22 +204,28 @@ class PhysicsLabModel(
         mutableState.value = mutableState.value.copy(refreshing = true, message = null, failed = false)
         try {
             val credentials = candidate ?: vault?.load() ?: throw PhysicsLabFailure("请在应用设置中配置物理实验账号和密码。")
-            val fetched = withTimeout(25_000) { remote.fetch(credentials) }
+            val fetchedResult = withTimeout(30_000) { remote.fetchWithRoute(credentials) }
+            val fetched = fetchedResult.labs
             if (candidate != null) storeAccount(candidate, enabled = false, savePassword = true)
             val labs = applyWeekOverrides(fetched)
             val before = mutableState.value.labs
             cache.putMetadata(scope, "physicslab.results", json.encodeToString(labs))
             recordSyncTime(cache, scope, RefreshSource.PHYSICS_LAB, Clock.System.now().epochSeconds)
             if (resetChangeBaseline) cache.putMetadata(scope, "physicslab.changeBaselinePending", "false")
+            val syncMessage = if (fetchedResult.viaWebVpn) {
+                "已通过 WebVPN 同步 ${labs.size} 个实验。"
+            } else {
+                "已同步 ${labs.size} 个实验。"
+            }
             mutableState.value = mutableState.value.copy(labs = labs, username = credentials.username, fromCache = false, failed = false, synced = true,
-                syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_LAB), message = "已同步 ${labs.size} 个实验。")
+                syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_LAB), message = syncMessage)
             changeRecorder.recordSafely(if (resetChangeBaseline) labs else before, labs)
             resetChangeBaseline = false
         } catch (e: TimeoutCancellationException) {
-            mutableState.value = mutableState.value.copy(fromCache = true, failed = true, message = "连接超时，请连接校园网；继续使用缓存。")
+            mutableState.value = mutableState.value.copy(fromCache = true, failed = true, message = "连接超时，请检查网络；继续使用缓存。")
         } catch (e: CancellationException) { throw e
         } catch (e: Exception) {
-            mutableState.value = mutableState.value.copy(fromCache = true, failed = true, message = (e as? PhysicsLabFailure)?.userMessage ?: "无法连接实验系统，请连接校园网；继续使用缓存。")
+            mutableState.value = mutableState.value.copy(fromCache = true, failed = true, message = (e as? PhysicsLabFailure)?.userMessage ?: "无法连接实验系统，请检查网络；继续使用缓存。")
         } finally { mutableState.value = mutableState.value.copy(refreshing = false) }
     }
     private fun applyWeekOverrides(labs: List<PhysicsLab>): List<PhysicsLab> = labs.map { lab ->

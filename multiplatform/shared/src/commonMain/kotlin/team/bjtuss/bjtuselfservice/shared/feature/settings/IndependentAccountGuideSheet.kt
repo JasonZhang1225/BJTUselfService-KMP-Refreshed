@@ -164,12 +164,6 @@ internal fun GuideDialog(
             }
             GuideField(form, password = false, onDone = { focus.moveFocus(FocusDirection.Next) })
             GuideField(form, password = true, onDone = { if (form.canSubmit) submit(onLogin) })
-            if (site != GuideSite.CITEL) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GuideIcon(GuideGlyph.WIFI)
-                    Text("需要连接校园网", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
             if (site == GuideSite.LAB) {
                 Text("物理实验使用 HTTP 明文传输账号、密码和实验数据，请仅在可信校园网使用。",
                     style = MaterialTheme.typography.bodyMedium, color = scheme.error)

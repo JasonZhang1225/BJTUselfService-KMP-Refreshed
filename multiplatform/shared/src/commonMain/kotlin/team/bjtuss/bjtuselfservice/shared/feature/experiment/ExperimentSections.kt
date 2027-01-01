@@ -37,7 +37,7 @@ fun ExperimentStatusBar(
         )
         message?.let {
             Text(
-                if (failed) "需要校园网。$it" else it,
+                it,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )

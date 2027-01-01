@@ -109,7 +109,7 @@ internal fun composeAssignmentSync(
                 phyVlabState.contentSource == team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabContentSource.NETWORK,
                 phyVlabState.contentSource == team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabContentSource.CACHE,
                 phyVlabState.loginMessage ?: phyVlabState.failureDetail
-                    ?: "请检查校园网或重新登录物理在线。".takeIf { phyVlabState.failure != null },
+                    ?: "请检查网络或重新登录物理在线。".takeIf { phyVlabState.failure != null },
                 requiresCaptcha = phyVlabState.captchaRequired,
             ),
         )

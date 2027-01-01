@@ -146,13 +146,13 @@ internal fun buildHomeSyncItems(
     )
     if (physicsLabEnabled) {
         add(homeSyncItem("物理实验", physicsLabBusy, physicsLabFailed, physicsLabReady,
-            busyDetail = "正在读取已选实验（需要校园网）", primary = false))
+            busyDetail = "正在读取已选实验", primary = false))
     }
     if (physicsDemoEnabled) {
         add(homeSyncItem("演示实验", physicsDemoBusy, physicsDemoFailed, physicsDemoReady,
-            busyDetail = "正在读取已预约演示实验（需要校园网）", primary = false))
+            busyDetail = "正在读取已预约演示实验", primary = false))
     }
-    // 物理相关的三项（都需要校园网）排在一起。
+    // 物理相关的三项排在一起。
     if (phyVlabEnabled) {
         add(
             homeSyncItem(
@@ -160,7 +160,7 @@ internal fun buildHomeSyncItems(
                 busy = phyVlabBusy,
                 failed = phyVlabFailed,
                 ready = phyVlabReady,
-                busyDetail = "正在同步物理在线安排（需要校园网）",
+                busyDetail = "正在同步物理在线安排",
                 failureDetail = phyVlabFailureMessage ?: "本轮同步失败",
                 primary = false,
             ).copy(requiresCaptcha = phyVlabFailed && !phyVlabBusy && phyVlabRequiresCaptcha),

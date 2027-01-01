@@ -65,6 +65,7 @@ class KtorSchoolHttpTransport(
     private val serviceGates = mutableMapOf<String, HostRequestGate>()
     private val physicsLabRequests = HostRequestGate(HostRequestPolicy(maxConcurrent = 2))
     private val physicsDemoRequests = HostRequestGate(HostRequestPolicy(maxConcurrent = 1))
+    private val webVpnRequests = HostRequestGate(defaultHostRequestPolicy(CampusWebVpn.HOST))
     private suspend fun gateFor(request: SchoolHttpRequest): HostRequestGate {
         val host = Url(request.url).host
         return gateRegistry.withLock {
@@ -73,6 +74,8 @@ class KtorSchoolHttpTransport(
     }
     private var physicsLabClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
     private var physicsDemoClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
+    // WebVPN 会话与 MIS/直连物理 Cookie 罐完全隔离，仅驻内存。
+    private var webVpnClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
 
     companion object {
         /**
@@ -129,6 +132,9 @@ class KtorSchoolHttpTransport(
             require(request.url in setOf("https://physpace.bjtu.edu.cn:8089/phydemo/login", "https://physpace.bjtu.edu.cn:8089/phydemo/appointment/"))
             require(request.method == SchoolHttpMethod.GET || request.url.endsWith("/login"))
             executeTimed(request, "physics-demo", physicsDemoRequests) { physicsDemoClient }
+        } else if (Url(request.url).host.equals(CampusWebVpn.HOST, ignoreCase = true)) {
+            require(CampusWebVpn.isAllowedWebVpnRequest(request))
+            executeTimed(request, "campus-webvpn", webVpnRequests) { webVpnClient }
         } else executeTimed(request, "school-no-redirect", gateFor(request)) { rawClient }
 
     override suspend fun executePublic(request: SchoolHttpRequest): SchoolHttpResponse =
@@ -167,6 +173,7 @@ class KtorSchoolHttpTransport(
         rawClient.close()
         physicsLabClient.close()
         physicsDemoClient.close()
+        webVpnClient.close()
         publicClient.close()
     }
     override fun clearPhysicsDemoSession() {
@@ -179,8 +186,10 @@ class KtorSchoolHttpTransport(
         rawClient.close()
         physicsLabClient.close()
         physicsDemoClient.close()
+        webVpnClient.close()
         physicsLabClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
         physicsDemoClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
+        webVpnClient = newClient(AcceptAllCookiesStorage(), sessionScoped = true, followRedirects = false)
         cookieStorage = AcceptAllCookiesStorage()
         client = newClient(cookieStorage, sessionScoped = true)
         rawClient = newClient(cookieStorage, sessionScoped = true, followRedirects = false)

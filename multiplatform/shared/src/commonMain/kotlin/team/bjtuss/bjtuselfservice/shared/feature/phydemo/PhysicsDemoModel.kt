@@ -96,7 +96,8 @@ class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
                     else storage.load()?.takeIf { it.username == username.trim() }
                 if (creds?.isValid != true) throw PhysicsDemoFailure("请填写演示实验系统的独立账号和密码。")
                 // Validate first; a mistyped account never replaces existing credentials/results.
-                val bookings = withTimeout(40_000) { remote.fetch(creds) }
+                val fetchResult = withTimeout(40_000) { remote.fetchWithRoute(creds) }
+                val bookings = fetchResult.bookings
                 val before = if (creds.username != state.value.username || !state.value.configured) bookings else state.value.bookings
                 storage.save(creds)
                 cache.putMetadata(scope,"phydemo.username",creds.username)
@@ -106,12 +107,17 @@ class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
                 val updated = Clock.System.now().toLocalDateTime(TimeZone.of("Asia/Shanghai")).toString()
                 cache.putMetadata(scope,"phydemo.lastSync",updated)
                 recordSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO, Clock.System.now().epochSeconds)
-                mutableState.value = PhysicsDemoState(creds.username,true,true,bookings,message = "已查询 ${bookings.size} 个预约。", synced = true, lastSync = updated,
+                val syncMessage = if (fetchResult.viaWebVpn) {
+                    "已通过 WebVPN 查询 ${bookings.size} 个预约。"
+                } else {
+                    "已查询 ${bookings.size} 个预约。"
+                }
+                mutableState.value = PhysicsDemoState(creds.username,true,true,bookings,message = syncMessage, synced = true, lastSync = updated,
                     syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO))
                 changeRecorder.recordSafely(before, bookings)
                 true
             } catch (e: TimeoutCancellationException) {
-                mutableState.value = state.value.copy(failed = true, message = "连接超时，请连接校园网后重试。")
+                mutableState.value = state.value.copy(failed = true, message = "连接超时，请检查网络后重试。")
                 false
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -135,20 +141,26 @@ class PhysicsDemoModel(private val scope: String, private val cache: CacheStore,
         mutableState.value = state.value.copy(refreshing = true,failed = false,message = null)
         try {
             val creds = vault?.load() ?: throw PhysicsDemoFailure("请配置演示实验账号。")
-            val bookings = withTimeout(40_000) { remote.fetch(creds) }
+            val fetchResult = withTimeout(40_000) { remote.fetchWithRoute(creds) }
+            val bookings = fetchResult.bookings
             val before = state.value.bookings
             cache.putMetadata(scope,"phydemo.results",json.encodeToString(bookings))
             val updated = Clock.System.now().toLocalDateTime(TimeZone.of("Asia/Shanghai")).toString()
             cache.putMetadata(scope,"phydemo.lastSync",updated)
             recordSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO, Clock.System.now().epochSeconds)
+            val syncMessage = if (fetchResult.viaWebVpn) {
+                "已通过 WebVPN 查询 ${bookings.size} 个预约。"
+            } else {
+                "已查询 ${bookings.size} 个预约。"
+            }
             mutableState.value = state.value.copy(bookings = bookings,fromCache = false,synced = true,lastSync = updated,
-                syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO),message = "已查询 ${bookings.size} 个预约。")
+                syncedAtEpochSeconds = cachedSourceSyncTime(cache, scope, RefreshSource.PHYSICS_DEMO),message = syncMessage)
             changeRecorder.recordSafely(before, bookings)
         } catch (e: TimeoutCancellationException) {
             mutableState.value = state.value.copy(fromCache = true, failed = true,message = "连接超时，显示上次查询结果。")
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            mutableState.value = state.value.copy(fromCache = true,failed = true,message = (e as? PhysicsDemoFailure)?.message ?: "请连接校园网，显示上次查询结果。")
+            mutableState.value = state.value.copy(fromCache = true,failed = true,message = (e as? PhysicsDemoFailure)?.message ?: "无法连接演示实验，显示上次查询结果。")
         } finally { mutableState.value = state.value.copy(refreshing = false) }
     }
 
