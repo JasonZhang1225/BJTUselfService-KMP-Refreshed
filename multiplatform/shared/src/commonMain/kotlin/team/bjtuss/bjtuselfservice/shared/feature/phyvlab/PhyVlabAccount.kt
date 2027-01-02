@@ -28,6 +28,7 @@ import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.cache.CacheStore
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSessionResult
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabManualLogin
+import team.bjtuss.bjtuselfservice.shared.data.phyvlab.phyVlabFailureMessage
 import team.bjtuss.bjtuselfservice.shared.feature.settings.IndependentAccountSettings
 import team.bjtuss.bjtuselfservice.shared.security.CredentialVault
 
@@ -165,8 +166,9 @@ class PhyVlabAccountModel(
                 }
                 PhyVlabSessionResult.CredentialsRejected, PhyVlabSessionResult.AccountRequired ->
                     throw PhyVlabAccountFailure("物理在线账号或密码错误。")
-                is PhyVlabSessionResult.Failed -> throw PhyVlabAccountFailure("无法连接物理在线，请稍后重试。")
-                    .also { phyVlabAccountDebug(result) }
+                is PhyVlabSessionResult.Failed -> throw PhyVlabAccountFailure(
+                    phyVlabFailureMessage(result.detail, "无法连接物理在线，请稍后重试。"),
+                ).also { phyVlabAccountDebug(result) }
             }
         }
         return when {

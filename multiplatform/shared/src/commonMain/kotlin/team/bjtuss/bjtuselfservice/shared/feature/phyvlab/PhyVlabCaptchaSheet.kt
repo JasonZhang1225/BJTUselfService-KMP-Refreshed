@@ -24,7 +24,9 @@ import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabCaptchaProof
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabManualLogin
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSessionResult
+import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabWebVpnAuthException
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.phyVlabDebug
+import team.bjtuss.bjtuselfservice.shared.data.phyvlab.phyVlabFailureMessage
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDismissNativeSheet
 
@@ -111,7 +113,7 @@ internal fun PhyVlabCaptchaSheet(
                                 onRejected()
                                 PHYVLAB_ACCOUNT_REJECTED_MESSAGE
                             }
-                            is PhyVlabSessionResult.Failed -> PHYVLAB_LOGIN_NETWORK_MESSAGE
+                            is PhyVlabSessionResult.Failed -> phyVlabFailureMessage(outcome.detail, PHYVLAB_LOGIN_NETWORK_MESSAGE)
                         }
                     }
                     if (completed) {
@@ -121,6 +123,8 @@ internal fun PhyVlabCaptchaSheet(
                     }
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: PhyVlabWebVpnAuthException) {
+                    error = e.userMessage
                 } catch (_: Exception) {
                     error = PHYVLAB_LOGIN_NETWORK_MESSAGE
                 } finally {

@@ -503,6 +503,13 @@ internal class CampusWebVpnSession(
         sessionGeneration
     }
 
+    private suspend fun invalidateIfGenerationMatches(expectedGeneration: Long): Boolean = stateMutex.withLock {
+        if (sessionGeneration != expectedGeneration) return@withLock false
+        authenticated = false
+        sessionGeneration += 1L
+        true
+    }
+
     suspend fun requestViaWebVpn(
         request: SchoolHttpRequest,
         skipBodyRewrite: Boolean = false,
@@ -513,7 +520,10 @@ internal class CampusWebVpnSession(
             url = mappedUrl,
             headers = CampusWebVpn.rewriteOutgoingHeaders(request.headers),
         )
-        val response = activeWebVpnTransport.executeWithoutRedirects(mappedRequest)
+        val (requestTransport, requestGeneration) = stateMutex.withLock {
+            activeWebVpnTransport to sessionGeneration
+        }
+        val response = requestTransport.executeWithoutRedirects(mappedRequest)
         val authRedirectTarget = if (response.statusCode in 300..399) {
             val location = response.header("Location").orEmpty()
             if (location.isNotBlank()) {
@@ -526,8 +536,10 @@ internal class CampusWebVpnSession(
             null
         }
         if (authRedirectTarget != null) {
-            invalidateAuthenticatedState()
-            AppLog.d("CampusWebVpn", "session expired during request, auth redirect received")
+            // 仅当代次仍与发起时一致才失效，防止迟到的旧请求响应把新接管的 WebVPN 会话冲掉。
+            if (invalidateIfGenerationMatches(requestGeneration)) {
+                AppLog.d("CampusWebVpn", "session expired during request, auth redirect received")
+            }
         }
         val rewritten = parseOffMain {
             CampusWebVpn.rewriteResponse(request.url, response, skipBodyRewrite = skipBodyRewrite)

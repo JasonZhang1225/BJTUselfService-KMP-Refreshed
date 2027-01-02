@@ -631,6 +631,94 @@ class CampusWebVpnTest {
     }
 
     @Test
+    fun staleRequestAuthRedirectDoesNotInvalidateNewlyAdoptedWebVpnSession() = runBlocking {
+        val enteredOldRequest = CompletableDeferred<Unit>()
+        val releaseOldRequest = CompletableDeferred<Unit>()
+        val oldTransport = FakeWebVpnTransport().apply {
+            onWebVpnPhyVlabGet = { url ->
+                enteredOldRequest.complete(Unit)
+                releaseOldRequest.await()
+                SchoolHttpResponse(302, url, headers = mapOf("Location" to listOf("/login")))
+            }
+        }
+        val newTransport = FakeWebVpnTransport().apply { webVpnAuthed = true }
+        val vpn = CampusWebVpnSession(
+            transport = oldTransport,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        assertEquals(CampusWebVpnAuthResult.Ready, vpn.ensureAuthenticated())
+
+        val staleCall = async(start = CoroutineStart.UNDISPATCHED) {
+            vpn.requestViaWebVpn(SchoolHttpRequest(SchoolHttpMethod.GET, "https://phyvlab.bjtu.edu.cn/my/courses.php"))
+        }
+        enteredOldRequest.await()
+
+        val adoptedGeneration = vpn.adoptAuthenticatedTransport(newTransport)
+        releaseOldRequest.complete(Unit)
+        val staleResponse = staleCall.await()
+        assertEquals(302, staleResponse.statusCode)
+        // 旧请求的 /login 跳转不得推进新代次或使新接管的 WebVPN 会话失效。
+        assertEquals(adoptedGeneration, vpn.sessionGeneration)
+        assertEquals(CampusWebVpnAuthResult.Ready, vpn.ensureAuthenticated())
+        assertEquals(0, newTransport.ssoPostCount)
+    }
+
+    @Test
+    fun clearRememberedSessionLogsOutWebVpnAndBumpsLoginGeneration() = runBlocking {
+        val fake = FakeWebVpnTransport().apply { trackPhyVlabSession = true }
+        val vpn = CampusWebVpnSession(
+            transport = fake,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            directProbeTimeoutMillis = 1_000L,
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        val protocol = PhyVlabSessionProtocol(
+            transport = fake,
+            credentials = { Credentials("user-a", "pw-a") },
+            webVpn = vpn,
+        )
+        assertIs<PhyVlabSessionResult.Ready>(protocol.establishSession())
+        val generationBefore = protocol.loginGeneration
+        assertEquals(CampusWebVpnRoute.WEBVPN, vpn.phyVlabRoute)
+
+        protocol.clearRememberedSession()
+        assertTrue(protocol.loginGeneration > generationBefore)
+        assertEquals(1, fake.phyVlabLogoutCount)
+    }
+
+    @Test
+    fun webVpnMfaFailurePreservesUserMessageAcrossVerifyAndManualLogin() = runBlocking {
+        val fake = FakeWebVpnTransport().apply { requireMfaOnLoginPage = true }
+        val vpn = CampusWebVpnSession(
+            transport = fake,
+            credentialsProvider = { Credentials("stu-fixture", "pw-fixture") },
+            directProbeTimeoutMillis = 1_000L,
+            fingerprintProvider = { "0123456789abcdef0123456789abcdef" },
+        )
+        vpn.markCampusUnreachable()
+        val protocol = PhyVlabSessionProtocol(
+            transport = fake,
+            credentials = { Credentials("user-a", "pw-a") },
+            webVpn = vpn,
+        )
+
+        val verifyResult = assertIs<PhyVlabSessionResult.Failed>(
+            protocol.verifyConfigurationWithFactories(
+                account = Credentials("user-a", "pw-a"),
+                directTransportFactory = { fake },
+                webVpnTransportFactory = { fake },
+            ),
+        )
+        assertEquals(CampusWebVpnFailure.MFA_REQUIRED.userMessage, verifyResult.detail)
+
+        val thrown = assertFailsWith<team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabWebVpnAuthException> {
+            protocol.prepareManualLoginViaWebVpn(vpn, isolatedTransportFactory = { fake })
+        }
+        assertEquals(CampusWebVpnFailure.MFA_REQUIRED.userMessage, thrown.userMessage)
+    }
+
+    @Test
     fun mfaAndRejectedCredentialsLatchFailureAndNeverReplayPassword() = runBlocking {
         val fake = FakeWebVpnTransport().apply { requireMfaOnLoginPage = true }
         val session = CampusWebVpnSession(
@@ -820,7 +908,7 @@ private class FakeWebVpnTransport : SchoolHttpTransport {
     var ssoPostStatus: Int? = null
     var onSsoPost: (suspend () -> Unit)? = null
     var onDirectWlsyRequest: (() -> Unit)? = null
-    var onWebVpnPhyVlabGet: ((String) -> SchoolHttpResponse?)? = null
+    var onWebVpnPhyVlabGet: (suspend (String) -> SchoolHttpResponse?)? = null
     var directWlsyStatus: Int? = null
     var directBackupWlsyOk = false
     var directPhyVlabStatus: Int? = null

@@ -420,15 +420,32 @@ class PhyVlabSessionProtocol internal constructor(
     }
 
     internal suspend fun clearRememberedSession() {
-        sessionVaultMutex.withLock {
+        val shouldLogoutWebVpn = sessionVaultMutex.withLock {
+            val hadWebVpnSession = webVpn != null &&
+                (activeWebVpnSession != null || currentRoute() == CampusWebVpnRoute.WEBVPN)
             try {
                 activeDirectSessionUsername = null
                 activeWebVpnSession = null
                 lastVerifiedSource = null
                 sessionVault?.clear()
                 lastSavedSession = null
+                markSessionChanged()
             } finally {
                 transport.clearPhyVlabSession()
+            }
+            hadWebVpnSession
+        }
+        if (shouldLogoutWebVpn) {
+            try {
+                val page = loadLoginPage(CampusWebVpnRoute.WEBVPN)
+                if (parseOffMain { page.pageMarks() }.authenticated) {
+                    logoutCurrentWebVpnSession(page)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 离线或票据失效时尽力注销；本地归属与代次已清空，后续操作必须重新验证登录态。
+                phyVlabDebug("best-effort webvpn logout skipped")
             }
         }
     }
@@ -519,24 +536,34 @@ class PhyVlabSessionProtocol internal constructor(
         SessionProbe.UNAVAILABLE
     }
 
-    internal suspend fun verifyConfiguration(account: Credentials): PhyVlabSessionResult {
-        val attempt = prepareVerificationLogin()
-        return try {
+    internal suspend fun verifyConfiguration(account: Credentials): PhyVlabSessionResult =
+        verifyConfigurationWithFactories(
+            account = account,
+            directTransportFactory = { KtorSchoolHttpTransport(schoolHttpEngineFactory()) },
+            webVpnTransportFactory = { KtorSchoolHttpTransport(schoolHttpEngineFactory()) },
+        )
+
+    internal suspend fun verifyConfigurationWithFactories(
+        account: Credentials,
+        directTransportFactory: () -> SchoolHttpTransport,
+        webVpnTransportFactory: () -> SchoolHttpTransport,
+    ): PhyVlabSessionResult = try {
+        val attempt = prepareManualLoginWithFactories(
+            directTransportFactory = directTransportFactory,
+            webVpnTransportFactory = webVpnTransportFactory,
+            adoptWebVpnOnSuccess = false,
+            bypassUnreachableCache = false,
+        )
+        try {
             // 登录页要求验证码时，complete 内部先尝试一次静默打卡（与后台登录同一口径），
             // 打卡被拒才返回 CaptchaRequired，由设置页弹人工点选面板。
             attempt.complete(account)
         } finally {
             attempt.close()
         }
+    } catch (error: PhyVlabWebVpnAuthException) {
+        PhyVlabSessionResult.Failed(PhyVlabRemoteFailure.NETWORK, detail = error.userMessage)
     }
-
-    private suspend fun prepareVerificationLogin(): PhyVlabManualLogin =
-        prepareManualLoginWithFactories(
-            directTransportFactory = { KtorSchoolHttpTransport(schoolHttpEngineFactory()) },
-            webVpnTransportFactory = { KtorSchoolHttpTransport(schoolHttpEngineFactory()) },
-            adoptWebVpnOnSuccess = false,
-            bypassUnreachableCache = false,
-        )
 
     internal suspend fun prepareManualLogin(): PhyVlabManualLogin =
         prepareManualLoginWithFactories(
@@ -923,7 +950,11 @@ private fun looksLikePhyVlabLoginPage(html: String): Boolean {
 
 private const val MAX_HOPS = 12
 
-private class PhyVlabWebVpnAuthException(val userMessage: String) : Exception(userMessage)
+internal class PhyVlabWebVpnAuthException(val userMessage: String) : Exception(userMessage)
+
+/** 仅透传面向用户的中文失败原因，粗粒度 ASCII 诊断标签回退到调用方文案。 */
+internal fun phyVlabFailureMessage(detail: String?, fallback: String): String =
+    detail?.trim()?.takeIf { text -> text.isNotEmpty() && text.any { it.code > 0x7F } } ?: fallback
 
 
 internal class PhyVlabManualLogin(
