@@ -45,7 +45,9 @@
 
 ## 本地复核
 
-在 multiplatform 下使用 JDK 21、Android SDK 36、build-tools 36.0.0、Python 3 和与基包一致的 BJTU_ANDROID_KEYSTORE、BJTU_ANDROID_KEY_ALIAS、BJTU_ANDROID_STORE_PASSWORD、BJTU_ANDROID_KEY_PASSWORD 环境变量。输出目录必须不存在。
+在 `multiplatform/` 下使用项目的 JBR SDK 25（独立补丁工具也支持 JDK 21）、Android SDK 36、Build Tools 36.0.0 和 Python 3。独立工具的 Java 和 Kotlin 编译目标均固定为 JVM 17，避免 D8 36 读取 JBR 25 默认生成的高版本字节码。切换 JDK 后先重新构建 `cli`，再运行测试。
+
+签发补丁需要与基包一致的 BJTU_ANDROID_KEYSTORE、BJTU_ANDROID_KEY_ALIAS、BJTU_ANDROID_STORE_PASSWORD、BJTU_ANDROID_KEY_PASSWORD 环境变量。输出目录必须不存在。
 
 ```sh
 ./gradlew -p tools/android-hotfix cli

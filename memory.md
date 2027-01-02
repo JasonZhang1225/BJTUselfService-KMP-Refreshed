@@ -3,7 +3,7 @@
 > ## 顶部摘要（2027-01-02）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/android-hotfix`（PR #148，**2.0.5-Beta / Build 50**）。在 `54f6bc6` 的三项热更新修复基础上合并 `origin/main`（`aa3f38e`，含 PR #150、#151、#153、#152）。保留主线 Android SDK 37.2、Build Tools 37.0.0 与热更新变体。合并前共享定向 120 项、Android 单测 17 项及补丁工具 12 项通过，合并后验证见下方。
+> - **当前分支** `feat/android-hotfix`（PR #148，**2.0.5-Beta / Build 50**）。`8d432e9` 合并 `origin/main`（`aa3f38e`）后，独立热更新工具在 JBR 25 下生成 D8 36 无法读取的字节码。工具现固定输出 JVM 17，两个 CI 示例在本地分别通过 12 项测试，完整签名演练由分支 CI 验证。
 > - **此前课表工作**（PR #127，已合入 main）。用户确认 fix2 在 17 Pro 可正常登录、校历与同步恢复正常。跨节考试、实验与演示实验合并渲染待真机验收。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
@@ -11,6 +11,8 @@
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **1 月 2 日 · PR #148 补丁工具字节码兼容性**。[isolated 失败日志](https://github.com/JasonZhang1225/BJTUselfService-KMP-Refreshed/actions/runs/53288086872/job/165026008567) 显示两次 APK 构建成功，D8 36 处理 `AcademicRulesKt.class` 时拒绝 major 69。上轮本地测试复用了 JDK 21 的旧产物。仅在 `tools/android-hotfix/build.gradle` 指定 Java release 17 和 Kotlin JVM 17，保留 Kotlin 2.2 语言级别。Windows JBR 25.0.5.0.3、Gradle 9.9.4、Kotlin 2.5.0 下，在独立副本应用 `ci-example.diff` 复现旧错误。替换构建配置后执行 `.\gradlew.bat --offline -p <工具目录> cli --rerun-tasks` 与 `python -B -m unittest discover -s <工具目录> -v`，再叠加 `ci-feature.diff` 重复验证，两个样例各 12 项通过，输出类均为 major 61。未在本地签发或安装补丁。
 
 - **1 月 2 日 · PR #148 合并主线**。合入 `origin/main` 的 `aa3f38e`，解决本文件与 `androidApp/build.gradle.kts` 的冲突，保留 `online`、`hotfixTest` 和 `hotfixCi` 源集。热更新测试工作流复用主线 JBR，Android 主工程用 SDK 37.2 和 Build Tools 37.0.0，独立补丁生成器继续使用 SDK 与 Build Tools 36。打包工作流保留原始 APK 与 mapping 归档。
   - Windows 上 `python -B -m unittest discover -s scripts/tests` 81 项通过、9 项跳过，`multiplatform/` 下 `python -B -m unittest discover -s tools/android-hotfix -v` 复用已有 CLI 产物，12 项通过。已检查工作流 YAML、热更新 CI 的 Bash 语法及两份示例补丁在临时 Git 索引中的顺序应用。Gradle Wrapper 9.9.4 可启动，离线缓存缺少 AGP 9.5.3，本机也缺 Android SDK 37.2 和 Build Tools 37.0.0，合并后的编译与端侧测试仅 CI 验证。
