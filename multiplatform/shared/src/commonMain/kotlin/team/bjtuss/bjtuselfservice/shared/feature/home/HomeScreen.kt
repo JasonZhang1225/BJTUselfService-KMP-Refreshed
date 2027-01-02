@@ -75,6 +75,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -117,6 +118,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1057,7 +1060,7 @@ internal fun agendaColumnCount(width: androidx.compose.ui.unit.Dp): Int =
 /** 单排 7 天的兜底门槛：低于这个宽度连字母与数字都放不下，才允许折成两排。 */
 internal val AgendaSixColumnFallbackWidth = 260.dp
 
-/** 一格日期在给定列数下的实际宽度，用来决定 70% 截止红条与绿勾的空间。 */
+/** 日期格平均宽度，排版日期数字时按最窄列取整。 */
 internal fun agendaDayCellWidth(width: androidx.compose.ui.unit.Dp, columns: Int): androidx.compose.ui.unit.Dp {
     val gap = ExpressiveSpacing.connection
     return ((width - gap * (columns - 1)) / columns.toFloat()).coerceAtLeast(0.dp)
@@ -1282,25 +1285,31 @@ private fun HomeAgendaLegend() {
     }
     FlowRow(
         modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val colors = listOf(
-            "课程" to legend.course.mark,
-            "开始" to legend.starting.mark,
-            "待完成" to pendingBadge.fill,
-            "已完成" to legend.submitted.mark,
-        )
-        colors.forEach { (label, color) ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                when (label) {
-                    "待完成" -> Box(Modifier.size(width = 12.dp, height = 6.dp).background(color, ExpressiveCorners.capsule))
-                    "已完成" -> AgendaCheck(color)
-                    else -> Canvas(Modifier.size(5.dp)) { drawCircle(color) }
-                }
-                Text(label, style = MaterialTheme.typography.labelSmall)
+        AgendaLegendItem(AgendaEventKind.COURSE.label) { AgendaDot(legend.course.mark) }
+        AgendaLegendItem(AgendaEventKind.LAB.label) { AgendaDot(legend.lab.mark) }
+        AgendaLegendItem(AgendaEventKind.EXAM.label) { AgendaDot(legend.exam.mark) }
+        AgendaLegendItem(AgendaEventKind.HOMEWORK_START.label) { AgendaDot(legend.starting.mark) }
+        // 两个完成状态优先一起换行，在极窄窗口或大字号下仍可分行。
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AgendaLegendItem("待完成") {
+                Box(Modifier.size(width = 12.dp, height = 6.dp).background(pendingBadge.fill, ExpressiveCorners.capsule))
             }
+            AgendaLegendItem("已完成") { AgendaCheck(legend.submitted.mark) }
         }
+    }
+}
+
+@Composable
+private fun AgendaLegendItem(label: String, mark: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        mark()
+        Text(label, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -1509,6 +1518,7 @@ private fun AgendaDayGrid(
     onSelectDate: (LocalDate) -> Unit,
 ) {
     val gap = ExpressiveSpacing.connection
+    val dateStyle = agendaDateStyle(weekAgenda, cellWidth)
     Column(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(gap),
@@ -1522,12 +1532,32 @@ private fun AgendaDayGrid(
                         day.date == today,
                         onClick = { onSelectDate(day.date) },
                         modifier = Modifier.weight(1f),
-                        cellWidth = cellWidth,
+                        dateStyle = dateStyle,
                     )
                 }
                 repeat(columns - days.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+}
+
+// Row 按权重分配余下的像素，相邻列可能相差 1 px。整周共用能放进最窄列的字号。
+@Composable
+private fun agendaDateStyle(week: HomeAgenda, cellWidth: Dp): TextStyle {
+    val style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+    val density = LocalDensity.current
+    if (density.fontScale <= 1f) return style
+    val widthPx = with(density) { cellWidth.toPx().toInt() }
+    val measurer = rememberTextMeasurer()
+    return remember(week.days.first().date, widthPx, style, measurer) {
+        var candidate = style
+        while (candidate.fontSize > 8.sp && week.days.any { day ->
+            measurer.measure(day.date.day.toString(), style = candidate, softWrap = false, maxLines = 1)
+                .size.width > widthPx
+        }) {
+            candidate = style.copy(fontSize = (candidate.fontSize.value - 0.5f).sp)
+        }
+        candidate
     }
 }
 
@@ -2118,7 +2148,7 @@ internal fun agendaDayDescription(date: LocalDate, isToday: Boolean, selected: B
         if (marks.courses > 0) add("课程 ${marks.courses} 节")
         if (marks.labs > 0) add("实验 ${marks.labs} 项")
         if (marks.exams > 0) add("考试 ${marks.exams} 项")
-        if (marks.startingHomework > 0) add("开始 ${marks.startingHomework} 项")
+        if (marks.startingHomework > 0) add("${AgendaEventKind.HOMEWORK_START.label} ${marks.startingHomework} 项")
     }.joinToString("，")
 
 @Composable
@@ -2128,8 +2158,7 @@ internal fun AgendaDayCell(
     isToday: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 外层已量好的格宽；7 个日期格不再各建一个 BoxWithConstraints 子组合。 */
-    cellWidth: Dp? = null,
+    dateStyle: TextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
 ) {
     val colors = MaterialTheme.colorScheme
     val completion = LocalHomeAgendaCompletion.current
@@ -2159,6 +2188,8 @@ internal fun AgendaDayCell(
     // 圆角固定：选中只换柔色底与文字色。上一版按「选中 / 按压 / 常态」动画切圆角，
     // 点一下就能看到边角缩一下再弹回来，像在抖。
     val shape = RoundedCornerShape(ExpressiveCorners.agendaDay)
+    // 大字号时把日期格两侧的留白让给数量和绿勾，仍在格内居中。
+    val sidePadding = if (LocalDensity.current.fontScale > 1f) 0.dp else 3.dp
     Box(
         modifier.heightIn(min = ExpressiveSpacing.touchTarget)
             .semantics { contentDescription = agendaDayDescription(day.date, isToday, selected, marks) }
@@ -2168,12 +2199,12 @@ internal fun AgendaDayCell(
             Modifier.fillMaxWidth()
                 .expressivePress(interaction, shape, ExpressivePressSize.CONTROL, ink = ink)
                 .background(cellColor, shape)
-                .clearAndSetSemantics {}.padding(horizontal = 3.dp, vertical = 6.dp),
+                .clearAndSetSemantics {}.padding(horizontal = sidePadding, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(if (isToday) "今" else weekdayShortName(day.date), style = MaterialTheme.typography.labelSmall, color = ink)
-            Text(day.date.day.toString(), style = MaterialTheme.typography.titleSmall, color = ink, fontWeight = FontWeight.Bold)
+            Text(day.date.day.toString(), style = dateStyle, color = ink, maxLines = 1, softWrap = false)
             AgendaDayMarks(
                 pendingCount = marks.pendingHomework,
                 completed = marks.submittedHomework > 0,
@@ -2220,7 +2251,7 @@ internal fun agendaMarksPlacement(width: Int, capsuleWidth: Int?, checkWidth: In
 /**
  * 日期格的未完成截止数量微胶囊与完成绿勾。
  *
- * 高度 14.dp，与绿勾（10.dp）同行垂直居中；窄屏列宽受限且极少数同时含 3 字符 + 绿勾时
+ * 标记行随字号增高，最小 14.dp，空日期保留相同高度。窄屏列宽受限且同时含 3 字符 + 绿勾时
  * 先收紧间距至 2.dp，仍超宽才让出绿勾，确保数字胶囊不折行、不溢出列宽。
  */
 @Composable
@@ -2231,14 +2262,16 @@ private fun AgendaDayMarks(
     checkColor: Color,
 ) {
     val hasPending = pendingCount > 0
+    val badgeHeight = with(LocalDensity.current) { 14.sp.toDp().coerceAtLeast(14.dp) }
+    val rowModifier = Modifier.fillMaxWidth().height(badgeHeight)
     if (!hasPending && !completed) {
-        Spacer(Modifier.fillMaxWidth().height(14.dp))
+        Spacer(rowModifier)
         return
     }
     Layout(
-        modifier = Modifier.fillMaxWidth().height(14.dp),
+        modifier = rowModifier,
         content = {
-            if (hasPending) AgendaPendingBadge(pendingCount, pendingBadge)
+            if (hasPending) AgendaPendingBadge(pendingCount, pendingBadge, badgeHeight)
             if (completed) AgendaCheck(checkColor)
         },
     ) { measurables, constraints ->
@@ -2248,9 +2281,7 @@ private fun AgendaDayMarks(
         val checkMeasurable = if (completed) measurables[index] else null
         val preferredGap = 3.dp.roundToPx()
         val tightGap = 2.dp.roundToPx()
-        val badgePlaceable = badgeMeasurable?.measure(
-            androidx.compose.ui.unit.Constraints(maxWidth = width, maxHeight = constraints.maxHeight),
-        )
+        val badgePlaceable = badgeMeasurable?.measure(constraints.copy(minWidth = 0))
         val measuredCheck = checkMeasurable?.measure(androidx.compose.ui.unit.Constraints())
         val (checkPlaceable, gap) = when {
             measuredCheck == null -> null to preferredGap
@@ -2273,16 +2304,15 @@ private fun AgendaDayMarks(
 }
 
 @Composable
-private fun AgendaPendingBadge(pendingCount: Int, colors: PendingBadgeColors) {
+private fun AgendaPendingBadge(pendingCount: Int, colors: PendingBadgeColors, badgeHeight: Dp) {
     val text = formatAgendaPendingCount(pendingCount)
-    val horizontalPadding = if (text.length >= 3) 3.dp else 4.dp
+    val horizontalPadding = if (text.length >= 3 || badgeHeight > 14.dp) 3.dp else 4.dp
     val borderModifier = colors.border?.let { stroke ->
         Modifier.border(0.5.dp, stroke, ExpressiveCorners.capsule)
     } ?: Modifier
     Box(
         modifier = Modifier
-            .defaultMinSize(minWidth = 18.dp)
-            .height(14.dp)
+            .defaultMinSize(minWidth = maxOf(18.dp, badgeHeight))
             .background(colors.fill, ExpressiveCorners.capsule)
             .then(borderModifier)
             .padding(horizontal = horizontalPadding),
@@ -2291,6 +2321,10 @@ private fun AgendaPendingBadge(pendingCount: Int, colors: PendingBadgeColors) {
         Text(
             text = text,
             color = colors.content,
+            // 极大字号下仅在「99+」横向放不下时收紧数字，保留完整计数。
+            autoSize = if (text.length >= 3 && badgeHeight > 14.dp) {
+                TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 9.5.sp, stepSize = 0.25.sp)
+            } else null,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 9.5.sp,
                 lineHeight = 10.sp,
@@ -2345,7 +2379,7 @@ internal fun AgendaCourseIcon(tint: Color, modifier: Modifier = Modifier) {
 }
 
 internal enum class AgendaEventKind(val label: String, val semanticRole: SemanticRole) {
-    HOMEWORK_START("开始", SemanticRole.STARTING),
+    HOMEWORK_START("作业开始", SemanticRole.STARTING),
     HOMEWORK_DEADLINE("截止", SemanticRole.DEADLINE),
     MANUAL_DEADLINE("手动截止", SemanticRole.DEADLINE),
     BOOK_RETURN("归还所需图书", SemanticRole.DEADLINE),

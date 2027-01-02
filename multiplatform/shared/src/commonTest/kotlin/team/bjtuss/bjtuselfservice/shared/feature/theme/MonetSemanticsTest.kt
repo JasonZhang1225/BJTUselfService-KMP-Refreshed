@@ -32,6 +32,7 @@ class MonetSemanticsTest {
                             SemanticRole.DEADLINE -> 18.0..35.0
                             SemanticRole.SUBMITTED -> 135.0..155.0
                             SemanticRole.STARTING -> 72.0..95.0
+                            SemanticRole.EXAM -> 335.0..355.0
                             else -> null
                         }
                         if (range != null) {

@@ -11,6 +11,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -810,6 +811,24 @@ class WindowsInstallMigrationTest {
             }
             assertEquals(1, attempts)
         }
+    }
+
+    @Test
+    fun migrationQuotesOnlyTheInstallDirValueForWindowsInstaller() {
+        val msi = File("""C:\Users\Test User\AppData\Local\bjtu-test\payload.msi""")
+        for (dir in listOf(
+            File("""C:\Users\Test User\AppData\Local\交大自由行 KMP"""),
+            File("""D:\Apps & Tools (校园)\交大自由行 KMP"""),
+            File("""D:\BJTU"""),
+        )) {
+            assertEquals(
+                """msiexec.exe /i "$msi" INSTALLDIR="$dir" /passive /norestart""",
+                migrationMsiCommandLine(msi, dir),
+            )
+        }
+        val invalid = File("""D:\Apps" EXTRA="value""")
+        assertFailsWith<IllegalArgumentException> { migrationMsiCommandLine(msi, invalid) }
+        assertFailsWith<IllegalArgumentException> { migrationMsiCommandLine(invalid, File("D:\\BJTU")) }
     }
 
     @Test

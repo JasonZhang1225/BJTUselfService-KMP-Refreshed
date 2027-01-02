@@ -3,13 +3,17 @@
 > ## 顶部摘要（2027-01-02）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/android-hotfix`（PR #148，**2.0.5-Beta / Build 50**）。本轮基于 `cb669f6` 修复 Android 跨版本撤回、暂存文件并发清理和本地测试标识。提交前复跑共享定向 120 项、Android 单测 17 项及补丁工具 12 项，全部通过。Android Debug 构建、桌面和 Windows 编译成功。未合并最新 main，冲突留给用户处理。
+> - **当前分支** `feat/android-hotfix`（PR #148，**2.0.5-Beta / Build 50**）。在 `54f6bc6` 的三项热更新修复基础上合并 `origin/main`（`aa3f38e`，含 PR #150、#151、#153、#152）。保留主线 Android SDK 37.2、Build Tools 37.0.0 与热更新变体。合并前共享定向 120 项、Android 单测 17 项及补丁工具 12 项通过，合并后验证见下方。
+> - **此前课表工作**（PR #127，已合入 main）。用户确认 fix2 在 17 Pro 可正常登录、校历与同步恢复正常。跨节考试、实验与演示实验合并渲染待真机验收。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **1 月 2 日 · PR #148 合并主线**。合入 `origin/main` 的 `aa3f38e`，解决本文件与 `androidApp/build.gradle.kts` 的冲突，保留 `online`、`hotfixTest` 和 `hotfixCi` 源集。热更新测试工作流复用主线 JBR，Android 主工程用 SDK 37.2 和 Build Tools 37.0.0，独立补丁生成器继续使用 SDK 与 Build Tools 36。打包工作流保留原始 APK 与 mapping 归档。
+  - Windows 上 `python -B -m unittest discover -s scripts/tests` 81 项通过、9 项跳过，`multiplatform/` 下 `python -B -m unittest discover -s tools/android-hotfix -v` 复用已有 CLI 产物，12 项通过。已检查工作流 YAML、热更新 CI 的 Bash 语法及两份示例补丁在临时 Git 索引中的顺序应用。Gradle Wrapper 9.9.4 可启动，离线缓存缺少 AGP 9.5.3，本机也缺 Android SDK 37.2 和 Build Tools 37.0.0，合并后的编译与端侧测试仅 CI 验证。
 
 - **1 月 2 日 · PR #148 本地测试标识**。`generate.py` 仅在 `--test` 下允许 `bjtu_<versionCode>_local_test`，仍要求包名带 `.hftest`。正式与 CI 继续要求数字构建号。新增 `BaseIdentityTest`，旧逻辑复现标识拒绝。在 `multiplatform/` 执行 `.\gradlew.bat --offline -p tools/android-hotfix cli` 和 `python -B -m unittest discover -s tools/android-hotfix -v` 成功，12 项全通过。未设 `BJTU_PACKAGE_BUILD_ID`，运行 `.\gradlew.bat --offline -PandroidHotfixTest=true :androidApp:processReleaseMainManifest -x :shared:generatePackageBuildInfo` 核对合并清单为 `.hftest`、`bjtu_50_local_test`。未实际签发或安装补丁。
 
@@ -49,6 +53,8 @@
   - **真机**。AAK-AN00 Android 17，独立 .hftest Release + 本机附件，4,423 B 补丁和 584 B 清单。破坏 1 字节被拒绝，正常补丁处理后主进程不变，冷启动登录页显示“修复 1”，重放时只显示完整更新。已停止测试包，正式包 UID、基包 SHA-256、版本与更新时间未变。未在正式安装上试验，未走线上分发、未目测小组件或在本轮触发崩溃回退。后续下载按钮文案和去重另做桌面离屏验证。证据在主工作区 `.artifacts/s5/`。
 
 - **#124 iOS MIS 登录**：本机直连仅收到叶子证书，OpenSSL 加入已有 GeoTrust 中间证书后通过，错误域名被拒绝。iOS 仅对 MIS 单证书链尝试补链，沿用系统信任与主机名校验。Mac 签名模拟器构建、签名校验、Apple 离线补链正反例通过。Windows 专项 47/47、Android Debug 和双桌面编译通过。串行 desktopTest 2532 项，桌面集成、卸载与存储清理共 6 失败、1 跳过。待 SE3 关闭 VPN 后与另一台设备对照。
+
+- **构建工具链统一**（2026-12-31，`chore/unify-build-toolchains`）：Gradle 和打包均用 JBR SDK 25.0.5.1-b635.117，Wrapper 9.9.4、Kotlin 2.5.0、AGP 9.5.3、Compose 1.13.0、Android SDK 37.2、Xcode 27.2、Node 26.15.1。移除个人路径与跳过 SDK 检查的开关。Windows 实测 `:windowsApp:createDistributable :androidApp:assembleDebug`、站点 145 项与脚本 78 项通过（另 9 项跳过）。评审修正后，本机 `:shared:desktopTest --tests "*.packaging.*"` 19 项通过，已恢复 Apple、Windows 依赖缓存。已随 PR #152 合入 main，应用版本与发布基线未调整。
 
 - **12 月 27 日 · macOS 稳定代码签名与跨版本钥匙串授权修复（已随 PR #147 合入 `main` `41017543`）**：
   - 根因：`multiplatform/desktopApp/build.gradle.kts` 中 `FinalizeMacDistributable` 与 `FinalizeMacDmg` 两处均硬编码 `codesign --force --deep --sign -`，且 `FinalizeMacDmg` 在签名后再次改写 `Info.plist` / `InfoPlist.strings` 并 ad-hoc 重签，导致每次构建 DR 仅绑定 `CDHash`、跨版本升级重复触发钥匙串授权。
@@ -136,4 +142,4 @@
 - 文档分工与读写规则见 `AGENTS.md`：未合入改动只记在本文件「进行中」；合入或发版后移入 `history_full.md` 末尾，不改写旧条目。
 - `memory.md` 是动态记忆：每次任务结束增删改，已解决痛点删除，已合入事项移入日志，同一事项不能同时出现在「进行中」和「接下来」。
 - 本地验证产物放 `.artifacts/`（已忽略）；新建工作树放 `.artifacts/tree/<app名称>/`。
-- 本机 Android SDK 在 `C:\Users\zjg\Android\Sdk`；模拟器 `BJTU-API36-x86_64`（手机）与 `BJTU-API36-tablet-x86_64`（平板）。Gradle 命令都在 `multiplatform/` 下执行。
+- Gradle 命令在 `multiplatform/` 下执行。SDK 读取本机 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir`。遵循用户选择和 `ANDROID_SERIAL`，用 `adb devices -l`、`emulator -list-avds` 确认设备，按任务选择，不固定 AVD 名或路径。

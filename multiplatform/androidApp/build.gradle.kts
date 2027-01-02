@@ -22,7 +22,8 @@ require(packageBuild.matches(Regex("local|[0-9]+[.][0-9]+")))
 
 android {
     namespace = "team.bjtuss.bjtuselfservice.kmp"
-    compileSdk = 36
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion = "37.0.0"
     sourceSets.getByName("main").kotlin.srcDir("src/$hotfixSource/kotlin")
 
     defaultConfig {

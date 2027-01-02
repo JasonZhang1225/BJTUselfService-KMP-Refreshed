@@ -40,15 +40,15 @@ class SecurityReleaseConfigTest {
             "multiplatform/gradle/wrapper/gradle-wrapper.properties",
         ).readText()
         assertTrue(
-            "distributionSha256Sum=b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06" in
+            "distributionSha256Sum=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b" in
                 properties,
         )
         assertEquals(
-            "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13",
+            "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
             sha256(root.resolve("multiplatform/gradle/wrapper/gradle-wrapper.jar")),
         )
 
-        listOf("kmp-package.yml").forEach { workflow ->
+        listOf("kmp-package.yml", "kmp-security-check.yml").forEach { workflow ->
             val text = root.resolve(".github/workflows/$workflow").readText()
             assertTrue(
                 "gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92" in text,
