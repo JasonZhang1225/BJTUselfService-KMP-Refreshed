@@ -14,7 +14,7 @@
 | [`public-data/`](public-data/) | 只读公开数据源（公告 + 节假日 + 可选活动主题）版本化 JSON 契约与脱敏 fixture；生产 V3 入口为 `flower-quotes-worker` 的 `GET /v3/public-data.json`，测试 Worker 见 [`cloudflare/public-data-worker/`](../cloudflare/public-data-worker/README.md) | 与客户端 `feature/publicdata` 校验规则保持同步；不写真实账号或未脱敏通知 |
 | [`build/`](build/) | 构建、打包与分发机制说明（macOS SDK 启动器、双更新源、Gitee 镜像） | 随打包脚本与工作流演进更新 |
 | [`security/`](security/) | 安全审计报告、修复汇总与真机核验记录 | 按日期归档备查；由根 `README.md` 引用 |
-| [`plans/`](plans/) | 现行计划与待办看板（当前无进行中计划） | 只保留**未完成**的工作；做完即删或移入 `archive/`，不写进度与验证结果 |
+| [`plans/`](plans/) | 现行计划与待办看板，见[思源论坛接入与四端重构计划](plans/forum-ready-refactor.md) | 只保留**未完成**的工作；做完即删或移入 `archive/`，不写进度与验证结果 |
 | [`archive/`](archive/) | 已收口阶段的历史文档存档（KMP 迁移 M0–M17、阶段性计划、回放验收、交接记录、代码质量审计、2.0.4-Alpha 规划与 2.0.4 阶段计划） | 只读历史参考，不代表当前状态（含 `archive/migration/`、`archive/agent/`、`archive/playback/`、`archive/plans/`、`archive/refactor/`、`archive/2.0.4-alpha/`、`archive/2.0.4-plans/`） |
 
 ## 常用现行文档
