@@ -66,7 +66,7 @@ internal fun IndependentAccountSettings(
         }
         backupWebsiteUrl?.let { url ->
             Column {
-                Text("主网站无法访问时，可使用备用入口（需要校园网）。同步会自动尝试备用路径。HTTP 明文传输账号、密码和实验数据，请仅在可信校园网使用。", style = MaterialTheme.typography.bodyMedium)
+                Text("主网站无法访问时，可使用备用入口。同步会自动尝试备用路径，校外将尝试经学校官方 WebVPN 回退。直连时 HTTP 明文传输账号、密码和实验数据，请仅在可信校园网使用。", style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = { uriHandler.openUri(url) }, contentPadding = PaddingValues(0.dp)) {
                     Text("备用入口：$url")
                 }

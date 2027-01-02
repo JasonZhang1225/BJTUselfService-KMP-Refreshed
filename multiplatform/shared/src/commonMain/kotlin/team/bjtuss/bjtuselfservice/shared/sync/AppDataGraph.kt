@@ -128,6 +128,9 @@ class AppDataGraph internal constructor(
     publicDataSourceNowSeconds: (() -> Long)? = null,
     publicDataSourceRepository: PublicDataSourceRepository? = null,
 ) {
+    private val rawTransport = transport
+    @kotlin.concurrent.Volatile
+    private var webVpnCleared = false
     private val appCacheStore = cacheStore
     internal val cleanupCache get() = appCacheStore
     private val fallbackCleanupCoordinator = team.bjtuss.bjtuselfservice.shared.cleanup.AccountCleanupCoordinator()
@@ -314,7 +317,12 @@ class AppDataGraph internal constructor(
         reauthenticate = sessionRecovery::attempt,
         accountWork = accountWork,
     )
-    val phyVlabRepository = DefaultPhyVlabRepository(SchoolPhyVlabRemoteDataSource(this.transport))
+    // 三个物理站点在校园网不可达时共用同一套 WebVPN 内存会话（仅回退，直连优先）。
+    internal val campusWebVpn = team.bjtuss.bjtuselfservice.shared.network.CampusWebVpnSession(
+        transport = this.transport,
+        credentialsProvider = { credentialsProvider()?.takeIf(Credentials::isValid) },
+    )
+    val phyVlabRepository = DefaultPhyVlabRepository(SchoolPhyVlabRemoteDataSource(this.transport, campusWebVpn))
     // 物理在线不再走学校统一认证：MoodleSession 缺失时用独立账号登录，账号由设置页保存。
     // 协议与账号模型互相引用（协议读账号、账号保存前用协议校验），用单元素持有者打破初始化环。
     private val phyVlabAccountHolder = arrayOfNulls<team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabAccountModel>(1)
@@ -322,6 +330,7 @@ class AppDataGraph internal constructor(
         this.transport,
         sessionVault = securityCoordinator.phyVlabSessionVault(accountScope),
         credentials = { phyVlabAccountHolder[0]?.credentials() },
+        webVpn = campusWebVpn,
     )
     val phyVlabAccountModel = team.bjtuss.bjtuselfservice.shared.feature.phyvlab.PhyVlabAccountModel(
         accountScope, this.cacheStore, securityCoordinator.phyVlabVault(accountScope),
@@ -345,14 +354,14 @@ class AppDataGraph internal constructor(
     private val experimentRefreshScope = accountWork.scope(refreshDispatcher)
     val physicsLabModel = team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabModel(
         accountScope, this.cacheStore, securityCoordinator.physicsLabVault(accountScope),
-        team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabRemote(this.transport),
+        team.bjtuss.bjtuselfservice.shared.feature.physicslab.PhysicsLabRemote(this.transport, campusWebVpn),
         changeRecorder = physicsLabChangeRecorder(homeChangeFeed),
         accountWork = accountWork,
         refreshScope = experimentRefreshScope,
     )
     val physicsDemoModel = team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoModel(
         accountScope, this.cacheStore, securityCoordinator.physicsDemoVault(accountScope),
-        team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoRemote(this.transport),
+        team.bjtuss.bjtuselfservice.shared.feature.phydemo.PhysicsDemoRemote(this.transport, campusWebVpn),
         changeRecorder = physicsDemoChangeRecorder(homeChangeFeed),
         accountWork = accountWork,
         refreshScope = experimentRefreshScope,
@@ -485,6 +494,13 @@ class AppDataGraph internal constructor(
     fun close() {
         entryWork?.stop()
         accountWork.stop()
+        campusWebVpn.clear()
+        // 结束账号时立即清理底层 WebVPN Cookie，避免下一个账号复用旧门户会话；仅清理一次，
+        // 防止随后异步执行的 stopAndJoin() 误清已登录的新账号会话。
+        if (!webVpnCleared) {
+            webVpnCleared = true
+            rawTransport.clearWebVpnSession()
+        }
         assignmentCompletionStore.close()
         refreshCoordinator.close()
         playbackModel.close()

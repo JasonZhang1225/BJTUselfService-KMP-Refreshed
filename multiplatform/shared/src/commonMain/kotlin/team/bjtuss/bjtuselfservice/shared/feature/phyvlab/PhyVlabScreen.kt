@@ -188,6 +188,7 @@ fun PhyVlabWorkspace(
             failureForBanner?.let { failure ->
                 PhyVlabFailureBanner(
                     failure = failure,
+                    failureDetail = state.failureDetail,
                     hasCachedContent = state.contentSource == PhyVlabContentSource.CACHE,
                     cachedAtEpochMillis = state.cachedAtEpochMillis,
                     onRetry = refresh,
@@ -245,6 +246,7 @@ fun PhyVlabWorkspace(
                             item(key = "phyvlab-failure") {
                                 PhyVlabFailureBanner(
                                     failure = failure,
+                                    failureDetail = state.failureDetail,
                                     hasCachedContent = state.contentSource == PhyVlabContentSource.CACHE,
                                     cachedAtEpochMillis = state.cachedAtEpochMillis,
                                     onRetry = refresh,
@@ -961,6 +963,7 @@ private fun kotlinx.datetime.DayOfWeek.chineseLabel(): String = when (this) {
 @Composable
 private fun PhyVlabFailureBanner(
     failure: PhyVlabSyncFailure,
+    failureDetail: String? = null,
     hasCachedContent: Boolean,
     cachedAtEpochMillis: Long?,
     onRetry: () -> Unit,
@@ -976,16 +979,14 @@ private fun PhyVlabFailureBanner(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     "失败原因：${when (failure) {
-                        PhyVlabSyncFailure.NETWORK -> "网络问题。请确认已连接到校园网。"
+                        PhyVlabSyncFailure.NETWORK -> team.bjtuss.bjtuselfservice.shared.data.phyvlab.phyVlabFailureMessage(
+                            failureDetail,
+                            "网络问题，无法连接校园网或 WebVPN。",
+                        )
                         PhyVlabSyncFailure.PARSE -> "页面结构变化，暂时无法读取。"
                         PhyVlabSyncFailure.SESSION_EXPIRED, PhyVlabSyncFailure.CAPTCHA_REQUIRED -> "会话失效，请点击右上角刷新重试登录。"
                     }}",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-                Text(
-                    "仅校园网下同步",
-                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
                 if (hasCachedContent) {

@@ -157,6 +157,31 @@ class PhyVlabAccountModelTest {
             cache.close()
         }
     }
+
+    @Test
+    fun configureDisplaysSpecificWebVpnMfaFailureMessage() = runBlocking<Unit> {
+        val cache = store()
+        try {
+            val vault = MemoryVault()
+            val mfaMessage = "校园网不可达；WebVPN 需要短信或二次验证，暂不支持自动登录。"
+            val model = PhyVlabAccountModel(
+                scope = "scope-a",
+                cache = cache,
+                vault = vault,
+                signIn = {
+                    PhyVlabSessionResult.Failed(
+                        team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabRemoteFailure.NETWORK,
+                        detail = mfaMessage,
+                    )
+                },
+            )
+            assertFalse(model.configure("lab-a", "secret-a"))
+            assertTrue(model.state.value.failed)
+            assertEquals(mfaMessage, model.state.value.message)
+        } finally {
+            cache.close()
+        }
+    }
 }
 
 private class MemoryVault : CredentialVault {

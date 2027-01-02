@@ -1,5 +1,8 @@
 package team.bjtuss.bjtuselfservice.shared.data.phyvlab
 
+import team.bjtuss.bjtuselfservice.shared.network.CampusWebVpn
+import team.bjtuss.bjtuselfservice.shared.network.CampusWebVpnRoute
+import team.bjtuss.bjtuselfservice.shared.network.CampusWebVpnSession
 import team.bjtuss.bjtuselfservice.shared.network.SchoolEndpoints
 
 import kotlinx.coroutines.CancellationException
@@ -28,7 +31,8 @@ enum class PhyVlabRemoteFailure {
 
 class PhyVlabRemoteException(
     val reason: PhyVlabRemoteFailure,
-) : Exception("PhyVlab request failed: ${reason.name}")
+    cause: Throwable? = null,
+) : Exception("PhyVlab request failed: ${reason.name}", cause)
 
 interface PhyVlabRemoteDataSource {
     suspend fun fetchCourses(): List<PhyVlabCourse>
@@ -50,17 +54,41 @@ interface PhyVlabRemoteDataSource {
  * 物理在线只读数据源。只访问 HTTPS 的 phyvlab 域名；登录会话复用 App 的
  * CAS/Ktor Cookie jar，未登录时服务器会跳回登录入口，按会话失效处理。
  */
-class SchoolPhyVlabRemoteDataSource(
+class SchoolPhyVlabRemoteDataSource internal constructor(
     private val transport: SchoolHttpTransport,
+    private val webVpn: CampusWebVpnSession? = null,
 ) : PhyVlabRemoteDataSource {
-    private val assignmentClient = team.bjtuss.bjtuselfservice.shared.data.moodle.MoodleAssignmentClient(
-        SchoolEndpoints.PHYVLAB_ORIGIN,
-        read = { fetchPage(it, SchoolEndpoints.PHYVLAB_ORIGIN) }, write = { transport.executeWithoutRedirects(it) })
+    constructor(transport: SchoolHttpTransport) : this(transport, null)
+
+    private fun currentRoute(): CampusWebVpnRoute = webVpn?.phyVlabRoute ?: CampusWebVpnRoute.DIRECT
+
+    private suspend fun executeNoRedirect(
+        request: SchoolHttpRequest,
+        skipBodyRewrite: Boolean = false,
+        route: CampusWebVpnRoute = currentRoute(),
+    ): SchoolHttpResponse =
+        if (route == CampusWebVpnRoute.WEBVPN && webVpn != null) webVpn.requestViaWebVpn(request, skipBodyRewrite = skipBodyRewrite)
+        else transport.executeWithoutRedirects(request)
+
+    private fun assignmentClient(capturedRoute: CampusWebVpnRoute) =
+        team.bjtuss.bjtuselfservice.shared.data.moodle.MoodleAssignmentClient(
+            SchoolEndpoints.PHYVLAB_ORIGIN,
+            read = { fetchPage(it, SchoolEndpoints.PHYVLAB_ORIGIN, route = capturedRoute) },
+            write = { request ->
+                if (webVpn != null && currentRoute() != capturedRoute) {
+                    throw team.bjtuss.bjtuselfservice.shared.data.moodle.MoodleAssignmentFailure("连接通道已切换，请刷新后重试。")
+                }
+                executeNoRedirect(request, route = capturedRoute)
+            },
+        )
     override suspend fun saveAssignment(activity: PhyVlabActivity, files: List<FileContent>, removed: Set<String>) {
-        assignmentClient.saveFiles(activity.id, files, removed)
+        assignmentClient(currentRoute()).saveFiles(activity.id, files, removed)
     }
-    override suspend fun finalizationStatement(activity: PhyVlabActivity) = assignmentClient.finalizationStatement(activity.id)
-    override suspend fun finalizeAssignment(activity: PhyVlabActivity, acceptedStatement: String?) { assignmentClient.finalize(activity.id, acceptedStatement) }
+    override suspend fun finalizationStatement(activity: PhyVlabActivity) =
+        assignmentClient(currentRoute()).finalizationStatement(activity.id)
+    override suspend fun finalizeAssignment(activity: PhyVlabActivity, acceptedStatement: String?) {
+        assignmentClient(currentRoute()).finalize(activity.id, acceptedStatement)
+    }
 
     override suspend fun fetchCourses(): List<PhyVlabCourse> {
         val response = fetchPage(PHYVLAB_COURSES_URL, referer = "${SchoolEndpoints.PHYVLAB_ORIGIN}/?redirect=0")
@@ -95,7 +123,12 @@ class SchoolPhyVlabRemoteDataSource(
     }
 
     override suspend fun fetchAssignmentDetail(activity: PhyVlabActivity): PhyVlabAssignmentDetail {
-        val response = fetchPage(activity.activityUrl, referer = "${SchoolEndpoints.PHYVLAB_ORIGIN}/course/view.php?id=${activity.courseId}")
+        val route = currentRoute()
+        val response = fetchPage(
+            activity.activityUrl,
+            referer = "${SchoolEndpoints.PHYVLAB_ORIGIN}/course/view.php?id=${activity.courseId}",
+            route = route,
+        )
         return when (val parsed = parseOffMain { parsePhyVlabAssignmentPage(response.bodyText(), activity) }) {
             is PhyVlabParseResult.Failure -> parse()
             is PhyVlabParseResult.Success -> {
@@ -109,7 +142,7 @@ class SchoolPhyVlabRemoteDataSource(
                     val editUrl = page.editSubmissionUrl
                         ?: "${SchoolEndpoints.PHYVLAB_ORIGIN}/mod/assign/view.php?id=${activity.id}&action=editsubmission"
                     val editResponse = try {
-                        fetchPage(editUrl, referer = activity.activityUrl)
+                        fetchPage(editUrl, referer = activity.activityUrl, route = route)
                     } catch (error: PhyVlabRemoteException) {
                         // 编辑页只是为了补充原生上传所需的 filemanager 上下文；
                         // 某些 Moodle 主题/作业状态会让该入口返回 404。主详情页
@@ -159,16 +192,28 @@ class SchoolPhyVlabRemoteDataSource(
         saveAssignment(activity, files, emptySet())
     }
     override suspend fun downloadAttachment(attachment: PhyVlabAttachment): FileContent {
+        val route = currentRoute()
         var url = attachment.url
         var response: SchoolHttpResponse? = null
         for (hop in 0..5) {
             if (!isAllowedAttachmentUrl(url)) network()
-            val currentResponse = transport.executeWithoutRedirects(SchoolHttpRequest(method = SchoolHttpMethod.GET, url = url,
-                headers = mapOf("Referer" to "${SchoolEndpoints.PHYVLAB_ORIGIN}/")))
+            val currentResponse = executeNoRedirect(
+                SchoolHttpRequest(
+                    method = SchoolHttpMethod.GET,
+                    url = url,
+                    headers = mapOf("Referer" to "${SchoolEndpoints.PHYVLAB_ORIGIN}/"),
+                ),
+                skipBodyRewrite = true,
+                route = route,
+            )
             response = currentResponse
             if (currentResponse.statusCode !in setOf(301, 302, 303, 307, 308)) break
             if (hop == 5) network()
             val location = currentResponse.header("Location") ?: network()
+            // 先于附件白名单识别 WebVPN 票据过期跳转，避免把会话过期误报为网络故障。
+            if (route == CampusWebVpnRoute.WEBVPN && CampusWebVpn.isWebVpnAuthRedirectLocation(location)) {
+                sessionExpired()
+            }
             url = resolveAttachmentRedirect(url, location) ?: network()
         }
         val finalResponse = response ?: network()
@@ -197,7 +242,11 @@ class SchoolPhyVlabRemoteDataSource(
         return candidate.takeIf(::isAllowedAttachmentUrl)
     }
 
-    private suspend fun fetchPage(url: String, referer: String): SchoolHttpResponse {
+    private suspend fun fetchPage(
+        url: String,
+        referer: String,
+        route: CampusWebVpnRoute = currentRoute(),
+    ): SchoolHttpResponse {
         phyVlabDebug("page GET start ${safePhyVlabEndpoint(url)}")
         val response = execute(
             SchoolHttpRequest(
@@ -208,11 +257,21 @@ class SchoolPhyVlabRemoteDataSource(
                     "Referer" to referer,
                 ),
             ),
+            route = route,
         )
         phyVlabDebug(
             "page GET ${safePhyVlabEndpoint(url)} -> ${response.statusCode} " +
                 "${safePhyVlabEndpoint(response.finalUrl)} bytes=${response.body.size}",
         )
+        if (response.statusCode in 300..399 && route == CampusWebVpnRoute.WEBVPN) {
+            val location = response.header("Location").orEmpty()
+            if (location.contains("/login/index.php") ||
+                location.contains("/enrol/index.php") ||
+                CampusWebVpn.isWebVpnAuthRedirectLocation(location)
+            ) {
+                sessionExpired()
+            }
+        }
         if (response.statusCode !in 200..299) network()
         if (!response.finalUrl.startsWith(SchoolEndpoints.PHYVLAB_ORIGIN)) sessionExpired()
         if (response.finalUrl.contains("/login/index.php") ||
@@ -230,8 +289,12 @@ class SchoolPhyVlabRemoteDataSource(
         return response
     }
 
-    private suspend fun execute(request: SchoolHttpRequest): SchoolHttpResponse = try {
-        transport.execute(request)
+    private suspend fun execute(
+        request: SchoolHttpRequest,
+        route: CampusWebVpnRoute = currentRoute(),
+    ): SchoolHttpResponse = try {
+        if (route == CampusWebVpnRoute.WEBVPN && webVpn != null) webVpn.requestViaWebVpn(request)
+        else transport.execute(request)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {

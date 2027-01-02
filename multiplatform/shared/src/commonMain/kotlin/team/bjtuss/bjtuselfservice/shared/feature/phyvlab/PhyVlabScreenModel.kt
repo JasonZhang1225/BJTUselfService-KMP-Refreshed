@@ -127,6 +127,7 @@ class PhyVlabScreenModel(
     private var lastRequestedMonthSeconds: Long? = null
     private var networkAutoSyncStarted = false
     private var sessionReady = false
+    private var sessionReadyGeneration: Long? = null
     private var agentBatchRecoveryUsed = false
     private var agentBatchRecoveryFailure: PhyVlabSyncFailure? = null
     private var agentDetailBatchActive = false
@@ -177,6 +178,7 @@ class PhyVlabScreenModel(
         sessionProtocol.rememberCurrentSession(username)
         sessionProtocol.markSessionChanged()
         sessionReady = true
+        sessionReadyGeneration = sessionProtocol.loginGeneration
         mutableState.value = mutableState.value.copy(
             accountLoginRequired = false,
             accountRejected = false,
@@ -230,6 +232,7 @@ class PhyVlabScreenModel(
             loadCachedSnapshotIfNeeded()
             phyVlabDebug("refresh start")
             sessionReady = false
+            sessionReadyGeneration = null
             mutableState.value = mutableState.value.copy(isLoading = true, failure = null, failureDetail = null,
                 accountLoginRequired = false, accountRejected = false, captchaRequired = false,
             )
@@ -264,6 +267,7 @@ class PhyVlabScreenModel(
                 }
                 is PhyVlabSessionResult.Ready -> {
                     sessionReady = true
+                    sessionReadyGeneration = establishedLoginGeneration
                     phyVlabDebug("session ready")
                 }
             }
@@ -508,6 +512,7 @@ class PhyVlabScreenModel(
             ) {
                 // 读取是幂等操作：会话在打开详情期间过期时，恢复后安全重试一次。
                 sessionReady = false
+            sessionReadyGeneration = null
                 if (ensureSessionForOperation()) {
                     result = repository.fetchAssignmentDetail(activity)
                 }
@@ -604,6 +609,7 @@ class PhyVlabScreenModel(
                 is PhyVlabSubmissionResult.Failure -> {
                     if (result.reason == PhyVlabSyncFailure.SESSION_EXPIRED) {
                         sessionReady = false
+            sessionReadyGeneration = null
                     }
                     mutableState.value = mutableState.value.copy(
                         isSubmitting = false,
@@ -928,9 +934,10 @@ class PhyVlabScreenModel(
     private suspend fun ensureSessionForOperation(): Boolean = sessionFailureForOperation() == null
 
     private suspend fun sessionFailureForOperation(): PhyVlabSyncFailure? {
-        if (sessionReady) return null
+        if (sessionReady && sessionReadyGeneration == sessionProtocol.loginGeneration) return null
         val result = sessionProtocol.establishSession()
         sessionReady = result is PhyVlabSessionResult.Ready
+        sessionReadyGeneration = if (sessionReady) sessionProtocol.loginGeneration else null
         return when (result) {
             is PhyVlabSessionResult.Ready -> null
             PhyVlabSessionResult.CaptchaRequired,

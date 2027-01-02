@@ -26,4 +26,5 @@ internal class AccountSchoolTransport(
         work.run { delegate.stream(request, { work.checkActive(); onHeaders(it) }, { work.checkActive(); onChunk(it) }) }
     override fun clearSession() = work.mutate { delegate.clearSession() }
     override fun clearPhysicsDemoSession() = work.mutate { delegate.clearPhysicsDemoSession() }
+    override fun clearWebVpnSession() = work.mutate { delegate.clearWebVpnSession() }
 }

@@ -102,7 +102,7 @@ internal fun PhysicsLabSettingsForm(
         if (showTitle) Text("物理实验同步", style = MaterialTheme.typography.headlineSmall)
         if (showAccountFields) {
         Text("请填写物理实验系统网站 wlsy.bjtu.edu.cn 的账号和密码。", style = MaterialTheme.typography.bodyMedium)
-        Text("连接校园网后，每次同步读取已选实验；校外使用上次成功的缓存。实验系统使用校园网 HTTP 接口。", style = MaterialTheme.typography.bodyMedium)
+        Text("每次同步读取已选实验；校外将尝试经学校官方 WebVPN 回退，失败时使用上次成功的缓存。实验系统直连使用校园网 HTTP 接口。", style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(username, onUsername, label = { Text("实验系统账号") }, singleLine = true, enabled = ready && !state.refreshing, modifier = Modifier.fillMaxWidth().credentialFieldKeyboardAvoidance())
         OutlinedTextField(password, onPassword, label = { Text("实验系统密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), enabled = ready && !state.refreshing, modifier = Modifier.fillMaxWidth().credentialFieldKeyboardAvoidance())
         Button(onClick = onSave, enabled = ready && !state.refreshing) {

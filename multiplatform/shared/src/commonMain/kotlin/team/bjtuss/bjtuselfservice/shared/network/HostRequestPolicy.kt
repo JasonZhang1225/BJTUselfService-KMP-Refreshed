@@ -90,6 +90,12 @@ fun defaultHostRequestPolicy(host: String): HostRequestPolicy = when {
         throttleRetryDelaysMillis = listOf(800, 1_600),
         transientNetworkRetryDelaysMillis = listOf(500, 1_200),
     )
+    host == CampusWebVpn.HOST -> HostRequestPolicy(
+        maxConcurrent = 2,
+        minStartIntervalMillis = 150,
+        throttleRetryDelaysMillis = listOf(800, 1_600),
+        transientNetworkRetryDelaysMillis = listOf(500, 1_200),
+    )
     // 录播服务器（lmtN.bjtu.edu.cn:8880）：课程回放要并发抓分片，给 4 条连接。
     host.startsWith("lmt") && host.endsWith(".bjtu.edu.cn") -> HostRequestPolicy(
         maxConcurrent = 4,

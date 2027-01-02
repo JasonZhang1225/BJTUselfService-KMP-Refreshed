@@ -209,7 +209,7 @@ internal enum class AppSection(
     ELECTRICITY("电费缴纳", campusEntry = CampusAccountEntry.ELECTRICITY),
     LIBRARY("图书借阅"),
     LIBRARY_SEATS("自习室座位"),
-    PHYVLAB("物理在线", "物理在线（仅能在校园网下访问）"),
+    PHYVLAB("物理在线", "物理在线"),
     PHYSICS_LAB("物理实验同步"),
     CITEL("CITEL 作业"),
     /** 关闭作业聚合后手动作业的独立入口；开启聚合时手动作业归在「作业」内，本入口隐藏。 */

@@ -24,13 +24,15 @@ import team.bjtuss.bjtuselfservice.shared.auth.Credentials
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabCaptchaProof
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabManualLogin
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabSessionResult
+import team.bjtuss.bjtuselfservice.shared.data.phyvlab.PhyVlabWebVpnAuthException
 import team.bjtuss.bjtuselfservice.shared.data.phyvlab.phyVlabDebug
+import team.bjtuss.bjtuselfservice.shared.data.phyvlab.phyVlabFailureMessage
 import team.bjtuss.bjtuselfservice.shared.feature.shell.AppleSheet
 import team.bjtuss.bjtuselfservice.shared.feature.shell.LocalDismissNativeSheet
 
 internal const val PHYVLAB_CAPTCHA_REQUIRED_MESSAGE = "请完成物理在线的人机验证。"
 internal const val PHYVLAB_ACCOUNT_REJECTED_MESSAGE = "物理在线账号或密码错误，请在设置中检查。"
-internal const val PHYVLAB_LOGIN_NETWORK_MESSAGE = "无法登录物理在线，请检查校园网后重试。"
+internal const val PHYVLAB_LOGIN_NETWORK_MESSAGE = "无法登录物理在线，请检查网络后重试。"
 internal const val PHYVLAB_LOGIN_TIMEOUT_MESSAGE = "物理在线登录超时，请重试。"
 
 /** 提交验证结果后等待学校响应的上限；超过就结束本次尝试，把控制权还给用户。 */
@@ -111,7 +113,7 @@ internal fun PhyVlabCaptchaSheet(
                                 onRejected()
                                 PHYVLAB_ACCOUNT_REJECTED_MESSAGE
                             }
-                            is PhyVlabSessionResult.Failed -> PHYVLAB_LOGIN_NETWORK_MESSAGE
+                            is PhyVlabSessionResult.Failed -> phyVlabFailureMessage(outcome.detail, PHYVLAB_LOGIN_NETWORK_MESSAGE)
                         }
                     }
                     if (completed) {
@@ -121,6 +123,8 @@ internal fun PhyVlabCaptchaSheet(
                     }
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: PhyVlabWebVpnAuthException) {
+                    error = e.userMessage
                 } catch (_: Exception) {
                     error = PHYVLAB_LOGIN_NETWORK_MESSAGE
                 } finally {
@@ -224,7 +228,7 @@ internal fun phyVlabCaptchaHtml(
         let timeout;
         function failed() {
           clearTimeout(timeout);
-          message.textContent = '学校验证码加载失败，请重新加载。';
+          message.textContent = '学校验证码加载失败，请连接校园网后重试。';
           reload.disabled = false;
         }
         // 结果已经交给应用却一直没有反应时，把重试入口放回来，避免停在“正在提交验证结果…”。
@@ -258,7 +262,7 @@ internal fun phyVlabCaptchaHtml(
               if (typeof readyHook === 'function') readyHook.call(captcha, ready);
               else ready();
               captcha.onError(() => {
-                message.textContent = '学校验证码出现异常，请重新加载。';
+                message.textContent = '学校验证码出现异常，请重新加载；若当前不在校园网，请连接校园网后重试。';
               });
               captcha.onSuccess(() => {
                 const value = captcha.getValidate();
