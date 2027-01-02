@@ -1,15 +1,22 @@
 # BJTUselfService 实时工作记忆
 
-> ## 顶部摘要（2026-12-27）
+> ## 顶部摘要（2027-01-02）
 >
 > - **2.0.5 本轮更新**：圣诞首页、首页轻量公告条与详情弹层、公开数据与小花设置、图书馆跨日修复、Windows 仅发布 `BJTUselfServiceKMP-…-Setup.exe`（并修复 CI 下重复 `Path`/`PATH` 崩溃）、选课课表无校历 JSON 导出、选课课表关闭期误报修复与教务/课程平台作业同步修复。四端打包走分支 KMP package，手动发版。
-> - **当前分支** `feat/android-hotfix`（PR #148，工程版本 **2.0.5-Beta / Build 50**），已合并 `origin/main`（`41017543`，含 PR #127 与 PR #147）并处理 PR #148 评审意见（`e80c6203`），待推送重跑 CI。原分支记录：`e4c1e84`、`d14a03f`、`be0ee3d`、`0fec68e` 整合与 Android 17 隔离包分阶段验证见下方。
+> - **当前分支** `feat/android-hotfix`（PR #148，**2.0.5-Beta / Build 50**）。本轮基于 `cb669f6` 修复 Android 跨版本撤回、暂存文件并发清理和本地测试标识。提交前复跑共享定向 120 项、Android 单测 17 项及补丁工具 12 项，全部通过。Android Debug 构建、桌面和 Windows 编译成功。未合并最新 main，冲突留给用户处理。
 > - **最新四端验证与打包（2026-12-22）**：基于选课课表 JSON 导出与教务/课程平台同步修复已完成 Windows + Mac（Xcode 27.1 / macOS 27.3）跨平台测试与四端打包，产物已按端落盘：Windows `Downloads` 放 Android arm64 Release APK 与 Windows `Setup.exe`，Mac `Downloads` 放 Android arm64 Release APK、macOS SDK 27 DMG 与 iOS Release 侧载 IPA。
 > - **线上私人 Site 已原地升级至版本 14**：`https://bjtu-agent-remote-baizhou-2026.zjgworkpsn.chatgpt.site`（`appgprj_6ad9b56e35188191a19f3988ced54e6d`，源码 `2aea5dbc`，deployment `appgdep_6b269cedfe688191a13fa6189bd2618b`，D1 `0008`）。
 > - **公有后端自定义域名已上线双活**：Cloudflare `flower-quotes-worker` 已同时启用 `https://flower.myaiworkplatformzjg.xyz` 与 `https://flower-quotes-worker.zjgworkpsn.workers.dev`，客户端统一通过 `PublicBackendEndpoints.kt` 的 `PUBLIC_BACKEND_ORIGINS` 按序降级。
 > - **线上宣传页**通过 `main:/docs` 发布（当前线上为 2.0.4：https://jasonzhang1225.github.io/BJTUselfService-KMP-Refreshed/ ）；2.0.5 页面与素材留在开发分支同一路径（`docs/index.html` + `docs/assets/`）。
 
 ## 进行中
+
+- **1 月 2 日 · PR #148 本地测试标识**。`generate.py` 仅在 `--test` 下允许 `bjtu_<versionCode>_local_test`，仍要求包名带 `.hftest`。正式与 CI 继续要求数字构建号。新增 `BaseIdentityTest`，旧逻辑复现标识拒绝。在 `multiplatform/` 执行 `.\gradlew.bat --offline -p tools/android-hotfix cli` 和 `python -B -m unittest discover -s tools/android-hotfix -v` 成功，12 项全通过。未设 `BJTU_PACKAGE_BUILD_ID`，运行 `.\gradlew.bat --offline -PandroidHotfixTest=true :androidApp:processReleaseMainManifest -x :shared:generatePackageBuildInfo` 核对合并清单为 `.hftest`、`bjtu_50_local_test`。未实际签发或安装补丁。
+
+- **1 月 2 日 · PR #148 暂存文件并发清理**。Android 安装和启动清理共用进程内 `Mutex`，持锁检查服务状态、清理、写入、改名、保留序号和登记活动文件，提交及等待 Tinker 结果在锁外。旧代码在 `hotfix.part` 写入后复现提前清理。新增测试覆盖改名前后并发清理、等待回调期间释放锁、改名后异常清理与同序号重试。复用上轮 JBR 21、进程 PATH 和版本信息，在 `multiplatform/` 执行 `.\gradlew.bat --offline --console=plain --no-configuration-cache :androidApp:testDebugUnitTest :androidApp:assembleDebug -x :shared:generatePackageBuildInfo --no-daemon` 成功，17 项零失败零跳过。未在设备上实际重建 Activity 或运行 Tinker 补丁服务。
+
+- **1 月 2 日 · PR #148 跨版本撤回**。自动和手动检查复用所选源的发布列表，找不到生效补丁的标签时再按标签查询。原标签的更高序号撤回和新版完整 APK 分别保留自己的附件、标签与校验流程。更新弹窗区分撤回目标与整包版本。未改发布或镜像工作流。
+  - Windows JBR 21，测试进程临时排除 PATH 中带多余引号的目录。执行 `.\gradlew.bat --offline --console=plain --no-configuration-cache :shared:desktopTest --tests "*.shared.update.*" --tests "*SettingsScreenModelTest" --tests "*AppUpdateDownloadUiTest*" :androidApp:testDebugUnitTest :androidApp:assembleDebug :desktopApp:compileKotlin :windowsApp:compileKotlinWindows --continue -x :shared:generatePackageBuildInfo --no-daemon` 成功，复用先前构建生成的版本信息。共享定向 120 项、Android 单测 15 项全部通过，无跳过。模拟响应仅覆盖客户端逻辑，未实测线上签发、设备撤回和 Apple 平台。
 
 - **12 月 27 日 · PR #148 评审意见处理与合并 `origin/main`（`feat/android-hotfix`）**：提交 `e80c6203` 修复 `StartupGuard` 仅对主线程或热更规则栈帧计数崩溃、增加撤回清理失败观测与主进程基包态就地重试、拆分 `HotfixVerification.kt` 并以 `HotfixInstallResult` 显式分类错误与脱敏日志、补齐超时/迟到/启动遗留 `hotfix-*.apk` 清理、`AppUpdateChecker.isNewerForPlatform` 改用 `compareVersions` 等值判断、为 `AsyncListener` 的 `useEmergencyMode = true` 补充 `TinkerDexOptimizer` 依据与 JIT 代价注释，并新增 `HotfixVerificationTest`、`HotfixInstallTest` 及 `StartupGuardTest` / `AppUpdateCoordinatorTest` 用例。随后合并 `origin/main`（`489689c4`、`41017543`）并解决 `memory.md` 冲突。合并前 `scripts/tests` 72/72、`:androidApp:testDebugUnitTest` 13/13、`:shared:desktopTest` 定向 55/55、`:androidApp:assembleDebug`、`:desktopApp:compileKotlin`、`:windowsApp:compileKotlinWindows` 全部通过；合入 `489689c4` 后上述编译及定向 114 项测试全部通过；未验证 arm64 API 36/37 真机与 Apple 目标（交 PR CI）。
 

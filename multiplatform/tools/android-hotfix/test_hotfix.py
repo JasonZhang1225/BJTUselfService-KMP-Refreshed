@@ -1,12 +1,58 @@
+import io
 import tempfile
 import re
 import unittest
+import zipfile
 from unittest.mock import patch
 from pathlib import Path
 
 from check_base import validate_diff, validate_run
 from dex import parse, validate, ACADEMIC
-from generate import ACADEMIC_FILE, HERE, RULE_FILE, compile_rules
+from generate import ACADEMIC_FILE, HERE, PACKAGE, RULE_FILE, compile_rules, inspect
+
+
+class BaseIdentityTest(unittest.TestCase):
+    @staticmethod
+    def inspect_id(ident, package, *, test=False, ci=False):
+        apk = io.BytesIO()
+        with zipfile.ZipFile(apk, "w") as archive:
+            archive.writestr("classes.dex", b"fixture")
+        reports = [
+            "Signer #1 certificate SHA-256 digest: " + "a" * 64,
+            f"package: name='{package}' versionCode='50'\nnative-code: 'arm64-v8a'",
+            f'A: android:name="TINKER_ID"\n  A: android:value="{ident}"',
+        ]
+        with patch("generate.tool"), patch("generate.output", side_effect=reports), \
+                patch("generate.parse", return_value=({}, set())):
+            return inspect(apk, test, ci)[0]
+
+    def test_local_id_only_for_isolated_test_package(self):
+        ident = "bjtu_50_local_test"
+        self.assertEqual(ident, self.inspect_id(ident, PACKAGE + ".hftest", test=True))
+        with self.assertRaisesRegex(ValueError, "Wrong package"):
+            self.inspect_id(ident, PACKAGE, test=True)
+
+    def test_reject_local_and_mismatched_ids(self):
+        for ident, package, flags in (
+            ("bjtu_50_local", PACKAGE, {}),
+            ("bjtu_50_local_test", PACKAGE, {}),
+            ("bjtu_50_local_series", PACKAGE + ".rlocal.hfseries", {"ci": True}),
+            ("bjtu_50_local_test", PACKAGE + ".rlocal_test.hfseries", {"ci": True}),
+            ("bjtu_50_local", PACKAGE + ".hftest", {"test": True}),
+            ("bjtu_51_local_test", PACKAGE + ".hftest", {"test": True}),
+            ("bjtu_50_local_1_test", PACKAGE + ".hftest", {"test": True}),
+        ):
+            with self.subTest(ident=ident, flags=flags), self.assertRaisesRegex(ValueError, "TINKER_ID"):
+                self.inspect_id(ident, package, **flags)
+
+    def test_numeric_builds_preserve_all_three_modes(self):
+        for ident, package, flags in (
+            ("bjtu_50_508_1", PACKAGE, {}),
+            ("bjtu_50_508_1_test", PACKAGE + ".hftest", {"test": True}),
+            ("bjtu_50_508_1_series", PACKAGE + ".r508_1.hfseries", {"ci": True}),
+        ):
+            with self.subTest(ident=ident):
+                self.assertEqual(ident, self.inspect_id(ident, package, **flags))
 
 
 class ProvenanceTest(unittest.TestCase):

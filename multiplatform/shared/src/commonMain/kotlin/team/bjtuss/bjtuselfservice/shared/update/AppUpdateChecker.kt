@@ -59,10 +59,10 @@ object AppUpdateChecker {
     data class AndroidPatch(val baseId: String, val tag: String, val reserved: Long, val notes: String?) {
         val version: String get() = tag.removePrefix("v")
 
-        internal fun hasNextAction(release: Release, platform: PlatformInfo): Boolean {
-            if (release.tagName != tag) return false
-            val url = installerDownloadUrl(release, platform) ?: return false
-            return release.androidHotfixAsset(baseId, url.substringBeforeLast('/') + "/", reserved) != null
+        internal fun nextAction(release: Release, platform: PlatformInfo): AndroidHotfixAsset? {
+            if (release.tagName != tag) return null
+            val url = installerDownloadUrl(release, platform) ?: return null
+            return release.androidHotfixAsset(baseId, url.substringBeforeLast('/') + "/", reserved)
         }
     }
 
@@ -102,6 +102,8 @@ object AppUpdateChecker {
         val assets: List<ReleaseAsset> = emptyList(),
         @Transient val winHotpatchBuild: Int? = null,
         @Transient val winHotpatchRuntime: String? = null,
+        // Keep the original signed tag separate from the newer full installer and its notes.
+        @Transient val androidWithdrawal: Release? = null,
     )
 
     sealed interface Result {
@@ -175,46 +177,81 @@ object AppUpdateChecker {
     suspend fun fetchLatest(
         transport: SchoolHttpTransport,
         source: UpdateSource = UpdateSource.AUTO,
+        platform: PlatformInfo = currentPlatform(),
     ): Result = withContext(Dispatchers.Default) {
-        when (source) {
-            UpdateSource.GITHUB -> fetchFrom(transport, UpdateSource.GITHUB)
-            UpdateSource.GITEE -> fetchFrom(transport, UpdateSource.GITEE)
-            UpdateSource.AUTO -> {
-                val github = fetchFrom(transport, UpdateSource.GITHUB)
-                if (github is Result.Success) github else fetchFrom(transport, UpdateSource.GITEE)
+        val releases = when (source) {
+            UpdateSource.AUTO -> fetchFrom(transport, UpdateSource.GITHUB).ifEmpty {
+                fetchFrom(transport, UpdateSource.GITEE)
             }
+            else -> fetchFrom(transport, source)
+        }
+        // GitHub preserves first published / emergency pre-release order. Gitee may reorder mirrors.
+        val latest = when (releases.firstOrNull()?.source) {
+            UpdateSource.GITHUB -> releases.first()
+            UpdateSource.GITEE -> releases.maxWith { a, b -> compareVersions(a.tagName, b.tagName) }
+            else -> return@withContext Result.Unavailable
+        }
+        val patch = runningAndroidPatch?.takeIf { platform.family == PlatformFamily.Android }
+        if (patch == null || latest.tagName == patch.tag) return@withContext Result.Success(latest)
+
+        // The running tag may have fallen off the first page. A failed lookup must not hide an APK.
+        val original = releases.firstOrNull { it.tagName == patch.tag }
+            ?: fetchTaggedRelease(transport, latest.source, patch.tag)
+        if (original == null || patch.nextAction(original, platform)?.revoke != true) {
+            return@withContext Result.Success(latest)
+        }
+        if (compareVersions(latest.tagName, patch.version) <= 0 || installerDownloadUrl(latest, platform) == null) {
+            return@withContext Result.Success(original)
+        }
+        Result.Success(latest.copy(androidWithdrawal = original))
+    }
+
+    private suspend fun fetchFrom(transport: SchoolHttpTransport, source: UpdateSource): List<Release> {
+        val url = if (source == UpdateSource.GITHUB) RELEASES_URL else
+            "https://gitee.com/api/v5/repos/$GITEE_REPO/releases?per_page=100"
+        return fetchPublic(transport, source, url) { body ->
+            if (source == UpdateSource.GITHUB) {
+                json.decodeFromString<List<Release>>(body).filterNot { it.draft }.map { it.withWinHotpatchMetadata() }
+            } else {
+                json.decodeFromString<List<GiteeRelease>>(body).filter { it.isComplete() }.map { it.toRelease() }
+            }
+        }.orEmpty()
+    }
+
+    internal fun taggedReleaseUrl(source: UpdateSource, tag: String): String? {
+        if (!isSafeTag(tag)) return null
+        return when (source) {
+            UpdateSource.GITHUB -> "$RELEASES_URL/tags/$tag"
+            UpdateSource.GITEE -> "https://gitee.com/api/v5/repos/$GITEE_REPO/releases/tags/$tag"
+            UpdateSource.AUTO -> null
         }
     }
 
-    private suspend fun fetchFrom(transport: SchoolHttpTransport, source: UpdateSource): Result {
+    private suspend fun fetchTaggedRelease(transport: SchoolHttpTransport, source: UpdateSource, tag: String): Release? {
+        val url = taggedReleaseUrl(source, tag) ?: return null
+        return fetchPublic(transport, source, url) { decodeTaggedRelease(source, tag, it) }
+    }
+
+    private suspend fun <T> fetchPublic(
+        transport: SchoolHttpTransport,
+        source: UpdateSource,
+        url: String,
+        decode: (String) -> T,
+    ): T? {
         return try {
             // Bound each source separately so an unreachable GitHub cannot block fallback indefinitely.
             withTimeoutOrNull(if (source == UpdateSource.GITHUB) 5_000L else 8_000L) {
                 val response = transport.executePublic(SchoolHttpRequest(
                     method = SchoolHttpMethod.GET,
-                    url = if (source == UpdateSource.GITHUB) RELEASES_URL else
-                        "https://gitee.com/api/v5/repos/$GITEE_REPO/releases?per_page=100",
+                    url = url,
                     headers = mapOf("Accept" to if (source == UpdateSource.GITHUB) "application/vnd.github+json" else "application/json"),
                 ))
-                if (response.statusCode !in 200..299) return@withTimeoutOrNull Result.Unavailable
-                if (source == UpdateSource.GITHUB) {
-                    val latest = json.decodeFromString<List<Release>>(response.bodyText())
-                        .map { it.withWinHotpatchMetadata() }
-                        .firstOrNull { !it.draft }
-                    // Preserve GitHub's existing first published release / emergency pre-release behavior.
-                    latest?.let { Result.Success(it) } ?: Result.Unavailable
-                } else {
-                    val latest = json.decodeFromString<List<GiteeRelease>>(response.bodyText())
-                        .filter { it.isComplete() }
-                        // Gitee can reorder releases when an old mirror is retried: compare versions.
-                        .maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
-                    latest?.let { Result.Success(it.toRelease()) } ?: Result.Unavailable
-                }
-            } ?: Result.Unavailable
+                if (response.statusCode in 200..299) decode(response.bodyText()) else null
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            Result.Unavailable
+            null
         }
     }
 
@@ -321,7 +358,7 @@ object AppUpdateChecker {
         }
         if (patch == null) return isNewer(release, current, currentBuild, platform)
         // A higher signed sequence (including a withdrawal) can arrive under the same tag.
-        return compareVersions(release.tagName, patch.version) > 0 || patch.hasNextAction(release, platform)
+        return compareVersions(release.tagName, patch.version) > 0 || patch.nextAction(release, platform) != null
     }
 
     /**

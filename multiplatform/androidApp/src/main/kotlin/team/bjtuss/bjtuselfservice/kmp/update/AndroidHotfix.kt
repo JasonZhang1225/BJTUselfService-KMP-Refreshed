@@ -32,6 +32,17 @@ internal data class HotfixOffer(
     val revoke: Boolean,
 )
 
+// Only the withdrawal uses the old tag. Keep its exact release for revalidation and mirror lookup.
+internal fun selectHotfixOffer(
+    release: AppUpdateChecker.Release,
+    runningTag: String?,
+    offer: (AppUpdateChecker.Release) -> HotfixOffer?,
+): HotfixOffer? = release.androidWithdrawal
+    ?.takeIf { it.tagName == runningTag && it.source == release.source }
+    ?.let(offer)
+    ?.takeIf { it.revoke }
+    ?: offer(release)
+
 private val results = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
 class HotfixResultService : DefaultTinkerResultService() {
@@ -115,11 +126,11 @@ internal class AndroidHotfix(
         )
     }
 
-    fun cleanupStaleFiles() {
+    suspend fun cleanupStaleFiles() {
         cleanupStagedHotfixFiles(
             filesDir = app.filesDir,
             activePaths = results.keys,
-            patchServiceRunning = TinkerServiceInternals.isTinkerPatchServiceRunning(app),
+            patchServiceRunning = { TinkerServiceInternals.isTinkerPatchServiceRunning(app) },
         )
     }
 

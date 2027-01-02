@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.BeforeClass
 
 class HotfixVerificationTest {
@@ -143,7 +144,7 @@ class HotfixVerificationTest {
     }
 
     @Test
-    fun stagedCleanupDeletesOnlyInactiveOrLateFilesInsideFilesDir() {
+    fun stagedCleanupDeletesOnlyInactiveOrLateFilesInsideFilesDir() = runBlocking {
         val dir = Files.createTempDirectory("hotfix-cleanup-test").toFile()
         val outside = Files.createTempFile("hotfix-outside", ".apk").toFile()
         try {
@@ -151,9 +152,9 @@ class HotfixVerificationTest {
             val stale = File(dir, "hotfix-1.apk").apply { writeText("stale") }
             val part = File(dir, "hotfix.part").apply { writeText("part") }
             val keep = File(dir, "other.apk").apply { writeText("keep") }
-            assertEquals(0, cleanupStagedHotfixFiles(dir, emptySet(), patchServiceRunning = true))
+            assertEquals(0, cleanupStagedHotfixFiles(dir, emptySet()) { true })
             assertTrue(stale.isFile && part.isFile)
-            assertEquals(2, cleanupStagedHotfixFiles(dir, setOf(active.absolutePath), patchServiceRunning = false))
+            assertEquals(2, cleanupStagedHotfixFiles(dir, setOf(active.absolutePath)) { false })
             assertTrue(active.isFile && keep.isFile)
             assertFalse(stale.isFile)
             assertFalse(part.isFile)

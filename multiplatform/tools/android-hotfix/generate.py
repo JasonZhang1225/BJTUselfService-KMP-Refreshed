@@ -41,7 +41,10 @@ def inspect(apk, test, ci=False):
             "Wrong package or ABI")
     tree = output(tool("aapt"), "dump", "xmltree", apk, "AndroidManifest.xml")
     ids = re.findall(r'android:name[^\n]*="TINKER_ID"[^\n]*\n\s*A: android:value[^=]*="([^"]+)"', tree)
-    pattern = "bjtu_" + match[2] + r"_[0-9]+_[0-9]+" + ("_series" if ci else "_test" if test else "")
+    build_pattern = r"[0-9]+_[0-9]+"
+    if test and not ci:
+        build_pattern = f"(?:{build_pattern}|local)"
+    pattern = f"bjtu_{match[2]}_{build_pattern}" + ("_series" if ci else "_test" if test else "")
     require(len(ids) == 1 and re.fullmatch(pattern, ids[0]), "Missing or unexpected TINKER_ID")
     build = ids[0].removesuffix("_series").split("_", 2)[2]
     package = PACKAGE + (f".r{build}.hfseries" if ci else ".hftest" if test else "")

@@ -10,7 +10,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
 
@@ -42,13 +46,17 @@ class HotfixInstallTest {
         var cleared: Boolean = true,
         var quarantined: Boolean = false,
         var cleanupError: String? = null,
+        val onPartWritten: (File) -> Unit = {},
     ) : HotfixGuardAccess {
         var clearCalls = 0
         override fun ensureClearedAfterWithdrawal(): Boolean {
             clearCalls += 1
             return cleared
         }
-        override fun rejects(file: File): Boolean = quarantined
+        override fun rejects(file: File): Boolean {
+            onPartWritten(file)
+            return quarantined
+        }
         override fun lastCleanupError(): String? = cleanupError
     }
 
@@ -68,6 +76,7 @@ class HotfixInstallTest {
         offerFn: (AppUpdateChecker.Release) -> HotfixOffer? = { rel -> offerFor(rel.source, fix.sequence, fix.revoke) },
         verifyAndRead: (HotfixOffer) -> ByteArray? = { "ok".encodeToByteArray() },
         activeResults: ConcurrentHashMap<String, CompletableDeferred<Boolean>> = ConcurrentHashMap(),
+        patchIdOf: (File) -> String = { "a".repeat(32) },
         submitPatch: (String) -> Boolean = { path -> activeResults[path]?.complete(true); true },
         timeoutMillis: Long = 500L,
     ): HotfixInstallResult = executeHotfixInstall(
@@ -80,13 +89,137 @@ class HotfixInstallTest {
         guard = guard,
         filesDir = filesDir,
         patchServiceRunning = { false },
-        patchIdOf = { "a".repeat(32) },
+        patchIdOf = patchIdOf,
         activeResults = activeResults,
         submitPatch = submitPatch,
         onRunningPatchChanged = {},
         progress = {},
         timeoutMillis = timeoutMillis,
     )
+
+    @Test
+    fun cleanupWaitsForRegistrationButNotForTinkerResult() = runBlocking {
+        val dir = Files.createTempDirectory("hotfix-concurrent-cleanup").toFile()
+        val active = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+        val cleanups = mutableListOf<Deferred<Int>>()
+        val submitted = CompletableDeferred<String>()
+        fun requestCleanup(file: File) {
+            assertTrue(file.isFile)
+            // Run immediately up to the first suspension, without relying on scheduler timing.
+            val cleanup = async(start = CoroutineStart.UNDISPATCHED) {
+                cleanupStagedHotfixFiles(dir, active.keys) { false }
+            }
+            cleanups += cleanup
+            assertFalse(cleanup.isCompleted, "Cleanup ran before registration at ${file.name}")
+        }
+        try {
+            val install = async {
+                runInstall(
+                    fix = offerFor(UpdateSource.GITHUB),
+                    filesDir = dir,
+                    guard = FakeGuard(onPartWritten = ::requestCleanup),
+                    patchIdOf = {
+                        requestCleanup(it)
+                        "a".repeat(32)
+                    },
+                    activeResults = active,
+                    submitPatch = { path -> submitted.complete(path) },
+                    timeoutMillis = 10_000,
+                )
+            }
+            withTimeout(5_000) {
+                val path = submitted.await()
+                assertEquals(2, cleanups.size)
+                cleanups.forEach { assertEquals(0, it.await()) }
+                assertFalse(install.isCompleted)
+                assertEquals("ok", File(path).readText())
+                active.getValue(path).complete(true)
+                assertIs<HotfixInstallResult.Applied>(install.await())
+                assertTrue(active.isEmpty())
+                assertFalse(File(path).exists())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failureAfterRenameReleasesLockAndAllowsRetry() = runBlocking {
+        val dir = Files.createTempDirectory("hotfix-staging-failure").toFile()
+        val ledger = FakeLedger()
+        val active = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+        val fix = offerFor(UpdateSource.GITHUB)
+        try {
+            val failure = runInstall(
+                fix = fix,
+                ledger = ledger,
+                filesDir = dir,
+                activeResults = active,
+                patchIdOf = { error("Cannot read staged patch ID") },
+            )
+            assertFalse(assertIs<HotfixInstallResult.Failed>(failure).reserved)
+            assertEquals(0L, ledger.reserved)
+            assertTrue(active.isEmpty())
+            assertTrue(dir.listFiles()!!.isEmpty())
+            withTimeout(5_000) {
+                val retry = runInstall(fix = fix, ledger = ledger, filesDir = dir, activeResults = active)
+                assertIs<HotfixInstallResult.Applied>(retry)
+                assertEquals(fix.sequence, ledger.reserved)
+                assertTrue(active.isEmpty())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun withdrawalKeepsOriginalTagThroughVerificationAndSourceSwitch() = runBlocking {
+        val dir = Files.createTempDirectory("hotfix-tagged-revoke").toFile()
+        try {
+            val ledger = FakeLedger(reserved = 2)
+            val original = offerFor(UpdateSource.GITHUB, revoke = true)
+            val latest = release(UpdateSource.GITHUB, tag = "v2.0.7").copy(androidWithdrawal = original.release)
+            val selected = selectHotfixOffer(latest, original.release.tagName) {
+                assertEquals(original.release, it)
+                original
+            }
+            val verified = mutableListOf<HotfixOffer>()
+            val result = runInstall(
+                fix = assertIs<HotfixOffer>(selected),
+                ledger = ledger,
+                filesDir = dir,
+                lookup = { source, tag ->
+                    assertEquals(original.release.tagName, tag)
+                    release(source, tag)
+                },
+                verifyAndRead = {
+                    verified += it
+                    if (it.release.source == UpdateSource.GITHUB) throw IOException("offline")
+                    null
+                },
+            )
+            assertEquals(HotfixInstallResult.Applied(UpdateSource.GITEE), result)
+            assertEquals(listOf(original, offerFor(UpdateSource.GITEE, revoke = true)), verified)
+            assertTrue(ledger.withdrawn)
+            assertEquals(3L, ledger.reserved)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun staleOrNonWithdrawalCandidateCannotReplaceLatestOffer() {
+        val original = offerFor(UpdateSource.GITHUB)
+        val latest = release(UpdateSource.GITHUB, tag = "v2.0.7").copy(androidWithdrawal = original.release)
+        val next = HotfixOffer(latest, "https://example.test/4", 4, false)
+        assertEquals(next, selectHotfixOffer(latest, original.release.tagName) {
+            if (it == latest) next else original
+        })
+        assertEquals(next, selectHotfixOffer(latest, null) {
+            assertEquals(latest, it)
+            next
+        })
+    }
 
     @Test
     fun fallsBackToGiteeOnIoErrorAndReverifiesAlternate() = runBlocking {

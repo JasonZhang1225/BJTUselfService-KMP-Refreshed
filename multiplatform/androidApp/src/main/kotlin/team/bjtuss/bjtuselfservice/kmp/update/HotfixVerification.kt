@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
 import team.bjtuss.bjtuselfservice.shared.update.UpdateSource
@@ -189,7 +191,19 @@ internal fun sha256Hex(stream: InputStream): String {
 internal fun isStagedHotfixFileName(name: String): Boolean =
     name == "hotfix.part" || STAGED_HOTFIX_FILE.matches(name)
 
-internal fun cleanupStagedHotfixFiles(
+// Shared by all hosts in this process. After registration, activePaths protects the APK
+// while Tinker works outside the lock. The service check also covers a previous process.
+private val stagingMutex = Mutex()
+
+internal suspend fun cleanupStagedHotfixFiles(
+    filesDir: File,
+    activePaths: Set<String>,
+    patchServiceRunning: () -> Boolean,
+): Int = stagingMutex.withLock {
+    cleanupStagedHotfixFilesLocked(filesDir, activePaths, patchServiceRunning())
+}
+
+private fun cleanupStagedHotfixFilesLocked(
     filesDir: File,
     activePaths: Set<String>,
     patchServiceRunning: Boolean,
@@ -273,65 +287,72 @@ internal suspend fun executeHotfixInstall(
             stage = HotfixStage.VERIFY
             other to verifyAndRead(alternate)
         }
-        currentCoroutineContext().ensureActive()
-        stage = HotfixStage.PRECHECK
-        if (offer(fix.release) != fix) {
-            return fail(HotfixFailureReason.PRECONDITION, "offer_changed")
-        }
-        if (fix.revoke) {
-            stage = HotfixStage.RESERVE
-            if (!ledger.commitRevoke(fix.sequence)) {
-                return fail(HotfixFailureReason.APPLY_FAILED, "ledger_commit_failed")
-            }
-            reservedCommitted = true
-            onRunningPatchChanged()
-            return HotfixInstallResult.Applied(source)
-        }
-        if (patch == null) {
-            return fail(HotfixFailureReason.VERIFICATION, "missing_payload")
-        }
-        if (ledger.withdrawn && !guard.ensureClearedAfterWithdrawal()) {
-            return fail(HotfixFailureReason.CLEANUP_PENDING, guard.lastCleanupError() ?: "withdrawal_not_cleared")
-        }
-
-        stage = HotfixStage.STAGE
-        cleanupStagedHotfixFiles(filesDir, activeResults.keys, patchServiceRunning())
-        val part = File(filesDir, "hotfix.part")
         val staged = File(filesDir, "hotfix-${fix.sequence}.apk")
-        try {
-            part.outputStream().use {
-                it.write(patch)
-                it.fd.sync()
-            }
-            if (guard.rejects(part)) {
-                return fail(HotfixFailureReason.QUARANTINED, "startup_guard_blocked")
-            }
-            Files.move(part.toPath(), staged.toPath(), ATOMIC_MOVE)
-        } finally {
-            part.delete()
-        }
-
         val path = staged.absolutePath
         val result = CompletableDeferred<Boolean>()
+        stagingMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            stage = HotfixStage.PRECHECK
+            if (offer(fix.release) != fix) {
+                return fail(HotfixFailureReason.PRECONDITION, "offer_changed")
+            }
+            if (fix.revoke) {
+                stage = HotfixStage.RESERVE
+                if (!ledger.commitRevoke(fix.sequence)) {
+                    return fail(HotfixFailureReason.APPLY_FAILED, "ledger_commit_failed")
+                }
+                reservedCommitted = true
+                onRunningPatchChanged()
+                return HotfixInstallResult.Applied(source)
+            }
+            if (patch == null) {
+                return fail(HotfixFailureReason.VERIFICATION, "missing_payload")
+            }
+            if (ledger.withdrawn && !guard.ensureClearedAfterWithdrawal()) {
+                return fail(HotfixFailureReason.CLEANUP_PENDING, guard.lastCleanupError() ?: "withdrawal_not_cleared")
+            }
+
+            stage = HotfixStage.STAGE
+            cleanupStagedHotfixFilesLocked(filesDir, activeResults.keys, patchServiceRunning())
+            val part = File(filesDir, "hotfix.part")
+            try {
+                part.outputStream().use {
+                    it.write(patch)
+                    it.fd.sync()
+                }
+                if (guard.rejects(part)) {
+                    return fail(HotfixFailureReason.QUARANTINED, "startup_guard_blocked")
+                }
+                Files.move(part.toPath(), staged.toPath(), ATOMIC_MOVE)
+            } finally {
+                part.delete()
+            }
+
+            try {
+                currentCoroutineContext().ensureActive()
+                stage = HotfixStage.RESERVE
+                // Reserve before crossing the process boundary. A lost callback must not allow replay.
+                // Tinker's file ID is only a lookup key. verifyAndRead already checked
+                // the signed tag, base APK, sequence and SHA-256 of this payload.
+                val id = patchIdOf(staged)
+                if (id.isNullOrBlank() || id == guard.loadedPatchId) {
+                    return fail(HotfixFailureReason.PRECONDITION, "invalid_or_active_patch_id")
+                }
+                val notes = fix.release.body?.takeIf { it.length <= MAX_HOTFIX_NOTES_LENGTH }
+                if (!ledger.commitPatch(fix.sequence, id, fix.release.tagName, notes)) {
+                    return fail(HotfixFailureReason.APPLY_FAILED, "ledger_commit_failed")
+                }
+                reservedCommitted = true
+                activeResults[path] = result
+            } finally {
+                if (!reservedCommitted) staged.delete()
+            }
+        }
+
         var submitted = false
         try {
-            currentCoroutineContext().ensureActive()
-            stage = HotfixStage.RESERVE
-            // Reserve before crossing the process boundary. A lost callback must not allow replay.
-            // Tinker's file ID is only a lookup key. verifyAndRead already checked
-            // the signed tag, base APK, sequence and SHA-256 of this payload.
-            val id = patchIdOf(staged)
-            if (id.isNullOrBlank() || id == guard.loadedPatchId) {
-                return fail(HotfixFailureReason.PRECONDITION, "invalid_or_active_patch_id")
-            }
-            val notes = fix.release.body?.takeIf { it.length <= MAX_HOTFIX_NOTES_LENGTH }
-            if (!ledger.commitPatch(fix.sequence, id, fix.release.tagName, notes)) {
-                return fail(HotfixFailureReason.APPLY_FAILED, "ledger_commit_failed")
-            }
-            reservedCommitted = true
             onRunningPatchChanged()
             stage = HotfixStage.SUBMIT
-            activeResults[path] = result
             submitted = submitPatch(path)
             if (!submitted) {
                 return fail(HotfixFailureReason.APPLY_FAILED, "patch_submit_rejected")

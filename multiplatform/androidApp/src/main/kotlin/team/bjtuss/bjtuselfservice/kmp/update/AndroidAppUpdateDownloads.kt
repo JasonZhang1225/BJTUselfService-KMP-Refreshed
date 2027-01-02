@@ -64,12 +64,16 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         onDownloadStarted: () -> Unit,
     ): AndroidUpdateDownloadPrompt? = active.collectAsState().value ?: (release ?: initialRelease.collectAsState().value)?.let {
         val downloaded = ready?.takeIf { downloaded -> downloaded.tag == it.tagName }
-        if (downloaded != null) completedPrompt(downloaded, it) else {
-            val offer = hotfix.offer(it)
+        val offer = selectHotfixOffer(it, AppUpdateChecker.runningAndroidPatch?.tag, hotfix::offer)
+        if (downloaded != null && offer?.revoke != true) completedPrompt(downloaded, it) else {
             val quickFix: (() -> Unit)? = offer?.let { patch ->
                 { start(it, fix = patch) }
             }
-            AndroidUpdateDownloadPrompt(it, AppUpdateDownloadUi.Available(quickFix, withdrawing = offer?.revoke == true) { start(it, onDownloadStarted) })
+            val withdrawalTag = offer?.takeIf { fix -> fix.revoke }?.release?.tagName
+            val available = AppUpdateDownloadUi.Available(quickFix, withdrawalTag, installerReady = downloaded != null) {
+                if (downloaded != null) openInstaller(downloaded.tag) else start(it, onDownloadStarted)
+            }
+            AndroidUpdateDownloadPrompt(it, available)
         }
     }
 
@@ -100,7 +104,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         requestedFix = fix
         waiting = release
         active.value = AndroidUpdateDownloadPrompt(
-            release, AppUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
+            fix?.release ?: release, AppUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
         )
         try {
             application.startForegroundService(Intent(application, AndroidUpdateDownloadService::class.java))
@@ -131,14 +135,14 @@ class AndroidAppUpdateDownloads(private val application: Application) {
                 val result = hotfix.install(fix) { downloadingFrom ->
                     val switched = downloadingFrom != release.source
                     active.value = AndroidUpdateDownloadPrompt(
-                        release, AppUpdateDownloadUi.Downloading(downloadingFrom, null, switched, ::cancel),
+                        fix.release, AppUpdateDownloadUi.Downloading(downloadingFrom, null, switched, ::cancel),
                     )
                     notifyProgress(downloadingFrom, null)
                 }
                 when (result) {
                     is HotfixInstallResult.Applied -> {
                         active.value = AndroidUpdateDownloadPrompt(
-                            release,
+                            fix.release,
                             AppUpdateDownloadUi.Complete(
                                 result.source,
                                 detail = if (fix.revoke) "已确认撤回，下次启动将恢复安装包内的版本。"

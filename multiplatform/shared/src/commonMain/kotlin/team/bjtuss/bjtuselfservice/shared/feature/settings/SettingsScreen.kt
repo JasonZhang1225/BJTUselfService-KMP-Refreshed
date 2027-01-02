@@ -750,9 +750,16 @@ private fun formatPublishedAt(iso: String): String =
 sealed interface AppUpdateDownloadUi {
     data class Available(
         val onQuickFix: (() -> Unit)? = null,
-        val withdrawing: Boolean = false,
+        val withdrawalTag: String? = null,
+        val installerReady: Boolean = false,
         val onStart: () -> Unit,
-    ) : AppUpdateDownloadUi
+    ) : AppUpdateDownloadUi {
+        fun quickFixLabel(displayedTag: String): String = when (withdrawalTag) {
+            null -> "快速修复 · 下次启动生效"
+            displayedTag -> "撤回修复 · 下次启动恢复"
+            else -> "撤回 $withdrawalTag 修复 · 下次启动恢复"
+        }
+    }
 
     data class Downloading(
         val source: UpdateSource,
@@ -916,9 +923,9 @@ fun AppUpdateResultDialog(
                             )
                         }
                         if (startDownload != null) {
-                            if (quickFix != null) {
+                            if (available != null && quickFix != null) {
                                 TextButton(onClick = quickFix, modifier = Modifier.fillMaxWidth()) {
-                                    Text(if (available?.withdrawing == true) "撤回修复 · 下次启动恢复" else "快速修复 · 下次启动生效")
+                                    Text(available.quickFixLabel(shown.release.tagName))
                                 }
                             }
                             if (quickFix == null || installerUrl != null) {
@@ -928,6 +935,7 @@ fun AppUpdateResultDialog(
                                 ) {
                                     Text(
                                         when {
+                                            available?.installerReady == true -> "安装已下载的完整安装包"
                                             offerFullInstaller -> "下载完整安装包"
                                             failed != null -> "重试"
                                             else -> "开始更新"
