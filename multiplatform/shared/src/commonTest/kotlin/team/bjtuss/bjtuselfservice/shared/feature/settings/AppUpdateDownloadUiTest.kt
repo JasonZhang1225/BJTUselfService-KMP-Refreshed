@@ -8,6 +8,14 @@ import kotlin.test.assertTrue
 
 class AppUpdateDownloadUiTest {
     @Test
+    fun withdrawalNamesOriginalTagAlongsideNewerInstaller() {
+        val offer = AppUpdateDownloadUi.Available(withdrawalTag = "v2.0.6") {}
+        assertEquals("撤回 v2.0.6 修复 · 下次启动恢复", offer.quickFixLabel("v2.0.7"))
+        assertEquals("撤回修复 · 下次启动恢复", offer.quickFixLabel("v2.0.6"))
+        assertEquals("快速修复 · 下次启动生效", offer.copy(withdrawalTag = null).quickFixLabel("v2.0.7"))
+    }
+
+    @Test
     fun completeConfirmLabelDefaultsToInstallUpdate() {
         val complete = AppUpdateDownloadUi.Complete(source = UpdateSource.GITHUB, onInstall = {}, onClose = {})
         assertEquals("安装更新", complete.confirmLabel)

@@ -23,6 +23,13 @@ class CourseRulesTest {
     }
 
     @Test
+    fun refusesMalformedOrUnboundedRanges() {
+        for (text in listOf("第1-2-3周", "第8-4周,第5周", "第1-2147483647周", "第1-4周(错)", "0")) {
+            assertEquals(emptyList(), parseCourseWeeks(text), text)
+        }
+    }
+
+    @Test
     fun malformedWeekTextReturnsEmptyAndWeekZeroShowsAll() {
         val valid = course(1, "第1-3周")
         val malformed = course(2, "未知")

@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.data.homework
 
+import team.bjtuss.bjtuselfservice.shared.hotfix.submittedAttachmentSelector
 import com.fleeksoft.ksoup.Ksoup
 import team.bjtuss.bjtuselfservice.shared.domain.homework.SubmittedHomeworkAttachment
 
@@ -16,7 +17,7 @@ fun parseSubmittedHomeworkAttachments(html: String): SubmittedHomeworkParseResul
     if (document.text().contains("系统发生了未处理的异常")) {
         return SubmittedHomeworkParseResult.Failure
     }
-    val attachments = document.select("div.homeworkContent").mapNotNull { element ->
+    val attachments = document.select(submittedAttachmentSelector()).mapNotNull { element ->
         val match = submittedAttachmentPattern.find(element.attr("onclick")) ?: return@mapNotNull null
         val (path, rawFileName, id) = match.destructured
         val fileName = rawFileName.replace('+', ' ').trim()

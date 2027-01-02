@@ -116,12 +116,8 @@ class AndroidApkDownloader internal constructor(
         Result.Failed(message)
     }
 
-    private suspend fun findRelease(source: UpdateSource, tag: String): AppUpdateChecker.Release? {
-        val url = when (source) {
-            UpdateSource.GITHUB -> "https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/$tag"
-            UpdateSource.GITEE -> "https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/$tag"
-            UpdateSource.AUTO -> return null
-        }
+    suspend fun findRelease(source: UpdateSource, tag: String): AppUpdateChecker.Release? {
+        val url = AppUpdateChecker.taggedReleaseUrl(source, tag) ?: return null
         val response = client.get(url) {
             header(HttpHeaders.Accept, "application/json")
             timeout { requestTimeoutMillis = if (source == UpdateSource.GITHUB) 5_000 else 8_000 }

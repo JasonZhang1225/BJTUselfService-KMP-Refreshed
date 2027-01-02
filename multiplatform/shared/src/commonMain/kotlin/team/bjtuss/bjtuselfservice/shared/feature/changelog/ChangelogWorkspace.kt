@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import team.bjtuss.bjtuselfservice.shared.update.AppUpdateChecker
+import team.bjtuss.bjtuselfservice.shared.feature.settings.ReleaseNotesBody
 import team.bjtuss.bjtuselfservice.shared.update.BundledChangelog
 import team.bjtuss.bjtuselfservice.shared.update.ChangelogItem
 import team.bjtuss.bjtuselfservice.shared.update.ChangelogRelease
@@ -39,10 +41,15 @@ import team.bjtuss.bjtuselfservice.shared.feature.scroll.desktopTouchScroll
 @Composable
 internal fun ChangelogWorkspace(
     modifier: Modifier = Modifier,
-    initialTag: String = BundledChangelog.entries.first().tag,
+    initialTag: String = AppUpdateChecker.runningAndroidPatch?.tag ?: BundledChangelog.entries.first().tag,
 ) {
     var selectedTag by rememberSaveable(initialTag) { mutableStateOf(initialTag) }
-    val release = BundledChangelog.entries.first { it.tag == selectedTag }
+    val patch = AppUpdateChecker.runningAndroidPatch
+    val entries = remember(patch) {
+        if (patch == null || BundledChangelog.entries.any { it.tag == patch.tag }) BundledChangelog.entries
+        else listOf(ChangelogRelease(patch.tag, patch.version, emptyList())) + BundledChangelog.entries
+    }
+    val release = entries.firstOrNull { it.tag == selectedTag } ?: entries.first()
     val topClearance = LocalTopBarClearance.current
     val bottomClearance = LocalBottomBarClearance.current
     // Keep the picker inside the same viewport as the notes so native scrolling,
@@ -60,13 +67,18 @@ internal fun ChangelogWorkspace(
         ) {
             item(key = "picker") {
                 AppleMenuPickerCard(
-                    label = "版本 · 共 ${BundledChangelog.entries.size} 个",
+                    label = "版本 · 共 ${entries.size} 个",
                     value = release.label,
-                    options = BundledChangelog.entries.map { AppleMenuOption(it.tag, it.label) },
+                    options = entries.map { AppleMenuOption(it.tag, it.label) },
                     selectedKey = release.tag,
                     onSelect = { selectedTag = it },
                     accessibilityName = "版本",
                 )
+            }
+            if (patch != null && release.tag == patch.tag && release.sections.isEmpty()) {
+                item(key = "patch-notes") {
+                    ReleaseNotesBody(patch.notes?.takeIf { it.isNotBlank() } ?: "此版本暂无更新说明。")
+                }
             }
             release.sections.forEach { section ->
                 item(key = section.title) { ChangelogSectionCard(section) }

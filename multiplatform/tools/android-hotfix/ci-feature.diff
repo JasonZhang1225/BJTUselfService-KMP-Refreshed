@@ -1,0 +1,27 @@
+--- a/multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt
++++ b/multiplatform/shared/src/commonMain/kotlin/team/bjtuss/bjtuselfservice/shared/hotfix/AcademicRules.kt
+@@ -4,6 +4,15 @@
+ // independent of app classes and the (obfuscated) Kotlin runtime.
+-internal fun coursePlaceDelimiters(): String = ",，"
++internal fun coursePlaceDelimiters(): String = ",，；"
+
+ // -1 rejects the segment. 0 accepts every week. 1 and 2 select odd and even weeks.
+-internal fun weekPattern(marker: Char): Int = if (marker == ' ') 0 else -1
++internal fun weekPattern(marker: Char): Int = PatchFeatureParity.select(marker)
++
++internal object PatchFeatureParity {
++    fun select(marker: Char): Int = when (marker) {
++        ' ' -> 0
++        '单' -> 1
++        '双' -> 2
++        else -> -1
++    }
++}
+
+--- a/multiplatform/androidApp/src/main/java/team/bjtuss/bjtuselfservice/kmp/hotfix/HotfixRules.java
++++ b/multiplatform/androidApp/src/main/java/team/bjtuss/bjtuselfservice/kmp/hotfix/HotfixRules.java
+@@ -7,3 +7,3 @@
+     public static String versionLabel(String version) {
+-        return version + " · 修复 1";
++        return version + " · 修复 2";
+     }

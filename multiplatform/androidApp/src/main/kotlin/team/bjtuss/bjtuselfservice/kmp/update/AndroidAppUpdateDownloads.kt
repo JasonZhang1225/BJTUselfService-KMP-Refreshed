@@ -11,10 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import team.bjtuss.bjtuselfservice.kmp.BuildConfig
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AppUpdateDownloadUi
 import team.bjtuss.bjtuselfservice.shared.feature.settings.AndroidUpdateDownloadPrompt
@@ -32,7 +34,21 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     private val active = MutableStateFlow<AndroidUpdateDownloadPrompt?>(ready?.let { completedPrompt(it) })
     private var resumedHosts = 0
     private var waiting: AppUpdateChecker.Release? = null
+    private val hotfix by lazy { AndroidHotfix(application) { source, tag -> downloader.findRelease(source, tag) } }
+    init {
+        AppUpdateChecker.installRunningAndroidPatch(hotfix.runningPatch())
+    }
+
+    private var requestedFix: HotfixOffer? = null
+    private val initialRelease = MutableStateFlow<AppUpdateChecker.Release?>(null)
     private var transfer: Job? = null
+
+    suspend fun checkTestFeed() {
+        withContext(Dispatchers.IO) { hotfix.cleanupStaleFiles() }
+        val release = HotfixSource.initialRelease(application) ?: return
+        if (hotfix.offer(release) != null) initialRelease.value = release
+    }
+
     private val downloader by lazy {
         AndroidApkDownloader(directory) { apk ->
             @Suppress("DEPRECATION")
@@ -46,10 +62,18 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     fun promptFor(
         release: AppUpdateChecker.Release?,
         onDownloadStarted: () -> Unit,
-    ): AndroidUpdateDownloadPrompt? = active.collectAsState().value ?: release?.let {
+    ): AndroidUpdateDownloadPrompt? = active.collectAsState().value ?: (release ?: initialRelease.collectAsState().value)?.let {
         val downloaded = ready?.takeIf { downloaded -> downloaded.tag == it.tagName }
-        if (downloaded != null) completedPrompt(downloaded, it) else {
-            AndroidUpdateDownloadPrompt(it, AppUpdateDownloadUi.Available { start(it, onDownloadStarted) })
+        val offer = selectHotfixOffer(it, AppUpdateChecker.runningAndroidPatch?.tag, hotfix::offer)
+        if (downloaded != null && offer?.revoke != true) completedPrompt(downloaded, it) else {
+            val quickFix: (() -> Unit)? = offer?.let { patch ->
+                { start(it, fix = patch) }
+            }
+            val withdrawalTag = offer?.takeIf { fix -> fix.revoke }?.release?.tagName
+            val available = AppUpdateDownloadUi.Available(quickFix, withdrawalTag, installerReady = downloaded != null) {
+                if (downloaded != null) openInstaller(downloaded.tag) else start(it, onDownloadStarted)
+            }
+            AndroidUpdateDownloadPrompt(it, available)
         }
     }
 
@@ -70,11 +94,17 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         return true
     }
 
-    private fun start(release: AppUpdateChecker.Release, onDownloadStarted: () -> Unit = {}) {
+    private fun start(
+        release: AppUpdateChecker.Release,
+        onDownloadStarted: () -> Unit = {},
+        fix: HotfixOffer? = null,
+    ) {
         if (waiting != null || transfer?.isCompleted == false) return
+        initialRelease.value = null
+        requestedFix = fix
         waiting = release
         active.value = AndroidUpdateDownloadPrompt(
-            release, AppUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
+            fix?.release ?: release, AppUpdateDownloadUi.Downloading(release.source, null, onCancel = ::cancel),
         )
         try {
             application.startForegroundService(Intent(application, AndroidUpdateDownloadService::class.java))
@@ -86,7 +116,9 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     }
 
     fun failToStart() {
-        takeRequest()?.let { failed(it, "系统未能启动后台下载，请回到 App 后重试。") }
+        val fix = requestedFix
+        requestedFix = null
+        takeRequest()?.let { failed(it, "系统未能启动后台下载，请回到 App 后重试。", fix) }
     }
 
     fun takeRequest(): AppUpdateChecker.Release? = waiting.also { waiting = null }
@@ -96,7 +128,47 @@ class AndroidAppUpdateDownloads(private val application: Application) {
         notifyProgress: (UpdateSource, Float?) -> Unit,
     ) {
         transfer = currentCoroutineContext()[Job]
+        val fix = requestedFix
+        requestedFix = null
         try {
+            if (fix != null) {
+                val result = hotfix.install(fix) { downloadingFrom ->
+                    val switched = downloadingFrom != release.source
+                    active.value = AndroidUpdateDownloadPrompt(
+                        fix.release, AppUpdateDownloadUi.Downloading(downloadingFrom, null, switched, ::cancel),
+                    )
+                    notifyProgress(downloadingFrom, null)
+                }
+                when (result) {
+                    is HotfixInstallResult.Applied -> {
+                        active.value = AndroidUpdateDownloadPrompt(
+                            fix.release,
+                            AppUpdateDownloadUi.Complete(
+                                result.source,
+                                detail = if (fix.revoke) "已确认撤回，下次启动将恢复安装包内的版本。"
+                                    else "快速修复已就绪，下次完全退出并重新打开应用时生效。",
+                            ) { active.value = null },
+                        )
+                    }
+                    is HotfixInstallResult.Failed -> {
+                        val message = hotfixFailureMessage(result, isTestSource = HotfixSource.testPrefix(release) != null)
+                        if (HotfixSource.testPrefix(release) != null) {
+                            failed(release, message, fix)
+                        } else {
+                            active.value = AndroidUpdateDownloadPrompt(
+                                release,
+                                AppUpdateDownloadUi.Failed(
+                                    message,
+                                    { start(release) },
+                                    { active.value = null },
+                                    fullInstallerFallback = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+                return
+            }
             val result = downloader.download(release) { source, fraction, switchedSource ->
                 active.value = AndroidUpdateDownloadPrompt(
                     release, AppUpdateDownloadUi.Downloading(source, fraction, switchedSource, ::cancel),
@@ -124,7 +196,7 @@ class AndroidAppUpdateDownloads(private val application: Application) {
             }
         } catch (cancelled: CancellationException) {
             if (cancelled is AndroidUpdateServiceInterrupted) {
-                failed(release, cancelled.message.orEmpty())
+                failed(release, cancelled.message.orEmpty(), fix)
             } else {
                 active.value = null
             }
@@ -160,12 +232,15 @@ class AndroidAppUpdateDownloads(private val application: Application) {
     }
 
     private fun cancel() {
-        if (takeRequest() != null) active.value = null else transfer?.cancel()
+        if (takeRequest() != null) {
+            requestedFix = null
+            active.value = null
+        } else transfer?.cancel()
     }
 
-    private fun failed(release: AppUpdateChecker.Release, message: String) {
+    private fun failed(release: AppUpdateChecker.Release, message: String, fix: HotfixOffer? = null) {
         active.value = AndroidUpdateDownloadPrompt(
-            release, AppUpdateDownloadUi.Failed(message, { start(release) }, { active.value = null }),
+            release, AppUpdateDownloadUi.Failed(message, { start(release, fix = fix) }, { active.value = null }),
         )
     }
 
@@ -180,6 +255,35 @@ class AndroidAppUpdateDownloads(private val application: Application) {
             active.value = null
         },
     )
+
+    private fun hotfixFailureMessage(
+        failure: HotfixInstallResult.Failed,
+        isTestSource: Boolean,
+    ): String {
+        if (isTestSource) {
+            return when (failure.reason) {
+                HotfixFailureReason.NETWORK -> "测试补丁下载失败，请检查网络后重新检查。"
+                HotfixFailureReason.VERIFICATION -> "测试补丁校验未通过，已拒绝应用。"
+                HotfixFailureReason.QUARANTINED -> "测试补丁已被本地保护停用，请重新检查。"
+                HotfixFailureReason.CLEANUP_PENDING -> "上次撤回尚未完成清理，请重启应用后再试。"
+                HotfixFailureReason.APPLY_TIMEOUT -> "测试补丁处理超时，本次序号不再重试。"
+                HotfixFailureReason.APPLY_FAILED ->
+                    if (failure.reserved) "测试补丁未能应用，本次序号不再重试。" else "测试补丁不可用，请重新检查。"
+                HotfixFailureReason.PRECONDITION -> "测试补丁状态已变化，请重新检查。"
+            }
+        }
+        return when (failure.reason) {
+            HotfixFailureReason.NETWORK -> "快速修复下载失败。可改用完整安装包。"
+            HotfixFailureReason.VERIFICATION -> "快速修复校验未通过，已拒绝应用。可改用完整安装包。"
+            HotfixFailureReason.QUARANTINED -> "该快速修复已被本地保护停用，可改用完整安装包。"
+            HotfixFailureReason.CLEANUP_PENDING -> "上次撤回尚未完成清理，请重启应用后再试，或改用完整安装包。"
+            HotfixFailureReason.APPLY_TIMEOUT -> "快速修复处理超时，本次序号不再重试。可改用完整安装包。"
+            HotfixFailureReason.APPLY_FAILED ->
+                if (failure.reserved) "快速修复未能应用，本次序号不再重试。可改用完整安装包。"
+                else "快速修复不可用。可改用完整安装包。"
+            HotfixFailureReason.PRECONDITION -> "快速修复不可用。可改用完整安装包。"
+        }
+    }
 
     private fun readyFor(tag: String): ReadyApk? = ready?.takeIf { it.tag == tag }?.let {
         if (it.file.isFile) it else {

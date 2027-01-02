@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.shared.data.homework
 
+import team.bjtuss.bjtuselfservice.shared.hotfix.homeworkListAlias
 import team.bjtuss.bjtuselfservice.shared.domain.homework.Homework
 import team.bjtuss.bjtuselfservice.shared.domain.homework.HomeworkAttachment
 import team.bjtuss.bjtuselfservice.shared.domain.homework.HomeworkDetail
@@ -95,7 +96,9 @@ fun parseHomeworkList(
     }
     // 明确的无数据 STATUS 继续按旧客户端返回空列表；成功响应却缺字段必须保留为解析失败，
     // 交由 repository 回退缓存，不能把临时登录页/网关异常当成“确实没有作业”。
-    val elements = root.arrayOrBlank("courseNoteList")
+    // An explicit empty or malformed primary field must never fall through to a stale alias.
+    val key = if ("courseNoteList" in root) "courseNoteList" else homeworkListAlias()
+    val elements = if (key.isEmpty()) null else root.arrayOrBlank(key)
     if (elements == null && status != "2") {
         return@parseObject HomeworkJsonParseResult.Failure("courseNoteList")
     }

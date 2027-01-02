@@ -2,6 +2,11 @@ package team.bjtuss.bjtuselfservice.shared.update
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import team.bjtuss.bjtuselfservice.shared.PlatformFamily
+import team.bjtuss.bjtuselfservice.shared.PlatformInfo
+import team.bjtuss.bjtuselfservice.shared.cache.AppPreferences
+import team.bjtuss.bjtuselfservice.shared.feature.settings.SettingsScreenModel
+import team.bjtuss.bjtuselfservice.shared.feature.settings.UpdateCheckState
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpRequest
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpResponse
 import team.bjtuss.bjtuselfservice.shared.network.SchoolHttpTransport
@@ -56,6 +61,114 @@ class UpdateSourceTest {
         override fun clearSession() = Unit
     }
     private fun response(body: String, status: Int = 200) = SchoolHttpResponse(status, "https://example.com", body = body.encodeToByteArray())
+
+    private val android = PlatformInfo(PlatformFamily.Android, "Android")
+    private val patch = AppUpdateChecker.AndroidPatch("bjtu_50_123_1", "v2.0.6", 2, null)
+    private val revoke = "android-${patch.baseId}-3.revoke"
+
+    private fun githubRelease(tag: String, vararg extra: String): String {
+        val prefix = "https://github.com/${AppUpdateChecker.REPO}/releases/download/$tag/"
+        val assets = (listOf("app.apk") + extra).joinToString(",") {
+            """{"name":"$it","browser_download_url":"$prefix$it"}"""
+        }
+        return """{"tag_name":"$tag","html_url":"https://github.com/release","assets":[$assets]}"""
+    }
+
+    private fun withRunningPatch(block: suspend () -> Unit) = runBlocking {
+        val previous = AppUpdateChecker.runningAndroidPatch
+        try {
+            AppUpdateChecker.installRunningAndroidPatch(patch)
+            block()
+        } finally {
+            AppUpdateChecker.installRunningAndroidPatch(previous)
+        }
+    }
+
+    @Test fun automaticAndManualChecksKeepLatestApkAndFindWithdrawalInSamePage() = withRunningPatch {
+        val transport = Transport {
+            response("[${githubRelease("v2.0.7")},${githubRelease(patch.tag, revoke)}]")
+        }
+        val coordinator = AppUpdateCoordinator(
+            preferencesProvider = { AppPreferences() },
+            updatePreferences = { true },
+            fetchLatest = { AppUpdateChecker.fetchLatest(transport, it, android) },
+            platform = android,
+        )
+        val settings = SettingsScreenModel(
+            initialPreferences = AppPreferences(),
+            persistPreferences = { true },
+            clearAccountCache = { true },
+            wipeAllLocalData = { true },
+            checkLatestRelease = { AppUpdateChecker.fetchLatest(transport, platform = android) },
+            platform = android,
+        )
+        coordinator.checkForUpdate(silentOnMiss = true)
+        settings.checkForUpdate(silentOnMiss = false)
+        for (state in listOf(coordinator.state.value, settings.state.value.updateCheck)) {
+            val done = assertIs<UpdateCheckState.Done>(state)
+            assertTrue(done.hasUpdate)
+            assertEquals("v2.0.7", done.release.tagName)
+            assertTrue(AppUpdateChecker.installerDownloadUrl(done.release, android)!!.endsWith("/v2.0.7/app.apk"))
+            val original = assertNotNull(done.release.androidWithdrawal)
+            assertEquals(patch.tag, original.tagName)
+            assertTrue(patch.nextAction(original, android)!!.revoke)
+        }
+        assertEquals(2, transport.urls.size)
+    }
+
+    @Test fun missingRunningTagUsesActualFallbackSourceAndRequiresCompleteMirror() = withRunningPatch {
+        for (ready in listOf(true, false)) {
+            val transport = Transport {
+                when {
+                    it.url.startsWith("https://api.github.com/") -> response("", 503)
+                    it.url.endsWith("/tags/${patch.tag}") ->
+                        response(mirror(patch.tag, ready = ready, patch = true, patchName = revoke))
+                    else -> response("[${mirror("v2.0.7")}]")
+                }
+            }
+            val latest = assertIs<AppUpdateChecker.Result.Success>(
+                AppUpdateChecker.fetchLatest(transport, platform = android),
+            ).release
+            assertEquals("v2.0.7", latest.tagName)
+            assertEquals(ready, latest.androidWithdrawal != null)
+            assertEquals("https://gitee.com/api/v5/repos/${AppUpdateChecker.GITEE_REPO}/releases/tags/${patch.tag}", transport.urls.last())
+        }
+    }
+
+    @Test fun invalidOrFailedTaggedLookupLeavesNewInstallerAvailable() = withRunningPatch {
+        for (invalid in listOf(
+            response("", 404), response("malformed"), response(githubRelease("v2.0.5", revoke)),
+            response(githubRelease(patch.tag, revoke.replace("-3.", "-2."))),
+            response(githubRelease(patch.tag, "android-other-3.revoke")),
+            response(githubRelease(patch.tag, revoke, "android-${patch.baseId}-4.patch")),
+            response(githubRelease(patch.tag, revoke).replace("https://github.com/", "https://example.org/")),
+            response(githubRelease(patch.tag, revoke).replaceFirst("{", """{"draft":true,""")),
+        )) {
+            val transport = Transport { if (it.url.endsWith("/releases")) response("[${githubRelease("v2.0.7")}]") else invalid }
+            val latest = assertIs<AppUpdateChecker.Result.Success>(
+                AppUpdateChecker.fetchLatest(transport, UpdateSource.GITHUB, android),
+            ).release
+            assertEquals("v2.0.7", latest.tagName)
+            assertNull(latest.androidWithdrawal)
+            assertEquals("https://api.github.com/repos/${AppUpdateChecker.REPO}/releases/tags/${patch.tag}", transport.urls.last())
+        }
+    }
+
+    @Test fun withdrawalSurvivesOlderLatestAndCancellationPropagates() = withRunningPatch {
+        val transport = Transport {
+            if (it.url.endsWith("/releases")) response("[${githubRelease("v2.0.5")}]")
+            else response(githubRelease(patch.tag, revoke))
+        }
+        val result = assertIs<AppUpdateChecker.Result.Success>(AppUpdateChecker.fetchLatest(transport, platform = android))
+        assertEquals(patch.tag, result.release.tagName)
+        assertTrue(AppUpdateChecker.isNewerForPlatform(result.release, android))
+        val cancelled = Transport {
+            if (it.url.endsWith("/releases")) response(github) else throw CancellationException("cancel lookup")
+        }
+        assertFailsWith<CancellationException> { AppUpdateChecker.fetchLatest(cancelled, platform = android) }
+        AppUpdateChecker.fetchLatest(cancelled, platform = PlatformInfo(PlatformFamily.IOS, "iOS"))
+        assertEquals(3, cancelled.urls.size)
+    }
 
     @Test fun disposableTestMarkerSurvivesRetaggingWithoutLeakingIntoNotes() = runBlocking {
         val release = assertIs<AppUpdateChecker.Result.Success>(AppUpdateChecker.fetchLatest(
